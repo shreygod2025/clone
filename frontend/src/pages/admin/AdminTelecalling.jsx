@@ -478,13 +478,6 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
               </div>
             </div>
           </div>
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
 
           {/* 5. Date & 6. Demo offline/ online */}
           <div className="grid grid-cols-2 gap-3">
