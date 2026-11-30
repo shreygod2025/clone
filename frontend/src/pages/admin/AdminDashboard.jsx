@@ -86,16 +86,27 @@ const AdminLayout = ({ children, title }) => {
     const userPermissions = user?.permissions || [];
     if (user?.role === 'admin' && userPermissions.length === 0) return true;
 
+    const isGPManager = user?.role === 'growth_partner_manager' || 
+                        user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
+                        user?.role_id === '9891080a-1b08-4a84-a447-1fb34e58bf1b' ||
+                        ['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes((user?.email || '').toLowerCase()) ||
+                        (user?.username || '').toLowerCase() === 'komalmulay' ||
+                        (user?.name || '').toLowerCase().includes('komal') ||
+                        (user?.role || '').toLowerCase().includes('gp_manager') ||
+                        (user?.role || '').toLowerCase().includes('gp manager') ||
+                        (user?.role || '').toLowerCase().includes('growth partner manager') ||
+                        (user?.designation || '').toLowerCase().includes('gp manager') ||
+                        (user?.designation || '').toLowerCase().includes('growth partner manager');
+
     // Franchise CRM: strictly ONLY GP Managers and Admins have access
     if (item.path === '/admin/franchise-crm') {
-      const isGPManager = user?.role === 'growth_partner_manager' || 
-                          user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
-                          ['growth@oll.co', 'parul.mittal1311@gmail.com'].includes((user?.email || '').toLowerCase()) ||
-                          (user?.role || '').toLowerCase().includes('gp_manager') ||
-                          (user?.role || '').toLowerCase().includes('gp manager') ||
-                          (user?.designation || '').toLowerCase().includes('gp manager');
       const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
-      return Boolean(isAdmin || isGPManager);
+      return Boolean(isAdmin || isGPManager || userPermissions.includes('franchise_crm'));
+    }
+
+    // Telecalling: Allow GP Managers / Komal Mulay as well
+    if (item.path === '/admin/telecalling') {
+      if (isGPManager) return true;
     }
 
     // Check if team member has permission (supports sub-permissions e.g.

@@ -54,7 +54,32 @@ const OLL_PRODUCTS = [
   { id: 'techfest_iit_bombay', label: 'Techfest, IIT Bombay' },
 ];
 
-const isAdminRole = (r) => ['admin', 'super_admin', 'superadmin'].includes((r || '').toLowerCase());
+const isAdminOrManagerUser = (user) => {
+  if (!user) return false;
+  const role = (user?.role || '').toLowerCase();
+  if (['admin', 'super_admin', 'superadmin'].includes(role)) return true;
+  const email = (user?.email || '').toLowerCase();
+  if (['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes(email)) return true;
+  if ((user?.username || '').toLowerCase() === 'komalmulay') return true;
+  if ((user?.name || '').toLowerCase().includes('komal')) return true;
+  const roleId = String(user?.role_id || '');
+  if (roleId === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' || roleId === '9891080a-1b08-4a84-a447-1fb34e58bf1b') return true;
+  const designation = (user?.designation || '').toLowerCase();
+  if (
+    role.includes('gp_manager') ||
+    role.includes('gp manager') ||
+    role.includes('growth partner manager') ||
+    designation.includes('gp manager') ||
+    designation.includes('growth partner manager')
+  ) return true;
+  return false;
+};
+
+const isAdminRole = (r, u = null) => {
+  if (['admin', 'super_admin', 'superadmin'].includes((r || '').toLowerCase())) return true;
+  if (u && isAdminOrManagerUser(u)) return true;
+  return false;
+};
 
 // ─────────────────────────────────────────────────────────────────
 // Inline yes/no cell
@@ -1496,7 +1521,7 @@ const ReportsTab = ({ onOpenCallerSheet }) => {
 // Main page
 export default function AdminTelecalling() {
   const { user, getAuthHeaders } = useAuth();
-  const isAdmin = isAdminRole(user?.role);
+  const isAdmin = isAdminOrManagerUser(user);
   const [tab, setTab] = useState('queue');
   const [contacts, setContacts] = useState([]);
   const [users, setUsers] = useState([]);
@@ -1580,7 +1605,7 @@ export default function AdminTelecalling() {
         .filter(u => (u.status || 'active') !== 'inactive')
         .map(u => ({
           ...u,
-          _has_tc: isAdminRole(u.role) || (u.permissions || []).includes('telecalling'),
+          _has_tc: isAdminRole(u.role, u) || (u.permissions || []).includes('telecalling'),
         }))
         // Sort: users with access first, then by name
         .sort((a, b) => (b._has_tc - a._has_tc) || (a.name || a.email || '').localeCompare(b.name || b.email || ''));

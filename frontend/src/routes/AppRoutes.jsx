@@ -218,6 +218,15 @@ export const ProtectedRoute = ({ children, permission = null }) => {
         ? children
         : <Navigate to="/admin/future-skills" replace />;
     }
+    const isGPManager = user?.role === 'growth_partner_manager' || 
+                        user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
+                        user?.role_id === '9891080a-1b08-4a84-a447-1fb34e58bf1b' ||
+                        ['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes((user?.email || '').toLowerCase()) ||
+                        (user?.username || '').toLowerCase() === 'komalmulay' ||
+                        (user?.name || '').toLowerCase().includes('komal');
+    if (isGPManager && ['telecalling', 'franchise_crm', 'growth_partners'].includes(permission)) {
+      return children;
+    }
     const perms = user?.permissions || [];
     const allowed =
       perms.includes(permission) ||
@@ -250,10 +259,16 @@ const FranchiseCRMRoute = ({ children }) => {
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
   const isGPManager = user?.role === 'growth_partner_manager' || 
                       user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
-                      ['growth@oll.co', 'parul.mittal1311@gmail.com'].includes((user?.email || '').toLowerCase()) ||
+                      user?.role_id === '9891080a-1b08-4a84-a447-1fb34e58bf1b' ||
+                      ['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes((user?.email || '').toLowerCase()) ||
+                      (user?.username || '').toLowerCase() === 'komalmulay' ||
+                      (user?.name || '').toLowerCase().includes('komal') ||
                       (user?.role || '').toLowerCase().includes('gp_manager') ||
                       (user?.role || '').toLowerCase().includes('gp manager') ||
-                      (user?.designation || '').toLowerCase().includes('gp manager');
+                      (user?.role || '').toLowerCase().includes('growth partner manager') ||
+                      (user?.designation || '').toLowerCase().includes('gp manager') ||
+                      (user?.designation || '').toLowerCase().includes('growth partner manager') ||
+                      (user?.permissions || []).includes('franchise_crm');
   if (!isAdmin && !isGPManager) {
     return (
       <Navigate

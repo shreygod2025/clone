@@ -39,10 +39,16 @@ export default function AdminFranchiseCRM() {
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
   const isGPManager = user?.role === 'growth_partner_manager' || 
                       user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
-                      ['growth@oll.co', 'parul.mittal1311@gmail.com'].includes((user?.email || '').toLowerCase()) ||
+                      user?.role_id === '9891080a-1b08-4a84-a447-1fb34e58bf1b' ||
+                      ['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes((user?.email || '').toLowerCase()) ||
+                      (user?.username || '').toLowerCase() === 'komalmulay' ||
+                      (user?.name || '').toLowerCase().includes('komal') ||
                       (user?.role || '').toLowerCase().includes('gp_manager') ||
                       (user?.role || '').toLowerCase().includes('gp manager') ||
-                      (user?.designation || '').toLowerCase().includes('gp manager');
+                      (user?.role || '').toLowerCase().includes('growth partner manager') ||
+                      (user?.designation || '').toLowerCase().includes('gp manager') ||
+                      (user?.designation || '').toLowerCase().includes('growth partner manager') ||
+                      (user?.permissions || []).includes('franchise_crm');
   const hasAccess = isAdmin || isGPManager;
   const isManager = hasAccess || Boolean(user?.is_manager);
 
