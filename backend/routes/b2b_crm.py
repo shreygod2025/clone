@@ -6,6 +6,7 @@ Synchronized with telecalling_contacts.
 """
 from __future__ import annotations
 
+import csv
 import io
 import logging
 import re
@@ -396,6 +397,7 @@ async def download_b2b_sample_template(user: dict = Depends(get_current_user)):
 # ── Bulk Import Excel ───────────────────────────────────────────────────
 
 @router.post("/import-excel")
+@router.post("/import-excel/")
 async def import_b2b_excel(
     file:          UploadFile = File(...),
     assign_mode:   str = Form("unassigned"),   # 'unassigned' | 'single' | 'auto'
@@ -406,24 +408,93 @@ async def import_b2b_excel(
 ):
     _require_b2b_access(user)
     contents = await file.read()
-    try:
-        wb = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Could not read spreadsheet: {e}")
+    filename = file.filename or ""
 
-    ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
+    # 1. Parse spreadsheet rows (supports .xlsx, .csv, and multi-sheet workbooks)
+    rows: List[Tuple[Any, ...]] = []
+    if contents.startswith(b"PK\x03\x04") or filename.lower().endswith(".xlsx"):
+        try:
+            wb = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
+            for ws in wb.worksheets:
+                ws_rows = [row for row in ws.iter_rows(values_only=True) if row and any(c is not None and str(c).strip() for c in row)]
+                if len(ws_rows) > len(rows):
+                    rows = ws_rows
+        except Exception as e:
+            logger.warning("Could not parse as xlsx, will try csv: %s", e)
+
     if not rows:
-        raise HTTPException(status_code=400, detail="Spreadsheet is empty")
+        for enc in ("utf-8-sig", "utf-8", "latin-1", "cp1252"):
+            try:
+                text = contents.decode(enc)
+                sample = text[:4096]
+                delim = ","
+                if "\t" in sample and sample.count("\t") > sample.count(","):
+                    delim = "\t"
+                elif ";" in sample and sample.count(";") > sample.count(","):
+                    delim = ";"
+                reader = csv.reader(io.StringIO(text), delimiter=delim)
+                rows = [tuple(r) for r in reader if r and any(str(c).strip() for c in r)]
+                if rows:
+                    break
+            except Exception:
+                continue
 
-    headers_raw = [str(h or "").strip() for h in rows[0]]
-    headers = [h.lower() for h in headers_raw]
+    if not rows:
+        raise HTTPException(status_code=400, detail="Empty spreadsheet or unreadable format")
 
-    def _clean_str(s: str) -> str:
+    # 2. Dynamic header row detection (handles title rows, banners, empty rows at top)
+    def _is_phone_like(val: Any) -> bool:
+        if val is None:
+            return False
+        digits = re.sub(r"[^\d]", "", str(val))
+        return 7 <= len(digits) <= 15
+
+    def _clean_str(s: Any) -> str:
         return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
-    clean_headers = [_clean_str(h) for h in headers_raw]
+    phone_kws = (
+        "phone", "mobile", "contact", "number", "whatsapp", "cell", "calling",
+        "phno", "mobno", "phoneno", "mobileno", "contactno", "contactnumber",
+        "mobilenumber", "tele", "tel", "ph", "mob", "wa", "wano"
+    )
+    alt_kws = ("alt", "alternate", "secondary", "other", "landline", "phone2", "mobile2", "contact2", "emergency")
 
+    best_header_idx = 0
+    max_header_score = -1
+
+    for r_i in range(min(15, len(rows))):
+        r_cells = rows[r_i]
+        if not r_cells:
+            continue
+        non_empty = [c for c in r_cells if c is not None and str(c).strip()]
+        if len(non_empty) < 1:
+            continue
+        score = 0
+        has_phone = False
+        for cell in non_empty:
+            cl = _clean_str(cell)
+            if not cl:
+                continue
+            if any(ak in cl for ak in alt_kws):
+                score += 1
+                continue
+            if cl in phone_kws or any(pk in cl for pk in ("phone", "mobile", "contact", "number", "whatsapp", "calling")):
+                has_phone = True
+                score += 10
+            elif any(k in cl for k in ("name", "school", "institution", "organization", "email", "city", "board", "state", "role", "deal", "student", "source", "notes")):
+                score += 3
+        if has_phone:
+            score += 15
+        if score > max_header_score:
+            max_header_score = score
+            best_header_idx = r_i
+
+    header_labels_raw = [str(h or "").strip() for h in rows[best_header_idx]]
+    headers = [h.lower() for h in header_labels_raw]
+    clean_headers = [_clean_str(h) for h in header_labels_raw]
+    data_rows = rows[best_header_idx + 1:]
+
+    # 3. Column matching (Aliases + Prefix/Substring + Fallback Data-Driven Inspection)
     def col_idx(canonical_key: str) -> Optional[int]:
         aliases = dict(B2B_XLSX_COLUMNS).get(canonical_key, [])
         # 1. Exact lower-case match
@@ -441,15 +512,32 @@ async def import_b2b_excel(
             for i, ch in enumerate(clean_headers):
                 if not ch:
                     continue
-                if any(x in ch for x in ("alt", "secondary", "other", "phone2", "mobile2", "landline")):
+                if any(ak in ch for ak in alt_kws):
                     continue
-                if ch in ("number", "phone", "mobile", "contact", "contactno", "phoneno", "mobileno", "contactnumber", "mobilenumber", "cell", "cellno"):
-                    return i
-                if ch.endswith("number") or ch.endswith("contact") or ch.endswith("phone") or ch.endswith("mobile"):
+                if ch in phone_kws or any(pk in ch for pk in ("phone", "mobile", "contact", "number", "whatsapp", "calling")) or ch.startswith("ph") or ch.startswith("mob"):
                     return i
         return None
 
     idx = {k: col_idx(k) for k, _ in B2B_XLSX_COLUMNS}
+
+    # 4. Content Inspection Fallback for phone: if header wasn't matched, check cell data!
+    if idx.get("phone") is None and data_rows:
+        col_phone_scores: Dict[int, float] = {}
+        for c_i in range(len(header_labels_raw)):
+            phone_count = 0
+            non_empty_count = 0
+            for dr in data_rows[:35]:
+                if c_i < len(dr):
+                    val = dr[c_i]
+                    if val is not None and str(val).strip():
+                        non_empty_count += 1
+                        if _is_phone_like(val):
+                            phone_count += 1
+            if non_empty_count > 0 and (phone_count / non_empty_count) >= 0.35:
+                col_phone_scores[c_i] = phone_count / non_empty_count
+        if col_phone_scores:
+            idx["phone"] = max(col_phone_scores, key=col_phone_scores.get)
+
     if idx["phone"] is None:
         raise HTTPException(status_code=400, detail="Missing required 'phone' column in spreadsheet")
 
@@ -457,13 +545,19 @@ async def import_b2b_excel(
     pool_ids = [p.strip() for p in (auto_pool or "").split(",") if p.strip()]
     pool_users = []
     if assign_mode == "auto" and pool_ids:
-        pool_users = await db.team_users.find(
+        pool_users = await db.users.find(
             {"id": {"$in": pool_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
         ).to_list(200)
+        if not pool_users:
+            pool_users = await db.team_users.find(
+                {"id": {"$in": pool_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
+            ).to_list(200)
 
     single_user = None
     if assign_mode == "single" and assigned_to:
-        single_user = await db.team_users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
+        single_user = await db.users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
+        if not single_user:
+            single_user = await db.team_users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
 
     default_batch_name = (batch_name or "").strip() or (file.filename or "").rsplit(".", 1)[0].strip() or "B2B Excel Import"
 
@@ -482,7 +576,7 @@ async def import_b2b_excel(
     now_iso = datetime.now(timezone.utc).isoformat()
     leads_to_insert = []
 
-    for r in rows[1:]:
+    for r in data_rows:
         if not r:
             skipped += 1
             continue
