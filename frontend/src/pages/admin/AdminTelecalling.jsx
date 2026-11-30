@@ -101,7 +101,7 @@ const YN = ({ value, onChange, testid }) => (
 
 // ─────────────────────────────────────────────────────────────────
 // Bulk Import modal
-const ImportModal = ({ open, onClose, onDone, users }) => {
+const ImportModal = ({ open, onClose, onDone, users, isAdmin }) => {
   const [file, setFile] = useState(null);
   const [assignMode, setAssignMode] = useState('single');
   const [assignedTo, setAssignedTo] = useState('');
@@ -110,7 +110,7 @@ const ImportModal = ({ open, onClose, onDone, users }) => {
   const [defaultCallType, setDefaultCallType] = useState('b2b');
   const [batchName, setBatchName] = useState('');
   const [uploading, setUploading] = useState(false);
-  const { getAuthHeaders } = useAuth();
+  const { user, getAuthHeaders } = useAuth();
 
   useEffect(() => {
     if (open) { setFile(null); setAssignMode('single'); setAssignedTo(''); setAutoPool([]); setDefaultSource(''); setDefaultCallType('b2b'); setBatchName(''); }
@@ -131,15 +131,20 @@ const ImportModal = ({ open, onClose, onDone, users }) => {
 
   const submit = async () => {
     if (!file) return toast.error('Pick a spreadsheet first');
-    if (assignMode === 'single' && !assignedTo) return toast.error('Choose a telecaller');
-    if (assignMode === 'auto' && autoPool.length === 0) return toast.error('Pick at least one telecaller for auto-assign');
+    if (isAdmin && assignMode === 'single' && !assignedTo) return toast.error('Choose a telecaller');
+    if (isAdmin && assignMode === 'auto' && autoPool.length === 0) return toast.error('Pick at least one telecaller for auto-assign');
     setUploading(true);
     try {
       const fd = new FormData();
       fd.append('file', file);
-      fd.append('assign_mode', assignMode);
-      if (assignMode === 'single') fd.append('assigned_to', assignedTo);
-      if (assignMode === 'auto') fd.append('auto_pool', autoPool.join(','));
+      if (isAdmin) {
+        fd.append('assign_mode', assignMode);
+        if (assignMode === 'single') fd.append('assigned_to', assignedTo);
+        if (assignMode === 'auto') fd.append('auto_pool', autoPool.join(','));
+      } else {
+        fd.append('assign_mode', 'single');
+        fd.append('assigned_to', user?.id || user?.user_id || '');
+      }
       if (defaultSource) fd.append('default_source', defaultSource);
       fd.append('default_call_type', defaultCallType);
       if (batchName) fd.append('batch_name', batchName);
@@ -165,52 +170,66 @@ const ImportModal = ({ open, onClose, onDone, users }) => {
             <label className="block text-xs font-semibold text-slate-600 mb-1">Spreadsheet (.xlsx)</label>
             <input type="file" accept=".xlsx" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-sm" data-testid="tc-import-file" />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-2">Assign mode</label>
-            <div className="flex gap-2">
-              {[['single', 'One telecaller'], ['auto', 'Auto-assign (round-robin)']].map(([v, l]) => (
-                <button key={v} onClick={() => setAssignMode(v)}
-                  className={`flex-1 py-2 rounded-lg text-xs font-semibold border transition ${assignMode === v ? 'bg-indigo-50 text-indigo-700 border-indigo-500' : 'border-slate-200 text-slate-500'}`}
-                  data-testid={`tc-assign-mode-${v}`}
-                >{l}</button>
-              ))}
-            </div>
-          </div>
-          {assignMode === 'single' ? (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Assign to</label>
-              <select value={assignedTo} onChange={(e) => setAssignedTo(e.target.value)}
-                className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white" data-testid="tc-assign-single">
-                <option value="">Select telecaller...</option>
-                {users.map(u => (
-                  <option key={u.id} value={u.id}>
-                    {u.name || u.email}{u._has_tc ? '' : '  — grant Telecalling access'}
-                  </option>
-                ))}
-              </select>
-              {assignedTo && !(users.find(u => u.id === assignedTo)?._has_tc) && (
-                <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1">
-                  <AlertTriangle className="w-3 h-3" />
-                  This user doesn&rsquo;t have <b>Telecalling</b> permission — grant it in Admin &rarr; Users &amp; Roles so they can open the queue.
-                </p>
-              )}
+          {!isAdmin ? (
+            <div className="bg-indigo-50/60 border border-indigo-100 rounded-lg p-3 text-xs text-slate-700">
+              <div className="flex items-center gap-2 font-medium text-indigo-900">
+                <Users className="w-4 h-4 text-indigo-600" />
+                <span>Assigning calls to: <b>{user?.name || user?.email || 'Myself'}</b></span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                All contacts from this spreadsheet will be automatically imported directly into your own calling queue.
+              </p>
             </div>
           ) : (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Auto-assign pool</label>
-              <div className="grid grid-cols-2 gap-1 max-h-40 overflow-y-auto p-2 border border-slate-200 rounded-lg">
-                {users.map(u => (
-                  <label key={u.id} className="flex items-center gap-2 text-xs cursor-pointer p-1 hover:bg-slate-50 rounded">
-                    <input type="checkbox" checked={autoPool.includes(u.id)} onChange={() => togglePool(u.id)} data-testid={`tc-pool-${u.id}`} />
-                    <span className={u._has_tc ? '' : 'text-slate-500'}>
-                      {u.name || u.email}
-                      {!u._has_tc && <span className="ml-1 text-[10px] text-amber-600" title="No telecalling access">⚠</span>}
-                    </span>
-                  </label>
-                ))}
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-2">Assign mode</label>
+                <div className="flex gap-2">
+                  {[['single', 'One telecaller'], ['auto', 'Auto-assign (round-robin)']].map(([v, l]) => (
+                    <button key={v} onClick={() => setAssignMode(v)}
+                      className={`flex-1 py-2 rounded-lg text-xs font-semibold border transition ${assignMode === v ? 'bg-indigo-50 text-indigo-700 border-indigo-500' : 'border-slate-200 text-slate-500'}`}
+                      data-testid={`tc-assign-mode-${v}`}
+                    >{l}</button>
+                  ))}
+                </div>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Rows are distributed round-robin across selected people. <span className="text-amber-600">⚠ = needs Telecalling permission</span>.</p>
-            </div>
+              {assignMode === 'single' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Assign to</label>
+                  <select value={assignedTo} onChange={(e) => setAssignedTo(e.target.value)}
+                    className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white" data-testid="tc-assign-single">
+                    <option value="">Select telecaller...</option>
+                    {users.map(u => (
+                      <option key={u.id} value={u.id}>
+                        {u.name || u.email}{u._has_tc ? '' : '  — grant Telecalling access'}
+                      </option>
+                    ))}
+                  </select>
+                  {assignedTo && !(users.find(u => u.id === assignedTo)?._has_tc) && (
+                    <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      This user doesn&rsquo;t have <b>Telecalling</b> permission — grant it in Admin &rarr; Users &amp; Roles so they can open the queue.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Auto-assign pool</label>
+                  <div className="grid grid-cols-2 gap-1 max-h-40 overflow-y-auto p-2 border border-slate-200 rounded-lg">
+                    {users.map(u => (
+                      <label key={u.id} className="flex items-center gap-2 text-xs cursor-pointer p-1 hover:bg-slate-50 rounded">
+                        <input type="checkbox" checked={autoPool.includes(u.id)} onChange={() => togglePool(u.id)} data-testid={`tc-pool-${u.id}`} />
+                        <span className={u._has_tc ? '' : 'text-slate-500'}>
+                          {u.name || u.email}
+                          {!u._has_tc && <span className="ml-1 text-[10px] text-amber-600" title="No telecalling access">⚠</span>}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">Rows are distributed round-robin across selected people. <span className="text-amber-600">⚠ = needs Telecalling permission</span>.</p>
+                </div>
+              )}
+            </>
           )}
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Target Call Type Segment</label>
@@ -940,7 +959,7 @@ const STATUS_OPTIONS = [
 const CELL = 'px-3 py-2 border-r border-slate-200 border-b align-middle text-slate-800 bg-white';
 const HEAD = 'px-3 py-2.5 text-left border-r border-slate-200 border-b bg-slate-100 text-[11px] uppercase font-bold text-slate-600 whitespace-nowrap tracking-wider sticky top-0 z-10 shadow-[0_1px_0_0_#cbd5e1]';
 
-const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenInterested, onDelete, selected = false, onToggleSelected, extraColumns = [] }) => {
+const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatch, onOpenInterested, onDelete, selected = false, onToggleSelected, extraColumns = [] }) => {
   const noteRef = useRef(null);
   const [note, setNote] = useState(row.notes || '');
   useEffect(() => { setNote(row.notes || ''); }, [row.id, row.notes]);
@@ -953,20 +972,20 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
     ? new Date(row.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' })
     : '—';
 
+  const canDelete = isAdmin || row.assigned_to === currentUserId || row.imported_by === currentUserId || row.created_by === currentUserId;
+
   return (
     <tr className={`hover:bg-slate-50 text-xs transition-colors ${selected ? 'bg-indigo-50/70' : ''}`} data-testid={`tc-row-${row.id}`}>
-      {isAdmin && (
-        <td className={`${CELL} w-10 min-w-[40px] text-center`}>
-          <input
-            type="checkbox"
-            checked={selected}
-            onChange={() => onToggleSelected && onToggleSelected()}
-            className="rounded cursor-pointer"
-            data-testid={`tc-select-${row.id}`}
-            aria-label={`Select ${row.name || row.phone}`}
-          />
-        </td>
-      )}
+      <td className={`${CELL} w-10 min-w-[40px] text-center`}>
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggleSelected && onToggleSelected()}
+          className="rounded cursor-pointer"
+          data-testid={`tc-select-${row.id}`}
+          aria-label={`Select ${row.name || row.phone}`}
+        />
+      </td>
       <td className={`${CELL} text-slate-400 font-mono w-10 min-w-[40px] text-center`}>{idx + 1}</td>
       <td className={`${CELL} min-w-[160px]`}>
         <div className="font-semibold text-slate-800 break-words">{row.name || <span className="text-slate-400 italic">—</span>}</div>
@@ -1078,11 +1097,11 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
           {row.extra_fields?.[col] || <span className="text-slate-300 italic">—</span>}
         </td>
       ))}
-      {isAdmin && (
-        <td className={`${CELL} w-10 min-w-[40px] text-center`}>
+      <td className={`${CELL} w-10 min-w-[40px] text-center`}>
+        {canDelete && (
           <button onClick={() => onDelete(row.id)} className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition" data-testid={`tc-del-${row.id}`} title="Delete contact"><X className="w-4 h-4" /></button>
-        </td>
-      )}
+        )}
+      </td>
     </tr>
   );
 });
@@ -1761,11 +1780,9 @@ export default function AdminTelecalling() {
             >
               <Plus className="w-4 h-4 mr-1" /> Add Client
             </Button>
-            {isAdmin && (
-              <Button size="sm" onClick={() => setShowImport(true)} className="bg-[#1E3A5F] hover:bg-[#0F203E]" data-testid="tc-import-btn">
-                <Upload className="w-4 h-4 mr-1" /> Import Excel
-              </Button>
-            )}
+            <Button size="sm" onClick={() => setShowImport(true)} className="bg-[#1E3A5F] hover:bg-[#0F203E]" data-testid="tc-import-btn">
+              <Upload className="w-4 h-4 mr-1" /> Import Excel
+            </Button>
           </div>
         </div>
 
@@ -1914,15 +1931,15 @@ export default function AdminTelecalling() {
                     ) : (
                       <button
                         onClick={() => setActiveBatch(b.id)}
-                        onDoubleClick={() => isAdmin && (setRenamingBatch(b.id), setRenameValue(b.name))}
-                        title={isAdmin ? 'Double-click to rename' : ''}
+                        onDoubleClick={() => (isAdmin || b.created_by === currentUserId || b.imported_by === currentUserId) && (setRenamingBatch(b.id), setRenameValue(b.name))}
+                        title={(isAdmin || b.created_by === currentUserId || b.imported_by === currentUserId) ? 'Double-click to rename' : ''}
                         className="px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
                       >
                         {b.name}
                         <span className={`ml-1.5 text-[10px] tabular-nums ${activeBatch === b.id ? 'text-white/70' : 'text-slate-400'}`}>{b.contact_count}</span>
                       </button>
                     )}
-                    {isAdmin && activeBatch === b.id && renamingBatch !== b.id && (
+                    {(isAdmin || b.created_by === currentUserId || b.imported_by === currentUserId) && activeBatch === b.id && renamingBatch !== b.id && (
                       <>
                         <button
                           onClick={() => { setRenamingBatch(b.id); setRenameValue(b.name); }}
@@ -1962,7 +1979,7 @@ export default function AdminTelecalling() {
             </div>
 
             {/* Bulk toolbar */}
-            {isAdmin && selected.size > 0 && (
+            {selected.size > 0 && (
               <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2" data-testid="tc-bulk-toolbar">
                 <span className="text-xs font-bold text-indigo-800">{selected.size} selected</span>
                 <button
@@ -1973,9 +1990,11 @@ export default function AdminTelecalling() {
                   Select all {contacts.length}
                 </button>
                 <div className="ml-auto flex items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setBulkAssignOpen(true)} data-testid="tc-bulk-assign-btn">
-                    <UserPlus className="w-3.5 h-3.5 mr-1" /> Assign…
-                  </Button>
+                  {isAdmin && (
+                    <Button size="sm" variant="outline" onClick={() => setBulkAssignOpen(true)} data-testid="tc-bulk-assign-btn">
+                      <UserPlus className="w-3.5 h-3.5 mr-1" /> Assign…
+                    </Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={bulkDelete} className="text-red-600 hover:text-red-700 hover:border-red-300" data-testid="tc-bulk-delete-btn">
                     <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
                   </Button>
@@ -2039,24 +2058,22 @@ export default function AdminTelecalling() {
                 <div className="text-center py-8 text-slate-400"><Loader2 className="w-5 h-5 mx-auto animate-spin" /></div>
               ) : contacts.length === 0 ? (
                 <div className="text-center text-slate-500 text-sm p-8">
-                  {isAdmin ? 'No contacts yet — click Import to upload a spreadsheet.' : 'No contacts assigned to you yet.'}
+                  {isAdmin ? 'No contacts yet — click Import Excel to upload a spreadsheet.' : 'No contacts in your queue yet — click Import Excel to upload calls or wait for an admin to assign.'}
                 </div>
               ) : (
                 <table className="w-full min-w-[1750px] text-xs border-collapse divide-y divide-slate-200" data-testid="tc-table">
                   <thead>
                     <tr>
-                      {isAdmin && (
-                        <th className={`${HEAD} w-10 min-w-[40px] text-center`}>
-                          <input
-                            type="checkbox"
-                            checked={allSelected}
-                            onChange={toggleAll}
-                            className="rounded cursor-pointer"
-                            data-testid="tc-header-checkbox"
-                            aria-label="Select all visible"
-                          />
-                        </th>
-                      )}
+                      <th className={`${HEAD} w-10 min-w-[40px] text-center`}>
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={toggleAll}
+                          className="rounded cursor-pointer"
+                          data-testid="tc-header-checkbox"
+                          aria-label="Select all visible"
+                        />
+                      </th>
                       <th className={`${HEAD} w-10 min-w-[40px] text-center`}>#</th>
                       <th className={`${HEAD} min-w-[160px]`}>Contact</th>
                       <th className={`${HEAD} min-w-[130px]`}>Phone</th>
@@ -2077,14 +2094,14 @@ export default function AdminTelecalling() {
                       {extraColumns.map(col => (
                         <th key={col} className={`${HEAD} min-w-[140px]`} title={`Imported column: ${col}`}>{col}</th>
                       ))}
-                      {isAdmin && <th className={`${HEAD} w-10 min-w-[40px] text-center`}></th>}
+                      <th className={`${HEAD} w-10 min-w-[40px] text-center`}></th>
                     </tr>
                   </thead>
                   <tbody>
                     {paginatedContacts.map((c, idx) => {
                       const globalIdx = pageSize === 'all' ? idx : (currentPage - 1) * pageSize + idx;
                       return (
-                        <ContactRow key={c.id} row={c} idx={globalIdx} isAdmin={isAdmin} users={users}
+                        <ContactRow key={c.id} row={c} idx={globalIdx} isAdmin={isAdmin} currentUserId={currentUserId} users={users}
                           onPatch={patchRow}
                           onOpenInterested={setInterestedRow}
                           onDelete={deleteRow}
@@ -2173,7 +2190,7 @@ export default function AdminTelecalling() {
         currentUserId={user?.id}
         batches={batches}
       />
-      <ImportModal open={showImport} onClose={() => setShowImport(false)} onDone={() => { loadContacts(); loadBatches(); loadCallers(); }} users={users} />
+      <ImportModal open={showImport} onClose={() => setShowImport(false)} onDone={() => { loadContacts(); loadBatches(); loadCallers(); }} users={users} isAdmin={isAdmin} />
       <InterestedLeadModal open={!!interestedRow} contact={interestedRow} onClose={() => setInterestedRow(null)} onSaved={() => { loadContacts(); loadCallers(); }} />
 
       {/* Bulk-assign modal */}
