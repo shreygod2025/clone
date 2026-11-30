@@ -180,7 +180,6 @@ const ShopCheckoutPage = lazy(() => import('../pages/ShopCheckoutPage'));
 const ProductDetailPage = lazy(() => import('../pages/ProductDetailPage'));
 const ShopSuccessPage = lazy(() => import('../pages/ShopSuccessPage'));
 const AdminShopPanel = lazy(() => import('../pages/admin/AdminShopPanel'));
-const AdminPricing = lazy(() => import('../pages/admin/AdminPricing'));
 const TechfestPage = lazy(() => import('../pages/TechfestPage'));
 const TechfestRegisterPage = lazy(() => import('../pages/TechfestRegisterPage'));
 const TechfestSubmitPage = lazy(() => import('../pages/TechfestSubmitPage'));
@@ -423,7 +422,6 @@ export const AppRoutes = () => {
           <Route path="/admin/students" element={<ProtectedRoute permission="students"><AdminStudentCRM /></ProtectedRoute>} />
           <Route path="/admin/link-preview-tester" element={<ProtectedRoute permission="settings"><AdminLinkPreviewTester /></ProtectedRoute>} />
           <Route path="/admin/schools" element={<ProtectedRoute permission="schools"><AdminSchoolCRM /></ProtectedRoute>} />
-          <Route path="/pricing" element={<ProtectedRoute permission="pricing"><AdminPricing /></ProtectedRoute>} />
           <Route path="/techfest" element={<TechfestPage />} />
           <Route path="/techfest/register" element={<TechfestRegisterPage />} />
           <Route path="/techfest/submit" element={<TechfestSubmitPage />} />

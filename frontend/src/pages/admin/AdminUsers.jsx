@@ -41,7 +41,6 @@ const ALL_SECTIONS = [
   { value: 'educators', label: 'Educators', description: 'Manage educator applications and assignments' },
   { value: 'competitions', label: 'Competitions', description: 'Manage Techfest & other competition registrations' },
   { value: 'growth_partners', label: 'Growth Partners', description: 'Manage growth partner applications' },
-  { value: 'pricing', label: 'Pricing Calculator', description: 'Access the Growth Partner pricing / margin calculator at /pricing' },
   { value: 'team_applications', label: 'Team Applications', description: 'View and manage team applications' },
   { value: 'support', label: 'Support Center', description: 'Handle support queries' },
   { value: 'blogs', label: 'Blogs', description: 'Create and manage blog posts' },

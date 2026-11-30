@@ -9,7 +9,7 @@ import {
   ExternalLink, Eye, Check, X, Shield, Star, Award, TrendingUp,
   MapPin, Mail, Briefcase, FileText, ChevronDown, Send, ArrowRight,
   Edit, Trash2, CalendarClock, Upload, Download, LayoutGrid, List,
-  Ticket, Paperclip, Archive, History, RefreshCcw, DollarSign,
+  Ticket, Paperclip, Archive, History, RefreshCcw,
   ClipboardList, CheckSquare, Tag, Globe, Sparkles, School
 } from 'lucide-react';
 import { Input } from '../../components/ui/input';
@@ -827,14 +827,6 @@ export default function AdminB2BCRM() {
               data-testid="onboarding-tracker-btn"
             >
               <ClipboardList className="w-3.5 h-3.5" /> ONBOARDING TRACKER
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/pricing')}
-              className="bg-[#D63031] hover:bg-red-700 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition"
-              data-testid="pricing-btn"
-            >
-              <DollarSign className="w-3.5 h-3.5" /> PRICING
             </button>
             {isManager && (
               <button
