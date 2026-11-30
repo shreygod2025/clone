@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Query, 
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
-from .shared import db, get_current_user, get_next_ticket_number
+from .shared import db, get_current_user, get_next_ticket_number, is_school_admin_or_manager
 import jwt
 from .notifications import send_whatsapp_notification
 
@@ -661,8 +661,8 @@ async def get_available_demo_slots(date: Optional[str] = None):
 
 @router.get("/dashboard/stats")
 async def get_dashboard_stats(user: dict = Depends(get_current_user)):
-    # Check if user is a team member (not admin)
-    is_team_member = user.get("role") != "admin"
+    # Check if user is a team member (not admin or manager)
+    is_team_member = not (is_school_admin_or_manager(user) or user.get("role") in ("admin", "super_admin"))
     user_id = user.get("id")
     
     from datetime import timedelta

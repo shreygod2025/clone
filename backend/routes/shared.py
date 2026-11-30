@@ -163,7 +163,55 @@ def has_permission(user: dict, perm: str) -> bool:
     return perm in (user.get("permissions") or [])
 
 
+def is_school_admin_or_manager(user: dict) -> bool:
+    """Check if user has admin or manager level privileges for School CRM.
+    This includes admins, super_admins, and managers like Komal Mulay (Growth Partner Manager).
+    """
+    if not user:
+        return False
+    role = (user.get("role") or "").strip().lower()
+    if role in ("admin", "super_admin"):
+        return True
+
+    email = (user.get("email") or "").strip().lower()
+    username = (user.get("username") or "").strip().lower()
+    name = (user.get("name") or "").strip().lower()
+
+    # Specific known manager emails/usernames
+    if email in ("info@skillba.org", "komalmulay@gmail.com", "komal@skillba.org", "growth@oll.co", "parul.mittal1311@gmail.com"):
+        return True
+    if username == "komalmulay" or "komal" in name:
+        return True
+
+    designation = (user.get("designation") or "").strip().lower()
+    role_id = str(user.get("role_id") or "").strip().lower()
+
+    # Growth Partner Manager, GP Manager, Sales Head, Operations Head role IDs or names
+    if role_id in (
+        "8741cb57-bbae-4cb1-9241-c90a9b54cd6d",
+        "9891080a-1b08-4a84-a447-1fb34e58bf1b",
+        "294bf69d-a2f0-4eaa-a5c8-a3695978c4e4",
+        "87d803dd-d6fd-4f24-8328-90e6e60b0ce9",
+    ):
+        return True
+
+    manager_keywords = (
+        "growth_partner_manager", "gp_manager", "gp manager", "growth partner manager",
+        "sales_head", "sales head", "operations_head", "operations head",
+        "sales_manager", "operations_manager", "general_manager"
+    )
+    if any(k in role for k in manager_keywords) or any(k in designation for k in manager_keywords):
+        return True
+
+    if user.get("is_manager"):
+        return True
+
+    return False
+
+
 def has_school_permission(user: dict) -> bool:
+    if is_school_admin_or_manager(user):
+        return True
     return has_permission(user, "schools")
 
 
@@ -196,10 +244,10 @@ async def get_managed_user_ids(manager_id: str) -> list:
 
 
 async def can_manage_user(manager: dict, target_user_id: str) -> bool:
-    """Return True if manager is admin, target is self, or target is in manager's reporting line."""
+    """Return True if manager is admin/manager, target is self, or target is in manager's reporting line."""
     if not manager or not target_user_id:
         return False
-    if manager.get("role") in ("admin", "super_admin"):
+    if is_school_admin_or_manager(manager) or manager.get("role") in ("admin", "super_admin"):
         return True
     uid = manager.get("id") or manager.get("user_id")
     if target_user_id == uid:
@@ -211,12 +259,12 @@ async def can_manage_user(manager: dict, target_user_id: str) -> bool:
 async def get_assignable_users(user: dict) -> list:
     """
     Returns list of eligible users the given user can assign tasks to:
-    - If admin: all active team users + admins
+    - If admin or manager: all active team users + admins
     - If manager: self + managed team users
     - If regular: only self
     """
     uid = user.get("id") or user.get("user_id")
-    is_admin = user.get("role") in ("admin", "super_admin")
+    is_admin = is_school_admin_or_manager(user) or user.get("role") in ("admin", "super_admin")
 
     if is_admin:
         team_users = await db.team_users.find(
@@ -290,6 +338,8 @@ async def can_access_school(user: dict, school: dict) -> bool:
     """Check if user is authorized to view/modify the given school lead."""
     if not user or not school:
         return False
+    if is_school_admin_or_manager(user):
+        return True
     if not has_school_permission(user):
         return False
     if user.get("role") in ("admin", "super_admin"):
@@ -321,7 +371,7 @@ async def can_access_school(user: dict, school: dict) -> bool:
 
 async def get_authorized_school_query(user: dict) -> dict:
     """Build a MongoDB filter dict that strictly limits schools to those the user may access."""
-    if user.get("role") in ("admin", "super_admin"):
+    if is_school_admin_or_manager(user) or user.get("role") in ("admin", "super_admin"):
         return {}
 
     uid = user.get("id") or user.get("user_id")
