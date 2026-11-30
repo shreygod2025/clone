@@ -221,6 +221,50 @@ async def update_support_query(query_id: str, data: dict, user: dict = Depends(g
             admin_name=user.get("name") or user.get("email") or "OLL Support",
         ))
 
+    # ── Live Two-Way Sync to Franchise CRM & Telecalling ────────────
+    franchise_lead_id = (existing or {}).get("franchise_lead_id") or update_data.get("franchise_lead_id")
+    if franchise_lead_id and new_status:
+        try:
+            status_map = {
+                "in_progress": "contacted",
+                "on_hold": "follow_up",
+                "resolved": "demo_done",
+                "closed": "won",
+                "open": "new",
+            }
+            lead_new_status = status_map.get(new_status)
+            if lead_new_status:
+                now_iso = datetime.now(timezone.utc).isoformat()
+                comment_text = f"Support Center ticket status updated to '{new_status}' by {user.get('name') or user.get('email', 'Assignee')}."
+                await db.franchise_leads.update_one(
+                    {"id": franchise_lead_id},
+                    {
+                        "$set": {"status": lead_new_status, "updated_at": now_iso},
+                        "$push": {
+                            "comments": {
+                                "id": str(uuid.uuid4()),
+                                "user_name": user.get("name") or user.get("email"),
+                                "text": comment_text,
+                                "created_at": now_iso,
+                            }
+                        }
+                    }
+                )
+                tc_status_map = {
+                    "in_progress": "contacted",
+                    "on_hold": "follow_up",
+                    "resolved": "meeting_done",
+                    "closed": "converted",
+                    "open": "new",
+                }
+                tc_st = tc_status_map.get(new_status, "contacted")
+                await db.telecalling_contacts.update_one(
+                    {"$or": [{"franchise_lead_id": franchise_lead_id}, {"id": franchise_lead_id}]},
+                    {"$set": {"status": tc_st, "call_picked": "yes", "updated_at": now_iso}}
+                )
+        except Exception as sync_err:
+            logger.warning(f"Error syncing support ticket status to franchise lead: {sync_err}")
+
     return {"message": "Query updated successfully"}
 
 
