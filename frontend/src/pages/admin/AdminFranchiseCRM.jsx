@@ -2369,10 +2369,10 @@ export default function AdminFranchiseCRM() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Spreadsheet File (.xlsx) *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Spreadsheet File (.xlsx, .csv, .xls) *</label>
                 <input
                   type="file"
-                  accept=".xlsx"
+                  accept=".xlsx,.csv,.xls"
                   onChange={e => setImportFile(e.target.files?.[0] || null)}
                   className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer border border-slate-200 rounded-lg p-1.5"
                 />

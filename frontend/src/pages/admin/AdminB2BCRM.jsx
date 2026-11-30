@@ -2202,10 +2202,10 @@ export default function AdminB2BCRM() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Spreadsheet File (.xlsx) *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Spreadsheet File (.xlsx, .csv, .xls) *</label>
                 <input
                   type="file"
-                  accept=".xlsx"
+                  accept=".xlsx,.csv,.xls"
                   onChange={e => setImportFile(e.target.files?.[0] || null)}
                   className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer border border-slate-200 rounded-lg p-1.5"
                 />

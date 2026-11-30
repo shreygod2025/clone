@@ -167,8 +167,8 @@ const ImportModal = ({ open, onClose, onDone, users, isAdmin }) => {
             <span className="text-xs text-slate-500">Columns: name, phone (required), alt_phone, email, school_name, city, board, notes, source</span>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Spreadsheet (.xlsx)</label>
-            <input type="file" accept=".xlsx" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-sm" data-testid="tc-import-file" />
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Spreadsheet (.xlsx, .csv, .xls)</label>
+            <input type="file" accept=".xlsx,.csv,.xls" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-sm" data-testid="tc-import-file" />
           </div>
           {!isAdmin ? (
             <div className="bg-indigo-50/60 border border-indigo-100 rounded-lg p-3 text-xs text-slate-700">
