@@ -1536,6 +1536,7 @@ const ReportsTab = ({ onOpenCallerSheet }) => {
 export default function AdminTelecalling() {
   const { user, getAuthHeaders } = useAuth();
   const isAdmin = isAdminOrManagerUser(user);
+  const currentUserId = user?.id || user?.user_id || '';
   const [tab, setTab] = useState('queue');
   const [contacts, setContacts] = useState([]);
   const [users, setUsers] = useState([]);
@@ -2187,7 +2188,7 @@ export default function AdminTelecalling() {
         }}
         users={users}
         isAdmin={isAdmin}
-        currentUserId={user?.id}
+        currentUserId={currentUserId}
         batches={batches}
       />
       <ImportModal open={showImport} onClose={() => setShowImport(false)} onDone={() => { loadContacts(); loadBatches(); loadCallers(); }} users={users} isAdmin={isAdmin} />
