@@ -29,16 +29,23 @@ router = APIRouter(prefix="/franchise-crm", tags=["Franchise CRM"])
 GP_MANAGER_ROLE_ID = "8741cb57-bbae-4cb1-9241-c90a9b54cd6d"
 
 FRANCHISE_XLSX_COLUMNS: List[Tuple[str, List[str]]] = [
-    ("name",              ["name", "full_name", "partner_name", "contact_person", "lead_name"]),
-    ("phone",             ["phone", "mobile", "contact_no", "contact_number", "phone_number", "cell"]),
-    ("email",             ["email", "mail", "e_mail", "email_id", "email_address"]),
+    ("name",              ["name", "full_name", "full name", "partner_name", "partner name", "contact_person", "contact person", "lead_name", "lead name", "client_name"]),
+    ("phone",             [
+        "phone", "mobile", "phone_number", "phone number", "contact", "number",
+        "contact_no", "contact no", "contact no.", "contactno", "contact_number", "contact number",
+        "phone_no", "phone no", "phone no.", "phoneno",
+        "mobile_no", "mobile no", "mobile no.", "mobileno", "mobile_number", "mobile number",
+        "cell", "cell_no", "cell no", "tel", "telephone", "whatsapp", "whatsapp_no", "whatsapp number",
+        "calling_number", "calling number", "primary phone", "primary contact"
+    ]),
+    ("email",             ["email", "mail", "e_mail", "e-mail", "email_id", "email id", "email_address", "email address"]),
     ("city",              ["city", "location", "town", "district"]),
     ("state",             ["state", "province", "region"]),
     ("occupation",        ["occupation", "profession", "business", "current_role", "background"]),
     ("has_space",         ["has_space", "space", "commercial_space", "property", "space_available"]),
     ("investment_budget", ["investment_budget", "budget", "investment", "capital"]),
     ("source",            ["source", "lead_source", "campaign"]),
-    ("notes",             ["notes", "remarks", "comment", "details", "reason"]),
+    ("notes",             ["notes", "remarks", "comment", "comments", "details", "reason"]),
 ]
 
 
@@ -77,7 +84,28 @@ def _is_gp_manager(user: dict) -> bool:
         or "growth partner manager" in role
         or "gp manager" in designation
         or "growth partner manager" in designation
+        or any(k in role for k in ("franchise", "growth_partner", "center_partner", "partner"))
+        or any(k in designation for k in ("franchise", "growth partner", "partner"))
+        or (user.get("user_type") or "").lower() in ("franchise", "partner", "growth_partner")
     )
+
+
+def _is_franchise_user(user: dict) -> bool:
+    if not user:
+        return False
+    role = (user.get("role") or "").lower()
+    designation = (user.get("designation") or "").lower()
+    user_type = (user.get("user_type") or "").lower()
+    perms = user.get("permissions") or []
+    if "franchise_crm" in perms or "telecalling" in perms:
+        return True
+    if any(k in role for k in ("franchise", "growth_partner", "center_partner", "partner", "business_development_executive", "bde", "executive", "telecaller", "sales")):
+        return True
+    if any(k in designation for k in ("franchise", "growth partner", "partner", "business development", "bde", "executive", "telecaller")):
+        return True
+    if user_type in ("franchise", "partner", "growth_partner"):
+        return True
+    return False
 
 
 def _is_manager(user: dict) -> bool:
@@ -88,10 +116,10 @@ def _is_manager(user: dict) -> bool:
 def _require_franchise_access(user: dict) -> None:
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
-    if not (_is_admin(user) or _is_gp_manager(user)):
+    if not (_is_admin(user) or _is_gp_manager(user) or _is_franchise_user(user)):
         raise HTTPException(
             status_code=403,
-            detail="Permission denied: only GP Managers and Admins have access to Franchise CRM"
+            detail="Permission denied: access to Franchise CRM required"
         )
     return
 
@@ -485,10 +513,10 @@ async def _sync_growth_partners_franchise_leads() -> None:
 # ── Pydantic Request Models ──────────────────────────────────────────
 
 class FranchiseLeadCreate(BaseModel):
-    name: str = Field(..., min_length=2, max_length=120)
-    phone: str = Field(..., min_length=10, max_length=15)
+    name: str = Field(..., min_length=1, max_length=200)
+    phone: str = Field(..., min_length=5, max_length=35)
     email: Optional[str] = ""
-    city: str = Field(..., min_length=2, max_length=100)
+    city: Optional[str] = ""
     state: Optional[str] = ""
     occupation: Optional[str] = ""
     has_space: Optional[str] = "looking"
@@ -633,6 +661,7 @@ async def download_franchise_sample_template(user: dict = Depends(get_current_us
 # ── Bulk Import Excel ───────────────────────────────────────────────────
 
 @router.post("/import-excel")
+@router.post("/import-excel/")
 async def import_franchise_excel(
     file:          UploadFile = File(...),
     assign_mode:   str = Form("unassigned"),   # 'unassigned' | 'single' | 'auto'
@@ -656,11 +685,34 @@ async def import_franchise_excel(
     headers_raw = [str(h or "").strip() for h in rows[0]]
     headers = [h.lower() for h in headers_raw]
 
+    def _clean_str(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+    clean_headers = [_clean_str(h) for h in headers_raw]
+
     def col_idx(canonical_key: str) -> Optional[int]:
         aliases = dict(FRANCHISE_XLSX_COLUMNS).get(canonical_key, [])
+        # 1. Exact lower-case match
         for al in aliases:
-            if al in headers:
-                return headers.index(al)
+            al_l = al.lower().strip()
+            if al_l in headers:
+                return headers.index(al_l)
+        # 2. Normalized alphanumeric match (removes spaces, dots, hyphens, etc.)
+        for al in aliases:
+            al_clean = _clean_str(al)
+            if al_clean and al_clean in clean_headers:
+                return clean_headers.index(al_clean)
+        # 3. Fallback for phone: any column header that is or ends with "number", "contact", "mobile", "phone"
+        if canonical_key == "phone":
+            for i, ch in enumerate(clean_headers):
+                if not ch:
+                    continue
+                if any(x in ch for x in ("alt", "secondary", "other", "phone2", "mobile2", "landline")):
+                    continue
+                if ch in ("number", "phone", "mobile", "contact", "contactno", "phoneno", "mobileno", "contactnumber", "mobilenumber", "cell", "cellno"):
+                    return i
+                if ch.endswith("number") or ch.endswith("contact") or ch.endswith("phone") or ch.endswith("mobile"):
+                    return i
         return None
 
     idx = {k: col_idx(k) for k, _ in FRANCHISE_XLSX_COLUMNS}
@@ -794,6 +846,9 @@ async def import_franchise_excel(
 # ── Endpoints ────────────────────────────────────────────────────────
 
 @router.get("/leads")
+@router.get("/leads/")
+@router.get("")
+@router.get("/")
 async def list_franchise_leads(
     status: Optional[str] = None,
     assigned_to: Optional[str] = None,
@@ -885,6 +940,9 @@ async def list_franchise_leads(
 
 
 @router.post("/leads")
+@router.post("/leads/")
+@router.post("")
+@router.post("/")
 async def create_franchise_lead(
     payload: FranchiseLeadCreate,
     user: dict = Depends(get_current_user),
@@ -899,7 +957,9 @@ async def create_franchise_lead(
     assigned_email = ""
     assigned_role = ""
     if payload.assigned_to:
-        assignee = await db.team_users.find_one({"id": payload.assigned_to}, {"_id": 0, "name": 1, "email": 1, "role": 1})
+        assignee = await db.users.find_one({"id": payload.assigned_to}, {"_id": 0, "name": 1, "email": 1, "role": 1})
+        if not assignee:
+            assignee = await db.team_users.find_one({"id": payload.assigned_to}, {"_id": 0, "name": 1, "email": 1, "role": 1})
         if assignee:
             assigned_name = assignee.get("name", "")
             assigned_email = assignee.get("email", "")
@@ -920,12 +980,13 @@ async def create_franchise_lead(
     if initial_status == "new" and followup_is_scheduled:
         initial_status = "follow_up"
 
+    curr_uid = str(user.get("id") or user.get("_id") or "")
     doc = {
         "id": lead_id,
         "name": payload.name.strip(),
         "phone": payload.phone.strip(),
         "email": (payload.email or "").strip().lower(),
-        "city": payload.city.strip(),
+        "city": (payload.city or "").strip(),
         "state": (payload.state or "").strip(),
         "occupation": (payload.occupation or "").strip(),
         "has_space": payload.has_space or "looking",
@@ -939,9 +1000,10 @@ async def create_franchise_lead(
         "assigned_to_name": assigned_name,
         "assigned_to_email": assigned_email,
         "assigned_to_role": assigned_role,
-        "assigned_by": str(user.get("id") or user.get("_id") or ""),
+        "assigned_by": curr_uid,
         "assigned_by_name": user.get("name") or user.get("email", "Admin"),
         "assigned_at": now_iso if payload.assigned_to else None,
+        "franchise_manager_id": curr_uid,
         "call_status": "none",
         "scheduled_call_at": None,
         "call_notes": "",

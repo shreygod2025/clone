@@ -24,11 +24,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/b2b-crm", tags=["B2B CRM"])
 
 B2B_XLSX_COLUMNS: List[Tuple[str, List[str]]] = [
-    ("school_name", ["school_name", "school", "institution", "organization", "company", "college", "school name"]),
-    ("name",        ["name", "contact_person", "contact", "person", "full_name", "principal", "director"]),
-    ("phone",       ["phone", "mobile", "contact_no", "contact_number", "phone_number", "cell"]),
-    ("alt_phone",   ["alt_phone", "alternate_phone", "alt_mobile", "landline", "phone2"]),
-    ("email",       ["email", "mail", "e_mail", "email_id", "email_address"]),
+    ("school_name", ["school_name", "school name", "school", "institution", "institution_name", "institution name", "organization", "organization_name", "company", "college", "college_name"]),
+    ("name",        ["name", "contact_person", "contact person", "contact", "person", "full_name", "full name", "principal", "director", "lead_name", "lead name", "client_name"]),
+    ("phone",       [
+        "phone", "mobile", "phone_number", "phone number", "contact", "number",
+        "contact_no", "contact no", "contact no.", "contactno", "contact_number", "contact number",
+        "phone_no", "phone no", "phone no.", "phoneno",
+        "mobile_no", "mobile no", "mobile no.", "mobileno", "mobile_number", "mobile number",
+        "cell", "cell_no", "cell no", "tel", "telephone", "whatsapp", "whatsapp_no", "whatsapp number",
+        "calling_number", "calling number", "primary phone", "primary contact"
+    ]),
+    ("alt_phone",   ["alt_phone", "alt phone", "alternate_phone", "alternate phone", "alt_mobile", "alt mobile", "landline", "phone2", "mobile2", "secondary phone", "secondary_phone", "other_phone", "alt no", "alt no."]),
+    ("email",       ["email", "email_id", "email id", "email_address", "email address", "mail", "e_mail", "e-mail"]),
     ("role",        ["role", "designation", "title", "position"]),
     ("city",        ["city", "location", "town", "district"]),
     ("state",       ["state", "province", "region"]),
@@ -412,11 +419,34 @@ async def import_b2b_excel(
     headers_raw = [str(h or "").strip() for h in rows[0]]
     headers = [h.lower() for h in headers_raw]
 
+    def _clean_str(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+    clean_headers = [_clean_str(h) for h in headers_raw]
+
     def col_idx(canonical_key: str) -> Optional[int]:
         aliases = dict(B2B_XLSX_COLUMNS).get(canonical_key, [])
+        # 1. Exact lower-case match
         for al in aliases:
-            if al in headers:
-                return headers.index(al)
+            al_l = al.lower().strip()
+            if al_l in headers:
+                return headers.index(al_l)
+        # 2. Normalized alphanumeric match (removes spaces, dots, hyphens, etc.)
+        for al in aliases:
+            al_clean = _clean_str(al)
+            if al_clean and al_clean in clean_headers:
+                return clean_headers.index(al_clean)
+        # 3. Fallback for phone: any column header that is or ends with "number", "contact", "mobile", "phone"
+        if canonical_key == "phone":
+            for i, ch in enumerate(clean_headers):
+                if not ch:
+                    continue
+                if any(x in ch for x in ("alt", "secondary", "other", "phone2", "mobile2", "landline")):
+                    continue
+                if ch in ("number", "phone", "mobile", "contact", "contactno", "phoneno", "mobileno", "contactnumber", "mobilenumber", "cell", "cellno"):
+                    return i
+                if ch.endswith("number") or ch.endswith("contact") or ch.endswith("phone") or ch.endswith("mobile"):
+                    return i
         return None
 
     idx = {k: col_idx(k) for k, _ in B2B_XLSX_COLUMNS}

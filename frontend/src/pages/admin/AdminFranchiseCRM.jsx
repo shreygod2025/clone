@@ -779,7 +779,11 @@ export default function AdminFranchiseCRM() {
       });
       fetchLeads();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to create lead');
+      const detail = err?.response?.data?.detail;
+      const errorMsg = Array.isArray(detail)
+        ? detail.map(d => `${d.loc ? d.loc.slice(-1)[0] + ': ' : ''}${d.msg}`).join(', ')
+        : (typeof detail === 'string' ? detail : (err?.message || 'Failed to create lead'));
+      toast.error(errorMsg);
     } finally {
       setSavingNewLead(false);
     }

@@ -269,9 +269,13 @@ const ImportModal = ({ open, onClose, onDone, users, isAdmin }) => {
 };
 
 // ─────────────────────────────────────────────────────────────────
-// Add Single Client / Lead modal (Direct B2B calling sheet entry)
+// Add Single Client / Lead modal (Direct calling sheet entry)
 const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, batches }) => {
-  const { getAuthHeaders } = useAuth();
+  const { user, getAuthHeaders } = useAuth();
+  const userRole = (user?.role || '').toLowerCase();
+  const isFranchiseUser = userRole.includes('franchise') || userRole.includes('growth_partner') || userRole.includes('partner') || (user?.user_type || '').toLowerCase() === 'franchise';
+  const defaultSegment = isFranchiseUser ? 'franchise' : 'b2b';
+
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     name: '',
@@ -279,7 +283,7 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
     phone: '',
     alt_phone: '',
     email: '',
-    role: 'Principal',
+    role: isFranchiseUser ? 'Center Partner' : 'Principal',
     date: new Date().toISOString().slice(0, 10),
     meeting_mode: 'offline', // 'offline' or 'online'
     lead_interested: 'yes',
@@ -289,9 +293,9 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
     city: '',
     board: 'CBSE',
     status: 'new',
-    call_type: 'b2b',
+    call_type: defaultSegment,
     assigned_to: '',
-    source: 'Direct B2B Entry',
+    source: isFranchiseUser ? 'Direct Franchise Entry' : 'Direct B2B Entry',
     batch_name: 'Direct Calling Sheet',
   });
 
@@ -303,7 +307,7 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
         phone: '',
         alt_phone: '',
         email: '',
-        role: 'Principal',
+        role: isFranchiseUser ? 'Center Partner' : 'Principal',
         date: new Date().toISOString().slice(0, 10),
         meeting_mode: 'offline',
         lead_interested: 'yes',
@@ -313,18 +317,18 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
         city: '',
         board: 'CBSE',
         status: 'new',
-        call_type: 'b2b',
+        call_type: defaultSegment,
         assigned_to: isAdmin ? '' : (currentUserId || ''),
-        source: 'Direct B2B Entry',
+        source: isFranchiseUser ? 'Direct Franchise Entry' : 'Direct B2B Entry',
         batch_name: 'Direct Calling Sheet',
       });
     }
-  }, [open, isAdmin, currentUserId]);
+  }, [open, isAdmin, currentUserId, isFranchiseUser, defaultSegment]);
 
   const submit = async (e) => {
     e?.preventDefault();
     if (!form.name.trim()) return toast.error('Contact person name is required');
-    if (!form.school_name.trim()) return toast.error('School name is required');
+    if (!form.school_name.trim()) return toast.error(form.call_type === 'franchise' ? 'Organization / Center name is required' : 'School name is required');
     if (!form.phone.trim()) return toast.error('Contact number is required');
 
     setSubmitting(true);
@@ -335,7 +339,7 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
         phone: form.phone.trim(),
         alt_phone: form.alt_phone.trim() || undefined,
         email: form.email.trim() || undefined,
-        role: form.role.trim() || 'Principal',
+        role: form.role.trim() || (form.call_type === 'franchise' ? 'Center Partner' : 'Principal'),
         date: form.date || undefined,
         meeting_at: form.date || undefined,
         meeting_mode: form.meeting_mode || 'offline',
@@ -347,13 +351,13 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
         city: form.city.trim() || form.address.trim() || undefined,
         board: form.board.trim() || undefined,
         status: form.status || 'new',
-        call_type: form.call_type || 'b2b',
+        call_type: form.call_type || defaultSegment,
         assigned_to: form.assigned_to || undefined,
-        source: form.source.trim() || 'Direct B2B Entry',
+        source: form.source.trim() || (form.call_type === 'franchise' ? 'Direct Franchise Entry' : 'Direct B2B Entry'),
         batch_name: form.batch_name.trim() || 'Direct Calling Sheet',
       };
       await axios.post(`${API}/telecalling/contacts`, payload, { headers: getAuthHeaders() });
-      toast.success('B2B Client added successfully');
+      toast.success(form.call_type === 'franchise' ? 'Franchise Lead added successfully' : 'Client added successfully');
       onDone();
       onClose();
     } catch (err) {
@@ -369,11 +373,36 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Plus className="w-5 h-5 text-emerald-600" />
-            Add B2B Client to Telecalling
+            {form.call_type === 'franchise' ? 'Add Franchise Lead to Telecalling' : 'Add Client to Telecalling'}
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3.5 mt-2">
-          {/* 1. Contact Person & 2. School Name */}
+          {/* Segment / Call Type */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Call Segment / Type <span className="text-rose-500">*</span>
+            </label>
+            <select
+              value={form.call_type}
+              onChange={e => {
+                const ct = e.target.value;
+                setForm({
+                  ...form,
+                  call_type: ct,
+                  role: ct === 'franchise' ? 'Center Partner' : 'Principal',
+                  source: ct === 'franchise' ? 'Direct Franchise Entry' : 'Direct B2B Entry'
+                });
+              }}
+              className="w-full h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white font-medium text-slate-800"
+              data-testid="tc-add-call-type"
+            >
+              <option value="b2b">B2B (Schools &amp; Educational Institutions)</option>
+              <option value="franchise">Franchise (Growth Partners &amp; Centers)</option>
+              <option value="b2c">B2C (Students &amp; Direct Learners)</option>
+            </select>
+          </div>
+
+          {/* 1. Contact Person & 2. School / Center Name */}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -382,26 +411,26 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
               <Input
                 value={form.name}
                 onChange={e => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Dr. Sunita Sharma"
+                placeholder={form.call_type === 'franchise' ? 'e.g. Ramesh Patel' : 'e.g. Dr. Sunita Sharma'}
                 required
                 data-testid="tc-add-name"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                School Name <span className="text-rose-500">*</span>
+                {form.call_type === 'franchise' ? 'Organization / Center Name' : 'School Name'} <span className="text-rose-500">*</span>
               </label>
               <Input
                 value={form.school_name}
                 onChange={e => setForm({ ...form, school_name: e.target.value })}
-                placeholder="e.g. Delhi Public School"
+                placeholder={form.call_type === 'franchise' ? 'e.g. OLL STEM Center Pune' : 'e.g. Delhi Public School'}
                 required
                 data-testid="tc-add-school"
               />
             </div>
           </div>
 
-          {/* 3. Contact No. & 4. Designation like principal */}
+          {/* 3. Contact No. & 4. Designation */}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -423,12 +452,15 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
                 <Input
                   value={form.role}
                   onChange={e => setForm({ ...form, role: e.target.value })}
-                  placeholder="e.g. Principal, Director..."
+                  placeholder={form.call_type === 'franchise' ? 'e.g. Center Partner, Owner...' : 'e.g. Principal, Director...'}
                   required
                   data-testid="tc-add-role"
                 />
                 <div className="flex flex-wrap gap-1">
-                  {['Principal', 'Director', 'Trustee', 'Vice Principal', 'Coordinator'].map(r => (
+                  {(form.call_type === 'franchise'
+                    ? ['Center Partner', 'Investor', 'Entrepreneur', 'Director', 'Owner']
+                    : ['Principal', 'Director', 'Trustee', 'Vice Principal', 'Coordinator']
+                  ).map(r => (
                     <button
                       key={r}
                       type="button"
@@ -439,6 +471,13 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
                           : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
                       {r}
                     </button>
                   ))}
@@ -620,7 +659,7 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
               data-testid="tc-add-client-submit"
             >
               {submitting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Plus className="w-4 h-4 mr-1" />}
-              Save B2B Client
+              Save {form.call_type === 'franchise' ? 'Franchise Lead' : (form.call_type === 'b2c' ? 'B2C Client' : 'B2B Client')}
             </Button>
           </div>
         </form>

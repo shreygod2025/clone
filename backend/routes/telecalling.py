@@ -44,14 +44,21 @@ router = APIRouter(tags=["telecalling"])
 # Only the following headers are recognised on import. First non-empty
 # column matching (case-insensitive) is used per row.
 XLSX_COLUMNS = [
-    ("name",        ["name", "contact_name", "full name"]),
-    ("phone",       ["phone", "mobile", "phone_number", "contact"]),
-    ("alt_phone",   ["alt_phone", "alternate phone", "secondary phone"]),
-    ("email",       ["email", "email_id", "mail"]),
-    ("school_name", ["school_name", "school", "institution"]),
-    ("city",        ["city", "location", "town"]),
-    ("board",       ["board", "curriculum"]),
-    ("notes",       ["notes", "remarks", "comments"]),
+    ("name",        ["name", "contact_name", "contact name", "full_name", "full name", "contact_person", "contact person", "person_name", "lead_name", "candidate_name", "client_name"]),
+    ("phone",       [
+        "phone", "mobile", "phone_number", "phone number", "contact", "number",
+        "contact_no", "contact no", "contact no.", "contactno", "contact_number", "contact number",
+        "phone_no", "phone no", "phone no.", "phoneno",
+        "mobile_no", "mobile no", "mobile no.", "mobileno", "mobile_number", "mobile number",
+        "cell", "cell_no", "cell no", "tel", "telephone", "whatsapp", "whatsapp_no", "whatsapp number",
+        "calling_number", "calling number", "primary phone", "primary contact"
+    ]),
+    ("alt_phone",   ["alt_phone", "alt phone", "alternate phone", "alternate_phone", "alt_mobile", "alt mobile", "secondary phone", "secondary_phone", "other_phone", "landline", "phone2", "mobile2", "alt no", "alt no."]),
+    ("email",       ["email", "email_id", "email id", "email_address", "email address", "mail", "e_mail", "e-mail"]),
+    ("school_name", ["school_name", "school name", "school", "institution", "institution_name", "organization", "organization_name", "company", "college"]),
+    ("city",        ["city", "location", "town", "district"]),
+    ("board",       ["board", "curriculum", "affiliation"]),
+    ("notes",       ["notes", "remarks", "comments", "comment", "description"]),
     ("source",      ["source", "lead_source", "campaign"]),
     ("call_type",   ["call_type", "type", "lead_type", "category", "segment"]),
 ]
@@ -91,6 +98,9 @@ def _is_franchise_manager(user: dict) -> bool:
         or "growth partner manager" in role
         or "gp manager" in designation
         or "growth partner manager" in designation
+        or any(k in role for k in ("franchise", "growth_partner", "center_partner", "partner"))
+        or any(k in designation for k in ("franchise", "growth partner", "partner"))
+        or (user.get("user_type") or "").lower() in ("franchise", "partner", "growth_partner")
     ):
         return True
     perms = user.get("permissions") or []
@@ -271,11 +281,35 @@ async def import_contacts(
     header_labels_raw = [str(h or "").strip() for h in rows[0]]
     headers = [h.lower() for h in header_labels_raw]
 
+    def _clean_str(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+    clean_headers = [_clean_str(h) for h in header_labels_raw]
+
     def col_index(canonical_key: str) -> Optional[int]:
         aliases = dict(XLSX_COLUMNS).get(canonical_key, [])
+        # 1. Exact lower-case match
         for al in aliases:
-            if al in headers:
-                return headers.index(al)
+            al_l = al.lower().strip()
+            if al_l in headers:
+                return headers.index(al_l)
+        # 2. Normalized alphanumeric match (removes spaces, dots, hyphens, etc.)
+        for al in aliases:
+            al_clean = _clean_str(al)
+            if al_clean and al_clean in clean_headers:
+                return clean_headers.index(al_clean)
+        # 3. Fallback for phone: any column header that is or ends with "number", "contact", "mobile", "phone"
+        if canonical_key == "phone":
+            for i, ch in enumerate(clean_headers):
+                if not ch:
+                    continue
+                # Exclude alt_phone candidates
+                if any(x in ch for x in ("alt", "secondary", "other", "phone2", "mobile2", "landline")):
+                    continue
+                if ch in ("number", "phone", "mobile", "contact", "contactno", "phoneno", "mobileno", "contactnumber", "mobilenumber", "cell", "cellno"):
+                    return i
+                if ch.endswith("number") or ch.endswith("contact") or ch.endswith("phone") or ch.endswith("mobile"):
+                    return i
         return None
 
     idx = {k: col_index(k) for k, _ in XLSX_COLUMNS}
@@ -603,7 +637,9 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
         assigned_to = _uid(user)
         assigned_to_name = user.get("name") or user.get("email")
     elif assigned_to:
-        target = await db.team_users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1})
+        target = await db.users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1})
+        if not target:
+            target = await db.team_users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1})
         if target:
             assigned_to_name = target.get("name") or target.get("email")
 
@@ -660,6 +696,7 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
         "batch_name": batch_name,
         "assigned_to": assigned_to,
         "assigned_to_name": assigned_to_name,
+        "franchise_manager_id": _uid(user) if (_is_franchise_manager(user) or call_type == "franchise") else None,
         "extra_fields": payload.extra_fields or {},
         "created_at": _now(),
         "updated_at": _now(),
@@ -696,6 +733,37 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
             "updated_at": doc["updated_at"],
         }
         await db.b2b_leads.update_one({"id": doc["id"]}, {"$set": b2b_doc}, upsert=True)
+    elif call_type == "franchise":
+        franchise_doc = {
+            "id": doc["id"],
+            "name": doc["name"],
+            "phone": doc["phone"],
+            "email": doc["email"],
+            "city": doc["city"],
+            "state": "",
+            "occupation": doc["role"] or "Franchise Lead",
+            "has_space": "looking",
+            "investment_budget": "₹2.5 Lakhs",
+            "source": doc["source"] or "Manual Telecalling Entry",
+            "details": doc["notes"],
+            "notes": doc["notes"],
+            "status": "demo_scheduled" if doc.get("meeting_at") else (doc.get("status") or "new"),
+            "assigned_to": assigned_to or "",
+            "assigned_to_name": assigned_to_name or "",
+            "assigned_by": _uid(user) or "",
+            "assigned_by_name": user.get("name") or user.get("email", "Franchise Manager"),
+            "franchise_manager_id": _uid(user) or "",
+            "call_status": "none",
+            "demo_status": "scheduled" if doc.get("meeting_at") else "none",
+            "scheduled_demo_at": doc.get("meeting_at"),
+            "demo_type": doc.get("meeting_mode", "offline"),
+            "demo_link": doc.get("meeting_link", ""),
+            "demo_notes": doc.get("notes", ""),
+            "lead_interested": doc.get("lead_interested"),
+            "created_at": doc["created_at"],
+            "updated_at": doc["updated_at"],
+        }
+        await db.franchise_leads.update_one({"id": doc["id"]}, {"$set": franchise_doc}, upsert=True)
 
     doc.pop("_id", None)
     return {"ok": True, "contact": doc}

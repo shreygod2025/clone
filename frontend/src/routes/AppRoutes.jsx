@@ -268,7 +268,27 @@ const FranchiseCRMRoute = ({ children }) => {
                       (user?.designation || '').toLowerCase().includes('gp manager') ||
                       (user?.designation || '').toLowerCase().includes('growth partner manager') ||
                       (user?.permissions || []).includes('franchise_crm');
-  if (!isAdmin && !isGPManager) {
+
+  const userRole = (user?.role || '').toLowerCase();
+  const userDesig = (user?.designation || '').toLowerCase();
+  const userType = (user?.user_type || '').toLowerCase();
+  const userPerms = user?.permissions || [];
+
+  const isFranchiseMember = userRole.includes('franchise') ||
+                            userRole.includes('growth_partner') ||
+                            userRole.includes('partner') ||
+                            userRole.includes('business_development') ||
+                            userRole.includes('bde') ||
+                            userRole.includes('telecaller') ||
+                            userRole.includes('sales') ||
+                            userDesig.includes('franchise') ||
+                            userDesig.includes('growth partner') ||
+                            userDesig.includes('partner') ||
+                            userType === 'franchise' ||
+                            userType === 'partner' ||
+                            userPerms.includes('telecalling');
+
+  if (!isAdmin && !isGPManager && !isFranchiseMember) {
     return (
       <Navigate
         to="/admin/access-denied"
