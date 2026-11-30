@@ -4280,20 +4280,18 @@ _static_dir = _os.path.join(_os.path.dirname(__file__), "static")
 _os.makedirs(_static_dir, exist_ok=True)
 app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
-# CORS: when env is '*' use allow_origin_regex so it works with allow_credentials=True
+# CORS: allow all origins with credentials enabled via allow_origin_regex
 _cors_origins_raw = os.environ.get('CORS_ORIGINS', '*').strip().strip('"\'')
-if _cors_origins_raw == '*':
-    _allow_origins = []
-    _allow_origin_regex = r'.*'
+if _cors_origins_raw and _cors_origins_raw != '*':
+    _allow_origins = [o.strip() for o in _cors_origins_raw.split(',') if o.strip()]
 else:
-    _allow_origins = [o.strip() for o in _cors_origins_raw.split(',')]
-    _allow_origin_regex = None
+    _allow_origins = []
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_allow_origins,
-    allow_origin_regex=_allow_origin_regex,
+    allow_origin_regex=r'.*',  # Always match all origins (localhost, vercel previews, production domains)
     allow_methods=["*"],
     allow_headers=["*"],
 )
