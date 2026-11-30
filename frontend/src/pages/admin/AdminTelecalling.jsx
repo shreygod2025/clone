@@ -937,8 +937,8 @@ const STATUS_OPTIONS = [
 // ─────────────────────────────────────────────────────────────────
 // Row (Excel-like)
 // Excel-like table styles — every cell gets a right + bottom border
-const CELL = 'px-2 py-1.5 border-r border-slate-200 border-b';
-const HEAD = 'px-2 py-2 text-left border-r border-slate-200 border-b bg-slate-50 text-[10px] uppercase font-bold text-slate-500 whitespace-nowrap';
+const CELL = 'px-3 py-2 border-r border-slate-200 border-b align-middle text-slate-800 bg-white';
+const HEAD = 'px-3 py-2.5 text-left border-r border-slate-200 border-b bg-slate-100 text-[11px] uppercase font-bold text-slate-600 whitespace-nowrap tracking-wider sticky top-0 z-10 shadow-[0_1px_0_0_#cbd5e1]';
 
 const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenInterested, onDelete, selected = false, onToggleSelected, extraColumns = [] }) => {
   const noteRef = useRef(null);
@@ -954,21 +954,21 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
     : '—';
 
   return (
-    <tr className={`hover:bg-slate-50/60 text-xs ${selected ? 'bg-indigo-50/60' : ''}`} data-testid={`tc-row-${row.id}`}>
+    <tr className={`hover:bg-slate-50 text-xs transition-colors ${selected ? 'bg-indigo-50/70' : ''}`} data-testid={`tc-row-${row.id}`}>
       {isAdmin && (
-        <td className={`${CELL} w-8 text-center`}>
+        <td className={`${CELL} w-10 min-w-[40px] text-center`}>
           <input
             type="checkbox"
             checked={selected}
             onChange={() => onToggleSelected && onToggleSelected()}
-            className="rounded"
+            className="rounded cursor-pointer"
             data-testid={`tc-select-${row.id}`}
             aria-label={`Select ${row.name || row.phone}`}
           />
         </td>
       )}
-      <td className={`${CELL} text-slate-400 font-mono w-8 text-right`}>{idx + 1}</td>
-      <td className={CELL}>
+      <td className={`${CELL} text-slate-400 font-mono w-10 min-w-[40px] text-center`}>{idx + 1}</td>
+      <td className={`${CELL} min-w-[85px] text-center`}>
         <span className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
           (row.call_type || 'b2b') === 'franchise'
             ? 'bg-amber-50 text-amber-800 border-amber-300'
@@ -979,27 +979,27 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
           {(row.call_type || 'b2b') === 'franchise' ? 'Franchise' : (row.call_type || 'b2b') === 'b2c' ? 'B2C' : 'B2B'}
         </span>
       </td>
-      <td className={`${CELL} whitespace-nowrap`}>
-        <div className="font-medium text-slate-800">{row.name || <span className="text-slate-400 italic">—</span>}</div>
+      <td className={`${CELL} min-w-[160px]`}>
+        <div className="font-semibold text-slate-800 break-words">{row.name || <span className="text-slate-400 italic">—</span>}</div>
         <div className="text-[10px] text-slate-500">
           {row.role ? <span className="font-semibold text-indigo-600 mr-1">{row.role} •</span> : null}
           {row.source || ''}
         </div>
       </td>
-      <td className={`${CELL} font-mono whitespace-nowrap`}>
-        <a href={`tel:${row.phone}`} className="text-indigo-700 hover:underline" data-testid={`tc-phone-${row.id}`}>{row.phone}</a>
+      <td className={`${CELL} font-mono min-w-[130px] whitespace-nowrap`}>
+        <a href={`tel:${row.phone}`} className="text-indigo-700 font-semibold hover:underline" data-testid={`tc-phone-${row.id}`}>{row.phone}</a>
       </td>
-      <td className={`${CELL} whitespace-nowrap`}>
+      <td className={`${CELL} min-w-[160px] whitespace-nowrap`}>
         {row.email ? (
           <a href={`mailto:${row.email}`} className="text-indigo-600 hover:underline" data-testid={`tc-email-${row.id}`}>{row.email}</a>
         ) : (
           <span className="text-slate-400 italic">—</span>
         )}
       </td>
-      <td className={CELL}>
-        <div className="font-medium text-slate-800">{row.school_name || <span className="text-slate-400 italic">—</span>}</div>
+      <td className={`${CELL} min-w-[180px]`}>
+        <div className="font-medium text-slate-800 break-words">{row.school_name || <span className="text-slate-400 italic">—</span>}</div>
         {(row.demo_type || row.meeting_mode) ? (
-          <span className={`inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded uppercase ${
+          <span className={`inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 mt-0.5 rounded uppercase ${
             (row.demo_type || row.meeting_mode) === 'online'
               ? 'bg-blue-50 text-blue-700 border border-blue-200'
               : 'bg-amber-50 text-amber-700 border border-amber-200'
@@ -1008,22 +1008,22 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
           </span>
         ) : null}
       </td>
-      <td className={CELL}>{row.address || row.city || <span className="text-slate-400 italic">—</span>}</td>
-      <td className={`${CELL} text-slate-500 whitespace-nowrap`}>{createdAt}</td>
-      <td className={CELL}>
+      <td className={`${CELL} min-w-[120px]`}>{row.address || row.city || <span className="text-slate-400 italic">—</span>}</td>
+      <td className={`${CELL} text-slate-500 whitespace-nowrap min-w-[100px]`}>{createdAt}</td>
+      <td className={`${CELL} min-w-[115px]`}>
         <select
           value={row.status || 'new'}
           onChange={(e) => commit('status', e.target.value)}
-          className={`h-6 px-1 rounded border text-[10px] font-semibold whitespace-nowrap ${statusMeta.color}`}
+          className={`h-7 px-2 rounded-md border text-[11px] font-semibold whitespace-nowrap shadow-sm w-full ${statusMeta.color}`}
           data-testid={`tc-status-${row.id}`}
         >
           {STATUS_OPTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
         </select>
       </td>
-      <td className={CELL}>
+      <td className={`${CELL} min-w-[95px] text-center`}>
         <YN value={row.call_picked} onChange={(v) => commit('call_picked', v)} testid={`tc-picked-${row.id}`} />
       </td>
-      <td className={CELL}>
+      <td className={`${CELL} min-w-[95px] text-center`}>
         <YN
           value={row.lead_interested}
           onChange={(v) => {
@@ -1033,7 +1033,7 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
           testid={`tc-interested-${row.id}`}
         />
       </td>
-      <td className={`${CELL} max-w-[220px]`} data-testid={`tc-products-${row.id}`}>
+      <td className={`${CELL} min-w-[170px]`} data-testid={`tc-products-${row.id}`}>
         {row.lead_interested === 'yes' && (row.products_interested || []).length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {(row.products_interested || []).map(pid => {
@@ -1049,18 +1049,18 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
           <span className="text-slate-300 italic text-[10px]">—</span>
         )}
       </td>
-      <td className={`${CELL} min-w-[180px]`}>
+      <td className={`${CELL} min-w-[240px]`}>
         <textarea ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} onBlur={commitNote}
-          rows={1} placeholder="Add note..." className="w-full text-xs px-1 py-0.5 border-0 bg-transparent resize-none focus:outline-none focus:bg-white focus:border focus:border-slate-300 rounded"
+          rows={2} placeholder="Add note..." className="w-full text-xs p-1.5 border border-slate-200 rounded-md bg-slate-50/50 hover:bg-white focus:bg-white focus:border-indigo-400 focus:outline-none transition resize-y min-h-[36px]"
           data-testid={`tc-note-${row.id}`} />
       </td>
-      <td className={CELL}>
+      <td className={`${CELL} min-w-[130px]`}>
         <FollowupCell row={row} onChange={(v) => commit('followup_at', v)} testid={`tc-followup-${row.id}`} />
       </td>
       {isAdmin && (
-        <td className={CELL}>
+        <td className={`${CELL} min-w-[150px]`}>
           <select value={row.assigned_to || ''} onChange={(e) => commit('assigned_to', e.target.value || null)}
-            className="text-xs h-7 px-1 border border-slate-200 rounded bg-white max-w-[130px]" data-testid={`tc-assigned-${row.id}`}>
+            className="text-xs h-7 px-2 border border-slate-200 rounded-md bg-white w-full max-w-[150px] shadow-sm" data-testid={`tc-assigned-${row.id}`}>
             <option value="">Unassigned</option>
             {users.map(u => (
               <option key={u.id} value={u.id}>
@@ -1070,22 +1070,22 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
           </select>
         </td>
       )}
-      <td className={CELL}>
+      <td className={`${CELL} min-w-[80px] text-center`}>
         {row.school_inquiry_id ? (
           <a href={`/admin/schools?school_id=${row.school_inquiry_id}`} target="_blank" rel="noreferrer"
-            className="inline-flex items-center gap-1 text-emerald-700 hover:underline whitespace-nowrap"><Building2 className="w-3 h-3" /> CRM</a>
+            className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline whitespace-nowrap"><Building2 className="w-3.5 h-3.5" /> CRM</a>
         ) : (
           <span className="text-slate-400 italic">—</span>
         )}
       </td>
       {extraColumns.map(col => (
-        <td key={col} className={`${CELL} whitespace-nowrap max-w-[200px] truncate`} title={row.extra_fields?.[col] || ''} data-testid={`tc-extra-${row.id}-${col}`}>
+        <td key={col} className={`${CELL} whitespace-nowrap min-w-[140px] truncate`} title={row.extra_fields?.[col] || ''} data-testid={`tc-extra-${row.id}-${col}`}>
           {row.extra_fields?.[col] || <span className="text-slate-300 italic">—</span>}
         </td>
       ))}
       {isAdmin && (
-        <td className={CELL}>
-          <button onClick={() => onDelete(row.id)} className="text-slate-400 hover:text-rose-600" data-testid={`tc-del-${row.id}`}><X className="w-3.5 h-3.5" /></button>
+        <td className={`${CELL} w-10 min-w-[40px] text-center`}>
+          <button onClick={() => onDelete(row.id)} className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition" data-testid={`tc-del-${row.id}`} title="Delete contact"><X className="w-4 h-4" /></button>
         </td>
       )}
     </tr>
@@ -1342,8 +1342,8 @@ const ReportsTab = ({ onOpenCallerSheet }) => {
             No telecaller activity recorded for this period.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left" data-testid="tc-caller-comparison-table">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[1100px] text-xs text-left" data-testid="tc-caller-comparison-table">
               <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500">
                 <tr>
                   <th className="px-3 py-3">Caller</th>
@@ -1754,7 +1754,7 @@ export default function AdminTelecalling() {
 
   return (
     <AdminLayout>
-      <div className="p-6 max-w-[1400px] mx-auto" data-testid="admin-telecalling">
+      <div className="p-4 sm:p-6 max-w-[1800px] mx-auto space-y-4" data-testid="admin-telecalling">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><Phone className="w-6 h-6 text-indigo-600" /> Telecalling</h1>
           <div className="flex items-center gap-2">
@@ -2088,7 +2088,7 @@ export default function AdminTelecalling() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto shadow-sm">
+            <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto shadow-sm w-full max-w-full">
               {loading ? (
                 <div className="text-center py-8 text-slate-400"><Loader2 className="w-5 h-5 mx-auto animate-spin" /></div>
               ) : contacts.length === 0 ? (
@@ -2096,43 +2096,43 @@ export default function AdminTelecalling() {
                   {isAdmin ? 'No contacts yet — click Import to upload a spreadsheet.' : 'No contacts assigned to you yet.'}
                 </div>
               ) : (
-                <table className="w-full text-xs border-collapse" data-testid="tc-table">
+                <table className="w-full min-w-[1750px] text-xs border-collapse divide-y divide-slate-200" data-testid="tc-table">
                   <thead>
                     <tr>
                       {isAdmin && (
-                        <th className={`${HEAD} w-8`}>
+                        <th className={`${HEAD} w-10 min-w-[40px] text-center`}>
                           <input
                             type="checkbox"
                             checked={allSelected}
                             onChange={toggleAll}
-                            className="rounded"
+                            className="rounded cursor-pointer"
                             data-testid="tc-header-checkbox"
                             aria-label="Select all visible"
                           />
                         </th>
                       )}
-                      <th className={`${HEAD} w-8`}>#</th>
-                      <th className={HEAD}>Type</th>
-                      <th className={HEAD}>Contact</th>
-                      <th className={HEAD}>Phone</th>
-                      <th className={HEAD}>Email</th>
-                      <th className={HEAD}>School</th>
-                      <th className={HEAD}>City</th>
-                      <th className={`${HEAD} cursor-pointer select-none`} onClick={() => setSortDesc(s => !s)} data-testid="tc-sort-date">
+                      <th className={`${HEAD} w-10 min-w-[40px] text-center`}>#</th>
+                      <th className={`${HEAD} min-w-[85px] text-center`}>Type</th>
+                      <th className={`${HEAD} min-w-[160px]`}>Contact</th>
+                      <th className={`${HEAD} min-w-[130px]`}>Phone</th>
+                      <th className={`${HEAD} min-w-[160px]`}>Email</th>
+                      <th className={`${HEAD} min-w-[180px]`}>School</th>
+                      <th className={`${HEAD} min-w-[120px]`}>City</th>
+                      <th className={`${HEAD} min-w-[110px] cursor-pointer select-none`} onClick={() => setSortDesc(s => !s)} data-testid="tc-sort-date">
                         Date Added {sortDesc ? '↓' : '↑'}
                       </th>
-                      <th className={HEAD}>Status</th>
-                      <th className={HEAD}>Picked?</th>
-                      <th className={HEAD}>Interested?</th>
-                      <th className={HEAD}>Products</th>
-                      <th className={HEAD}>Note</th>
-                      <th className={HEAD}>Follow-up</th>
-                      {isAdmin && <th className={HEAD}>Assignee</th>}
-                      <th className={HEAD}>CRM</th>
+                      <th className={`${HEAD} min-w-[115px]`}>Status</th>
+                      <th className={`${HEAD} min-w-[95px] text-center`}>Picked?</th>
+                      <th className={`${HEAD} min-w-[95px] text-center`}>Interested?</th>
+                      <th className={`${HEAD} min-w-[170px]`}>Products</th>
+                      <th className={`${HEAD} min-w-[240px]`}>Note</th>
+                      <th className={`${HEAD} min-w-[130px]`}>Follow-up</th>
+                      {isAdmin && <th className={`${HEAD} min-w-[150px]`}>Assignee</th>}
+                      <th className={`${HEAD} min-w-[80px] text-center`}>CRM</th>
                       {extraColumns.map(col => (
-                        <th key={col} className={HEAD} title={`Imported column: ${col}`}>{col}</th>
+                        <th key={col} className={`${HEAD} min-w-[140px]`} title={`Imported column: ${col}`}>{col}</th>
                       ))}
-                      {isAdmin && <th className={HEAD}></th>}
+                      {isAdmin && <th className={`${HEAD} w-10 min-w-[40px] text-center`}></th>}
                     </tr>
                   </thead>
                   <tbody>

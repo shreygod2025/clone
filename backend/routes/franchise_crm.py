@@ -291,25 +291,45 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
 
         now_iso = datetime.now(timezone.utc).isoformat()
         update_fields: Dict[str, Any] = {
-            "name":             lead_doc.get("name") or "",
-            "phone":            raw_phone,
-            "email":            lead_doc.get("email") or "",
-            "city":             lead_doc.get("city") or "",
-            "role":             lead_doc.get("occupation") or "Franchise Lead",
-            "assigned_to":      lead_doc.get("assigned_to") or None,
-            "assigned_to_name": lead_doc.get("assigned_to_name") or None,
-            "call_type":         "franchise",
-            "notes":            lead_doc.get("notes") or lead_doc.get("details") or "",
-            "updated_at":        now_iso,
+            "name":                 lead_doc.get("name") or "",
+            "phone":                raw_phone,
+            "email":                lead_doc.get("email") or "",
+            "city":                 lead_doc.get("city") or "",
+            "role":                 lead_doc.get("occupation") or "Franchise Lead",
+            "assigned_to":          lead_doc.get("assigned_to") or None,
+            "assigned_to_name":     lead_doc.get("assigned_to_name") or None,
+            "assigned_by":          lead_doc.get("assigned_by") or "",
+            "assigned_by_name":     lead_doc.get("assigned_by_name") or "",
+            "franchise_manager_id": lead_doc.get("assigned_by") or lead_doc.get("franchise_manager_id") or "",
+            "franchise_lead_id":    lead_doc.get("id") or "",
+            "call_type":            "franchise",
+            "notes":                lead_doc.get("notes") or lead_doc.get("details") or "",
+            "updated_at":           now_iso,
         }
 
-        if lead_doc.get("scheduled_demo_at"):
-            update_fields["meeting_at"] = lead_doc.get("scheduled_demo_at")
-            demo_t = lead_doc.get("demo_type") or ""
+        # Map franchise status to telecalling status
+        f_st = (lead_doc.get("status") or "").lower()
+        if f_st == "won":
+            update_fields["status"] = "converted"
+            update_fields["lead_interested"] = "yes"
+        elif f_st == "lost":
+            update_fields["status"] = "lost"
+            update_fields["lead_interested"] = "no"
+        elif f_st in ("demo_scheduled", "demo_done", "interested"):
+            update_fields["status"] = "interested"
+            update_fields["lead_interested"] = "yes"
+        elif f_st == "followup":
+            update_fields["status"] = "follow_up"
+
+        if lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at"):
+            update_fields["meeting_at"] = lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at")
+            demo_t = lead_doc.get("demo_mode") or lead_doc.get("demo_type") or ""
             update_fields["meeting_mode"] = "online" if demo_t in ("online", "online_meet") else "offline"
+            if lead_doc.get("demo_link"):
+                update_fields["meeting_link"] = lead_doc.get("demo_link")
         if lead_doc.get("next_followup_at"):
             update_fields["followup_at"] = lead_doc.get("next_followup_at")
-        if lead_doc.get("call_status") == "completed":
+        if lead_doc.get("call_status") in ("completed", "done", "interested"):
             update_fields["call_picked"] = "yes"
         elif lead_doc.get("call_status") == "no_answer":
             update_fields["call_picked"] = "no"
@@ -791,12 +811,27 @@ async def list_franchise_leads(
     await _sync_growth_partners_franchise_leads()
 
     query: Dict[str, Any] = {}
-    is_mgr = _is_manager(user)
     curr_uid = str(user.get("id") or user.get("_id") or "")
 
-    # Non-managers are scoped to their assigned leads
-    if not is_mgr:
-        query["assigned_to"] = curr_uid
+    # Super admins see all leads.
+    # Franchise / GP Managers see only their leads and leads assigned by them.
+    if not _is_admin(user):
+        fm_scope = {
+            "$or": [
+                {"assigned_to": curr_uid},
+                {"assigned_by": curr_uid},
+                {"created_by": curr_uid},
+                {"franchise_manager_id": curr_uid},
+                {"assigned_to_email": user.get("email")},
+            ]
+        }
+        if assigned_to:
+            if assigned_to == "unassigned":
+                query["$and"] = [fm_scope, {"$or": [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]}]
+            else:
+                query["$and"] = [fm_scope, {"assigned_to": assigned_to}]
+        else:
+            query.update(fm_scope)
     elif assigned_to:
         if assigned_to == "unassigned":
             query["$or"] = [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]
@@ -1877,7 +1912,20 @@ async def get_franchise_tracksheet(
 
     # Lead metrics query: leads assigned in this timeframe or worked on
     leads_query: Dict[str, Any] = {}
-    if user_id and user_id != "all":
+    curr_uid = str(user.get("id") or user.get("_id") or "")
+    if not _is_admin(user):
+        fm_track_filter = {
+            "$or": [
+                {"assigned_to": curr_uid},
+                {"assigned_by": curr_uid},
+                {"created_by": curr_uid},
+            ]
+        }
+        if user_id and user_id != "all":
+            leads_query = {"$and": [fm_track_filter, {"assigned_to": user_id}]}
+        else:
+            leads_query = fm_track_filter
+    elif user_id and user_id != "all":
         leads_query["assigned_to"] = user_id
 
     leads = await db.franchise_leads.find(leads_query, {"_id": 0}).to_list(1000)
