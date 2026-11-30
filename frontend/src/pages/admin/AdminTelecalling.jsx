@@ -20,7 +20,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import axios from 'axios';
 import { toast } from 'sonner';
 import {
-  Phone, Upload, Download, FileSpreadsheet, Users, Search, Filter, X,
+  Phone, Upload, Download, FileSpreadsheet, Users, Search, X,
   Building2, Calendar, BarChart3, ChevronDown, ChevronRight, ChevronLeft,
   ChevronsLeft, ChevronsRight, Loader2, Plus,
   UserPlus, MessageSquare, Mail, MapPin, AlertTriangle, PenSquare, Trash2,
@@ -968,20 +968,15 @@ const ContactRow = React.memo(({ row, idx, isAdmin, users, onPatch, onOpenIntere
         </td>
       )}
       <td className={`${CELL} text-slate-400 font-mono w-10 min-w-[40px] text-center`}>{idx + 1}</td>
-      <td className={`${CELL} min-w-[85px] text-center`}>
-        <span className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
-          (row.call_type || 'b2b') === 'franchise'
-            ? 'bg-amber-50 text-amber-800 border-amber-300'
-            : (row.call_type || 'b2b') === 'b2c'
-            ? 'bg-purple-50 text-purple-800 border-purple-300'
-            : 'bg-blue-50 text-blue-800 border-blue-300'
-        }`} data-testid={`tc-type-badge-${row.id}`}>
-          {(row.call_type || 'b2b') === 'franchise' ? 'Franchise' : (row.call_type || 'b2b') === 'b2c' ? 'B2C' : 'B2B'}
-        </span>
-      </td>
       <td className={`${CELL} min-w-[160px]`}>
         <div className="font-semibold text-slate-800 break-words">{row.name || <span className="text-slate-400 italic">—</span>}</div>
         <div className="text-[10px] text-slate-500">
+          {row.call_type === 'franchise' && (
+            <span className="inline-block font-bold text-[9px] text-amber-700 bg-amber-50 border border-amber-200 px-1 rounded mr-1">Franchise</span>
+          )}
+          {row.call_type === 'b2c' && (
+            <span className="inline-block font-bold text-[9px] text-purple-700 bg-purple-50 border border-purple-200 px-1 rounded mr-1">B2C</span>
+          )}
           {row.role ? <span className="font-semibold text-indigo-600 mr-1">{row.role} •</span> : null}
           {row.source || ''}
         </div>
@@ -1533,8 +1528,6 @@ export default function AdminTelecalling() {
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [callTypeFilter, setCallTypeFilter] = useState('all'); // 'all' | 'b2b' | 'b2c' | 'franchise'
-  const [typeCounts, setTypeCounts] = useState({ all: 0, b2b: 0, b2c: 0, franchise: 0 });
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [sortDesc, setSortDesc] = useState(true);   // Date Added sort direction
   const [showImport, setShowImport] = useState(false);
@@ -1558,7 +1551,7 @@ export default function AdminTelecalling() {
   // Reset to first page whenever search or filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, statusFilter, callTypeFilter, assigneeFilter, activeBatch, pageSize]);
+  }, [debouncedSearch, statusFilter, assigneeFilter, activeBatch, pageSize]);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -1579,18 +1572,16 @@ export default function AdminTelecalling() {
     try {
       const params = new URLSearchParams();
       params.set('limit', '2000');
-      if (callTypeFilter !== 'all') params.set('call_type', callTypeFilter);
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
       if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
       const r = await axios.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
       setContacts(r.data.contacts || []);
-      if (r.data.type_counts) setTypeCounts(r.data.type_counts);
       setSelected(new Set());   // clear selection whenever the list changes
     } catch { toast.error('Failed to load contacts'); }
     finally { setLoading(false); }
-  }, [getAuthHeaders, callTypeFilter, statusFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
+  }, [getAuthHeaders, statusFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -1993,57 +1984,12 @@ export default function AdminTelecalling() {
               </div>
             )}
 
-            {/* Call Segment Filter Pills (All, B2B, B2C, Franchise) */}
-            <div className="flex items-center justify-between flex-wrap gap-2 bg-white rounded-xl border border-slate-200 p-2.5 shadow-sm" data-testid="tc-type-filter-bar">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5 mr-1">
-                  <Filter className="w-3.5 h-3.5 text-indigo-600" /> Call Segment:
-                </span>
-                {[
-                  { id: 'all', label: 'All Calls', count: typeCounts.all, activeColor: 'bg-indigo-600 text-white shadow-sm', badgeColor: 'bg-slate-200 text-slate-700' },
-                  { id: 'b2b', label: 'B2B (Schools)', count: typeCounts.b2b, activeColor: 'bg-blue-600 text-white shadow-sm', badgeColor: 'bg-blue-100 text-blue-800' },
-                  { id: 'b2c', label: 'B2C (Students)', count: typeCounts.b2c, activeColor: 'bg-purple-600 text-white shadow-sm', badgeColor: 'bg-purple-100 text-purple-800' },
-                  { id: 'franchise', label: 'Franchise', count: typeCounts.franchise, activeColor: 'bg-amber-600 text-white shadow-sm', badgeColor: 'bg-amber-100 text-amber-800' },
-                ].map(seg => {
-                  const active = callTypeFilter === seg.id;
-                  return (
-                    <button
-                      key={seg.id}
-                      onClick={() => setCallTypeFilter(seg.id)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
-                        active ? seg.activeColor : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                      data-testid={`tc-type-filter-${seg.id}`}
-                    >
-                      <span>{seg.label}</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        active ? 'bg-white/25 text-white' : seg.badgeColor
-                      }`}>
-                        {seg.count ?? 0}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             <div className="flex flex-wrap gap-2 items-center bg-white rounded-lg border border-slate-200 p-2">
               <div className="relative flex-1 min-w-[180px] max-w-xs">
                 <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name / phone / school..."
                   className="w-full pl-8 pr-2 h-9 border border-slate-200 rounded text-sm" data-testid="tc-search" />
               </div>
-              <select
-                value={callTypeFilter}
-                onChange={(e) => setCallTypeFilter(e.target.value)}
-                className="h-9 px-2 border border-slate-200 rounded text-xs bg-white font-medium text-slate-700"
-                data-testid="tc-select-call-type"
-              >
-                <option value="all">All Types ({typeCounts.all})</option>
-                <option value="b2b">B2B - Schools ({typeCounts.b2b})</option>
-                <option value="b2c">B2C - Students ({typeCounts.b2c})</option>
-                <option value="franchise">Franchise ({typeCounts.franchise})</option>
-              </select>
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
                 className="h-9 px-2 border border-slate-200 rounded text-xs bg-white" data-testid="tc-filter-status">
                 <option value="all">All statuses</option>
@@ -2112,7 +2058,6 @@ export default function AdminTelecalling() {
                         </th>
                       )}
                       <th className={`${HEAD} w-10 min-w-[40px] text-center`}>#</th>
-                      <th className={`${HEAD} min-w-[85px] text-center`}>Type</th>
                       <th className={`${HEAD} min-w-[160px]`}>Contact</th>
                       <th className={`${HEAD} min-w-[130px]`}>Phone</th>
                       <th className={`${HEAD} min-w-[160px]`}>Email</th>
