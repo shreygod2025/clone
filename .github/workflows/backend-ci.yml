@@ -79,11 +79,12 @@ jobs:
     steps:
       - name: Deploy to Lightsail via SSH
         uses: appleboy/ssh-action@v1.0.3
-        if: env.LIGHTSAIL_SSH_KEY != ''
+        if: env.LIGHTSAIL_SSH_KEY != '' && env.LIGHTSAIL_HOST != ''
         env:
           LIGHTSAIL_SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
         with:
-          host: ${{ secrets.LIGHTSAIL_HOST || '13.204.3.98' }}
+          host: ${{ secrets.LIGHTSAIL_HOST }}
           username: ${{ secrets.LIGHTSAIL_USER || 'ubuntu' }}
           key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
           script: |
@@ -97,10 +98,15 @@ jobs:
             sudo systemctl status oll-backend --no-pager
             echo "=== Deployment to Lightsail Completed Successfully ==="
 
-      - name: Deployment Notice (when SSH secret not yet configured)
-        if: env.LIGHTSAIL_SSH_KEY == ''
+      - name: Deployment Notice (when secrets not yet configured)
+        if: env.LIGHTSAIL_SSH_KEY == '' || env.LIGHTSAIL_HOST == ''
         env:
           LIGHTSAIL_SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
         run: |
-          echo "LIGHTSAIL_SSH_KEY secret is not yet set in GitHub repository settings."
-          echo "To enable automated deployments, add LIGHTSAIL_SSH_KEY, LIGHTSAIL_HOST (13.204.3.98), and LIGHTSAIL_USER (ubuntu) in Repository Settings -> Secrets and variables -> Actions."
+          echo "Deployment secrets are not yet fully configured in GitHub repository settings."
+          echo "To enable automated deployments, add:"
+          echo "  - LIGHTSAIL_SSH_KEY (your private SSH key)"
+          echo "  - LIGHTSAIL_HOST (your server IP address)"
+          echo "  - LIGHTSAIL_USER (optional, defaults to ubuntu)"
+          echo "in Repository Settings -> Secrets and variables -> Actions."
