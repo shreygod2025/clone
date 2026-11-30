@@ -56,9 +56,19 @@ def _is_gp_manager(user: dict) -> bool:
     role = (user.get("role") or "").lower()
     designation = (user.get("designation") or "").lower()
     role_id = str(user.get("role_id") or "")
-    if role_id == GP_MANAGER_ROLE_ID:
+    if role_id in (GP_MANAGER_ROLE_ID, "9891080a-1b08-4a84-a447-1fb34e58bf1b"):
         return True
-    if (user.get("email") or "").lower() in ("growth@oll.co", "parul.mittal1311@gmail.com"):
+    email = (user.get("email") or "").lower()
+    if email in ("growth@oll.co", "parul.mittal1311@gmail.com", "info@skillba.org"):
+        return True
+    username = (user.get("username") or "").lower()
+    if username == "komalmulay":
+        return True
+    name = (user.get("name") or "").lower()
+    if "komal" in name and ("mulay" in name or "malay" in name):
+        return True
+    perms = user.get("permissions") or []
+    if "franchise_crm" in perms:
         return True
     return (
         "growth_partner_manager" in role

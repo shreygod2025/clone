@@ -61,7 +61,32 @@ def _now() -> str:
 
 
 def _is_admin(user: dict) -> bool:
-    return (user.get("role") or "").lower() in {"admin", "super_admin", "superadmin"}
+    if not user:
+        return False
+    role = (user.get("role") or "").lower()
+    if role in {"admin", "super_admin", "superadmin"}:
+        return True
+    email = (user.get("email") or "").lower()
+    if email in {"growth@oll.co", "parul.mittal1311@gmail.com", "info@skillba.org"}:
+        return True
+    if (user.get("username") or "").lower() == "komalmulay":
+        return True
+    name = (user.get("name") or "").lower()
+    if "komal" in name and ("mulay" in name or "malay" in name):
+        return True
+    role_id = str(user.get("role_id") or "")
+    if role_id in {"8741cb57-bbae-4cb1-9241-c90a9b54cd6d", "9891080a-1b08-4a84-a447-1fb34e58bf1b"}:
+        return True
+    designation = (user.get("designation") or "").lower()
+    if (
+        "gp_manager" in role
+        or "gp manager" in role
+        or "growth partner manager" in role
+        or "gp manager" in designation
+        or "growth partner manager" in designation
+    ):
+        return True
+    return False
 
 
 def _uid(user: dict) -> Optional[str]:
