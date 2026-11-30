@@ -104,6 +104,27 @@ def _is_admin(user: dict) -> bool:
     return _is_super_admin(user) or _is_franchise_manager(user)
 
 
+def _has_telecalling_access(user: dict) -> bool:
+    """Check if user has access to telecalling (Admins, Managers, Business Executives, Telecallers)."""
+    if not user:
+        return False
+    if _is_admin(user):
+        return True
+    role = (user.get("role") or "").lower()
+    designation = (user.get("designation") or "").lower()
+    perms = user.get("permissions") or []
+    if "telecalling" in perms:
+        return True
+    role_id = str(user.get("role_id") or "")
+    if role_id in {"f766100b-ab00-4562-9243-c2d1ede00605"}:  # Business Development Executive role_id
+        return True
+    if any(k in role for k in ("business_development_executive", "bde", "executive", "telecaller", "sales")):
+        return True
+    if any(k in designation for k in ("business development", "bde", "executive", "telecaller")):
+        return True
+    return False
+
+
 def _uid(user: dict) -> Optional[str]:
     return user.get("id") or user.get("user_id")
 
@@ -223,8 +244,17 @@ async def import_contacts(
     batch_name:    Optional[str] = Form(None),
     user: dict = Depends(get_current_user),
 ):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Only admins can bulk import")
+    if not _has_telecalling_access(user):
+        raise HTTPException(status_code=403, detail="Telecalling access required to import")
+
+    is_admin = _is_admin(user)
+    curr_uid = str(_uid(user) or "")
+    curr_uname = user.get("name") or user.get("email")
+
+    if not is_admin:
+        # Business Development Executives & callers import calls directly into their own queue
+        assign_mode = "single"
+        assigned_to = curr_uid
 
     contents = await file.read()
     try:
@@ -274,7 +304,10 @@ async def import_contacts(
     if assign_mode == "single" and assigned_to:
         single_user = await db.team_users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1})
         if not single_user:
-            raise HTTPException(status_code=400, detail="Selected assignee could not be found")
+            if not is_admin and assigned_to == curr_uid:
+                single_user = {"id": curr_uid, "name": curr_uname, "email": user.get("email")}
+            else:
+                raise HTTPException(status_code=400, detail="Selected assignee could not be found")
 
     # ── Batch metadata ─────────────────────────────────────────────
     batch_id = str(uuid.uuid4())
@@ -404,18 +437,28 @@ async def import_contacts(
 @router.get("/telecalling/batches")
 async def list_batches(user: dict = Depends(get_current_user)):
     """List every import batch — the UI renders one tab per batch."""
+    curr_uid = str(_uid(user) or "")
     if not _is_admin(user):
-        # Non-admins see only the batches that contain rows assigned to them.
+        # Non-admins see batches that contain rows assigned to them or created/imported by them.
         my_batches = await db.telecalling_contacts.distinct(
-            "batch_id", {"assigned_to": _uid(user)}
+            "batch_id", {"$or": [{"assigned_to": curr_uid}, {"imported_by": curr_uid}]}
         )
-        cursor = db.telecalling_batches.find({"id": {"$in": my_batches}}, {"_id": 0}).sort("created_at", -1)
+        cursor = db.telecalling_batches.find(
+            {"$or": [{"id": {"$in": my_batches}}, {"created_by": curr_uid}, {"imported_by": curr_uid}]},
+            {"_id": 0}
+        ).sort("created_at", -1)
     else:
         cursor = db.telecalling_batches.find({}, {"_id": 0}).sort("created_at", -1)
     items: List[Dict[str, Any]] = []
     async for b in cursor:
         # attach live counts
-        b["contact_count"] = await db.telecalling_contacts.count_documents({"batch_id": b["id"]})
+        if _is_admin(user):
+            b["contact_count"] = await db.telecalling_contacts.count_documents({"batch_id": b["id"]})
+        else:
+            b["contact_count"] = await db.telecalling_contacts.count_documents({
+                "batch_id": b["id"],
+                "$or": [{"assigned_to": curr_uid}, {"imported_by": curr_uid}]
+            })
         items.append(b)
     return {"items": items, "count": len(items)}
 
@@ -426,8 +469,11 @@ class BatchPatch(BaseModel):
 
 @router.patch("/telecalling/batches/{batch_id}")
 async def rename_batch(batch_id: str, patch: BatchPatch, user: dict = Depends(get_current_user)):
+    curr_uid = str(_uid(user) or "")
     if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Only admins can rename batches")
+        batch = await db.telecalling_batches.find_one({"id": batch_id}, {"_id": 0, "id": 1, "created_by": 1, "imported_by": 1})
+        if not batch or (batch.get("created_by") != curr_uid and batch.get("imported_by") != curr_uid):
+            raise HTTPException(status_code=403, detail="Only admins or batch owners can rename batches")
     new_name = patch.name.strip()
     await db.telecalling_batches.update_one(
         {"id": batch_id},
@@ -443,9 +489,20 @@ async def rename_batch(batch_id: str, patch: BatchPatch, user: dict = Depends(ge
 @router.delete("/telecalling/batches/{batch_id}")
 async def delete_batch(batch_id: str, user: dict = Depends(get_current_user)):
     """Deletes the batch AND every contact that came in through it."""
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Only admins can delete batches")
-    contacts_res = await db.telecalling_contacts.delete_many({"batch_id": batch_id})
+    curr_uid = str(_uid(user) or "")
+    if _is_admin(user):
+        contacts_res = await db.telecalling_contacts.delete_many({"batch_id": batch_id})
+        await db.telecalling_batches.delete_one({"id": batch_id})
+        return {"ok": True, "deleted_contacts": contacts_res.deleted_count}
+
+    batch = await db.telecalling_batches.find_one({"id": batch_id}, {"_id": 0, "id": 1, "created_by": 1, "imported_by": 1})
+    if not batch or (batch.get("created_by") != curr_uid and batch.get("imported_by") != curr_uid):
+        raise HTTPException(status_code=403, detail="You can only delete your own imported batches")
+
+    contacts_res = await db.telecalling_contacts.delete_many({
+        "batch_id": batch_id,
+        "$or": [{"assigned_to": curr_uid}, {"imported_by": curr_uid}]
+    })
     await db.telecalling_batches.delete_one({"id": batch_id})
     return {"ok": True, "deleted_contacts": contacts_res.deleted_count}
 
@@ -462,11 +519,22 @@ class BulkAssign(BaseModel):
 
 @router.post("/telecalling/contacts/bulk-delete")
 async def bulk_delete_contacts(payload: BulkIds, user: dict = Depends(get_current_user)):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Only admins can bulk delete")
     if not payload.ids:
         return {"ok": True, "deleted": 0}
-    res = await db.telecalling_contacts.delete_many({"id": {"$in": payload.ids}})
+
+    curr_uid = str(_uid(user) or "")
+    if _is_admin(user):
+        res = await db.telecalling_contacts.delete_many({"id": {"$in": payload.ids}})
+    else:
+        # Non-admins can only delete their own assigned or imported contacts
+        res = await db.telecalling_contacts.delete_many({
+            "id": {"$in": payload.ids},
+            "$or": [
+                {"assigned_to": curr_uid},
+                {"imported_by": curr_uid},
+                {"created_by": curr_uid},
+            ]
+        })
     return {"ok": True, "deleted": res.deleted_count}
 
 
@@ -774,8 +842,14 @@ async def list_contacts(
         else:
             base_scope.append(fm_filter)
     else:
-        # Regular telecaller / B2B / B2C caller: ONLY contacts assigned directly to them
-        base_scope.append({"assigned_to": curr_uid})
+        # Regular telecaller / B2B / B2C caller / Business Development Executive: ONLY contacts assigned directly to them or imported/created by them
+        base_scope.append({
+            "$or": [
+                {"assigned_to": curr_uid},
+                {"imported_by": curr_uid},
+                {"created_by": curr_uid},
+            ]
+        })
 
     if batch_id and batch_id != "all":
         base_scope.append({"batch_id": batch_id})
@@ -1141,8 +1215,24 @@ async def reassign(payload: ReassignIn, user: dict = Depends(get_current_user)):
 # ── Delete ───────────────────────────────────────────────────────
 @router.delete("/telecalling/contacts/{contact_id}")
 async def delete_contact(contact_id: str, user: dict = Depends(get_current_user)):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admins only")
+    row = await db.telecalling_contacts.find_one(
+        {"id": contact_id},
+        {"_id": 0, "id": 1, "assigned_to": 1, "imported_by": 1, "created_by": 1}
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    curr_uid = str(_uid(user) or "")
+    is_admin = _is_admin(user)
+    is_owner = (
+        row.get("assigned_to") == curr_uid or
+        row.get("imported_by") == curr_uid or
+        row.get("created_by") == curr_uid
+    )
+
+    if not (is_admin or is_owner):
+        raise HTTPException(status_code=403, detail="You can only delete your own contacts")
+
     await db.telecalling_contacts.delete_one({"id": contact_id})
     return {"ok": True}
 
