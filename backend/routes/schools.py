@@ -21,7 +21,8 @@ from .shared import (
     db, get_current_user, auto_assign_lead, get_relationship_managers,
     ensure_resend_api_key, EMAIL_TEMPLATES, send_educator_email, SENDER_EMAIL,
     get_next_ticket_number, has_school_permission, can_access_school,
-    get_authorized_school_query, can_manage_user, has_permission
+    get_authorized_school_query, can_manage_user, has_permission,
+    is_school_admin_or_manager
 )
 from .notifications import send_whatsapp_notification
 from .expenses import transform_tracking_url, fetch_po_data, fetch_vendor_products, match_vendor_product, VENDOR_PUBLIC_API
@@ -288,6 +289,7 @@ async def get_school_inquiries(
     ).sort("created_at", -1).to_list(1000)
     
     # Add ownership flag for display purposes
+    is_admin_or_mgr = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]
     for inq in inquiries:
         if isinstance(inq.get('created_at'), datetime):
             inq['created_at'] = inq['created_at'].isoformat()
@@ -295,7 +297,7 @@ async def get_school_inquiries(
             inq['updated_at'] = inq['updated_at'].isoformat()
         
         owner_candidates = {c for c in (user_id, user_email, user_name) if c}
-        is_owner = bool(owner_candidates.intersection({
+        is_owner = is_admin_or_mgr or bool(owner_candidates.intersection({
             inq.get('assigned_to'), inq.get('assigned_to_name'),
             inq.get('added_by'),
             inq.get('relationship_manager_id'), inq.get('relationship_manager_name'),
@@ -323,7 +325,7 @@ async def delete_school_inquiry(inquiry_id: str, user: dict = Depends(get_curren
         raise HTTPException(status_code=403, detail="Access denied.")
 
     user_id = user.get("user_id", user.get("id", ""))
-    is_admin = user.get("role") in ["admin", "super_admin"]
+    is_admin = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]
     is_owner = inquiry.get("assigned_to") == user_id or inquiry.get("added_by") == user_id
     is_manager = await can_manage_user(user, inquiry.get("assigned_to") or "")
     
@@ -382,8 +384,8 @@ async def delete_team_application(application_id: str, user: dict = Depends(get_
 @router.delete("/growth-partner-applications/{application_id}")
 async def delete_growth_partner_application(application_id: str, user: dict = Depends(get_current_user)):
     """Delete a growth partner application"""
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Only admins can delete applications")
+    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Only admins and managers can delete applications")
     
     result = await db.growth_partner_applications.delete_one({"id": application_id})
     if result.deleted_count == 0:
@@ -2872,8 +2874,8 @@ async def get_onboarding_tracker(
 @router.post("/schools/{school_id}/send-mou-email")
 async def send_mou_email(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Send MOU PDF as email attachment to school contacts"""
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin or manager only")
 
     school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
     if not school:
@@ -2966,8 +2968,8 @@ async def send_mou_email(school_id: str, data: dict, user: dict = Depends(get_cu
 @router.post("/schools/{school_id}/add-document")
 async def add_school_document(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Atomically append a document to school's documents array"""
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin or manager only")
     
     doc_entry = {
         "type": data.get("type", "General"),
@@ -3081,8 +3083,8 @@ async def upload_lms_students(school_id: str, data: dict, user: dict = Depends(g
 @router.post("/schools/{school_id}/po-preview")
 async def preview_po_products(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Preview the auto-computed PO products without submitting to vendor"""
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin or manager only")
     school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
@@ -3135,8 +3137,8 @@ async def preview_po_products(school_id: str, data: dict, user: dict = Depends(g
 @router.post("/schools/{school_id}/raise-po")
 async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Build PO products from onboarding data and submit to vendor panel"""
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin or manager only")
 
     school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
     if not school:
