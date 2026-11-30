@@ -4,25 +4,10 @@ on:
   push:
     branches:
       - main
-      - dev
-      - mobile-dev
-    paths:
-      - 'backend/**'
-      - '.github/workflows/backend-ci.yml'
-  pull_request:
-    branches:
-      - main
-      - dev
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
   workflow_dispatch:
-    inputs:
-      deploy_to_server:
-        description: 'Deploy to AWS Lightsail server after verification'
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -70,10 +55,7 @@ jobs:
     name: Deploy to AWS Lightsail Server
     needs: verify
     runs-on: ubuntu-latest
-    if: |
-      always() &&
-      needs.verify.result == 'success' &&
-      (github.ref == 'refs/heads/main' && github.event_name == 'push' || inputs.deploy_to_server == true)
+    if: needs.verify.result == 'success'
     timeout-minutes: 10
 
     steps:
