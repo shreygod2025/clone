@@ -4,7 +4,7 @@ import { getCachedData, setCachedData, invalidateCache } from '../utils/apiCache
 
 export const FranchiseCRMContext = createContext(null);
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || (process.env.NODE_ENV === 'production' ? 'https://api.oll.co' : '');
 const API_BASE = `${BACKEND_URL}/api/franchise-crm`;
 const LEADS_CACHE_TTL_MS = 60 * 1000;      // 60 seconds
 const ASSIGNEES_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes

@@ -1,7 +1,7 @@
 import fetchClient from '../utils/fetchClient';
 import { setupFetchCache } from '../utils/apiCache';
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || (process.env.NODE_ENV === 'production' ? 'https://api.oll.co' : '');
 
 export const api = fetchClient.create({
   baseURL: `${BACKEND_URL}/api`,
