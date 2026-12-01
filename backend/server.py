@@ -4305,6 +4305,9 @@ if _cors_origins_raw and _cors_origins_raw != '*':
 else:
     _allow_origins = []
 
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -4433,6 +4436,38 @@ async def _create_db_indexes():
         await db.school_payments.create_index("id", unique=True)
         await db.school_payments.create_index("school_id")
         await db.school_payments.create_index([("school_id", 1), ("created_at", -1)])
+
+        # Franchise CRM indexes (critical for fast lead listing, stage counts & tracksheet)
+        await db.franchise_leads.create_index("id", unique=True)
+        await db.franchise_leads.create_index("status")
+        await db.franchise_leads.create_index("assigned_to")
+        await db.franchise_leads.create_index("phone")
+        await db.franchise_leads.create_index([("created_at", -1)])
+        await db.franchise_leads.create_index([("status", 1), ("created_at", -1)])
+        await db.franchise_leads.create_index([("assigned_to", 1), ("created_at", -1)])
+        await db.franchise_crm_activities.create_index("lead_id")
+        await db.franchise_crm_activities.create_index([("day", 1), ("user_id", 1)])
+        await db.franchise_crm_activities.create_index([("timestamp", -1)])
+
+        # Users collection indexes (org chart & active user lookups)
+        await db.users.create_index("id")
+        await db.users.create_index("email")
+        await db.users.create_index("is_active")
+        await db.users.create_index("reports_to")
+
+        # Telecalling Contacts indexes
+        await db.telecalling_contacts.create_index("id")
+        await db.telecalling_contacts.create_index("call_type")
+        await db.telecalling_contacts.create_index([("call_type", 1), ("created_at", -1)])
+        await db.telecalling_contacts.create_index([("assigned_to", 1), ("status", 1)])
+
+        # File Management (Drive) & Audit Logs indexes
+        await db.file_management_items.create_index("id", unique=True)
+        await db.file_management_items.create_index([("parent_id", 1), ("type", -1), ("updated_at", -1)])
+        await db.file_management_items.create_index("owner_id")
+        await db.file_management_logs.create_index([("timestamp", -1)])
+        await db.file_management_logs.create_index([("item_id", 1), ("timestamp", -1)])
+        await db.file_management_logs.create_index([("action", 1), ("timestamp", -1)])
 
         # Notifications In-App indexes
         await db.notifications_inapp.create_index([("user_id", 1), ("created_at", -1)])

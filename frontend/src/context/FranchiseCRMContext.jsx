@@ -1,11 +1,13 @@
-import { createContext, useContext, useState, useCallback } from 'react';
+import { createContext, useContext, useState, useCallback, useRef } from 'react';
 import { useAuth } from './AuthContext';
-import { invalidateCache } from '../utils/apiCache';
+import { getCachedData, setCachedData, invalidateCache } from '../utils/apiCache';
 
 export const FranchiseCRMContext = createContext(null);
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
 const API_BASE = `${BACKEND_URL}/api/franchise-crm`;
+const LEADS_CACHE_TTL_MS = 60 * 1000;      // 60 seconds
+const ASSIGNEES_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 /**
  * Build a URL with query parameters, omitting undefined / null / empty values.
@@ -59,6 +61,9 @@ export const FranchiseCRMProvider = ({ children }) => {
   // Tracksheet state
   const [tracksheetData, setTracksheetData] = useState(null);
   const [tracksheetLoading, setTracksheetLoading] = useState(false);
+
+  // AbortController ref to cancel stale in-flight lead requests
+  const leadsAbortRef = useRef(null);
 
   /**
    * Core native fetch wrapper for Franchise CRM endpoints.
@@ -121,40 +126,76 @@ export const FranchiseCRMProvider = ({ children }) => {
   // ── Queries ──────────────────────────────────────────────────────────
 
   const fetchLeads = useCallback(
-    async ({ search, stage, assignee, limit = 1000, page } = {}) => {
+    async ({ search, stage, assignee, limit = 500, page, force = false, forceSync = false } = {}) => {
+      const params = {
+        search: search || undefined,
+        status: stage && stage !== 'all' ? stage : undefined,
+        assigned_to: assignee && assignee !== 'all' ? assignee : undefined,
+        page: page || undefined,
+        limit,
+        force_sync: forceSync ? true : undefined,
+      };
+
+      // Serve immediately from in-memory cache when fresh (0ms latency)
+      if (!force && !forceSync) {
+        const cached = getCachedData('/franchise-crm/leads', params);
+        if (cached) {
+          setLeads(cached.leads || []);
+          setTotalLeads(cached.total || 0);
+          setStatusCounts(cached.status_counts || {});
+          setLoading(false);
+          return cached;
+        }
+      }
+
+      // Cancel any previous in-flight leads request so rapid filter switches don't pile up
+      if (leadsAbortRef.current) {
+        leadsAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      leadsAbortRef.current = controller;
+
       setLoading(true);
       setError(null);
       try {
         const data = await crmFetch('/leads', {
           method: 'GET',
-          params: {
-            search: search || undefined,
-            status: stage && stage !== 'all' ? stage : undefined,
-            assigned_to: assignee && assignee !== 'all' ? assignee : undefined,
-            page: page || undefined,
-            limit,
-          },
+          params,
+          signal: controller.signal,
         });
         setLeads(data?.leads || []);
         setTotalLeads(data?.total || 0);
         setStatusCounts(data?.status_counts || {});
+        setCachedData('/franchise-crm/leads', data, LEADS_CACHE_TTL_MS, params);
         return data;
       } catch (err) {
+        if (err?.name === 'AbortError') return null;
         setError(err.message || 'Failed to load franchise leads');
         throw err;
       } finally {
-        setLoading(false);
+        if (leadsAbortRef.current === controller) {
+          setLoading(false);
+        }
       }
     },
     [crmFetch]
   );
 
-  const fetchAssignees = useCallback(async () => {
+  const fetchAssignees = useCallback(async ({ force = false } = {}) => {
+    if (!force) {
+      const cached = getCachedData('/franchise-crm/assignees');
+      if (cached) {
+        setAssignees(cached);
+        return cached;
+      }
+    }
     setLoadingAssignees(true);
     try {
       const data = await crmFetch('/assignees', { method: 'GET' });
-      setAssignees(data?.assignees || []);
-      return data?.assignees || [];
+      const list = data?.assignees || [];
+      setAssignees(list);
+      setCachedData('/franchise-crm/assignees', list, ASSIGNEES_CACHE_TTL_MS);
+      return list;
     } finally {
       setLoadingAssignees(false);
     }

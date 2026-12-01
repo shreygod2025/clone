@@ -206,20 +206,28 @@ export default function AdminFranchiseCRM() {
   const [isCustomNewBudget, setIsCustomNewBudget] = useState(false);
   const [savingNewLead, setSavingNewLead] = useState(false);
 
+  // Debounce search so typing doesn't fire a network request on every keystroke
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   // Fetch leads via FranchiseCRMContext
-  const fetchLeads = useCallback(async () => {
+  const fetchLeads = useCallback(async (opts = {}) => {
     try {
       await fetchLeadsFromContext({
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         stage: selectedStage,
         assignee: selectedAssignee,
-        limit: 1000,
+        limit: 500,
+        ...opts,
       });
     } catch (err) {
       console.error('Failed to load franchise leads:', err);
       toast.error(err?.message || 'Failed to load franchise leads');
     }
-  }, [fetchLeadsFromContext, search, selectedStage, selectedAssignee]);
+  }, [fetchLeadsFromContext, debouncedSearch, selectedStage, selectedAssignee]);
 
   // Fetch assignees via FranchiseCRMContext
   const fetchAssignees = useCallback(async () => {
@@ -368,7 +376,7 @@ export default function AdminFranchiseCRM() {
   const handleSyncTelecalling = async () => {
     setSyncingTelecalling(true);
     try {
-      await fetchLeads();
+      await fetchLeads({ force: true, forceSync: true });
       toast.success('Synchronized with Telecalling & database!');
     } catch {
       toast.error('Sync failed');

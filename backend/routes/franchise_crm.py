@@ -6,10 +6,12 @@ schedule calls, demos, and follow-ups, and view performance track sheet reports.
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import logging
 import re
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
@@ -392,123 +394,168 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
         logger.warning("Error syncing franchise lead to telecalling: %s", exc)
 
 
-async def _sync_growth_partners_franchise_leads() -> None:
-    """Sync partners & telecalling franchise contacts into franchise_leads collection."""
+_LAST_FRANCHISE_SYNC_TS: float = 0.0
+_FRANCHISE_SYNC_TTL_SECONDS: float = 300.0  # Sync at most once every 5 minutes unless forced
+_FRANCHISE_SYNC_RUNNING: bool = False
+
+
+async def _sync_growth_partners_franchise_leads(force: bool = False) -> None:
+    """Sync partners & telecalling franchise contacts into franchise_leads collection.
+    Uses single-pass in-memory deduplication + bulk insert and a 5-minute TTL so
+    GET /franchise-crm/leads never suffers from N+1 MongoDB round-trips.
+    """
+    global _LAST_FRANCHISE_SYNC_TS, _FRANCHISE_SYNC_RUNNING
+    now_mono = time.monotonic()
+    if _FRANCHISE_SYNC_RUNNING:
+        return
+    if not force and _LAST_FRANCHISE_SYNC_TS and (now_mono - _LAST_FRANCHISE_SYNC_TS) < _FRANCHISE_SYNC_TTL_SECONDS:
+        return
+
+    _FRANCHISE_SYNC_RUNNING = True
     try:
-        # Check partners collection
-        partner_items = await db.partners.find({}).to_list(100)
+        # Fetch existing lead IDs/phones + candidate partners + telecalling franchise contacts in parallel
+        existing_docs, partner_items, tc_franchise = await asyncio.gather(
+            db.franchise_leads.find({}, {"_id": 0, "id": 1, "phone": 1}).to_list(5000),
+            db.partners.find({}, {"_id": 0}).to_list(200),
+            db.telecalling_contacts.find({"call_type": "franchise"}, {"_id": 0}).to_list(200),
+        )
+
+        existing_ids = {d.get("id") for d in existing_docs if d.get("id")}
+        existing_phones = {
+            _norm_phone(str(d.get("phone") or ""))
+            for d in existing_docs
+            if d.get("phone")
+        }
+        existing_phones.discard("")
+
+        skip_phones = {"8645177177", "0987654321", "9876543214", "1234567890"}
+        skip_names = ("tester", "qwerty", "dummy", "test lead")
+        to_insert: List[dict] = []
+
         for p in partner_items:
             name_lower = (p.get("name") or "").strip().lower()
-            if any(t in name_lower for t in ["tester", "qwerty", "dummy", "test lead"]):
+            if any(t in name_lower for t in skip_names):
                 continue
             raw_phone = str(p.get("phone") or "")
             norm = _norm_phone(raw_phone)
-            if not norm or len(norm) < 7 or norm in ["8645177177", "0987654321", "9876543214", "1234567890"]:
+            if not norm or len(norm) < 7 or norm in skip_phones:
                 continue
-            q = {"$or": [{"id": p.get("id")}, {"phone": {"$regex": norm + "$" if norm else ""}}]}
-            existing = await db.franchise_leads.find_one(q)
-            if not existing:
-                now_iso = p.get("created_at") or datetime.now(timezone.utc).isoformat()
-                lead_doc = {
-                    "id": p.get("id") or str(uuid.uuid4()),
-                    "name": p.get("name") or "Franchise Lead",
-                    "phone": raw_phone,
-                    "email": p.get("email") or "",
-                    "city": p.get("city") or "",
-                    "state": p.get("state") or "",
-                    "occupation": p.get("occupation") or p.get("category") or "",
-                    "has_space": p.get("has_space") or "looking",
-                    "investment_budget": p.get("investment_budget") or "₹2.5 Lakhs",
-                    "source": p.get("source") or "Growth Partner Franchise",
-                    "details": p.get("details") or p.get("notes") or "",
-                    "notes": p.get("notes") or "",
-                    "status": "converted" if p.get("status") == "approved" else "new",
-                    "assigned_to": p.get("assigned_to") or "",
-                    "assigned_to_name": p.get("assigned_to_name") or "",
-                    "assigned_to_email": "",
-                    "assigned_to_role": "",
-                    "assigned_by": "",
-                    "assigned_by_name": "",
-                    "assigned_at": p.get("created_at") or now_iso,
-                    "call_status": "none",
-                    "scheduled_call_at": None,
-                    "call_notes": "",
-                    "calls_count": 0,
-                    "last_call_at": None,
-                    "demo_status": "none",
-                    "scheduled_demo_at": None,
-                    "demo_type": "online_meet",
-                    "demo_link": "",
-                    "demo_notes": "",
-                    "demos_count": 0,
-                    "last_demo_at": None,
-                    "followup_status": "none",
-                    "next_followup_at": None,
-                    "followup_notes": "",
-                    "followups_count": 0,
-                    "comments": [],
-                    "created_at": now_iso,
-                    "updated_at": now_iso,
-                }
-                await db.franchise_leads.insert_one(lead_doc)
+            pid = p.get("id")
+            if (pid and pid in existing_ids) or norm in existing_phones:
+                continue
 
-        # Check telecalling contacts with call_type='franchise'
-        tc_franchise = await db.telecalling_contacts.find({"call_type": "franchise"}).to_list(100)
+            now_iso = p.get("created_at") or datetime.now(timezone.utc).isoformat()
+            lead_id = pid or str(uuid.uuid4())
+            existing_ids.add(lead_id)
+            existing_phones.add(norm)
+            to_insert.append({
+                "id": lead_id,
+                "name": p.get("name") or "Franchise Lead",
+                "phone": raw_phone,
+                "email": p.get("email") or "",
+                "city": p.get("city") or "",
+                "state": p.get("state") or "",
+                "occupation": p.get("occupation") or p.get("category") or "",
+                "has_space": p.get("has_space") or "looking",
+                "investment_budget": p.get("investment_budget") or "₹2,50,000",
+                "source": p.get("source") or "Growth Partner Franchise",
+                "details": p.get("details") or p.get("notes") or "",
+                "notes": p.get("notes") or "",
+                "status": "converted" if p.get("status") == "approved" else "new",
+                "assigned_to": p.get("assigned_to") or "",
+                "assigned_to_name": p.get("assigned_to_name") or "",
+                "assigned_to_email": "",
+                "assigned_to_role": "",
+                "assigned_by": "",
+                "assigned_by_name": "",
+                "assigned_at": p.get("created_at") or now_iso,
+                "call_status": "none",
+                "scheduled_call_at": None,
+                "call_notes": "",
+                "calls_count": 0,
+                "last_call_at": None,
+                "demo_status": "none",
+                "scheduled_demo_at": None,
+                "demo_type": "online_meet",
+                "demo_link": "",
+                "demo_notes": "",
+                "demos_count": 0,
+                "last_demo_at": None,
+                "followup_status": "none",
+                "next_followup_at": None,
+                "followup_notes": "",
+                "followups_count": 0,
+                "comments": [],
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            })
+
         for tc in tc_franchise:
             name_lower = (tc.get("name") or "").strip().lower()
-            if any(t in name_lower for t in ["tester", "qwerty", "dummy", "test lead"]):
+            if any(t in name_lower for t in skip_names):
                 continue
             raw_phone = str(tc.get("phone") or "")
             norm = _norm_phone(raw_phone)
-            if not norm or len(norm) < 7 or norm in ["8645177177", "0987654321", "9876543214", "1234567890"]:
+            if not norm or len(norm) < 7 or norm in skip_phones:
                 continue
-            existing = await db.franchise_leads.find_one({"$or": [{"id": tc.get("id")}, {"phone": {"$regex": norm + "$"}}]})
-            if not existing:
-                now_iso = tc.get("created_at") or datetime.now(timezone.utc).isoformat()
-                lead_doc = {
-                    "id": tc.get("id") or str(uuid.uuid4()),
-                    "name": tc.get("name") or "Franchise Lead",
-                    "phone": raw_phone,
-                    "email": tc.get("email") or "",
-                    "city": tc.get("city") or "",
-                    "state": "",
-                    "occupation": tc.get("role") or "",
-                    "has_space": "looking",
-                    "investment_budget": "₹2.5 Lakhs",
-                    "source": tc.get("source") or "Franchise Leads",
-                    "details": tc.get("notes") or "",
-                    "notes": tc.get("notes") or "",
-                    "status": tc.get("status") or "new",
-                    "assigned_to": tc.get("assigned_to") or "",
-                    "assigned_to_name": tc.get("assigned_to_name") or "",
-                    "assigned_to_email": "",
-                    "assigned_to_role": "",
-                    "assigned_by": "",
-                    "assigned_by_name": "",
-                    "assigned_at": tc.get("created_at") or now_iso,
-                    "call_status": "completed" if tc.get("call_picked") == "yes" else "none",
-                    "scheduled_call_at": None,
-                    "call_notes": "",
-                    "calls_count": 1 if tc.get("call_picked") else 0,
-                    "last_call_at": None,
-                    "demo_status": "scheduled" if tc.get("meeting_at") else "none",
-                    "scheduled_demo_at": tc.get("meeting_at"),
-                    "demo_type": "online_meet",
-                    "demo_link": "",
-                    "demo_notes": "",
-                    "demos_count": 1 if tc.get("meeting_at") else 0,
-                    "last_demo_at": None,
-                    "followup_status": "scheduled" if tc.get("followup_at") else "none",
-                    "next_followup_at": tc.get("followup_at"),
-                    "followup_notes": "",
-                    "followups_count": 1 if tc.get("followup_at") else 0,
-                    "comments": [],
-                    "created_at": now_iso,
-                    "updated_at": now_iso,
-                }
-                await db.franchise_leads.insert_one(lead_doc)
+            tc_id = tc.get("id")
+            if (tc_id and tc_id in existing_ids) or norm in existing_phones:
+                continue
+
+            now_iso = tc.get("created_at") or datetime.now(timezone.utc).isoformat()
+            lead_id = tc_id or str(uuid.uuid4())
+            existing_ids.add(lead_id)
+            existing_phones.add(norm)
+            to_insert.append({
+                "id": lead_id,
+                "name": tc.get("name") or "Franchise Lead",
+                "phone": raw_phone,
+                "email": tc.get("email") or "",
+                "city": tc.get("city") or "",
+                "state": "",
+                "occupation": tc.get("role") or "",
+                "has_space": "looking",
+                "investment_budget": "₹2,50,000",
+                "source": tc.get("source") or "Franchise Leads",
+                "details": tc.get("notes") or "",
+                "notes": tc.get("notes") or "",
+                "status": tc.get("status") or "new",
+                "assigned_to": tc.get("assigned_to") or "",
+                "assigned_to_name": tc.get("assigned_to_name") or "",
+                "assigned_to_email": "",
+                "assigned_to_role": "",
+                "assigned_by": "",
+                "assigned_by_name": "",
+                "assigned_at": tc.get("created_at") or now_iso,
+                "call_status": "completed" if tc.get("call_picked") == "yes" else "none",
+                "scheduled_call_at": None,
+                "call_notes": "",
+                "calls_count": 1 if tc.get("call_picked") else 0,
+                "last_call_at": None,
+                "demo_status": "scheduled" if tc.get("meeting_at") else "none",
+                "scheduled_demo_at": tc.get("meeting_at"),
+                "demo_type": "online_meet",
+                "demo_link": "",
+                "demo_notes": "",
+                "demos_count": 1 if tc.get("meeting_at") else 0,
+                "last_demo_at": None,
+                "followup_status": "scheduled" if tc.get("followup_at") else "none",
+                "next_followup_at": tc.get("followup_at"),
+                "followup_notes": "",
+                "followups_count": 1 if tc.get("followup_at") else 0,
+                "comments": [],
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            })
+
+        if to_insert:
+            await db.franchise_leads.insert_many(to_insert, ordered=False)
+
+        _LAST_FRANCHISE_SYNC_TS = time.monotonic()
     except Exception as exc:
         logger.warning("Error syncing growth_partners/telecalling to franchise_leads: %s", exc)
+    finally:
+        _FRANCHISE_SYNC_RUNNING = False
 
 
 # ── Pydantic Request Models ──────────────────────────────────────────
@@ -955,13 +1002,22 @@ async def list_franchise_leads(
     date_to: Optional[str] = None,
     page: int = 1,
     limit: int = 50,
+    force_sync: bool = False,
     user: dict = Depends(get_current_user),
 ):
     """List franchise CRM leads with status, assignee, and date range filters.
     Managers/Admins see all leads. Non-managers only see leads assigned to them.
     """
     _require_franchise_access(user)
-    await _sync_growth_partners_franchise_leads()
+    if force_sync:
+        await _sync_growth_partners_franchise_leads(force=True)
+    else:
+        # Run TTL-throttled sync in the background so GET /leads responds immediately
+        if not _FRANCHISE_SYNC_RUNNING and (
+            not _LAST_FRANCHISE_SYNC_TS
+            or (time.monotonic() - _LAST_FRANCHISE_SYNC_TS) >= _FRANCHISE_SYNC_TTL_SECONDS
+        ):
+            asyncio.create_task(_sync_growth_partners_franchise_leads(force=False))
 
     is_mgr = _is_manager(user)
     effective_status = status or stage
@@ -1022,20 +1078,19 @@ async def list_franchise_leads(
             date_q["$lte"] = date_to + "T23:59:59"
         query["created_at"] = date_q
 
-    total_count = await db.franchise_leads.count_documents(query)
     skip = (page - 1) * limit
-    leads = await db.franchise_leads.find(
-        query,
-        {"_id": 0}
-    ).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
-
-    # Compute quick stats
     stats_match = {} if _is_admin(user) else (fm_scope if is_mgr else {"assigned_to": curr_uid})
     stats_pipeline = [
         {"$match": stats_match},
         {"$group": {"_id": "$status", "count": {"$sum": 1}}},
     ]
-    status_counts_raw = await db.franchise_leads.aggregate(stats_pipeline).to_list(20)
+
+    # Run count, leads fetch, and status stats concurrently in 1 round-trip window
+    total_count, leads, status_counts_raw = await asyncio.gather(
+        db.franchise_leads.count_documents(query),
+        db.franchise_leads.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit),
+        db.franchise_leads.aggregate(stats_pipeline).to_list(20),
+    )
     status_counts = {item["_id"]: item["count"] for item in status_counts_raw if item.get("_id")}
 
     return {
@@ -1994,21 +2049,19 @@ async def list_franchise_assignees(
     """
     _require_franchise_access(user)
 
-    # Fetch active roles to map role names
-    roles_list = await db.roles.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(100)
-    role_map = {r["id"]: r.get("name") for r in roles_list if r.get("id")}
-
-    team_users = await db.team_users.find(
-        {"is_active": {"$ne": False}},
-        {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_id": 1, "user_type": 1}
-    ).sort("name", 1).to_list(150)
-
-    # Query counts of currently assigned franchise leads per user
     pipeline = [
         {"$match": {"assigned_to": {"$exists": True, "$ne": ""}}},
         {"$group": {"_id": "$assigned_to", "count": {"$sum": 1}}},
     ]
-    counts_raw = await db.franchise_leads.aggregate(pipeline).to_list(200)
+    roles_list, team_users, counts_raw = await asyncio.gather(
+        db.roles.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(100),
+        db.team_users.find(
+            {"is_active": {"$ne": False}},
+            {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_id": 1, "user_type": 1}
+        ).sort("name", 1).to_list(150),
+        db.franchise_leads.aggregate(pipeline).to_list(200),
+    )
+    role_map = {r["id"]: r.get("name") for r in roles_list if r.get("id")}
     assigned_counts = {item["_id"]: item["count"] for item in counts_raw if item.get("_id")}
 
     formatted = []
