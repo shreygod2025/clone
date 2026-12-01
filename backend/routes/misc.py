@@ -14,7 +14,7 @@ import json
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any, Union
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Query, BackgroundTasks, Request, Header
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Query, BackgroundTasks, Request, Header
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
@@ -1778,19 +1778,23 @@ async def get_cloudinary_signature(
         "resource_type": resource_type
     }
 
-# File Upload Endpoint - Uses Cloudinary for cloud storage
+# File Upload Endpoint - Uses Cloudinary for cloud storage (with retry, no MongoDB base64 fallback)
+MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_CLOUDINARY_RETRIES = 3
+
 @router.post("/upload")
 async def upload_file(
     file: UploadFile = File(...),
-    type: str = "general",
+    type: str = Form("general"),
     user: dict = Depends(get_current_user),
 ):
-    """Upload a file to Cloudinary cloud storage.
+    """Upload a file to Cloudinary cloud storage with retry logic.
 
     SEC-003: authenticated callers only — anonymous access would let
     anyone burn Cloudinary storage/bandwidth and host content on our
     domain.
     """
+    logger = logging.getLogger("upload")
 
     # SEC-003 hardening: only allowlisted `type` values so a caller can't
     # scatter uploads across arbitrary Cloudinary folders.
@@ -1799,84 +1803,110 @@ async def upload_file(
         type = "general"
 
     allowed_extensions = {'.pdf', '.doc', '.docx', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.heic', '.heif', '.xlsx', '.xls', '.csv', '.ppt', '.pptx'}
-    file_ext = Path(file.filename).suffix.lower()
+    raw_filename = (file.filename or "").strip()
+    file_ext = Path(raw_filename).suffix.lower() if raw_filename else ""
+
+    # Fallback extension inference from MIME type (e.g. mobile camera blobs)
+    if not file_ext and file.content_type:
+        mime_to_ext = {
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/png": ".png",
+            "image/webp": ".webp",
+            "image/gif": ".gif",
+            "image/heic": ".heic",
+            "image/heif": ".heif",
+            "application/pdf": ".pdf",
+        }
+        file_ext = mime_to_ext.get(file.content_type.lower(), "")
 
     if file_ext not in allowed_extensions:
+        await file.close()
         raise HTTPException(status_code=400, detail="File type not allowed")
-    
-    # Check file size (max 10MB)
-    content = await file.read()
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large (max 10MB)")
-    
-    # Generate unique public_id — include file extension so Cloudinary serves with correct Content-Type
-    unique_id = f"{type}_{uuid.uuid4().hex}{file_ext}"
-    folder = f"oll_{type}"
-    
-    # Determine resource type for Cloudinary
-    image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif'}
-    resource_type = "image" if file_ext in image_extensions else "raw"
-    
+
     try:
-        # Upload to Cloudinary
-        result = _get_cloudinary().uploader.upload(
-            BytesIO(content),
-            public_id=unique_id,
-            folder=folder,
-            resource_type=resource_type,
-            overwrite=True
-        )
-        
-        # Get the secure URL
+        # Read & enforce strict 10 MB file size limit
+        content = await file.read()
+        if len(content) > MAX_UPLOAD_SIZE_BYTES:
+            size_mb = len(content) / (1024 * 1024)
+            raise HTTPException(
+                status_code=413,
+                detail=f"File is too large ({size_mb:.2f} MB). Maximum allowed file size is 10 MB.",
+            )
+
+        # Determine resource type for Cloudinary
+        image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif'}
+        resource_type = "image" if file_ext in image_extensions else "raw"
+
+        # For images, omit extension from public_id so Cloudinary doesn't create double extensions (.jpg.jpg)
+        base_id = f"{type}_{uuid.uuid4().hex}"
+        public_id = base_id if resource_type == "image" else f"{base_id}{file_ext}"
+        unique_filename = f"{base_id}{file_ext}"
+        folder = f"oll_{type}"
+
+        last_error = None
+        result = None
+
+        for attempt in range(1, MAX_CLOUDINARY_RETRIES + 1):
+            buf = None
+            try:
+                buf = BytesIO(content)
+                result = await asyncio.to_thread(
+                    _get_cloudinary().uploader.upload,
+                    buf,
+                    public_id=public_id,
+                    folder=folder,
+                    resource_type=resource_type,
+                    overwrite=True,
+                )
+                if result and result.get("secure_url"):
+                    break
+                raise RuntimeError("Cloudinary returned empty secure_url")
+            except Exception as exc:
+                last_error = exc
+                logger.warning(
+                    "Cloudinary upload attempt %d/%d failed for %s: %s",
+                    attempt,
+                    MAX_CLOUDINARY_RETRIES,
+                    raw_filename or unique_filename,
+                    exc,
+                )
+                if attempt < MAX_CLOUDINARY_RETRIES:
+                    await asyncio.sleep(0.5 * attempt)
+            finally:
+                if buf is not None:
+                    buf.close()
+
+        if not result or not result.get("secure_url"):
+            logger.error(
+                "Cloudinary upload failed after %d attempts for %s: %s",
+                MAX_CLOUDINARY_RETRIES,
+                raw_filename or unique_filename,
+                last_error,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"Cloudinary upload failed after {MAX_CLOUDINARY_RETRIES} attempts. Please try again.",
+            )
+
         file_url = result.get("secure_url")
-        
-        # Store reference in MongoDB for tracking
+
+        # Store metadata reference in MongoDB (URL only — no base64 file storage)
         file_doc = {
-            "filename": unique_id,
-            "original_name": file.filename,
+            "filename": unique_filename,
+            "original_name": raw_filename or unique_filename,
             "cloudinary_public_id": result.get("public_id"),
             "cloudinary_url": file_url,
             "resource_type": resource_type,
             "size": len(content),
             "type": type,
-            "uploaded_at": datetime.now(timezone.utc).isoformat()
-        }
-        await db.uploaded_files.insert_one(file_doc)
-        
-        return {"url": file_url, "filename": unique_id, "public_id": result.get("public_id")}
-        
-    except Exception as e:
-        # Fallback to MongoDB storage if Cloudinary fails
-        import base64
-        unique_filename = unique_id  # unique_id already includes file_ext
-        
-        content_types = {
-            '.pdf': 'application/pdf',
-            '.doc': 'application/msword',
-            '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            '.png': 'image/png',
-            '.jpg': 'image/jpeg',
-            '.jpeg': 'image/jpeg',
-            '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            '.xls': 'application/vnd.ms-excel',
-            '.csv': 'text/csv'
-        }
-        content_type = content_types.get(file_ext, 'application/octet-stream')
-        
-        file_doc = {
-            "filename": unique_filename,
-            "original_name": file.filename,
-            "content_type": content_type,
-            "data": base64.b64encode(content).decode('utf-8'),
-            "size": len(content),
-            "type": type,
             "uploaded_at": datetime.now(timezone.utc).isoformat(),
-            "storage": "mongodb_fallback"
         }
         await db.uploaded_files.insert_one(file_doc)
-        
-        file_url = f"/api/files/{unique_filename}"
-        return {"url": file_url, "filename": unique_filename, "fallback": True}
+
+        return {"url": file_url, "filename": unique_filename, "public_id": result.get("public_id")}
+    finally:
+        await file.close()
 
 
 # Alias used by the admin blog form + RichTextEditor — same payload shape so

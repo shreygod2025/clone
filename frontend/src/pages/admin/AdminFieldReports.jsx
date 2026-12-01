@@ -129,12 +129,48 @@ const reverseGeocode = async (lat, lon) => {
   } catch { return null; }
 };
 
+const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_UPLOAD_RETRIES = 3;
+
 const uploadImage = async (file, getAuthHeaders) => {
-  const fd = new FormData();
-  fd.append('file', file);
-  fd.append('type', 'images');
-  const res = await fetchClient.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
-  return res.data.url;
+  if (!file) throw new Error('No file selected');
+  if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+    const msg = `File is too large (${sizeMb} MB). Maximum allowed file size is 10 MB.`;
+    throw new Error(msg);
+  }
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= MAX_UPLOAD_RETRIES; attempt += 1) {
+    let fd = null;
+    try {
+      fd = new FormData();
+      fd.append('file', file);
+      fd.append('type', 'images');
+      const res = await fetchClient.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
+      if (res?.data?.url) {
+        return res.data.url;
+      }
+      throw new Error('Upload succeeded without a valid file URL');
+    } catch (err) {
+      lastError = err;
+      const status = err?.response?.status || err?.status;
+      // Do not retry client validation errors (e.g. 400 invalid type, 413 > 10 MB)
+      if (status === 400 || status === 413 || status === 401 || status === 403) {
+        throw new Error(err?.response?.data?.detail || err?.message || 'Photo upload failed');
+      }
+      if (attempt < MAX_UPLOAD_RETRIES) {
+        await new Promise((r) => setTimeout(r, 500 * attempt));
+      }
+    } finally {
+      fd = null;
+    }
+  }
+  throw new Error(
+    lastError?.response?.data?.detail ||
+    lastError?.message ||
+    'Photo upload failed after multiple attempts. Please try again.'
+  );
 };
 
 // Live camera capture — opens the actual camera stream (works on desktop too
@@ -388,7 +424,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
       setForm((f) => ({ ...f, photo_url: url }));
       toast.success('Photo captured');
     } catch (e) {
-      toast.error('Photo upload failed');
+      toast.error(e?.response?.data?.detail || e?.message || 'Photo upload failed');
     }
   };
 
@@ -1016,7 +1052,7 @@ export default function AdminFieldReports() {
     try {
       try { const c = await getCoords(); lat = c.lat; lon = c.lon; } catch {/* optional */}
       try { photo_url = await uploadImage(file, getAuthHeaders); }
-      catch { toast.error('Photo upload failed'); setBusy(false); return; }
+      catch (err) { toast.error(err?.response?.data?.detail || err?.message || 'Photo upload failed'); setBusy(false); return; }
       const res = await fetchClient.post(`${API}/field-reports/checkin`,
         { latitude: lat, longitude: lon, photo_url }, { headers: getAuthHeaders() });
       setCurrent(res.data);
