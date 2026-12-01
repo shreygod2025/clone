@@ -122,6 +122,7 @@ const FranchiseLandingPage = lazy(() => import('../pages/franchise/FranchiseLand
 
 // Admin Pages
 const AdminLogin = lazy(() => import('../pages/admin/AdminLogin'));
+const AdminFileManagement = lazy(() => import('../pages/admin/AdminFileManagement'));
 const ForgotPassword = lazy(() => import('../pages/ForgotPassword'));
 const AdminDashboard = lazy(() => import('../pages/admin/AdminDashboard'));
 const AdminStudentCRM = lazy(() => import('../pages/admin/AdminStudentCRM'));
@@ -540,6 +541,7 @@ export const AppRoutes = () => {
           <Route path="/admin/tasks" element={<ProtectedRoute><AdminTasks /></ProtectedRoute>} />
           <Route path="/admin/projects" element={<ProtectedRoute><AdminProjects /></ProtectedRoute>} />
           <Route path="/admin/my-space" element={<ProtectedRoute><AdminMySpace /></ProtectedRoute>} />
+          <Route path="/admin/file-management" element={<ProtectedRoute><AdminFileManagement /></ProtectedRoute>} />
           <Route path="/admin/projects/:id" element={<ProtectedRoute><AdminProjectDetail /></ProtectedRoute>} />
           <Route path="/admin/support" element={<ProtectedRoute permission="support"><AdminSupportUnified /></ProtectedRoute>} />
           <Route path="/admin/requirements" element={<ProtectedRoute permission="requirements"><AdminRequirements /></ProtectedRoute>} />

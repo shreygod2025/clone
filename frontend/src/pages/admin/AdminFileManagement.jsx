@@ -1,0 +1,1182 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminLayout } from './AdminDashboard';
+import { useAuth } from '../../context/AuthContext';
+import fetchClient from '@/utils/fetchClient';
+import { toast } from 'sonner';
+import {
+  Folder, FileText, Upload, FolderPlus, FilePlus, Search,
+  Download, Share2, Trash2, Edit3, Eye, ChevronRight, Home,
+  RefreshCw, LayoutGrid, List, Shield, Users, Clock, Cloud,
+  HardDrive, Lock, Check, X, History, Save
+} from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
+
+const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+
+const formatBytes = (bytes) => {
+  if (!bytes && bytes !== 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+const formatDateTime = (iso) => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+};
+
+export default function AdminFileManagement() {
+  const { user, getAuthHeaders } = useAuth();
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+
+  // Navigation & view state
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my_drive' | 'shared' | 'logs'
+  const [currentFolderId, setCurrentFolderId] = useState(null);
+  const [breadcrumbs, setBreadcrumbs] = useState([]);
+  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
+  const [search, setSearch] = useState('');
+
+  // Data state
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [r2Status, setR2Status] = useState({ r2_configured: false, bucket_name: null });
+  const [allUsers, setAllUsers] = useState([]);
+
+  // Logs state
+  const [logs, setLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logActionFilter, setLogActionFilter] = useState('all'); // 'all' | 'read' | 'write'
+
+  // Modals state
+  const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+
+  const [showNewFileModal, setShowNewFileModal] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+  const [newFileContent, setNewFileContent] = useState('');
+  const [creatingFile, setCreatingFile] = useState(false);
+
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef(null);
+
+  // Viewer / Editor Modal
+  const [activeFile, setActiveFile] = useState(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [editFileName, setEditFileName] = useState('');
+  const [editFileContent, setEditFileContent] = useState('');
+  const [savingFile, setSavingFile] = useState(false);
+
+  // Rename Modal
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+
+  // Share / Permissions Modal
+  const [shareTarget, setShareTarget] = useState(null);
+  const [sharePermissions, setSharePermissions] = useState([]);
+  const [selectedShareUserId, setSelectedShareUserId] = useState('');
+  const [selectedShareAccess, setSelectedShareAccess] = useState('read');
+  const [savingShare, setSavingShare] = useState(false);
+
+  // Load R2 status & active users for sharing
+  useEffect(() => {
+    const headers = getAuthHeaders();
+    fetchClient
+      .get(`${API}/file-management/status`, { headers, skipCache: true })
+      .then((res) => setR2Status(res.data || {}))
+      .catch(() => {});
+
+    fetchClient
+      .get(`${API}/users`, { headers, params: { active_only: true }, skipCache: true })
+      .then((res) => setAllUsers(Array.isArray(res.data) ? res.data : []))
+      .catch(() => {});
+  }, [getAuthHeaders]);
+
+  // Fetch Drive items
+  const fetchItems = useCallback(async () => {
+    if (activeTab === 'logs') return;
+    setLoading(true);
+    try {
+      const res = await fetchClient.get(`${API}/file-management/items`, {
+        headers: getAuthHeaders(),
+        params: {
+          parent_id: currentFolderId || undefined,
+          search: search.trim() || undefined,
+          scope: activeTab,
+        },
+        skipCache: true,
+      });
+      setItems(res.data?.items || []);
+      setBreadcrumbs(res.data?.breadcrumbs || []);
+      if (res.data?.r2_configured !== undefined) {
+        setR2Status((prev) => ({ ...prev, r2_configured: res.data.r2_configured }));
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || 'Failed to load files');
+    } finally {
+      setLoading(false);
+    }
+  }, [activeTab, currentFolderId, search, getAuthHeaders]);
+
+  // Fetch Audit Logs
+  const fetchLogs = useCallback(async () => {
+    setLogsLoading(true);
+    try {
+      const res = await fetchClient.get(`${API}/file-management/logs`, {
+        headers: getAuthHeaders(),
+        params: {
+          action: logActionFilter === 'all' ? undefined : logActionFilter,
+          limit: 200,
+        },
+        skipCache: true,
+      });
+      setLogs(res.data?.logs || []);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to load audit logs');
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [logActionFilter, getAuthHeaders]);
+
+  useEffect(() => {
+    if (activeTab === 'logs') {
+      fetchLogs();
+    } else {
+      fetchItems();
+    }
+  }, [activeTab, fetchItems, fetchLogs]);
+
+  // Create Folder
+  const handleCreateFolder = async (e) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) {
+      toast.error('Folder name is required');
+      return;
+    }
+    setCreatingFolder(true);
+    try {
+      await fetchClient.post(
+        `${API}/file-management/folders`,
+        { name: newFolderName.trim(), parent_id: currentFolderId },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('Folder created');
+      setShowNewFolderModal(false);
+      setNewFolderName('');
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || 'Failed to create folder');
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
+
+  // Create Editable Text File
+  const handleCreateFile = async (e) => {
+    e.preventDefault();
+    if (!newFileName.trim()) {
+      toast.error('File name is required');
+      return;
+    }
+    setCreatingFile(true);
+    try {
+      await fetchClient.post(
+        `${API}/file-management/files/create`,
+        {
+          name: newFileName.trim(),
+          parent_id: currentFolderId,
+          content: newFileContent,
+        },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('File created');
+      setShowNewFileModal(false);
+      setNewFileName('');
+      setNewFileContent('');
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || 'Failed to create file');
+    } finally {
+      setCreatingFile(false);
+    }
+  };
+
+  // Upload File to Cloudflare R2
+  const handleUploadFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (currentFolderId) fd.append('parent_id', currentFolderId);
+      await fetchClient.post(`${API}/file-management/files/upload`, fd, {
+        headers: getAuthHeaders(),
+      });
+      toast.success(`Uploaded "${file.name}"`);
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || 'Upload failed');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  // Open Folder or File
+  const handleOpenItem = async (item) => {
+    if (item.type === 'folder') {
+      setCurrentFolderId(item.id);
+      return;
+    }
+    setFileLoading(true);
+    setActiveFile(item);
+    try {
+      const res = await fetchClient.get(`${API}/file-management/items/${item.id}`, {
+        headers: getAuthHeaders(),
+        skipCache: true,
+      });
+      const full = res.data;
+      setActiveFile(full);
+      setEditFileName(full.name || '');
+      setEditFileContent(full.text_content ?? '');
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to open file');
+      setActiveFile(null);
+    } finally {
+      setFileLoading(false);
+    }
+  };
+
+  // Save File Edits
+  const handleSaveFileEdits = async () => {
+    if (!activeFile) return;
+    setSavingFile(true);
+    try {
+      const res = await fetchClient.put(
+        `${API}/file-management/items/${activeFile.id}`,
+        {
+          name: editFileName.trim() || activeFile.name,
+          content: activeFile.is_editable_text ? editFileContent : undefined,
+        },
+        { headers: getAuthHeaders() }
+      );
+      setActiveFile(res.data);
+      toast.success('File saved');
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || 'Failed to save changes');
+    } finally {
+      setSavingFile(false);
+    }
+  };
+
+  // Download File
+  const handleDownloadFile = async (item) => {
+    try {
+      const res = await fetchClient.get(`${API}/file-management/items/${item.id}/download`, {
+        headers: getAuthHeaders(),
+        responseType: 'blob',
+        skipCache: true,
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.name;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Downloading "${item.name}"`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to download file');
+    }
+  };
+
+  // Rename Item
+  const openRenameModal = (item) => {
+    setRenameTarget(item);
+    setRenameValue(item.name || '');
+  };
+
+  const handleConfirmRename = async (e) => {
+    e.preventDefault();
+    if (!renameTarget || !renameValue.trim()) return;
+    setSavingRename(true);
+    try {
+      await fetchClient.put(
+        `${API}/file-management/items/${renameTarget.id}`,
+        { name: renameValue.trim() },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('Renamed successfully');
+      setRenameTarget(null);
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Rename failed');
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
+  // Delete Item
+  const handleDeleteItem = async (item) => {
+    const msg =
+      item.type === 'folder'
+        ? `Delete folder "${item.name}" and everything inside it?`
+        : `Permanently delete file "${item.name}"?`;
+    if (!window.confirm(msg)) return;
+    try {
+      await fetchClient.delete(`${API}/file-management/items/${item.id}`, {
+        headers: getAuthHeaders(),
+      });
+      toast.success(`Deleted "${item.name}"`);
+      if (activeFile?.id === item.id) setActiveFile(null);
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Delete failed');
+    }
+  };
+
+  // Share / Access Management
+  const openShareModal = (item) => {
+    setShareTarget(item);
+    setSharePermissions(item.permissions || []);
+    setSelectedShareUserId('');
+    setSelectedShareAccess('read');
+  };
+
+  const handleAddShareUser = () => {
+    if (!selectedShareUserId) {
+      toast.error('Please select a user');
+      return;
+    }
+    const targetUser = allUsers.find((u) => u.id === selectedShareUserId);
+    if (!targetUser) return;
+    setSharePermissions((prev) => {
+      const filtered = prev.filter((p) => p.user_id !== targetUser.id);
+      return [
+        ...filtered,
+        {
+          user_id: targetUser.id,
+          user_name: targetUser.name || targetUser.email,
+          user_email: targetUser.email || '',
+          access: selectedShareAccess,
+        },
+      ];
+    });
+    setSelectedShareUserId('');
+  };
+
+  const handleSavePermissions = async () => {
+    if (!shareTarget) return;
+    setSavingShare(true);
+    try {
+      await fetchClient.put(
+        `${API}/file-management/items/${shareTarget.id}/permissions`,
+        { permissions: sharePermissions },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('Access permissions updated');
+      setShareTarget(null);
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to update permissions');
+    } finally {
+      setSavingShare(false);
+    }
+  };
+
+  const renderAccessBadge = (item) => {
+    if (isAdmin) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+          <Shield className="w-2.5 h-2.5" /> Admin (R/W)
+        </span>
+      );
+    }
+    if (item.can_edit) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <Edit3 className="w-2.5 h-2.5" /> Read &amp; Write
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+        <Lock className="w-2.5 h-2.5" /> Read Only
+      </span>
+    );
+  };
+
+  return (
+    <AdminLayout title="File Management">
+      <div className="space-y-4">
+        {/* Top Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-xl font-black text-[#0A1F44]">File Management</h1>
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  r2Status.r2_configured
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                }`}
+              >
+                {r2Status.r2_configured ? (
+                  <>
+                    <Cloud className="w-3 h-3" /> Cloudflare R2 Active
+                  </>
+                ) : (
+                  <>
+                    <HardDrive className="w-3 h-3" /> R2 Ready (Add .env keys)
+                  </>
+                )}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Organize folders &amp; files, manage Read / Edit permissions, and audit every read &amp; write in MongoDB.
+            </p>
+          </div>
+
+          {/* Scope Tabs */}
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            {[
+              { id: 'all', label: 'All Files' },
+              { id: 'my_drive', label: 'My Drive' },
+              { id: 'shared', label: 'Shared With Me' },
+              { id: 'logs', label: 'Activity Logs', icon: History },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(t.id);
+                  if (t.id !== 'logs') setCurrentFolderId(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
+                  activeTab === t.id
+                    ? 'bg-[#1E3A5F] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.icon && <t.icon className="w-3.5 h-3.5" />}
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeTab === 'logs' ? (
+          /* ── MongoDB Read/Write Activity Logs Tab ── */
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">File Management Audit Logs (MongoDB)</h2>
+                <p className="text-xs text-slate-500">Every file &amp; folder read/write operation is recorded with user &amp; timestamp.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {['all', 'read', 'write'].map((act) => (
+                  <button
+                    key={act}
+                    type="button"
+                    onClick={() => setLogActionFilter(act)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase border transition ${
+                      logActionFilter === act
+                        ? 'bg-[#1E3A5F] text-white border-[#1E3A5F]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {act}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={fetchLogs}
+                  className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600"
+                  title="Refresh logs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${logsLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {logsLoading ? (
+              <div className="py-16 text-center text-slate-400 text-sm">Loading activity logs...</div>
+            ) : logs.length === 0 ? (
+              <div className="py-16 text-center text-slate-400 text-sm">No read/write logs recorded yet.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500 font-bold">
+                      <th className="px-4 py-2.5">Timestamp</th>
+                      <th className="px-4 py-2.5">User</th>
+                      <th className="px-4 py-2.5">Action</th>
+                      <th className="px-4 py-2.5">Operation</th>
+                      <th className="px-4 py-2.5">Item</th>
+                      <th className="px-4 py-2.5">Storage</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {logs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                          {formatDateTime(log.timestamp)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-slate-800">{log.user_name}</div>
+                          <div className="text-[10px] text-slate-400">{log.user_email}</div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              log.action === 'write'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-blue-100 text-blue-800'
+                            }`}
+                          >
+                            {log.action}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">
+                          {log.operation}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="font-semibold text-slate-800">{log.item_name}</span>
+                          <span className="ml-1.5 text-[10px] text-slate-400 uppercase">({log.item_type})</span>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="text-[11px] text-slate-600">
+                            {log.storage_backend === 'cloudflare_r2' ? 'Cloudflare R2' : 'Local Fallback'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* ── Drive Workspace ── */
+          <>
+            {/* Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+              {/* Breadcrumbs */}
+              <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setCurrentFolderId(null)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 text-[#1E3A5F]"
+                >
+                  <Home className="w-3.5 h-3.5" /> Drive
+                </button>
+                {breadcrumbs.map((b) => (
+                  <React.Fragment key={b.id}>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    <button
+                      type="button"
+                      onClick={() => setCurrentFolderId(b.id)}
+                      className="px-2 py-1 rounded-lg hover:bg-slate-100 text-slate-800"
+                    >
+                      {b.name}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </div>
+
+              {/* Search & Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search files & folders..."
+                    className="h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 w-48"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowNewFolderModal(true)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-amber-500" /> New Folder
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowNewFileModal(true)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                >
+                  <FilePlus className="w-3.5 h-3.5 text-blue-600" /> New File
+                </button>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  onChange={handleUploadFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-8 px-3.5 rounded-lg bg-[#D63031] hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" /> {uploading ? 'Uploading...' : 'Upload File'}
+                </button>
+
+                <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grid')}
+                    className={`p-1.5 ${viewMode === 'grid' ? 'bg-slate-100 text-[#1E3A5F]' : 'text-slate-400'}`}
+                    title="Grid View"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    className={`p-1.5 ${viewMode === 'list' ? 'bg-slate-100 text-[#1E3A5F]' : 'text-slate-400'}`}
+                    title="List View"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchItems}
+                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500"
+                  title="Refresh"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {/* Items Area */}
+            {loading ? (
+              <div className="py-20 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#1E3A5F]" />
+                Loading drive...
+              </div>
+            ) : items.length === 0 ? (
+              <div className="py-20 text-center bg-white rounded-2xl border border-dashed border-slate-300">
+                <Folder className="w-12 h-12 text-slate-300 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-700">This folder is empty</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Create a new folder, create a text file, or upload a file to get started.
+                </p>
+              </div>
+            ) : viewMode === 'grid' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {items.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between"
+                  >
+                    <div>
+                      <div
+                        onClick={() => handleOpenItem(item)}
+                        className="flex items-start gap-3 cursor-pointer group"
+                      >
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            item.type === 'folder'
+                              ? 'bg-amber-50 text-amber-500 border border-amber-200'
+                              : 'bg-blue-50 text-blue-600 border border-blue-200'
+                          }`}
+                        >
+                          {item.type === 'folder' ? (
+                            <Folder className="w-5 h-5" />
+                          ) : (
+                            <FileText className="w-5 h-5" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3
+                            className="text-sm font-bold text-slate-800 truncate group-hover:text-indigo-600"
+                            title={item.name}
+                          >
+                            {item.name}
+                          </h3>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            By {item.owner_name || 'User'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 mt-3 flex-wrap">
+                        {renderAccessBadge(item)}
+                        <span className="text-[10px] text-slate-400">
+                          {item.type === 'file' ? formatBytes(item.size_bytes) : 'Folder'}
+                        </span>
+                      </div>
+
+                      {(item.permissions || []).length > 0 && (
+                        <div className="mt-2 inline-flex items-center gap-1 text-[10px] text-slate-500">
+                          <Users className="w-3 h-3" /> Shared with {item.permissions.length} user(s)
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenItem(item)}
+                        className="text-[11px] font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> {item.type === 'folder' ? 'Open' : 'View'}
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        {item.type === 'file' && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadFile(item)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                            title="Download"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {item.can_edit && (
+                          <button
+                            type="button"
+                            onClick={() => openRenameModal(item)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                            title="Rename"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {item.can_manage_access && (
+                          <button
+                            type="button"
+                            onClick={() => openShareModal(item)}
+                            className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
+                            title="Manage Access"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {item.can_manage_access && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(item)}
+                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500 font-bold">
+                        <th className="px-4 py-2.5">Name</th>
+                        <th className="px-4 py-2.5">Owner</th>
+                        <th className="px-4 py-2.5">Your Access</th>
+                        <th className="px-4 py-2.5">Shared</th>
+                        <th className="px-4 py-2.5">Size</th>
+                        <th className="px-4 py-2.5">Modified</th>
+                        <th className="px-4 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {items.map((item) => (
+                        <tr key={item.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenItem(item)}
+                              className="inline-flex items-center gap-2 font-semibold text-slate-800 hover:text-indigo-600"
+                            >
+                              {item.type === 'folder' ? (
+                                <Folder className="w-4 h-4 text-amber-500" />
+                              ) : (
+                                <FileText className="w-4 h-4 text-blue-600" />
+                              )}
+                              <span>{item.name}</span>
+                            </button>
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">{item.owner_name}</td>
+                          <td className="px-4 py-2.5">{renderAccessBadge(item)}</td>
+                          <td className="px-4 py-2.5 text-slate-500">
+                            {(item.permissions || []).length > 0
+                              ? `${item.permissions.length} user(s)`
+                              : 'Private'}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-500">
+                            {item.type === 'file' ? formatBytes(item.size_bytes) : '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                            {formatDateTime(item.updated_at)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              {item.type === 'file' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadFile(item)}
+                                  className="p-1.5 rounded text-slate-500 hover:bg-slate-100"
+                                  title="Download"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {item.can_edit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openRenameModal(item)}
+                                  className="p-1.5 rounded text-slate-500 hover:bg-slate-100"
+                                  title="Rename"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {item.can_manage_access && (
+                                <button
+                                  type="button"
+                                  onClick={() => openShareModal(item)}
+                                  className="p-1.5 rounded text-indigo-600 hover:bg-indigo-50"
+                                  title="Manage Access"
+                                >
+                                  <Share2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {item.can_manage_access && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteItem(item)}
+                                  className="p-1.5 rounded text-rose-500 hover:bg-rose-50"
+                                  title="Delete"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* ── New Folder Modal ── */}
+      <Dialog open={showNewFolderModal} onOpenChange={setShowNewFolderModal}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Create New Folder</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateFolder} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Folder Name</label>
+              <Input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="e.g. School Proposals 2026"
+                autoFocus
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setShowNewFolderModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creatingFolder} className="bg-[#1E3A5F] hover:bg-[#0F203E]">
+                {creatingFolder ? 'Creating...' : 'Create Folder'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── New Text File Modal ── */}
+      <Dialog open={showNewFileModal} onOpenChange={setShowNewFileModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Create New Document</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateFile} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">File Name</label>
+              <Input
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                placeholder="e.g. meeting-notes.txt"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Content</label>
+              <Textarea
+                rows={8}
+                value={newFileContent}
+                onChange={(e) => setNewFileContent(e.target.value)}
+                placeholder="Write content here..."
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setShowNewFileModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creatingFile} className="bg-[#1E3A5F] hover:bg-[#0F203E]">
+                {creatingFile ? 'Creating...' : 'Create File'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Rename Modal ── */}
+      <Dialog open={!!renameTarget} onOpenChange={(open) => !open && setRenameTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Rename {renameTarget?.type === 'folder' ? 'Folder' : 'File'}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleConfirmRename} className="space-y-4">
+            <Input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              autoFocus
+            />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingRename} className="bg-[#1E3A5F]">
+                {savingRename ? 'Saving...' : 'Save Name'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── File Viewer / Editor Modal ── */}
+      <Dialog open={!!activeFile} onOpenChange={(open) => !open && setActiveFile(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-2 pr-6">
+              <span className="truncate">{activeFile?.name}</span>
+              {activeFile && renderAccessBadge(activeFile)}
+            </DialogTitle>
+          </DialogHeader>
+          {fileLoading ? (
+            <div className="py-12 text-center text-slate-400 text-sm">Loading file...</div>
+          ) : activeFile ? (
+            <div className="space-y-3">
+              <div className="text-xs text-slate-500 flex flex-wrap gap-4">
+                <span>Owner: <strong>{activeFile.owner_name}</strong></span>
+                <span>Size: <strong>{formatBytes(activeFile.size_bytes)}</strong></span>
+                <span>Storage: <strong>{activeFile.storage_backend === 'cloudflare_r2' ? 'Cloudflare R2' : 'Local'}</strong></span>
+              </div>
+
+              {activeFile.is_editable_text ? (
+                <>
+                  {activeFile.can_edit && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">File Name</label>
+                      <Input
+                        value={editFileName}
+                        onChange={(e) => setEditFileName(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Content {activeFile.can_edit ? '(Editable)' : '(Read Only)'}
+                    </label>
+                    <Textarea
+                      rows={12}
+                      value={editFileContent}
+                      readOnly={!activeFile.can_edit}
+                      onChange={(e) => setEditFileContent(e.target.value)}
+                      className={`font-mono text-xs ${!activeFile.can_edit ? 'bg-slate-50 cursor-default' : ''}`}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
+                  <FileText className="w-10 h-10 text-blue-500 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700">{activeFile.name}</p>
+                  <p className="text-xs text-slate-500">
+                    Binary file ({activeFile.mime_type || 'application/octet-stream'}). Download to view or open locally.
+                  </p>
+                  <Button
+                    type="button"
+                    onClick={() => handleDownloadFile(activeFile)}
+                    className="bg-[#1E3A5F] hover:bg-[#0F203E]"
+                  >
+                    <Download className="w-4 h-4 mr-1.5" /> Download File
+                  </Button>
+                </div>
+              )}
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setActiveFile(null)}>
+                  Close
+                </Button>
+                <Button type="button" variant="outline" onClick={() => handleDownloadFile(activeFile)}>
+                  <Download className="w-3.5 h-3.5 mr-1.5" /> Download
+                </Button>
+                {activeFile.is_editable_text && activeFile.can_edit && (
+                  <Button
+                    type="button"
+                    disabled={savingFile}
+                    onClick={handleSaveFileEdits}
+                    className="bg-[#1E3A5F] hover:bg-[#0F203E]"
+                  >
+                    <Save className="w-3.5 h-3.5 mr-1.5" /> {savingFile ? 'Saving...' : 'Save Changes'}
+                  </Button>
+                )}
+              </DialogFooter>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Share / Access Management Modal ── */}
+      <Dialog open={!!shareTarget} onOpenChange={(open) => !open && setShareTarget(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Manage Access — {shareTarget?.name}</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 flex items-center gap-2">
+              <Shield className="w-4 h-4 shrink-0" />
+              <span>Admins automatically have full <strong>Read &amp; Write</strong> access to all files and folders.</span>
+            </div>
+
+            {/* Add User Row */}
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={selectedShareUserId}
+                onChange={(e) => setSelectedShareUserId(e.target.value)}
+                className="flex-1 min-w-[180px] h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="">Select a user to share with...</option>
+                {allUsers
+                  .filter((u) => u.id !== shareTarget?.owner_id)
+                  .map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.email})
+                    </option>
+                  ))}
+              </select>
+
+              <select
+                value={selectedShareAccess}
+                onChange={(e) => setSelectedShareAccess(e.target.value)}
+                className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold"
+              >
+                <option value="read">Read Only</option>
+                <option value="write">Can Edit (Read &amp; Write)</option>
+              </select>
+
+              <Button type="button" onClick={handleAddShareUser} className="h-9 bg-[#1E3A5F]">
+                Add
+              </Button>
+            </div>
+
+            {/* Current Shared Users List */}
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {sharePermissions.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-4">
+                  Not shared with any other users yet (Owner &amp; Admins only).
+                </p>
+              ) : (
+                sharePermissions.map((perm) => (
+                  <div
+                    key={perm.user_id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800 truncate">{perm.user_name}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{perm.user_email}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={perm.access}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setSharePermissions((prev) =>
+                            prev.map((p) =>
+                              p.user_id === perm.user_id ? { ...p, access: nextVal } : p
+                            )
+                          );
+                        }}
+                        className="h-7 px-2 text-[11px] font-semibold border border-slate-200 rounded-md bg-white"
+                      >
+                        <option value="read">Read Only</option>
+                        <option value="write">Read &amp; Write</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSharePermissions((prev) =>
+                            prev.filter((p) => p.user_id !== perm.user_id)
+                          )
+                        }
+                        className="p-1 text-slate-400 hover:text-rose-600"
+                        title="Remove access"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setShareTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={savingShare}
+                onClick={handleSavePermissions}
+                className="bg-[#1E3A5F] hover:bg-[#0F203E]"
+              >
+                <Check className="w-3.5 h-3.5 mr-1.5" /> {savingShare ? 'Saving...' : 'Save Access'}
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </AdminLayout>
+  );
+}

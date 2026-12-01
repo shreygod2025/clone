@@ -31,6 +31,7 @@ const AdminLayout = ({ children, title }) => {
   const allNavItems = [
     { path: '/admin', icon: LayoutDashboard, label: 'Dashboard', permission: null },
     { path: '/admin/my-space', icon: CheckSquare, label: 'My Space', permission: null },
+    { path: '/admin/file-management', icon: FolderKanban, label: 'File Management', permission: null },
     { path: '/admin/team', icon: Users, label: 'My Team', permission: null, requiresManager: true },
     { path: '/admin/ai-chat', icon: MessageSquare, label: 'AI Chat', permission: null },
     { path: '/admin/future-skills', icon: Sparkles, label: 'Future Skills', permission: 'future_skills' },
