@@ -22,12 +22,29 @@ function createInterceptorManager() {
   };
 }
 
+const DEFAULT_PROD_BACKEND = 'https://api.oll.co';
+
+function getDefaultBackendOrigin() {
+  const configured = (process.env.REACT_APP_BACKEND_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') return DEFAULT_PROD_BACKEND;
+  return '';
+}
+
 function buildUrl(baseURL, url, params) {
   let fullUrl = url || '';
+  if (fullUrl.startsWith('undefined/api')) {
+    fullUrl = fullUrl.replace(/^undefined/, '');
+  }
   if (baseURL && !/^https?:\/\//i.test(fullUrl)) {
     const cleanBase = baseURL.replace(/\/+$/, '');
     const cleanPath = fullUrl.startsWith('/') ? fullUrl : `/${fullUrl}`;
     fullUrl = `${cleanBase}${cleanPath}`;
+  } else if (!baseURL && !/^https?:\/\//i.test(fullUrl) && fullUrl.startsWith('/api')) {
+    const origin = getDefaultBackendOrigin();
+    if (origin) {
+      fullUrl = `${origin}${fullUrl}`;
+    }
   }
 
   if (params) {

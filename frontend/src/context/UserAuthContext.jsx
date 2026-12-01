@@ -1,7 +1,8 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import fetchClient from '@/utils/fetchClient';
 
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || (process.env.NODE_ENV === 'production' ? 'https://api.oll.co' : '');
+const API = `${BACKEND_URL}/api`;
 
 const UserAuthContext = createContext(null);
 

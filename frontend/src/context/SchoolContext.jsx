@@ -3,7 +3,7 @@ import fetchClient from '@/utils/fetchClient';
 
 export const SchoolContext = createContext(null);
 
-const API = process.env.REACT_APP_BACKEND_URL || '';
+const API = process.env.REACT_APP_BACKEND_URL || (process.env.NODE_ENV === 'production' ? 'https://api.oll.co' : '');
 
 export const SchoolProvider = ({ children }) => {
   const [selectedProgram, setSelectedProgram] = useState('icse-robotics');
