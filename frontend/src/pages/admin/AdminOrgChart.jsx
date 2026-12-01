@@ -22,6 +22,35 @@ const INACTIVE_STATUSES = new Set([
   'inactive', 'disabled', 'deactivated', 'archived', 'terminated', 'past',
 ]);
 
+const DUMMY_EMAIL_DOMAINS = [
+  '@test.com', '@example.com', '@example.org', '@dummy.com',
+  '@fake.com', '@mailinator.com', '@temp.com',
+];
+const DUMMY_PREFIXES = [
+  'test_', 'testuser', 'testonboard', 'shreytest',
+  'dummy', 'fake_', 'sample_', 'demo_user', 'demo_',
+];
+
+const isDummyUser = (u) => {
+  if (!u) return true;
+  if (u.is_dummy === true || u.is_test === true) return true;
+  const email = (u.email || '').trim().toLowerCase();
+  const username = (u.username || '').trim().toLowerCase();
+  const name = (u.name || u.full_name || '').trim().toLowerCase();
+
+  if (DUMMY_EMAIL_DOMAINS.some((dom) => email.endsWith(dom))) return true;
+  const local = email.includes('@') ? email.split('@')[0] : email;
+  if (DUMMY_PREFIXES.some((p) => local.startsWith(p) || username.startsWith(p))) return true;
+  if (['test_gp', 'test_hire', 'test_workflow', 'test_onboard', 'testuser', 'dummy'].some((k) => email.includes(k))) return true;
+  if (
+    ['test', 'test user', 'dummy', 'dummy user', 'sample user', 'fake user'].includes(name) ||
+    ['test ', 'dummy ', 'fake ', 'sample '].some((p) => name.startsWith(p))
+  ) {
+    return true;
+  }
+  return false;
+};
+
 const isActiveUser = (u) => {
   if (!u) return false;
   if (u.is_active === false) return false;
@@ -75,7 +104,7 @@ export default function AdminOrgChart() {
         fetchClient
           .get(`${API}/users`, {
             headers: getAuthHeaders(),
-            params: { active_only: true },
+            params: { active_only: true, exclude_dummy: true },
             skipCache: true,
           })
           .catch(() => ({ data: [] })),
@@ -91,7 +120,7 @@ export default function AdminOrgChart() {
         ? uRes.data
         : (uRes.data?.users || []);
       const activeUsers = rawUsers
-        .filter(isActiveUser)
+        .filter((u) => isActiveUser(u) && !isDummyUser(u))
         .map(normalizeUser)
         .filter((u) => Boolean(u.id));
 

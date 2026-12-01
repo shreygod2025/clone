@@ -7,7 +7,7 @@ import {
   Folder, FileText, Upload, FolderPlus, FilePlus, Search,
   Download, Share2, Trash2, Edit3, Eye, ChevronRight, Home,
   RefreshCw, LayoutGrid, List, Shield, Users, Clock, Cloud,
-  HardDrive, Lock, Check, X, History, Save
+  HardDrive, Lock, Check, X, History, Save, Link2, ExternalLink
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
@@ -69,6 +69,12 @@ export default function AdminFileManagement() {
   const [newFileName, setNewFileName] = useState('');
   const [newFileContent, setNewFileContent] = useState('');
   const [creatingFile, setCreatingFile] = useState(false);
+
+  const [showAddLinkModal, setShowAddLinkModal] = useState(false);
+  const [newLinkName, setNewLinkName] = useState('');
+  const [newLinkUrl, setNewLinkUrl] = useState('');
+  const [newLinkDesc, setNewLinkDesc] = useState('');
+  const [creatingLink, setCreatingLink] = useState(false);
 
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
@@ -237,10 +243,57 @@ export default function AdminFileManagement() {
     }
   };
 
-  // Open Folder or File
+  // Add Drive / External Link
+  const handleCreateLink = async (e) => {
+    e.preventDefault();
+    if (!newLinkName.trim() || !newLinkUrl.trim()) {
+      toast.error('Link title and URL are required');
+      return;
+    }
+    setCreatingLink(true);
+    try {
+      await fetchClient.post(
+        `${API}/file-management/links`,
+        {
+          name: newLinkName.trim(),
+          url: newLinkUrl.trim(),
+          description: newLinkDesc.trim(),
+          parent_id: currentFolderId,
+        },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('Drive link added');
+      setShowAddLinkModal(false);
+      setNewLinkName('');
+      setNewLinkUrl('');
+      setNewLinkDesc('');
+      fetchItems();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || 'Failed to add link');
+    } finally {
+      setCreatingLink(false);
+    }
+  };
+
+  // Open Folder, Drive Link, or File
   const handleOpenItem = async (item) => {
     if (item.type === 'folder') {
       setCurrentFolderId(item.id);
+      return;
+    }
+    if (item.type === 'link') {
+      try {
+        const res = await fetchClient.get(`${API}/file-management/items/${item.id}`, {
+          headers: getAuthHeaders(),
+          skipCache: true,
+        });
+        const targetUrl = res.data?.external_url || item.external_url;
+        if (targetUrl) {
+          window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        }
+      } catch (err) {
+        toast.error(err?.response?.data?.detail || 'Failed to open link');
+      }
       return;
     }
     setFileLoading(true);
@@ -616,6 +669,15 @@ export default function AdminFileManagement() {
                   <FilePlus className="w-3.5 h-3.5 text-blue-600" /> New File
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setShowAddLinkModal(true)}
+                  className="h-8 px-3 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-xs font-semibold text-purple-700 inline-flex items-center gap-1.5"
+                  data-testid="fm-add-drive-link-btn"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-purple-600" /> Add Drive Link
+                </button>
+
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -691,11 +753,15 @@ export default function AdminFileManagement() {
                           className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                             item.type === 'folder'
                               ? 'bg-amber-50 text-amber-500 border border-amber-200'
+                              : item.type === 'link'
+                              ? 'bg-purple-50 text-purple-600 border border-purple-200'
                               : 'bg-blue-50 text-blue-600 border border-blue-200'
                           }`}
                         >
                           {item.type === 'folder' ? (
                             <Folder className="w-5 h-5" />
+                          ) : item.type === 'link' ? (
+                            <Link2 className="w-5 h-5" />
                           ) : (
                             <FileText className="w-5 h-5" />
                           )}
@@ -716,7 +782,11 @@ export default function AdminFileManagement() {
                       <div className="flex items-center justify-between gap-2 mt-3 flex-wrap">
                         {renderAccessBadge(item)}
                         <span className="text-[10px] text-slate-400">
-                          {item.type === 'file' ? formatBytes(item.size_bytes) : 'Folder'}
+                          {item.type === 'file'
+                            ? formatBytes(item.size_bytes)
+                            : item.type === 'link'
+                            ? 'Drive Link'
+                            : 'Folder'}
                         </span>
                       </div>
 
@@ -733,7 +803,15 @@ export default function AdminFileManagement() {
                         onClick={() => handleOpenItem(item)}
                         className="text-[11px] font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1"
                       >
-                        <Eye className="w-3.5 h-3.5" /> {item.type === 'folder' ? 'Open' : 'View'}
+                        {item.type === 'link' ? (
+                          <>
+                            <ExternalLink className="w-3.5 h-3.5" /> Open Link
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3.5 h-3.5" /> {item.type === 'folder' ? 'Open' : 'View'}
+                          </>
+                        )}
                       </button>
 
                       <div className="flex items-center gap-1">
@@ -808,6 +886,8 @@ export default function AdminFileManagement() {
                             >
                               {item.type === 'folder' ? (
                                 <Folder className="w-4 h-4 text-amber-500" />
+                              ) : item.type === 'link' ? (
+                                <Link2 className="w-4 h-4 text-purple-600" />
                               ) : (
                                 <FileText className="w-4 h-4 text-blue-600" />
                               )}
@@ -822,13 +902,27 @@ export default function AdminFileManagement() {
                               : 'Private'}
                           </td>
                           <td className="px-4 py-2.5 text-slate-500">
-                            {item.type === 'file' ? formatBytes(item.size_bytes) : '—'}
+                            {item.type === 'file'
+                              ? formatBytes(item.size_bytes)
+                              : item.type === 'link'
+                              ? 'Drive Link'
+                              : '—'}
                           </td>
                           <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
                             {formatDateTime(item.updated_at)}
                           </td>
                           <td className="px-4 py-2.5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
+                              {item.type === 'link' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenItem(item)}
+                                  className="p-1.5 rounded text-purple-600 hover:bg-purple-50"
+                                  title="Open External Link"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               {item.type === 'file' && (
                                 <button
                                   type="button"
@@ -941,6 +1035,56 @@ export default function AdminFileManagement() {
               </Button>
               <Button type="submit" disabled={creatingFile} className="bg-[#1E3A5F] hover:bg-[#0F203E]">
                 {creatingFile ? 'Creating...' : 'Create File'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Add Drive / External Link Modal ── */}
+      <Dialog open={showAddLinkModal} onOpenChange={setShowAddLinkModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-purple-600" /> Add Drive Link
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateLink} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Title / Name *</label>
+              <Input
+                value={newLinkName}
+                onChange={(e) => setNewLinkName(e.target.value)}
+                placeholder="e.g. Robotics Curriculum Drive Folder"
+                autoFocus
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Drive / External URL *</label>
+              <Input
+                type="url"
+                value={newLinkUrl}
+                onChange={(e) => setNewLinkUrl(e.target.value)}
+                placeholder="https://drive.google.com/..."
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Description (optional)</label>
+              <Textarea
+                rows={3}
+                value={newLinkDesc}
+                onChange={(e) => setNewLinkDesc(e.target.value)}
+                placeholder="Brief note about what this link contains..."
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setShowAddLinkModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creatingLink} className="bg-purple-600 hover:bg-purple-700 text-white">
+                {creatingLink ? 'Saving...' : 'Add Link'}
               </Button>
             </DialogFooter>
           </form>

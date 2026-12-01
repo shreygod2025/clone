@@ -348,13 +348,45 @@ def _normalize_user_doc(doc: dict) -> dict:
     return item
 
 
+_DUMMY_EMAIL_DOMAINS = (
+    "@test.com", "@example.com", "@example.org", "@dummy.com",
+    "@fake.com", "@mailinator.com", "@temp.com",
+)
+_DUMMY_PREFIXES = (
+    "test_", "testuser", "testonboard", "shreytest",
+    "dummy", "fake_", "sample_", "demo_user", "demo_",
+)
+
+
+def _is_dummy_user(doc: dict) -> bool:
+    if not doc:
+        return True
+    if doc.get("is_dummy") is True or doc.get("is_test") is True:
+        return True
+    email = (doc.get("email") or "").strip().lower()
+    username = (doc.get("username") or "").strip().lower()
+    name = (doc.get("name") or doc.get("full_name") or "").strip().lower()
+
+    if any(email.endswith(dom) for dom in _DUMMY_EMAIL_DOMAINS):
+        return True
+    local = email.split("@")[0] if "@" in email else email
+    if any(local.startswith(p) or username.startswith(p) for p in _DUMMY_PREFIXES):
+        return True
+    if any(k in email for k in ("test_gp", "test_hire", "test_workflow", "test_onboard", "testuser", "dummy")):
+        return True
+    if name in ("test", "test user", "dummy", "dummy user", "sample user", "fake user") or name.startswith(("test ", "dummy ", "fake ", "sample ")):
+        return True
+    return False
+
+
 @router.get("/users")
 async def get_users_collection(
     active_only: bool = False,
+    exclude_dummy: bool = False,
     user: dict = Depends(get_current_user),
 ):
     """List users from the new `users` collection (falling back/merging any non-duplicate
-    records from `team_users` if present). Supports `active_only=true` for the org chart.
+    records from `team_users` if present). Supports `active_only=true` and `exclude_dummy=true`.
     """
     raw_users = await db.users.find({}).sort("created_at", -1).to_list(1000)
     normalized: List[dict] = []
@@ -364,6 +396,8 @@ async def get_users_collection(
     for doc in raw_users:
         u = _normalize_user_doc(doc)
         if active_only and not u["is_active"]:
+            continue
+        if exclude_dummy and _is_dummy_user(u):
             continue
         uid = u.get("id")
         email_key = (u.get("email") or "").strip().lower()
@@ -382,6 +416,8 @@ async def get_users_collection(
         if (uid and uid in seen_ids) or (email_key and email_key in seen_emails):
             continue
         if active_only and not u["is_active"]:
+            continue
+        if exclude_dummy and _is_dummy_user(u):
             continue
         if uid:
             seen_ids.add(uid)

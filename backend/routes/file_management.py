@@ -254,9 +254,18 @@ class CreateTextFileRequest(BaseModel):
     mime_type: str = "text/plain"
 
 
+class CreateLinkRequest(BaseModel):
+    name: str
+    url: str
+    parent_id: Optional[str] = None
+    description: Optional[str] = ""
+
+
 class UpdateItemRequest(BaseModel):
     name: Optional[str] = None
     content: Optional[str] = None
+    external_url: Optional[str] = None
+    description: Optional[str] = None
 
 
 class PermissionEntry(BaseModel):
@@ -468,6 +477,67 @@ async def create_text_file(
     return doc
 
 
+@router.post("/links")
+async def create_drive_link(
+    payload: CreateLinkRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Add an external / Google Drive link item without uploading a file. Logs a `write` event."""
+    name = (payload.name or "").strip()
+    url = (payload.url or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Link title is required")
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Valid URL starting with http:// or https:// is required")
+
+    parent_id = payload.parent_id or None
+    if parent_id:
+        parent = await db.file_management_items.find_one({"id": parent_id, "type": "folder"}, {"_id": 0})
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent folder not found")
+        if await _effective_access(parent, user) != "write":
+            raise HTTPException(status_code=403, detail="Write access required to add a link here")
+
+    link_id = str(uuid.uuid4())
+    owner_id = _uid(user)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": link_id,
+        "name": name,
+        "type": "link",
+        "is_external_link": True,
+        "external_url": url,
+        "description": (payload.description or "").strip(),
+        "parent_id": parent_id,
+        "owner_id": owner_id,
+        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
+        "owner_email": user.get("email") or "",
+        "storage_backend": "external_link",
+        "permissions": [],
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "updated_by": owner_id,
+        "updated_by_name": user.get("name") or user.get("email") or "User",
+    }
+    await db.file_management_items.insert_one(doc)
+    doc.pop("_id", None)
+
+    await _log_file_event(
+        item_id=link_id,
+        item_name=name,
+        item_type="link",
+        action="write",
+        operation="add_link",
+        user=user,
+        storage_backend="external_link",
+        details={"parent_id": parent_id, "external_url": url},
+    )
+    doc["effective_access"] = "write"
+    doc["can_edit"] = True
+    doc["can_manage_access"] = True
+    return doc
+
+
 @router.post("/files/upload")
 async def upload_file(
     file: UploadFile = File(...),
@@ -651,6 +721,18 @@ async def update_item(
         updates["is_editable_text"] = True
         details["size_bytes"] = len(raw_bytes)
         operation = "edit_file"
+
+    if payload.external_url is not None and item.get("type") == "link":
+        clean_url = payload.external_url.strip()
+        if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
+            raise HTTPException(status_code=400, detail="Valid URL starting with http:// or https:// is required")
+        updates["external_url"] = clean_url
+        details["external_url"] = clean_url
+        operation = "edit_link"
+
+    if payload.description is not None and item.get("type") == "link":
+        updates["description"] = payload.description.strip()
+        operation = "edit_link"
 
     await db.file_management_items.update_one({"id": item_id}, {"$set": updates})
     updated = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
