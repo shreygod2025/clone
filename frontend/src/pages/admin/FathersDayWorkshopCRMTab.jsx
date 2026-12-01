@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Search, Download, RefreshCw, Phone, Mail, MapPin, Users, IndianRupee,
@@ -51,7 +51,7 @@ const FathersDayWorkshopCRMTab = ({ getAuthHeaders }) => {
       if (ageGroup)      params.set('age_group', ageGroup);
       if (center)        params.set('center', center);
       if (search.trim()) params.set('search', search.trim());
-      const res = await axios.get(`${API}/workshops/admin/bookings?${params}`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/workshops/admin/bookings?${params}`, { headers: getAuthHeaders() });
       setBookings(res.data.bookings || []);
       setStats(res.data.stats || { total: 0, leads: 0, paid: 0, revenue: 0 });
     } catch (e) {
@@ -68,7 +68,7 @@ const FathersDayWorkshopCRMTab = ({ getAuthHeaders }) => {
     try {
       const params = new URLSearchParams({ workshop_key: WORKSHOP_KEY });
       if (tab !== 'all') params.set('status', tab);
-      const res = await axios.get(`${API}/workshops/admin/bookings.csv?${params}`, {
+      const res = await fetchClient.get(`${API}/workshops/admin/bookings.csv?${params}`, {
         headers: getAuthHeaders(), responseType: 'blob',
       });
       const blob = new Blob([res.data], { type: 'text/csv' });
@@ -88,7 +88,7 @@ const FathersDayWorkshopCRMTab = ({ getAuthHeaders }) => {
 
   const saveEdit = async () => {
     try {
-      await axios.patch(`${API}/workshops/admin/bookings/${editForm.id}`,
+      await fetchClient.patch(`${API}/workshops/admin/bookings/${editForm.id}`,
         {
           parent_name:    editForm.parent_name || '',
           child_name:     editForm.child_name  || '',
@@ -109,7 +109,7 @@ const FathersDayWorkshopCRMTab = ({ getAuthHeaders }) => {
   const deleteBooking = async (id) => {
     if (!window.confirm('Delete this booking permanently?')) return;
     try {
-      await axios.delete(`${API}/workshops/admin/bookings/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/workshops/admin/bookings/${id}`, { headers: getAuthHeaders() });
       toast.success('Booking deleted');
       fetchBookings();
     } catch (e) {

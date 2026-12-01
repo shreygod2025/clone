@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { ChevronDown, Check, MapPin } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '../../components/ui/command';
@@ -11,7 +11,7 @@ const useCities = () => {
   const [cities, setCities] = useState(citiesCache || []);
   useEffect(() => {
     if (citiesCache) return;
-    axios.get(`${API}/cities`).then((r) => {
+    fetchClient.get(`${API}/cities`).then((r) => {
       citiesCache = (r.data || []).filter((c) => c.is_active !== false).map((c) => ({ name: c.name, state: c.state }));
       setCities(citiesCache);
     }).catch(() => {});

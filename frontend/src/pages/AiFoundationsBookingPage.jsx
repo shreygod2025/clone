@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Sparkles, ArrowLeft, ArrowRight, Loader2, Shield, Check, Users, Video } from 'lucide-react';
 import { toast } from 'sonner';
 import Navbar from '../components/Navbar';
@@ -45,7 +45,7 @@ const AiFoundationsBookingPage = () => {
   useEffect(() => {
     (async () => {
       try {
-        const res = await axios.get(`${API}/ai-foundations/batches`);
+        const res = await fetchClient.get(`${API}/ai-foundations/batches`);
         setBatches(res.data?.batches || []);
       } catch (e) {
         // batches endpoint may not exist yet — silently fall back
@@ -83,7 +83,7 @@ const AiFoundationsBookingPage = () => {
     setSubmitting(true);
     try {
       // 1) Create the lead — flag as trial if user came via Book Free Trial CTA
-      const reg = await axios.post(`${API}/ai-foundations/register`, {
+      const reg = await fetchClient.post(`${API}/ai-foundations/register`, {
         ...form,
         parent_phone: form.parent_phone.replace(/\D/g, '').slice(-10),
         source_ref: params.get('ref') || (isTrial ? 'trial' : ''),
@@ -100,7 +100,7 @@ const AiFoundationsBookingPage = () => {
       }
 
       // 2) Paid flow — Initiate Cashfree payment
-      const pay = await axios.post(`${API}/ai-foundations/initiate-payment`, {
+      const pay = await fetchClient.post(`${API}/ai-foundations/initiate-payment`, {
         booking_id: bookingId,
         frontend_url: window.location.origin,
       });

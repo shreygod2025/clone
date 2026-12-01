@@ -5,7 +5,7 @@ import {
   Phone, Mail, Clock, ArrowLeft, ExternalLink, Handshake, MapPin
 } from 'lucide-react';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -29,7 +29,7 @@ const GPOnboardingTrack = () => {
   const fetchOnboarding = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/gp-onboarding/track/${token}`);
+      const res = await fetchClient.get(`${API}/gp-onboarding/track/${token}`);
       setOnboarding(res.data);
     } catch (err) {
       setError('Invalid or expired tracking link');

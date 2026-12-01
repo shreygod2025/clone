@@ -11,7 +11,7 @@
  *     that city (name, contact, stage, role).
  */
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Database, Search, Map as MapIcon, List as ListIcon, Users, Building2,
@@ -308,7 +308,7 @@ export default function AdminCentralDatabase() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/central-database/by-city`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/central-database/by-city`, { headers: getAuthHeaders() });
       setData(res.data);
     } catch (e) {
       toast.error(e?.response?.data?.detail || 'Failed to load central database');

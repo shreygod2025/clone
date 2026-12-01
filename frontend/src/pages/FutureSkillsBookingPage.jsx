@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import useSeo from '../hooks/useSeo';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   ArrowLeft, ArrowRight, Loader2, Check, Sparkles, Calendar,
   MapPin, Phone, Users, Clock, ChevronRight,
@@ -64,7 +64,7 @@ const FutureSkillsBookingPage = () => {
         reqForm.preferred_area ? `Preferred area/centre: ${reqForm.preferred_area}` : '',
         reqForm.notes || '',
       ].filter(Boolean).join(' — ');
-      await axios.post(`${API}/future-skills/batch-request`, {
+      await fetchClient.post(`${API}/future-skills/batch-request`, {
         parent_phone: phone.replace(/\D/g, '').slice(-10),
         city, age_group: ageGroup,
         center_id: centerId,
@@ -90,7 +90,7 @@ const FutureSkillsBookingPage = () => {
     if (mode !== 'trial') return;
     if (step >= 3 && centers.length === 0 && !loadingCenters) {
       setLoadingCenters(true);
-      axios.get(`${API}/future-skills/centers`)
+      fetchClient.get(`${API}/future-skills/centers`)
         .then(r => setCenters(r.data?.centers || []))
         .catch(() => toast.error('Could not load centres. Please try again.'))
         .finally(() => setLoadingCenters(false));
@@ -104,7 +104,7 @@ const FutureSkillsBookingPage = () => {
     if (mode !== 'trial') return;
     if (step >= 3 && allBatches.length === 0 && !loadingBatches) {
       setLoadingBatches(true);
-      axios.get(`${API}/future-skills/batches`)
+      fetchClient.get(`${API}/future-skills/batches`)
         .then(r => setAllBatches(r.data?.batches || []))
         .catch(() => toast.error('Could not load batches. Please try again.'))
         .finally(() => setLoadingBatches(false));
@@ -167,7 +167,7 @@ const FutureSkillsBookingPage = () => {
       // Fire-and-forget booking-intent so the scheduler can nudge the parent
       // via WhatsApp if they don't complete the trial in the next 30 minutes.
       const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-      axios.post(`${API}/future-skills/booking-intent`, {
+      fetchClient.post(`${API}/future-skills/booking-intent`, {
         parent_phone: cleanPhone,
         parent_name: studentName.trim(),
         source_ref: params.get('ref') || (typeof window !== 'undefined' ? window.localStorage.getItem('fs_source_ref') : '') || '',
@@ -199,7 +199,7 @@ const FutureSkillsBookingPage = () => {
       const cleanPhone = phone.replace(/\D/g, '').slice(-10);
       const effectiveBatch = allBatches.find(b => b.id === effectiveBatchId) || selectedBatch;
       const effectiveCenterId = effectiveBatch?.center_id || centerId;
-      const r = await axios.post(`${API}/future-skills/register-trial`, {
+      const r = await fetchClient.post(`${API}/future-skills/register-trial`, {
         parent_phone: cleanPhone,
         student_name: studentName.trim(),
         center_id: effectiveCenterId,
@@ -254,11 +254,11 @@ const FutureSkillsBookingPage = () => {
     if (mode !== 'subscribe') return;
     if (centers.length === 0 && !loadingCenters) {
       setLoadingCenters(true);
-      axios.get(`${API}/future-skills/centers`).then(r => setCenters(r.data?.centers || [])).catch(() => {}).finally(() => setLoadingCenters(false));
+      fetchClient.get(`${API}/future-skills/centers`).then(r => setCenters(r.data?.centers || [])).catch(() => {}).finally(() => setLoadingCenters(false));
     }
     if (allBatches.length === 0 && !loadingBatches) {
       setLoadingBatches(true);
-      axios.get(`${API}/future-skills/batches`).then(r => setAllBatches(r.data?.batches || [])).catch(() => {}).finally(() => setLoadingBatches(false));
+      fetchClient.get(`${API}/future-skills/batches`).then(r => setAllBatches(r.data?.batches || [])).catch(() => {}).finally(() => setLoadingBatches(false));
     }
   }, [mode, centers.length, allBatches.length, loadingCenters, loadingBatches]);
 
@@ -290,7 +290,7 @@ const FutureSkillsBookingPage = () => {
     if (err) { toast.error(err); return; }
     setSubmitting(true);
     try {
-      const sub = await axios.post(`${API}/future-skills/subscribe`, {
+      const sub = await fetchClient.post(`${API}/future-skills/subscribe`, {
         ...subForm,
         parent_phone: subForm.parent_phone.replace(/\D/g, '').slice(-10),
         plan,
@@ -298,7 +298,7 @@ const FutureSkillsBookingPage = () => {
       });
       const subId = sub.data?.subscription_id;
       if (!subId) throw new Error('Subscription creation failed');
-      const pay = await axios.post(`${API}/future-skills/initiate-payment`, {
+      const pay = await fetchClient.post(`${API}/future-skills/initiate-payment`, {
         subscription_id: subId,
         frontend_url: window.location.origin,
       });
@@ -530,7 +530,7 @@ const FutureSkillsBookingPage = () => {
                           setSubmitting(true);
                           try {
                             const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-                            await axios.post(`${API}/future-skills/register-trial`, {
+                            await fetchClient.post(`${API}/future-skills/register-trial`, {
                               parent_phone: cleanPhone,
                               student_name: studentName.trim(),
                               center_id: c.id,

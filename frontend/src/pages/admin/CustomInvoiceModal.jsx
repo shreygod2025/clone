@@ -22,7 +22,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { generateInvoicePDF } from '../../utils/invoicePdfGenerator';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -117,7 +117,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
     if (!row?.id) return;
     setAuditModalData({ invoice_no: row.invoice_no, logs: [], loading: true });
     try {
-      const res = await axios.get(`${API}/admin/custom-invoices/${row.id}/history`, {
+      const res = await fetchClient.get(`${API}/admin/custom-invoices/${row.id}/history`, {
         headers: getAuthHeaders(),
       });
       setAuditModalData({
@@ -134,7 +134,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
   const loadHistory = async () => {
     setLoadingHistory(true);
     try {
-      const res = await axios.get(`${API}/admin/custom-invoices?limit=50`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/custom-invoices?limit=50`, { headers: getAuthHeaders() });
       setHistory(res.data?.rows || []);
     } catch (err) {
       if (err?.response?.status !== 403) {
@@ -147,7 +147,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
 
   const fetchNextInvoiceNumber = async () => {
     try {
-      const res = await axios.get(`${API}/admin/custom-invoices/next-number`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/custom-invoices/next-number`, { headers: getAuthHeaders() });
       if (res.data?.next_invoice_no) {
         setNextSuggestedNumber(res.data.next_invoice_no);
         setForm(prev => {
@@ -235,7 +235,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
     setLoadingInvoice(true);
     setLookupError('');
     try {
-      const res = await axios.get(`${API}/admin/custom-invoices/lookup?q=${encodeURIComponent(cleanQuery)}`, {
+      const res = await fetchClient.get(`${API}/admin/custom-invoices/lookup?q=${encodeURIComponent(cleanQuery)}`, {
         headers: getAuthHeaders(),
       });
       const data = res.data;
@@ -449,10 +449,10 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
       };
 
       if (genMode === 'update' && editingInvoice?.id && !editingInvoice.is_school_invoice) {
-        await axios.put(`${API}/admin/custom-invoices/${editingInvoice.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.put(`${API}/admin/custom-invoices/${editingInvoice.id}`, payload, { headers: getAuthHeaders() });
         toast.success(`Invoice ${invoiceNo} updated successfully in MongoDB`);
       } else {
-        const res = await axios.post(`${API}/admin/custom-invoices`, payload, { headers: getAuthHeaders() });
+        const res = await fetchClient.post(`${API}/admin/custom-invoices`, payload, { headers: getAuthHeaders() });
         const savedNo = res.data?.invoice_no || invoiceNo;
         toast.success(`Custom invoice saved · ${savedNo}`);
         setNextSuggestedNumber(incrementInvoiceNumber(savedNo));
@@ -470,7 +470,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
 
   const handleDownloadHistory = async (id, invoiceNo) => {
     try {
-      const res = await axios.get(`${API}/admin/custom-invoices/${id}/pdf`, {
+      const res = await fetchClient.get(`${API}/admin/custom-invoices/${id}/pdf`, {
         headers: getAuthHeaders(),
         responseType: 'blob',
       });
@@ -497,7 +497,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
           ? Number(statusEditing.paid_amount || 0)
           : (statusEditing.payment_status === 'paid' ? Number(statusEditing.total_amount || 0) : 0),
       };
-      await axios.patch(`${API}/admin/custom-invoices/${statusEditing.id}/status`, body, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/custom-invoices/${statusEditing.id}/status`, body, { headers: getAuthHeaders() });
       toast.success('Payment status updated');
       setStatusEditing(null);
       await loadHistory();

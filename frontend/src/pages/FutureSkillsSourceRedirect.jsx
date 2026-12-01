@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -18,7 +18,7 @@ const FutureSkillsSourceRedirect = () => {
     if (!slug) { navigate('/future-skills', { replace: true }); return; }
     // Fire-and-forget view tracking. We still redirect even if it fails so
     // marketing links never appear broken to a real user.
-    axios.get(`${API}/public/future-skills/source-links/${encodeURIComponent(slug)}`)
+    fetchClient.get(`${API}/public/future-skills/source-links/${encodeURIComponent(slug)}`)
       .catch(() => {});
     try { window.localStorage.setItem('fs_source_ref', slug); } catch (_) { /* ignore */ }
     navigate(`/future-skills?ref=${encodeURIComponent(slug)}`, { replace: true });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Download, Loader2, CheckCircle2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../../components/ui/dialog';
@@ -42,7 +42,7 @@ const BrochureModal = ({ open, onOpenChange }) => {
     if (!f.city) { toast.error('Please select your city'); return; }
     setBusy(true);
     try {
-      await axios.post(`${API}/franchise/brochure-lead`, { name: f.name.trim(), phone, city: f.city });
+      await fetchClient.post(`${API}/franchise/brochure-lead`, { name: f.name.trim(), phone, city: f.city });
       setDone(true);
       triggerDownload();
     } catch (err) {

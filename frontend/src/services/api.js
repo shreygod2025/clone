@@ -1,9 +1,9 @@
-import axios from 'axios';
-import { setupAxiosCache, clearCache } from '../utils/apiCache';
+import fetchClient from '../utils/fetchClient';
+import { setupFetchCache } from '../utils/apiCache';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
 
-export const api = axios.create({
+export const api = fetchClient.create({
   baseURL: `${BACKEND_URL}/api`,
   timeout: 15000,
   headers: {
@@ -12,7 +12,7 @@ export const api = axios.create({
 });
 
 // Setup in-memory query caching & auto-invalidation
-setupAxiosCache(api);
+setupFetchCache(api);
 
 // Request interceptor: Automatically attach token if available
 api.interceptors.request.use(

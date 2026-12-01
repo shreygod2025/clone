@@ -1,20 +1,20 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { HelmetProvider } from "react-helmet-async";
-import axios from "axios";
+import fetchClient from "./utils/fetchClient";
 import "./index.css";
 import App from "@/App";
 
-import { setupAxiosCache, clearCache } from "./utils/apiCache";
+import { setupFetchCache, clearCache } from "./utils/apiCache";
 
-// Global axios configuration
-axios.defaults.timeout = 30000; // 30 second timeout
+// Global fetchClient configuration
+fetchClient.defaults.timeout = 30000; // 30 second timeout
 
-// Setup in-memory query caching & auto-invalidation on global axios instance
-setupAxiosCache(axios);
+// Setup in-memory query caching & auto-invalidation on global fetchClient instance
+setupFetchCache(fetchClient);
 
-// Global axios interceptor for handling auth errors
-axios.interceptors.response.use(
+// Global fetchClient interceptor for handling auth errors
+fetchClient.interceptors.response.use(
   (response) => response,
   (error) => {
     // Log errors for debugging

@@ -5,7 +5,7 @@ import TaskCreateModal, { AttachmentsPanel } from '../../components/tasks/TaskCr
 import { useAuth } from '../../context/AuthContext';
 import { celebrateTaskComplete } from '../../lib/celebrate';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Plus, Calendar, Trash2, X, Search,
@@ -92,7 +92,7 @@ const AdminTasks = ({ embedded = false }) => {
       const url = assigneeFilter
         ? `${API}/tasks?filter=team&assignee=${assigneeFilter}`
         : `${API}/tasks?filter=${filter}`;
-      const res = await axios.get(url, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(url, { headers: getAuthHeaders() });
       setTasks(res.data || []);
     } catch { toast.error('Failed to load tasks'); }
     finally { setLoading(false); }
@@ -121,7 +121,7 @@ const AdminTasks = ({ embedded = false }) => {
       return;
     }
     try {
-      await axios.patch(`${API}/tasks/${task.id}`, { status }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/tasks/${task.id}`, { status }, { headers: getAuthHeaders() });
       loadTasks();
       if (detailTask?.id === task.id) setDetailTask({ ...detailTask, status });
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -130,7 +130,7 @@ const AdminTasks = ({ embedded = false }) => {
   const deleteTask = async (task) => {
     if (!window.confirm(`Delete task "${task.title}"?`)) return;
     try {
-      await axios.delete(`${API}/tasks/${task.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/tasks/${task.id}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
       loadTasks();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -223,7 +223,7 @@ const AdminTasks = ({ embedded = false }) => {
                 onClick={async () => {
                   if (!window.confirm('Email every assignee with overdue tasks right now?')) return;
                   try {
-                    const { data } = await axios.post(
+                    const { data } = await fetchClient.post(
                       `${API}/admin/tasks/send-reminders-overdue`,
                       {},
                       { headers: getAuthHeaders() },
@@ -537,7 +537,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
 
   useEffect(() => {
     if (expanded && hasSubtasks) {
-      axios.get(`${API}/tasks/${task.id}/subtasks`, { headers: getAuthHeaders() })
+      fetchClient.get(`${API}/tasks/${task.id}/subtasks`, { headers: getAuthHeaders() })
         .then(r => setSubtasks(r.data || []))
         .catch(() => {});
     }
@@ -556,15 +556,15 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
     try {
       let didComplete = false;
       if (task.status === 'pending_approval' && (isApprover || isAdmin)) {
-        await axios.post(`${API}/tasks/${task.id}/approve`, {}, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/tasks/${task.id}/approve`, {}, { headers: getAuthHeaders() });
         toast.success('Approved & completed');
         didComplete = true;
       } else if (isAssignee && isSelfAssigned) {
-        await axios.patch(`${API}/tasks/${task.id}`, { status: 'completed' }, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/tasks/${task.id}`, { status: 'completed' }, { headers: getAuthHeaders() });
         toast.success('Marked complete');
         didComplete = true;
       } else if (isAssignee) {
-        await axios.post(`${API}/tasks/${task.id}/submit`, {}, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/tasks/${task.id}/submit`, {}, { headers: getAuthHeaders() });
         toast.success('Submitted for approval');
       } else {
         toast.error('Only the task owner can mark this complete');
@@ -580,7 +580,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
   const startTask = async (e) => {
     e?.stopPropagation();
     try {
-      await axios.patch(`${API}/tasks/${task.id}`, { status: 'in_progress' }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/tasks/${task.id}`, { status: 'in_progress' }, { headers: getAuthHeaders() });
       toast.success('Task in progress');
       onStatus('__reload__');
     } catch (err) {
@@ -740,7 +740,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
               onClick={async (e) => {
                 e.stopPropagation();
                 try {
-                  const { data } = await axios.post(
+                  const { data } = await fetchClient.post(
                     `${API}/admin/tasks/${task.id}/send-reminder`,
                     {},
                     { headers: getAuthHeaders() },
@@ -816,7 +816,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
                   onClick={async () => {
                     setMenuOpen(false);
                     try {
-                      const { data } = await axios.post(
+                      const { data } = await fetchClient.post(
                         `${API}/admin/tasks/${task.id}/send-reminder`,
                         {},
                         { headers: getAuthHeaders() },
@@ -1001,7 +1001,7 @@ const SubtaskRow = ({ subtask, onOpen, getAuthHeaders, onLocalUpdate, onParentRe
     if (newStatus === subtask.status) { setMenuOpen(false); return; }
     setSaving(true);
     try {
-      const res = await axios.patch(
+      const res = await fetchClient.patch(
         `${API}/tasks/${subtask.id}`,
         { status: newStatus },
         { headers: getAuthHeaders() }
@@ -1088,7 +1088,7 @@ const TaskDetailModal = ({ task, currentUserId, isAdmin, onClose, onStatus, getA
   const [reason, setReason] = useState('');
 
   useEffect(() => {
-    axios.get(`${API}/tasks/${task.id}/comments`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/tasks/${task.id}/comments`, { headers: getAuthHeaders() })
       .then(r => setComments(r.data || []))
       .catch(() => {});
   }, [task.id, getAuthHeaders]);
@@ -1096,7 +1096,7 @@ const TaskDetailModal = ({ task, currentUserId, isAdmin, onClose, onStatus, getA
   const postComment = async () => {
     if (!newComment.trim()) return;
     try {
-      const res = await axios.post(`${API}/tasks/${task.id}/comments`, { message: newComment.trim() }, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/tasks/${task.id}/comments`, { message: newComment.trim() }, { headers: getAuthHeaders() });
       setComments(prev => [...prev, res.data]);
       setNewComment('');
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -1104,14 +1104,14 @@ const TaskDetailModal = ({ task, currentUserId, isAdmin, onClose, onStatus, getA
 
   const submit = async () => {
     try {
-      await axios.post(`${API}/tasks/${task.id}/submit`, {}, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/tasks/${task.id}/submit`, {}, { headers: getAuthHeaders() });
       toast.success('Submitted for approval');
       onClose();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
   };
   const approve = async (e) => {
     try {
-      await axios.post(`${API}/tasks/${task.id}/approve`, {}, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/tasks/${task.id}/approve`, {}, { headers: getAuthHeaders() });
       celebrateTaskComplete(e);
       toast.success('Approved & completed');
       onClose();
@@ -1119,7 +1119,7 @@ const TaskDetailModal = ({ task, currentUserId, isAdmin, onClose, onStatus, getA
   };
   const reject = async () => {
     try {
-      await axios.post(`${API}/tasks/${task.id}/reject`, { reason }, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/tasks/${task.id}/reject`, { reason }, { headers: getAuthHeaders() });
       toast.success('Rejected');
       onClose();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -1136,7 +1136,7 @@ const TaskDetailModal = ({ task, currentUserId, isAdmin, onClose, onStatus, getA
 
   const markComplete = async (e) => {
     try {
-      await axios.patch(`${API}/tasks/${task.id}`, { status: 'completed' }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/tasks/${task.id}`, { status: 'completed' }, { headers: getAuthHeaders() });
       celebrateTaskComplete(e);
       toast.success('Marked complete');
       onClose();
@@ -1145,7 +1145,7 @@ const TaskDetailModal = ({ task, currentUserId, isAdmin, onClose, onStatus, getA
 
   const saveAttachments = async (newAttachments) => {
     try {
-      await axios.patch(`${API}/tasks/${task.id}`, { attachments: newAttachments }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/tasks/${task.id}`, { attachments: newAttachments }, { headers: getAuthHeaders() });
       task.attachments = newAttachments; // local sync
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed to save'); }
   };

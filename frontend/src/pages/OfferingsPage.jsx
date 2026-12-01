@@ -9,7 +9,7 @@ import {
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { Button } from '../components/ui/button';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -333,7 +333,7 @@ const OfferingsPage = () => {
 
   useEffect(() => {
     // Fetch case studies from backend
-    axios.get(`${API}/case-studies`)
+    fetchClient.get(`${API}/case-studies`)
       .then(res => setCaseStudies(res.data || []))
       .catch(() => setCaseStudies([]));
   }, []);

@@ -7,7 +7,7 @@
  * (same endpoint AdminFutureSkills → Economics tab consumes).
  */
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
@@ -43,7 +43,7 @@ export default function B2CPnLTab() {
     try {
       const params = new URLSearchParams();
       if (month) params.set('month', month);
-      const res = await axios.get(`${API}/admin/future-skills/centre-economics?${params.toString()}`, {
+      const res = await fetchClient.get(`${API}/admin/future-skills/centre-economics?${params.toString()}`, {
         headers: getAuthHeaders(),
       });
       setData(res.data);

@@ -11,7 +11,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, addDays, parseISO, isAfter, isBefore, addHours } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import PhoneInput from '../../components/PhoneInput';
 import CitySearch from '../../components/CitySearch';
 import SocialMediaInternCRM from './SocialMediaInternCRM';
@@ -245,7 +245,7 @@ const AdminStudentCRM = () => {
 
   const fetchTeamUsers = async () => {
     try {
-      const response = await axios.get(`${API}/team-users`, {
+      const response = await fetchClient.get(`${API}/team-users`, {
         headers: getAuthHeaders()
       });
       setTeamUsers(response.data || []);
@@ -256,7 +256,7 @@ const AdminStudentCRM = () => {
 
   const fetchBatches = async () => {
     try {
-      const response = await axios.get(`${API}/batches?status=active`, {
+      const response = await fetchClient.get(`${API}/batches?status=active`, {
         headers: getAuthHeaders()
       });
       setBatches(response.data || []);
@@ -268,7 +268,7 @@ const AdminStudentCRM = () => {
   const fetchOnboardedEducators = async () => {
     try {
       // Use for_assignment=true to get all educators (not just team member's own)
-      const response = await axios.get(`${API}/educators/applications?for_assignment=true`, {
+      const response = await fetchClient.get(`${API}/educators/applications?for_assignment=true`, {
         headers: getAuthHeaders()
       });
       // Filter to educators who can take sessions (onboarded or active)
@@ -289,7 +289,7 @@ const AdminStudentCRM = () => {
       return;
     }
     try {
-      const response = await axios.get(`${API}/data-center/autocomplete?q=${encodeURIComponent(query)}&data_type=students`, {
+      const response = await fetchClient.get(`${API}/data-center/autocomplete?q=${encodeURIComponent(query)}&data_type=students`, {
         headers: getAuthHeaders()
       });
       setAutocompleteSuggestions(response.data || []);
@@ -323,7 +323,7 @@ const AdminStudentCRM = () => {
       setLoading(true);
     }
     try {
-      const response = await axios.get(`${API}/students/inquiries`, {
+      const response = await fetchClient.get(`${API}/students/inquiries`, {
         headers: getAuthHeaders()
       });
       setInquiries(response.data);
@@ -337,7 +337,7 @@ const AdminStudentCRM = () => {
   const fetchSummerCampBookings = async () => {
     setSummerCampLoading(true);
     try {
-      const response = await axios.get(`${API}/summer-camp/bookings`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/summer-camp/bookings`, { headers: getAuthHeaders() });
       setSummerCampBookings(response.data);
     } catch {
       toast.error('Failed to fetch summer camp bookings');
@@ -349,7 +349,7 @@ const AdminStudentCRM = () => {
   const fetchTrackingLinks = async () => {
     setTrackingLinksLoading(true);
     try {
-      const res = await axios.get(`${API}/summer-camp/tracking-links`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/summer-camp/tracking-links`, { headers: getAuthHeaders() });
       setTrackingLinks(res.data);
     } catch {
       toast.error('Failed to load tracking links');
@@ -362,7 +362,7 @@ const AdminStudentCRM = () => {
     if (!newLinkName.trim()) return;
     setCreatingLink(true);
     try {
-      const res = await axios.post(`${API}/summer-camp/tracking-links`, { name: newLinkName.trim() }, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/summer-camp/tracking-links`, { name: newLinkName.trim() }, { headers: getAuthHeaders() });
       setTrackingLinks(prev => [res.data, ...prev]);
       setNewLinkName('');
       toast.success('Tracking link created');
@@ -376,7 +376,7 @@ const AdminStudentCRM = () => {
   const deleteTrackingLink = async (linkId) => {
     if (!window.confirm('Delete this tracking link?')) return;
     try {
-      await axios.delete(`${API}/summer-camp/tracking-links/${linkId}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/summer-camp/tracking-links/${linkId}`, { headers: getAuthHeaders() });
       setTrackingLinks(prev => prev.filter(l => l.id !== linkId));
       toast.success('Link deleted');
     } catch {
@@ -389,7 +389,7 @@ const AdminStudentCRM = () => {
   const fetchCampDashboard = async () => {
     setCampDashboardLoading(true);
     try {
-      const res = await axios.get(`${API}/summer-camp/dashboard`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/summer-camp/dashboard`, { headers: getAuthHeaders() });
       setCampDashboard(res.data);
     } catch {
       toast.error('Failed to load dashboard');
@@ -402,7 +402,7 @@ const AdminStudentCRM = () => {
     if (!campEditModal) return;
     setCampSaving(true);
     try {
-      await axios.patch(`${API}/summer-camp/bookings/${campEditModal.id}`, campEditData, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/summer-camp/bookings/${campEditModal.id}`, campEditData, { headers: getAuthHeaders() });
       toast.success('Booking updated');
       setCampEditModal(null);
       fetchSummerCampBookings();
@@ -415,7 +415,7 @@ const AdminStudentCRM = () => {
 
   const handleForceVerify = async (bookingId) => {
     try {
-      const res = await axios.get(`${API}/summer-camp/verify/${bookingId}`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/summer-camp/verify/${bookingId}`, { headers: getAuthHeaders() });
       if (res.data?.status === 'PAID' || res.data?.booking?.crm_status === 'converted') {
         alert('Payment verified! Status updated to Paid/Converted.');
       } else {
@@ -431,7 +431,7 @@ const AdminStudentCRM = () => {
     if (!campDeleteModal) return;
     setCampSaving(true);
     try {
-      await axios.delete(`${API}/summer-camp/bookings/${campDeleteModal.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/summer-camp/bookings/${campDeleteModal.id}`, { headers: getAuthHeaders() });
       toast.success('Booking deleted');
       setCampDeleteModal(null);
       fetchSummerCampBookings();
@@ -445,7 +445,7 @@ const AdminStudentCRM = () => {
   const handleAssignCampBooking = async (userId) => {
     if (!campAssignModal) return;
     try {
-      const res = await axios.patch(
+      const res = await fetchClient.patch(
         `${API}/summer-camp/bookings/${campAssignModal.id}/assign`,
         { assigned_to: userId || null },
         { headers: getAuthHeaders() }
@@ -465,7 +465,7 @@ const AdminStudentCRM = () => {
 
   const fetchBroadcastTemplates = async () => {
     try {
-      const res = await axios.get(`${API}/summer-camp/broadcast/templates`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/summer-camp/broadcast/templates`, { headers: getAuthHeaders() });
       setBroadcastTemplates(res.data?.templates || []);
     } catch {
       toast.error('Failed to load broadcast templates');
@@ -522,7 +522,7 @@ const AdminStudentCRM = () => {
     const payload = { template_key: broadcastTemplateKey, ...computeBroadcastPayload(), dry_run: dryRun };
     try {
       setBroadcastSending(true);
-      const res = await axios.post(`${API}/summer-camp/broadcast`, payload, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/summer-camp/broadcast`, payload, { headers: getAuthHeaders() });
       if (dryRun) {
         setBroadcastPreviewCount(res.data?.target_count || 0);
       } else {
@@ -539,7 +539,7 @@ const AdminStudentCRM = () => {
   const handleUpdateStatus = async (bookingId, newStatus, lostReason = null) => {    try {
       const payload = { crm_status: newStatus };
       if (newStatus === 'lost_lead' && lostReason) payload.lost_reason = lostReason;
-      await axios.patch(`${API}/summer-camp/bookings/${bookingId}/status`, payload, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/summer-camp/bookings/${bookingId}/status`, payload, { headers: getAuthHeaders() });
       toast.success('Status updated');
       setCampStatusModal(null);
       setCampLostReasonModal(null);
@@ -555,13 +555,13 @@ const AdminStudentCRM = () => {
     if (!campCommentModal || !campNewComment.trim()) return;
     setCampSaving(true);
     try {
-      await axios.post(`${API}/summer-camp/bookings/${campCommentModal.id}/comment`,
+      await fetchClient.post(`${API}/summer-camp/bookings/${campCommentModal.id}/comment`,
         { text: campNewComment.trim(), author: user?.name || 'Admin', comment_type: 'comment' },
         { headers: getAuthHeaders() }
       );
       toast.success('Comment added');
       setCampNewComment('');
-      const res = await axios.get(`${API}/summer-camp/bookings`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/summer-camp/bookings`, { headers: getAuthHeaders() });
       setSummerCampBookings(res.data);
       const updated = res.data.find(b => b.id === campCommentModal.id);
       if (updated) setCampCommentModal(updated);
@@ -576,7 +576,7 @@ const AdminStudentCRM = () => {
     if (!campCommentModal || !campCallComment.trim()) return;
     setCampSaving(true);
     try {
-      await axios.post(`${API}/summer-camp/bookings/${campCommentModal.id}/comment`,
+      await fetchClient.post(`${API}/summer-camp/bookings/${campCommentModal.id}/comment`,
         {
           text: campCallComment.trim(),
           author: user?.name || 'Admin',
@@ -588,7 +588,7 @@ const AdminStudentCRM = () => {
       );
       toast.success('Call logged');
       setCampCallComment('');
-      const res = await axios.get(`${API}/summer-camp/bookings`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/summer-camp/bookings`, { headers: getAuthHeaders() });
       setSummerCampBookings(res.data);
       const updated = res.data.find(b => b.id === campCommentModal.id);
       if (updated) setCampCommentModal(updated);
@@ -601,7 +601,7 @@ const AdminStudentCRM = () => {
 
   const handleFollowupStatusChange = async (bookingId, newStatus, callbackDate = '', callbackTime = '') => {
     try {
-      await axios.patch(`${API}/summer-camp/bookings/${bookingId}/followup-status`,
+      await fetchClient.patch(`${API}/summer-camp/bookings/${bookingId}/followup-status`,
         { followup_status: newStatus, callback_date: callbackDate, callback_time: callbackTime },
         { headers: getAuthHeaders() }
       );
@@ -619,7 +619,7 @@ const AdminStudentCRM = () => {
 
   const handleStatusChange = async (inquiry, newStatus, additionalData = {}) => {
     try {
-      await axios.patch(`${API}/students/inquiry/${inquiry.id}`, { 
+      await fetchClient.patch(`${API}/students/inquiry/${inquiry.id}`, { 
         status: newStatus,
         ...additionalData
       }, {
@@ -635,7 +635,7 @@ const AdminStudentCRM = () => {
   const handleAssignEducator = async (educatorId, educatorName) => {
     if (!showAssignModal) return;
     try {
-      await axios.patch(`${API}/students/inquiry/${showAssignModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showAssignModal.id}`, {
         assigned_educator_id: educatorId,
         assigned_educator_name: educatorName
       }, {
@@ -659,7 +659,7 @@ const AdminStudentCRM = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/students/inquiry/${showRescheduleModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showRescheduleModal.id}`, {
         demo_date: format(rescheduleData.date, 'yyyy-MM-dd'),
         demo_time: rescheduleData.time,
         notes: showRescheduleModal.notes 
@@ -683,7 +683,7 @@ const AdminStudentCRM = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/students/inquiry/${showCancelDemoModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showCancelDemoModal.id}`, {
         demo_date: null,
         demo_time: null,
         demo_cancelled: true,
@@ -718,7 +718,7 @@ const AdminStudentCRM = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/students/inquiry/${showArchiveModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showArchiveModal.id}`, {
         status: 'archived',
         archive_reason: archiveReason,
         notes: showArchiveModal.notes 
@@ -742,7 +742,7 @@ const AdminStudentCRM = () => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await axios.post(`${API}/upload`, formData, {
+      const response = await fetchClient.post(`${API}/upload`, formData, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       setOnboardData(prev => ({ 
@@ -792,7 +792,7 @@ const AdminStudentCRM = () => {
     try {
       // If new batch mode, create batch first
       if (onboardData.batch_mode === 'new') {
-        const batchResponse = await axios.post(`${API}/batches`, {
+        const batchResponse = await fetchClient.post(`${API}/batches`, {
           name: batchName,
           skill: onboardData.skill || showOnboardModal.skill,
           start_date: onboardData.start_date,
@@ -810,7 +810,7 @@ const AdminStudentCRM = () => {
       
       // Save pending payment info to student record (NO Cashfree API call here)
       // The student will create the payment session when they click "Pay Fees"
-      await axios.patch(`${API}/students/inquiry/${showOnboardModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showOnboardModal.id}`, {
         status: 'demo_completed', // Keep as demo_completed until payment is made
         pending_payment: {
           amount: parseFloat(onboardData.amount),
@@ -879,7 +879,7 @@ const AdminStudentCRM = () => {
     
     try {
       // First update to converted status with payment info
-      await axios.patch(`${API}/students/inquiry/${showOnboardModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showOnboardModal.id}`, {
         status: 'converted',
         payment_receipt_url: onboardData.payment_receipt_url,
         conversion_amount: onboardData.amount,
@@ -899,7 +899,7 @@ const AdminStudentCRM = () => {
           return;
         }
         
-        const batchResponse = await axios.post(`${API}/batches`, {
+        const batchResponse = await fetchClient.post(`${API}/batches`, {
           name: onboardData.name || `${showOnboardModal.name}'s Batch`,
           skill: onboardData.skill || showOnboardModal.skill,
           start_date: onboardData.start_date,
@@ -920,7 +920,7 @@ const AdminStudentCRM = () => {
       }
       
       // Add student to batch
-      await axios.post(`${API}/batches/${batchId}/add-student`, {
+      await fetchClient.post(`${API}/batches/${batchId}/add-student`, {
         student_id: showOnboardModal.id
       }, { headers: getAuthHeaders() });
       
@@ -956,7 +956,7 @@ const AdminStudentCRM = () => {
     
     try {
       // Step 1: create the base inquiry
-      const created = await axios.post(`${API}/students/inquiry`, {
+      const created = await fetchClient.post(`${API}/students/inquiry`, {
         ...newLead,
         skill: finalSkill,
         phone: fullPhone,
@@ -975,7 +975,7 @@ const AdminStudentCRM = () => {
             patch.group_size = patch.group_students.length;
           }
         }
-        await axios.patch(`${API}/students/inquiry/${created.data.id}`, patch, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/students/inquiry/${created.data.id}`, patch, { headers: getAuthHeaders() });
       }
       toast.success('Lead added successfully');
       setShowAddForm(false);
@@ -1010,7 +1010,7 @@ const AdminStudentCRM = () => {
   const handleDeleteInquiry = async () => {
     if (!deleteInquiryTarget) return;
     try {
-      await axios.delete(`${API}/students/inquiry/${deleteInquiryTarget.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/students/inquiry/${deleteInquiryTarget.id}`, { headers: getAuthHeaders() });
       toast.success('Lead deleted');
       setDeleteInquiryTarget(null);
       fetchInquiries();
@@ -1025,7 +1025,7 @@ const AdminStudentCRM = () => {
       return;
     }
     try {
-      await axios.post(`${API}/students/comment/${showCommentModal.id}`, 
+      await fetchClient.post(`${API}/students/comment/${showCommentModal.id}`, 
         { text: newComment },
         { headers: getAuthHeaders() }
       );
@@ -1041,7 +1041,7 @@ const AdminStudentCRM = () => {
   const handleAssignLead = async (userId) => {
     if (!showAssignModal) return;
     try {
-      await axios.patch(`${API}/students/inquiry/${showAssignModal.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${showAssignModal.id}`, {
         assigned_to: userId
       }, {
         headers: getAuthHeaders()
@@ -1057,7 +1057,7 @@ const AdminStudentCRM = () => {
   const handleSaveEdit = async () => {
     if (!viewInquiry) return;
     try {
-      await axios.patch(`${API}/students/inquiry/${viewInquiry.id}`, {
+      await fetchClient.patch(`${API}/students/inquiry/${viewInquiry.id}`, {
         name: editData.name,
         phone: editData.phone,
         email: editData.email,
@@ -1079,14 +1079,14 @@ const AdminStudentCRM = () => {
   const handleAddViewComment = async () => {
     if (!viewComment.trim() || !viewInquiry) return;
     try {
-      await axios.post(`${API}/students/comment/${viewInquiry.id}`, 
+      await fetchClient.post(`${API}/students/comment/${viewInquiry.id}`, 
         { text: viewComment },
         { headers: getAuthHeaders() }
       );
       toast.success('Comment added');
       setViewComment('');
       // Refresh the viewInquiry data
-      const response = await axios.get(`${API}/students/inquiries`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/students/inquiries`, { headers: getAuthHeaders() });
       const updatedInquiry = response.data.find(i => i.id === viewInquiry.id);
       if (updatedInquiry) setViewInquiry(updatedInquiry);
       fetchInquiries();
@@ -1243,7 +1243,7 @@ const AdminStudentCRM = () => {
 
   const downloadImportSample = async () => {
     try {
-      const res = await axios.get(`${API}/summer-camp/bulk-import-sample`, {
+      const res = await fetchClient.get(`${API}/summer-camp/bulk-import-sample`, {
         headers: getAuthHeaders(), responseType: 'blob',
       });
       saveAs(new Blob([res.data]), 'SummerCamp_Import_Sample.xlsx');
@@ -1275,7 +1275,7 @@ const AdminStudentCRM = () => {
     try {
       const formData = new FormData();
       formData.append('file', importFile);
-      const res = await axios.post(`${API}/summer-camp/bulk-import`, formData, {
+      const res = await fetchClient.post(`${API}/summer-camp/bulk-import`, formData, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       setImportResult(res.data);
@@ -1293,14 +1293,14 @@ const AdminStudentCRM = () => {
     if (!addLeadForm.parent_phone.trim()) return toast.error('Parent phone is required');
     setAddLeadSubmitting(true);
     try {
-      const res = await axios.post(`${API}/summer-camp/add-lead`, addLeadForm, {
+      const res = await fetchClient.post(`${API}/summer-camp/add-lead`, addLeadForm, {
         headers: getAuthHeaders(),
       });
       // If this was launched from the Converted tab, immediately flip the new booking's
       // crm_status to `converted` so it shows up under the Converted view.
       if (addLeadAsCustomer && res.data?.booking_id) {
         try {
-          await axios.patch(
+          await fetchClient.patch(
             `${API}/summer-camp/bookings/${res.data.booking_id}`,
             { crm_status: 'converted' },
             { headers: getAuthHeaders() },
@@ -1334,7 +1334,7 @@ const AdminStudentCRM = () => {
   // Notify not joined - for student or educator
   const handleNotifyNotJoined = async (inquiry, notifyType) => {
     try {
-      await axios.post(`${API}/admin/notify-not-joined/${inquiry.id}`, {
+      await fetchClient.post(`${API}/admin/notify-not-joined/${inquiry.id}`, {
         notify_type: notifyType
       }, { headers: getAuthHeaders() });
       toast.success(`${notifyType === 'student' ? 'Student' : 'Educator'} has been notified`);
@@ -1738,7 +1738,7 @@ const AdminStudentCRM = () => {
                               if (!window.confirm('This will scan every Summer Camp booking and fix:\n• Wrong/missing age group (9-12 vs 13-16 etc.)\n• Missing batch dates\n• Missing center labels\n• Missing booking refs\n\nSafe to run anytime — only blank/wrong fields are touched.\n\nProceed?')) return;
                               try {
                                 toast.info('Scanning bookings…');
-                                const r = await axios.post(`${API}/summer-camp/admin/backfill-data`, {}, { headers: getAuthHeaders() });
+                                const r = await fetchClient.post(`${API}/summer-camp/admin/backfill-data`, {}, { headers: getAuthHeaders() });
                                 const f = r.data?.fixes_applied || {};
                                 const total = Object.values(f).reduce((s, n) => s + (n || 0), 0);
                                 toast.success(

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { ArrowRight, Trophy } from 'lucide-react';
 import { PublicStoryCard } from '../pages/SuccessStoriesPage';
 
@@ -9,7 +9,7 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 export const BlogSuccessStories = () => {
   const [stories, setStories] = useState([]);
   useEffect(() => {
-    axios.get(`${API}/public/success-stories`)
+    fetchClient.get(`${API}/public/success-stories`)
       .then((r) => {
         const list = [...(r.data || [])].sort((a, b) => String(b.published_at || b.created_at || '').localeCompare(String(a.published_at || a.created_at || '')));
         setStories(list.slice(0, 3));

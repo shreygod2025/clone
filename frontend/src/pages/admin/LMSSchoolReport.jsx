@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -38,7 +38,7 @@ const LMSSchoolReport = () => {
       const params = new URLSearchParams();
       if (month && month !== 'all') params.append('month', month);
       if (selectedClass && selectedClass !== 'all') params.append('class_id', selectedClass);
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/api/schools/${schoolId}/lms-report?${params.toString()}`,
         { headers: getAuthHeaders() }
       );
@@ -63,7 +63,7 @@ const LMSSchoolReport = () => {
     if (shareToken) return;
     setShareBusy(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/api/schools/${schoolId}/lms-report/share`,
         {},
         { headers: getAuthHeaders() }
@@ -93,7 +93,7 @@ const LMSSchoolReport = () => {
     if (!window.confirm('Revoke this share link? Anyone using the current URL will lose access.')) return;
     setShareBusy(true);
     try {
-      await axios.delete(
+      await fetchClient.delete(
         `${API}/api/schools/${schoolId}/lms-report/share`,
         { headers: getAuthHeaders() }
       );

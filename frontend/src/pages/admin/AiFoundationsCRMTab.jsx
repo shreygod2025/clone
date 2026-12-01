@@ -8,7 +8,7 @@
  *   Cashfree: /api/ai-foundations/verify/:id  (auto-flip payment_status on capture)
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { format, parseISO } from 'date-fns';
 import {
@@ -59,7 +59,7 @@ const AiFoundationsCRMTab = ({ getAuthHeaders }) => {
       params.set('status', statusFilter);
       if (trackFilter) params.set('track', trackFilter);
       if (search.trim()) params.set('q', search.trim());
-      const r = await axios.get(`${API}/admin/ai-foundations/bookings?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/ai-foundations/bookings?${params}`, { headers: getAuthHeaders() });
       setBookings(r.data?.bookings || []);
       setStats(r.data?.stats || null);
     } catch (e) {
@@ -80,7 +80,7 @@ const AiFoundationsCRMTab = ({ getAuthHeaders }) => {
     if (!selected) return;
     setSaving(true);
     try {
-      const r = await axios.patch(
+      const r = await fetchClient.patch(
         `${API}/admin/ai-foundations/bookings/${selected.id}`,
         editing,
         { headers: getAuthHeaders() },
@@ -101,7 +101,7 @@ const AiFoundationsCRMTab = ({ getAuthHeaders }) => {
     if (!selected) return;
     setVerifying(true);
     try {
-      const r = await axios.get(`${API}/ai-foundations/verify/${selected.id}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/ai-foundations/verify/${selected.id}`, { headers: getAuthHeaders() });
       const updated = r.data?.booking;
       if (updated) {
         setSelected(updated);

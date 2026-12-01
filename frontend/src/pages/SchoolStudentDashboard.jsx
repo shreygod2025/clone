@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -41,7 +41,7 @@ const SchoolStudentDashboard = () => {
   const fetchProfile = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/school-student/profile/${phone}`, portalAuth());
+      const res = await fetchClient.get(`${API}/school-student/profile/${phone}`, portalAuth());
       setProfile(res.data);
       setPayments(res.data.payments || []);
       setEditData({
@@ -71,7 +71,7 @@ const SchoolStudentDashboard = () => {
   const handleSaveProfile = async () => {
     setSaving(true);
     try {
-      await axios.patch(`${API}/school-student/profile/${phone}`, editData, portalAuth());
+      await fetchClient.patch(`${API}/school-student/profile/${phone}`, editData, portalAuth());
       toast.success('Profile updated successfully!');
       setEditMode(false);
       fetchProfile();

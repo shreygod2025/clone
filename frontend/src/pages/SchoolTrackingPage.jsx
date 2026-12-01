@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { CheckCircle2, Circle, Clock, Calendar, Package, Users, Settings, BookOpen, FileText, ThumbsUp, Truck, AlertCircle, HelpCircle, MessageSquare, Send, X, Share2, DollarSign, GraduationCap, Mail, Phone, MapPin, Download, User, Building2, ExternalLink } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 
@@ -133,14 +133,14 @@ const SchoolTrackingPage = () => {
   useEffect(() => {
     const fetchTracking = async () => {
       try {
-        const response = await axios.get(`${API}/track/${token}`);
+        const response = await fetchClient.get(`${API}/track/${token}`);
         setTrackingData(response.data);
         
         // If school has online student payment, fetch payment stats
         const onb = response.data?.onboarding_details;
         if (onb?.payment_mode === 'online' && onb?.payment_method === 'student' && response.data?.school_id) {
           try {
-            const statsResponse = await axios.get(`${API}/school-payment/tracker-public/${response.data.school_id}`);
+            const statsResponse = await fetchClient.get(`${API}/school-payment/tracker-public/${response.data.school_id}`);
             setPaymentStats(statsResponse.data);
           } catch (e) {
             console.log('No payment stats available');
@@ -164,7 +164,7 @@ const SchoolTrackingPage = () => {
     }
     setSubmitting(true);
     try {
-      const response = await axios.post(`${API}/track/${token}/support-ticket`, {
+      const response = await fetchClient.post(`${API}/track/${token}/support-ticket`, {
         step: trackingData?.current_step || 'general',
         query_type: ticketForm.query_type,
         description: ticketForm.description,

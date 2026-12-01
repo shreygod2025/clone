@@ -17,7 +17,7 @@
  *   - Per-user daily/monthly rollup of Calls Made / Picked / Interested / Meetings Booked
  */
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Phone, Upload, Download, FileSpreadsheet, Users, Search, X,
@@ -120,7 +120,7 @@ const ImportModal = ({ open, onClose, onDone, users, isAdmin }) => {
 
   const downloadSample = async () => {
     try {
-      const r = await axios.get(`${API}/telecalling/sample-template.xlsx`, {
+      const r = await fetchClient.get(`${API}/telecalling/sample-template.xlsx`, {
         headers: getAuthHeaders(), responseType: 'blob',
       });
       const url = URL.createObjectURL(r.data);
@@ -148,7 +148,7 @@ const ImportModal = ({ open, onClose, onDone, users, isAdmin }) => {
       if (defaultSource) fd.append('default_source', defaultSource);
       fd.append('default_call_type', defaultCallType);
       if (batchName) fd.append('batch_name', batchName);
-      const r = await axios.post(`${API}/telecalling/import`, fd, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/telecalling/import`, fd, { headers: getAuthHeaders() });
       const dupPart = r.data.duplicates ? `, ${r.data.duplicates} duplicate${r.data.duplicates === 1 ? '' : 's'} skipped` : '';
       toast.success(`Imported ${r.data.inserted} contacts into "${r.data.batch_name}" (${r.data.skipped} empty${dupPart})`);
       onDone();
@@ -356,7 +356,7 @@ const AddClientModal = ({ open, onClose, onDone, users, isAdmin, currentUserId, 
         source: form.source.trim() || (form.call_type === 'franchise' ? 'Direct Franchise Entry' : 'Direct B2B Entry'),
         batch_name: form.batch_name.trim() || 'Direct Calling Sheet',
       };
-      await axios.post(`${API}/telecalling/contacts`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/telecalling/contacts`, payload, { headers: getAuthHeaders() });
       toast.success(form.call_type === 'franchise' ? 'Franchise Lead added successfully' : 'Client added successfully');
       onDone();
       onClose();
@@ -715,7 +715,7 @@ const InterestedLeadModal = ({ open, contact, onClose, onSaved }) => {
       const patch = { ...form, lead_interested: 'yes', call_picked: 'yes' };
       // Strip empty sub-contacts
       patch.contacts = (patch.contacts || []).filter(c => c.name?.trim() || c.phone?.trim());
-      const r = await axios.patch(`${API}/telecalling/contacts/${contact.id}`, patch, { headers: getAuthHeaders() });
+      const r = await fetchClient.patch(`${API}/telecalling/contacts/${contact.id}`, patch, { headers: getAuthHeaders() });
       toast.success(r.data.school_inquiry_id ? 'Saved · promoted to CRM' : 'Saved');
       onSaved(r.data);
       onClose();
@@ -1160,7 +1160,7 @@ const ReportsTab = ({ onOpenCallerSheet }) => {
         params.set('date_from', dateFrom);
         params.set('date_to', dateTo);
       }
-      const r = await axios.get(`${API}/telecalling/reports?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/telecalling/reports?${params}`, { headers: getAuthHeaders() });
       setData(r.data);
     } catch {
       toast.error('Failed to load calling reports');
@@ -1607,14 +1607,14 @@ export default function AdminTelecalling() {
 
   const loadBatches = useCallback(async () => {
     try {
-      const r = await axios.get(`${API}/telecalling/batches`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/telecalling/batches`, { headers: getAuthHeaders() });
       setBatches(r.data.items || []);
     } catch { /* silent — batches optional */ }
   }, [getAuthHeaders]);
 
   const loadCallers = useCallback(async () => {
     try {
-      const r = await axios.get(`${API}/telecalling/callers`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/telecalling/callers`, { headers: getAuthHeaders() });
       setCallers(r.data.callers || []);
     } catch { /* silent */ }
   }, [getAuthHeaders]);
@@ -1628,7 +1628,7 @@ export default function AdminTelecalling() {
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
       if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
-      const r = await axios.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
       setContacts(r.data.contacts || []);
       setSelected(new Set());   // clear selection whenever the list changes
     } catch { toast.error('Failed to load contacts'); }
@@ -1638,7 +1638,7 @@ export default function AdminTelecalling() {
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const r = await axios.get(`${API}/team-users?limit=200`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/team-users?limit=200`, { headers: getAuthHeaders() });
       const list = Array.isArray(r.data) ? r.data : (r.data.users || r.data.data || []);
       // Show every active team user. Tag each with whether they have the
       // telecalling permission so the admin can see at a glance who can
@@ -1675,7 +1675,7 @@ export default function AdminTelecalling() {
     if (!ids.length) return;
     if (!window.confirm(`Delete ${ids.length} contact${ids.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
     try {
-      const r = await axios.post(`${API}/telecalling/contacts/bulk-delete`, { ids }, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/telecalling/contacts/bulk-delete`, { ids }, { headers: getAuthHeaders() });
       toast.success(`Deleted ${r.data.deleted}`);
       clearSelection();
       loadContacts();
@@ -1688,7 +1688,7 @@ export default function AdminTelecalling() {
     const ids = [...selected];
     if (!ids.length) return;
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/telecalling/contacts/bulk-assign`,
         { ids, assigned_to: bulkAssignUser || null },
         { headers: getAuthHeaders() },
@@ -1706,7 +1706,7 @@ export default function AdminTelecalling() {
     const clean = (newName || '').trim();
     if (!clean) return;
     try {
-      await axios.patch(`${API}/telecalling/batches/${batchId}`, { name: clean }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/telecalling/batches/${batchId}`, { name: clean }, { headers: getAuthHeaders() });
       setRenamingBatch(null);
       setRenameValue('');
       loadBatches();
@@ -1717,7 +1717,7 @@ export default function AdminTelecalling() {
   const deleteBatch = async (batch) => {
     if (!window.confirm(`Delete the "${batch.name}" tab and all ${batch.contact_count || 0} contacts in it? This cannot be undone.`)) return;
     try {
-      await axios.delete(`${API}/telecalling/batches/${batch.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/telecalling/batches/${batch.id}`, { headers: getAuthHeaders() });
       toast.success('Tab deleted');
       if (activeBatch === batch.id) setActiveBatch('all');
       loadBatches();
@@ -1730,7 +1730,7 @@ export default function AdminTelecalling() {
     // Optimistic update
     setContacts(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
     try {
-      const r = await axios.patch(`${API}/telecalling/contacts/${id}`, patch, { headers: getAuthHeaders() });
+      const r = await fetchClient.patch(`${API}/telecalling/contacts/${id}`, patch, { headers: getAuthHeaders() });
       setContacts(cs => cs.map(c => c.id === id ? r.data : c));
       if (patch.call_picked !== undefined || patch.lead_interested !== undefined) {
         loadCallers();
@@ -1744,7 +1744,7 @@ export default function AdminTelecalling() {
   const deleteRow = async (id) => {
     if (!confirm('Delete this contact?')) return;
     try {
-      await axios.delete(`${API}/telecalling/contacts/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/telecalling/contacts/${id}`, { headers: getAuthHeaders() });
       setContacts(cs => cs.filter(c => c.id !== id));
       loadCallers();
     } catch { toast.error('Delete failed'); }

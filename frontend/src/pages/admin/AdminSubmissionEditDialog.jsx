@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -61,7 +61,7 @@ export default function AdminSubmissionEditDialog({ sub, onClose, onSaved, heade
       const body = Object.fromEntries(Object.entries(form).filter(([k, v]) => v !== (sub[k] || '') && (v !== '' || CLEARABLE.includes(k))));
       const clean = members.map((m) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== '' && v != null)));
       if (JSON.stringify(clean) !== JSON.stringify(sub.team_members || [])) body.team_members = clean;
-      const r = await axios.patch(`${API}/admin/techfest/submissions/${sub._id}`, body, { headers });
+      const r = await fetchClient.patch(`${API}/admin/techfest/submissions/${sub._id}`, body, { headers });
       toast.success(r.data.modified ? 'Submission updated' : 'No changes to save');
       if (r.data.submission) onSaved(sub._id, r.data.submission);
       onClose();

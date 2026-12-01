@@ -1,7 +1,7 @@
 import QRCode from 'qrcode';
 import { saveAs } from 'file-saver';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 /**
  * Generates, downloads, uploads and saves a Parent Circular DOCX for a school.
@@ -118,11 +118,11 @@ export async function generateParentCircularDocument(school, data, { API, getAut
       const docFile = new File([blob], fileName, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
       const formData = new FormData();
       formData.append('file', docFile);
-      const uploadRes = await axios.post(`${API}/upload`, formData, { headers: getAuthHeaders() });
+      const uploadRes = await fetchClient.post(`${API}/upload`, formData, { headers: getAuthHeaders() });
       const fileUrl = uploadRes.data.url;
       if (setData) setData(prev => ({ ...prev, parent_circular_url: fileUrl }));
       // Atomically append to documents
-      await axios.post(`${API}/schools/${school.id}/add-document`, {
+      await fetchClient.post(`${API}/schools/${school.id}/add-document`, {
         type: 'Parent Circular', url: fileUrl, name: fileName,
         uploaded_at: new Date().toISOString(),
         uploaded_by: user?.name || user?.email || 'Admin',

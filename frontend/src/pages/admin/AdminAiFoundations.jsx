@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   Sparkles, Search, RefreshCw, Loader2, X, Phone, Mail, GraduationCap,
   TrendingUp, Users, IndianRupee, Award, ExternalLink, Save
@@ -51,7 +51,7 @@ const AdminAiFoundations = () => {
       params.set('status', statusFilter);
       if (trackFilter) params.set('track', trackFilter);
       if (search.trim()) params.set('q', search.trim());
-      const r = await axios.get(`${API}/admin/ai-foundations/bookings?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/ai-foundations/bookings?${params}`, { headers: getAuthHeaders() });
       setBookings(r.data?.bookings || []);
       setStats(r.data?.stats || null);
     } catch (e) {
@@ -72,7 +72,7 @@ const AdminAiFoundations = () => {
     if (!selected) return;
     setSaving(true);
     try {
-      const r = await axios.patch(
+      const r = await fetchClient.patch(
         `${API}/admin/ai-foundations/bookings/${selected.id}`,
         editing,
         { headers: getAuthHeaders() },

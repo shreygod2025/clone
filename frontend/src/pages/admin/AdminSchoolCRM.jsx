@@ -12,7 +12,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, addDays, startOfDay } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import PhoneInput from '../../components/PhoneInput';
 import Papa from 'papaparse';
 import { useNavigate } from 'react-router-dom';
@@ -240,7 +240,7 @@ const SchoolLogoUploader = ({ value, filename, schoolName, onChange }) => {
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await axios.post(`${API}/upload?type=images`, fd, {
+      const res = await fetchClient.post(`${API}/upload?type=images`, fd, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       const url = res.data?.url || res.data?.cloudinary_url;
@@ -536,7 +536,7 @@ const LMSSetupSection = ({ step, schoolId, onUpdate, authToken }) => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const uploadRes = await axios.post(`${API}/upload`, formData, {
+      const uploadRes = await fetchClient.post(`${API}/upload`, formData, {
         headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'multipart/form-data' }
       });
       const url = uploadRes.data?.url || uploadRes.data?.secure_url || '';
@@ -590,7 +590,7 @@ const LMSSetupSection = ({ step, schoolId, onUpdate, authToken }) => {
     if (students.length === 0) { toast.error('No students to upload'); return; }
     setUploading(true);
     try {
-      await axios.post(`${API}/schools/${schoolId}/lms-students`, {
+      await fetchClient.post(`${API}/schools/${schoolId}/lms-students`, {
         students,
         file_url: uploadedFileUrl,
         file_name: uploadedFileName,
@@ -1151,7 +1151,7 @@ const AdminSchoolCRM = () => {
       }
       setLoadingHistory(true);
       try {
-        const response = await axios.get(`${API}/schools/${viewInquiry.id}/history`, {
+        const response = await fetchClient.get(`${API}/schools/${viewInquiry.id}/history`, {
           headers: getAuthHeaders()
         });
         setSchoolHistory(response.data?.history || []);
@@ -1176,7 +1176,7 @@ const AdminSchoolCRM = () => {
       // Auto-fetch PO data from ProcureWay
       setLoadingPoData(true);
       try {
-        const response = await axios.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding-po-info`, {
+        const response = await fetchClient.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding-po-info`, {
           headers: getAuthHeaders()
         });
         setSchoolPoData(response.data);
@@ -1186,7 +1186,7 @@ const AdminSchoolCRM = () => {
           const kitDeliveryStep = showOnboardingWorkflowModal?.onboarding_workflow?.steps?.kit_delivery;
           // Only update if fields are empty (don't overwrite manual entries)
           if (!kitDeliveryStep?.data?.po_number) {
-            await axios.patch(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding-step/kit_delivery`, {
+            await fetchClient.patch(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding-step/kit_delivery`, {
               data: {
                 delivery_date: response.data.delivery_date || kitDeliveryStep?.data?.delivery_date || '',
                 dispatch_date: response.data.dispatch_date || kitDeliveryStep?.data?.dispatch_date || '',
@@ -1199,7 +1199,7 @@ const AdminSchoolCRM = () => {
               headers: getAuthHeaders()
             });
             // Refresh modal data
-            const updatedResponse = await axios.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding`, {
+            const updatedResponse = await fetchClient.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding`, {
               headers: getAuthHeaders()
             });
             setShowOnboardingWorkflowModal(prev => ({
@@ -1329,7 +1329,7 @@ const AdminSchoolCRM = () => {
 
   const fetchTeamUsers = async () => {
     try {
-      const response = await axios.get(`${API}/team-users`, {
+      const response = await fetchClient.get(`${API}/team-users`, {
         headers: getAuthHeaders()
       });
       setTeamUsers(response.data || []);
@@ -1340,7 +1340,7 @@ const AdminSchoolCRM = () => {
 
   const fetchOfferings = async () => {
     try {
-      const response = await axios.get(`${API}/school-offerings`);
+      const response = await fetchClient.get(`${API}/school-offerings`);
       setOfferings(response.data || []);
     } catch (error) {
       console.error('Failed to fetch offerings:', error);
@@ -1510,7 +1510,7 @@ const AdminSchoolCRM = () => {
   const autoSaveProposalData = async (schoolId, data) => {
     if (!schoolId || !data) return;
     try {
-      await axios.patch(`${API}/schools/inquiry/${schoolId}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${schoolId}`, {
         proposal_data: { ...data }
       }, { headers: getAuthHeaders() });
     } catch (err) {
@@ -1520,7 +1520,7 @@ const AdminSchoolCRM = () => {
 
   const handleUpdateFollowupDate = async (schoolId, taskId, newDate) => {
     try {
-      await axios.patch(`${API}/schools/${schoolId}/followup-task/${taskId}`, {
+      await fetchClient.patch(`${API}/schools/${schoolId}/followup-task/${taskId}`, {
         scheduled_date: format(newDate, 'yyyy-MM-dd')
       }, { headers: getAuthHeaders() });
       setEditingFollowupDate(null);
@@ -1533,7 +1533,7 @@ const AdminSchoolCRM = () => {
 
   const handleUpdateFollowupStatus = async (schoolId, taskId, newStatus) => {
     try {
-      await axios.patch(`${API}/schools/${schoolId}/followup-task/${taskId}`, {
+      await fetchClient.patch(`${API}/schools/${schoolId}/followup-task/${taskId}`, {
         status: newStatus
       }, { headers: getAuthHeaders() });
       fetchInquiries();
@@ -1587,7 +1587,7 @@ const AdminSchoolCRM = () => {
       if (!emailModalToEmail || emailModalToEmail.endsWith('@school.oll')) return;
       setEmailModalPreviewLoading(true);
       try {
-        const res = await axios.post(
+        const res = await fetchClient.post(
           `${API}/schools/${showEmailModal.id}/send-crm-email`,
           {
             preview: true,
@@ -1674,7 +1674,7 @@ ${FOOTER}</div></body></html>`
     if (!meetingDoneEmailState.body_html.trim()) { toast.error('Please select a template or enter email body'); return; }
     setMeetingDoneEmailState(prev => ({ ...prev, sending: true }));
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/schools/${showFollowupModal.id}/send-meeting-followup`,
         { subject: meetingDoneEmailState.subject, body_html: meetingDoneEmailState.body_html },
         { headers: getAuthHeaders() }
@@ -1718,7 +1718,7 @@ ${FOOTER}</div></body></html>`
         updateData.status = 'meeting_done';
       }
       
-      await axios.patch(`${API}/schools/inquiry/${showEditLeadModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showEditLeadModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
@@ -1739,7 +1739,7 @@ ${FOOTER}</div></body></html>`
       return;
     }
     try {
-      const response = await axios.get(`${API}/data-center/autocomplete?q=${encodeURIComponent(query)}&data_type=schools`, {
+      const response = await fetchClient.get(`${API}/data-center/autocomplete?q=${encodeURIComponent(query)}&data_type=schools`, {
         headers: getAuthHeaders()
       });
       setAutocompleteSuggestions(response.data || []);
@@ -1789,7 +1789,7 @@ ${FOOTER}</div></body></html>`
     if (!background) setLoading(true);
     const p = (async () => {
       try {
-        const response = await axios.get(`${API}/schools/inquiries`, {
+        const response = await fetchClient.get(`${API}/schools/inquiries`, {
           headers: getAuthHeaders()
         });
         setInquiries(response.data);
@@ -1818,7 +1818,7 @@ ${FOOTER}</div></body></html>`
 
   const handleStatusChange = async (inquiry, newStatus, additionalData = {}) => {
     try {
-      await axios.patch(`${API}/schools/inquiry/${inquiry.id}`, { 
+      await fetchClient.patch(`${API}/schools/inquiry/${inquiry.id}`, { 
         status: newStatus,
         ...additionalData
       }, {
@@ -1875,7 +1875,7 @@ ${FOOTER}</div></body></html>`
         // Status remains 'meeting_done' - no status change to 'followup'
       }
       
-      await axios.patch(`${API}/schools/inquiry/${showMeetingDoneModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showMeetingDoneModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
@@ -1894,7 +1894,7 @@ ${FOOTER}</div></body></html>`
       fetchInquiries();
       // Send followup email silently in background if checkbox was checked
       if (shouldEmail && schoolForEmail?.id) {
-        axios.post(`${API}/schools/${schoolForEmail.id}/send-meeting-followup`, {
+        fetchClient.post(`${API}/schools/${schoolForEmail.id}/send-meeting-followup`, {
           notes: notesForEmail,
           next_steps: '',
         }, { headers: getAuthHeaders() })
@@ -1915,7 +1915,7 @@ ${FOOTER}</div></body></html>`
       const isFirstSchedule = !showRescheduleModal?.meeting_date;
       const formattedDate = format(rescheduleData.date, 'dd MMM yyyy');
 
-      await axios.patch(`${API}/schools/inquiry/${showRescheduleModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showRescheduleModal.id}`, {
         meeting_date: format(rescheduleData.date, 'yyyy-MM-dd'),
         meeting_time: rescheduleData.time,
         meeting_type: rescheduleData.meeting_type,
@@ -1931,7 +1931,7 @@ ${FOOTER}</div></body></html>`
       if (schoolEmail && !schoolEmail.endsWith('@school.oll')) {
         try {
           const emailType = isFirstSchedule ? 'meeting_confirmation' : 'meeting_reschedule';
-          await axios.post(`${API}/schools/${showRescheduleModal.id}/send-crm-email`, {
+          await fetchClient.post(`${API}/schools/${showRescheduleModal.id}/send-crm-email`, {
             email_type: emailType,
             to_email: schoolEmail,
             meeting_date: formattedDate,
@@ -1966,7 +1966,7 @@ ${FOOTER}</div></body></html>`
     }
     try {
       // First update the school status and basic onboarding info
-      await axios.patch(`${API}/schools/inquiry/${showConvertModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showConvertModal.id}`, {
         status: 'converted',
         conversion_amount: convertData.amount,
         address: convertData.address,
@@ -1989,7 +1989,7 @@ ${FOOTER}</div></body></html>`
       
       // Auto-initialize the onboarding workflow
       try {
-        const response = await axios.post(`${API}/schools/${showConvertModal.id}/init-onboarding`, {}, {
+        const response = await fetchClient.post(`${API}/schools/${showConvertModal.id}/init-onboarding`, {}, {
           headers: getAuthHeaders()
         });
         const trackingUrl = `${window.location.origin}/track/${response.data.tracking_token}`;
@@ -2041,7 +2041,7 @@ ${FOOTER}</div></body></html>`
       if (lostLeadValue && !isNaN(parseFloat(lostLeadValue))) {
         updatePayload.lead_value = parseFloat(lostLeadValue);
       }
-      await axios.patch(`${API}/schools/inquiry/${showLostReasonModal.id}`, updatePayload, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showLostReasonModal.id}`, updatePayload, {
         headers: getAuthHeaders()
       });
       toast.success(`School marked as ${lostLabel.toLowerCase()}`);
@@ -2075,7 +2075,7 @@ ${FOOTER}</div></body></html>`
       return;
     }
     try {
-      await axios.patch(`${API}/schools/inquiry/${showRenewalMeetingModal.id}`, { 
+      await fetchClient.patch(`${API}/schools/inquiry/${showRenewalMeetingModal.id}`, { 
         status: 'renewal_meeting',
         renewal_meeting_date: format(renewalMeetingData.date, 'yyyy-MM-dd'),
         renewal_meeting_time: renewalMeetingData.time,
@@ -2264,7 +2264,7 @@ ${FOOTER}</div></body></html>`
       }
       
       // Update school with renewal data
-      await axios.patch(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, {
         status: 'renewed',
         conversion_amount: String(finalAmount),
         address: renewalConvertData.address,
@@ -2325,7 +2325,7 @@ ${FOOTER}</div></body></html>`
       
       // Initialize re-onboarding workflow
       try {
-        const response = await axios.post(`${API}/schools/${showRenewalConvertModal.id}/init-onboarding`, {
+        const response = await fetchClient.post(`${API}/schools/${showRenewalConvertModal.id}/init-onboarding`, {
           is_renewal: true
         }, {
           headers: getAuthHeaders()
@@ -2418,7 +2418,7 @@ ${FOOTER}</div></body></html>`
 
       const finalAmount = _draftEffectiveAmount;
 
-      await axios.patch(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, {
         address: renewalConvertData.address,
         state: renewalConvertData.state || '',
         latitude: renewalConvertData.latitude || null,
@@ -2577,7 +2577,7 @@ ${FOOTER}</div></body></html>`
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await axios.post(`${API}/upload`, formData, {
+      const response = await fetchClient.post(`${API}/upload`, formData, {
         headers: getAuthHeaders()
       });
       setRenewalConvertData(prev => ({ ...prev, mou_url: response.data.url }));
@@ -2593,7 +2593,7 @@ ${FOOTER}</div></body></html>`
   // Fetch Relationship Managers
   const fetchRelationshipManagers = async () => {
     try {
-      const res = await axios.get(`${API}/schools/relationship-managers`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/schools/relationship-managers`, { headers: getAuthHeaders() });
       setRelationshipManagers(res.data || []);
     } catch (error) {
       console.error('Failed to fetch RMs:', error);
@@ -2604,7 +2604,7 @@ ${FOOTER}</div></body></html>`
   const handleAssignRM = async (rmId, rmName) => {
     if (!showAssignRMModal) return;
     try {
-      await axios.post(`${API}/schools/${showAssignRMModal.id}/assign-rm`, {
+      await fetchClient.post(`${API}/schools/${showAssignRMModal.id}/assign-rm`, {
         rm_id: rmId,
         rm_name: rmName
       }, { headers: getAuthHeaders() });
@@ -2663,7 +2663,7 @@ ${FOOTER}</div></body></html>`
         const formData = new FormData();
         formData.append('file', file);
         
-        const response = await axios.post(`${API}/upload`, formData, {
+        const response = await fetchClient.post(`${API}/upload`, formData, {
           headers: getAuthHeaders()
         });
         
@@ -2689,7 +2689,7 @@ ${FOOTER}</div></body></html>`
       return;
     }
     try {
-      await axios.delete(`${API}/schools/inquiry/${inquiry.id}`, {
+      await fetchClient.delete(`${API}/schools/inquiry/${inquiry.id}`, {
         headers: getAuthHeaders()
       });
       toast.success('Lead deleted successfully');
@@ -2705,7 +2705,7 @@ ${FOOTER}</div></body></html>`
       return;
     }
     try {
-      await axios.delete(`${API}/schools/inquiry/${inquiryId}/contacts/${contactIndex}`, {
+      await fetchClient.delete(`${API}/schools/inquiry/${inquiryId}/contacts/${contactIndex}`, {
         headers: getAuthHeaders()
       });
       toast.success('Contact deleted successfully');
@@ -2727,7 +2727,7 @@ ${FOOTER}</div></body></html>`
       if (ticketAudioBlob) {
         const formData = new FormData();
         formData.append('file', ticketAudioBlob, 'voice-note.webm');
-        const uploadResponse = await axios.post(`${API}/upload`, formData, {
+        const uploadResponse = await fetchClient.post(`${API}/upload`, formData, {
           headers: getAuthHeaders()
         });
         allAttachments.push({
@@ -2738,7 +2738,7 @@ ${FOOTER}</div></body></html>`
         });
       }
       
-      await axios.post(`${API}/schools/${showRaiseTicketModal.id}/raise-ticket`, {
+      await fetchClient.post(`${API}/schools/${showRaiseTicketModal.id}/raise-ticket`, {
         query_type: ticketData.query_type,
         related_to: ticketData.related_to,
         subject: ticketData.subject,
@@ -2772,7 +2772,7 @@ ${FOOTER}</div></body></html>`
       const formData = new FormData();
       formData.append('file', file);
       
-      const uploadRes = await axios.post(`${API}/upload`, formData, {
+      const uploadRes = await fetchClient.post(`${API}/upload`, formData, {
         headers: getAuthHeaders()
       });
       
@@ -2789,7 +2789,7 @@ ${FOOTER}</div></body></html>`
       };
       
       // Update school with new document
-      await axios.patch(`${API}/schools/inquiry/${showDocumentsModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showDocumentsModal.id}`, {
         documents: [...existingDocs, newDoc]
       }, {
         headers: getAuthHeaders()
@@ -2818,7 +2818,7 @@ ${FOOTER}</div></body></html>`
       const existingDocs = showDocumentsModal.documents || [];
       const updatedDocs = existingDocs.filter((_, idx) => idx !== docIndex);
       
-      await axios.patch(`${API}/schools/inquiry/${showDocumentsModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showDocumentsModal.id}`, {
         documents: updatedDocs
       }, {
         headers: getAuthHeaders()
@@ -2947,7 +2947,7 @@ ${FOOTER}</div></body></html>`
           notes: String(t.notes || '')
         }));
       
-      await axios.post(`${API}/schools/onboard`, {
+      await fetchClient.post(`${API}/schools/onboard`, {
         school_id: showOnboardModal.id,
         offering: String(onboardData.offering || ''),
         model: String(onboardData.model || ''),
@@ -3017,7 +3017,7 @@ ${FOOTER}</div></body></html>`
       // Update school status based on save mode
       if (!saveAsDraft) {
         // Set status to converted and include location data at root level
-        await axios.patch(`${API}/schools/inquiry/${showOnboardModal.id}`, {
+        await fetchClient.patch(`${API}/schools/inquiry/${showOnboardModal.id}`, {
           status: 'converted',
           conversion_amount: String(totalAmount),
           latitude: onboardData.latitude || null,
@@ -3028,7 +3028,7 @@ ${FOOTER}</div></body></html>`
         
         // Auto-initialize the onboarding workflow
         try {
-          const response = await axios.post(`${API}/schools/${showOnboardModal.id}/init-onboarding`, {}, {
+          const response = await fetchClient.post(`${API}/schools/${showOnboardModal.id}/init-onboarding`, {}, {
             headers: getAuthHeaders()
           });
           const trackingUrl = `${window.location.origin}/track/${response.data.tracking_token}`;
@@ -3103,7 +3103,7 @@ ${FOOTER}</div></body></html>`
     if (!valid.length) return { added: 0 };
     setSavingExtraStudents(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/schools/${schoolId}/extra-students`,
         { entries: valid },
         { headers: getAuthHeaders() }
@@ -3193,7 +3193,7 @@ ${FOOTER}</div></body></html>`
       const formData = new FormData();
       formData.append('file', file);
       formData.append('type', 'mou');
-      const response = await axios.post(`${API}/upload?type=mou`, formData, {
+      const response = await fetchClient.post(`${API}/upload?type=mou`, formData, {
         headers: getAuthHeaders()
       });
       setOnboardData(prev => ({ ...prev, mou_url: response.data.url }));
@@ -3257,7 +3257,7 @@ ${FOOTER}</div></body></html>`
       assign_option = 'admin'; // route through admin path but with explicit assignee
     }
     try {
-      const response = await axios.post(`${API}/schools/inquiry`, {
+      const response = await fetchClient.post(`${API}/schools/inquiry`, {
         school_name: newLead.school_name,
         contact_name: newLead.contact_name,
         contact_role: newLead.contact_role || '',
@@ -3296,7 +3296,7 @@ ${FOOTER}</div></body></html>`
         const createdId = response?.data?.id;
         if (createdId) {
           try {
-            await axios.post(`${API}/schools/${createdId}/send-crm-email`, {
+            await fetchClient.post(`${API}/schools/${createdId}/send-crm-email`, {
               email_type: 'introduction',
               to_email: newLead.email
             }, { headers: getAuthHeaders() });
@@ -3352,7 +3352,7 @@ ${FOOTER}</div></body></html>`
       return;
     }
     try {
-      await axios.post(`${API}/schools/comment/${showCommentModal.id}`, 
+      await fetchClient.post(`${API}/schools/comment/${showCommentModal.id}`, 
         { text: newComment },
         { headers: getAuthHeaders() }
       );
@@ -3368,7 +3368,7 @@ ${FOOTER}</div></body></html>`
   const handleSaveEdit = async () => {
     if (!viewInquiry) return;
     try {
-      await axios.patch(`${API}/schools/inquiry/${viewInquiry.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${viewInquiry.id}`, {
         school_name: editData.school_name,
         contact_name: editData.contact_name,
         phone: editData.phone,
@@ -3391,14 +3391,14 @@ ${FOOTER}</div></body></html>`
   const handleAddViewComment = async () => {
     if (!viewComment.trim() || !viewInquiry) return;
     try {
-      await axios.post(`${API}/schools/comment/${viewInquiry.id}`, 
+      await fetchClient.post(`${API}/schools/comment/${viewInquiry.id}`, 
         { text: viewComment },
         { headers: getAuthHeaders() }
       );
       toast.success('Comment added');
       setViewComment('');
       // Refresh the viewInquiry data
-      const response = await axios.get(`${API}/schools/inquiries`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/schools/inquiries`, { headers: getAuthHeaders() });
       const updatedInquiry = response.data.find(i => i.id === viewInquiry.id);
       if (updatedInquiry) setViewInquiry(updatedInquiry);
       fetchInquiries();
@@ -3425,7 +3425,7 @@ ${FOOTER}</div></body></html>`
       };
       
       const existingMeetings = showAddMeetingModal.meetings || [];
-      await axios.patch(`${API}/schools/inquiry/${showAddMeetingModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showAddMeetingModal.id}`, {
         meetings: [...existingMeetings, meetingEntry]
       }, { headers: getAuthHeaders() });
       
@@ -3456,7 +3456,7 @@ ${FOOTER}</div></body></html>`
       
       if (isPrimary) {
         // Update primary contact
-        await axios.patch(`${API}/schools/inquiry/${editContactData.school_id}`, {
+        await fetchClient.patch(`${API}/schools/inquiry/${editContactData.school_id}`, {
           contact_name: editContactData.name,
           phone: editContactData.phone,
           email: editContactData.email,
@@ -3479,7 +3479,7 @@ ${FOOTER}</div></body></html>`
             anniversary: editContactData.anniversary,
             notes: editContactData.notes
           };
-          await axios.patch(`${API}/schools/inquiry/${editContactData.school_id}`, {
+          await fetchClient.patch(`${API}/schools/inquiry/${editContactData.school_id}`, {
             onboarding_data: { ...school.onboarding_data, school_contacts: contacts }
           }, { headers: getAuthHeaders() });
         }
@@ -3496,7 +3496,7 @@ ${FOOTER}</div></body></html>`
   // Initialize onboarding workflow for a converted school
   const handleInitOnboarding = async (school) => {
     try {
-      const response = await axios.post(`${API}/schools/${school.id}/init-onboarding`, {}, {
+      const response = await fetchClient.post(`${API}/schools/${school.id}/init-onboarding`, {}, {
         headers: getAuthHeaders()
       });
       toast.success('Onboarding workflow started!');
@@ -3519,7 +3519,7 @@ ${FOOTER}</div></body></html>`
     if (checkinEducators.length > 0) return; // already loaded
     setCheckinEducatorsLoading(true);
     try {
-      const res = await axios.get(`${API}/schools/checkin/educators`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/schools/checkin/educators`, { headers: getAuthHeaders() });
       setCheckinEducators(res.data.educators || []);
     } catch (err) {
       const status = err?.response?.status;
@@ -3551,7 +3551,7 @@ ${FOOTER}</div></body></html>`
       // instead of always creating a new record.
       const body = { ...timetableFormLocal };
       if (activeTimetableId) body.timetable_id = activeTimetableId;
-      const res = await axios.post(`${API}/schools/${schoolId}/timetable`, body, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/schools/${schoolId}/timetable`, body, { headers: getAuthHeaders() });
       const timetableId = res.data.timetable_id;
       // Also save locally to onboarding step (only when called from onboarding workflow).
       // Persist form data even if CheckIn didn't accept the write, so admin's
@@ -3573,7 +3573,7 @@ ${FOOTER}</div></body></html>`
       }
       // Refresh the timetable list so newly-created ids show up as tabs
       try {
-        const refresh = await axios.get(`${API}/schools/${schoolId}/timetable`, { headers: getAuthHeaders() });
+        const refresh = await fetchClient.get(`${API}/schools/${schoolId}/timetable`, { headers: getAuthHeaders() });
         setAllSchoolTimetables(refresh.data.timetables || []);
         setActiveTimetableId(timetableId);
       } catch (e) { /* ignore */ }
@@ -3597,7 +3597,7 @@ ${FOOTER}</div></body></html>`
       if (eduList.length === 0) {
         try {
           setCheckinEducatorsLoading(true);
-          const eduRes = await axios.get(`${API}/schools/checkin/educators`, { headers: getAuthHeaders() });
+          const eduRes = await fetchClient.get(`${API}/schools/checkin/educators`, { headers: getAuthHeaders() });
           eduList = eduRes.data.educators || [];
           setCheckinEducators(eduList);
         } catch {
@@ -3609,7 +3609,7 @@ ${FOOTER}</div></body></html>`
 
       const params = new URLSearchParams({ per_page: 30, ...filters });
       Object.keys(filters).forEach(k => { if (!filters[k]) params.delete(k); });
-      const res = await axios.get(`${API}/schools/${school.id}/checkin-sessions?${params}`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/schools/${school.id}/checkin-sessions?${params}`, { headers: getAuthHeaders() });
       setSessionsData(res.data.sessions || []);
       setSessionsMeta(res.data.meta || {});
     } catch {
@@ -3622,7 +3622,7 @@ ${FOOTER}</div></body></html>`
 
   const updateSession = async (sessionId) => {
     try {
-      await axios.put(`${API}/schools/${showSessionsModal.id}/checkin-sessions/${sessionId}`, sessionEditForm, { headers: getAuthHeaders() });
+      await fetchClient.put(`${API}/schools/${showSessionsModal.id}/checkin-sessions/${sessionId}`, sessionEditForm, { headers: getAuthHeaders() });
       toast.success('Session updated');
       setEditingSession(null);
       setSessionEditForm({});
@@ -3635,7 +3635,7 @@ ${FOOTER}</div></body></html>`
   const updateSessionFull = async () => {
     if (!showEditSessionModal) return;
     try {
-      await axios.put(`${API}/schools/${showSessionsModal.id}/checkin-sessions/${showEditSessionModal.id}`, editSessionFullForm, { headers: getAuthHeaders() });
+      await fetchClient.put(`${API}/schools/${showSessionsModal.id}/checkin-sessions/${showEditSessionModal.id}`, editSessionFullForm, { headers: getAuthHeaders() });
       toast.success('Session updated');
       setShowEditSessionModal(null);
       setEditSessionFullForm({});
@@ -3684,7 +3684,7 @@ ${FOOTER}</div></body></html>`
     if (checkinEducators.length === 0) {
       try {
         setCheckinEducatorsLoading(true);
-        const eduRes = await axios.get(`${API}/schools/checkin/educators`, {
+        const eduRes = await fetchClient.get(`${API}/schools/checkin/educators`, {
           headers: getAuthHeaders(),
           timeout: 8000,
         });
@@ -3694,7 +3694,7 @@ ${FOOTER}</div></body></html>`
       } finally { setCheckinEducatorsLoading(false); }
     }
     try {
-      const res = await axios.get(`${API}/schools/${school.id}/timetable`, {
+      const res = await fetchClient.get(`${API}/schools/${school.id}/timetable`, {
         headers: getAuthHeaders(), timeout: 8000,
       });
       const list = res.data.timetables || (res.data.timetable ? [res.data.timetable] : []);
@@ -3732,7 +3732,7 @@ ${FOOTER}</div></body></html>`
     if (!showStandaloneTimetableModal) return;
     if (!window.confirm('Remove this timetable from the school?')) return;
     try {
-      await axios.delete(`${API}/schools/${showStandaloneTimetableModal.id}/timetable/${timetableId}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/schools/${showStandaloneTimetableModal.id}/timetable/${timetableId}`, { headers: getAuthHeaders() });
       toast.success('Timetable removed');
       const next = allSchoolTimetables.filter(t => t.id !== timetableId);
       setAllSchoolTimetables(next);
@@ -3751,7 +3751,7 @@ ${FOOTER}</div></body></html>`
 
   const handleUpdateOnboardingStep = async (schoolId, stepKey, patch, { silent = false } = {}) => {
     try {
-      await axios.patch(`${API}/schools/${schoolId}/onboarding-step/${stepKey}`, patch, {
+      await fetchClient.patch(`${API}/schools/${schoolId}/onboarding-step/${stepKey}`, patch, {
         headers: getAuthHeaders()
       });
       if (!silent) {
@@ -3760,7 +3760,7 @@ ${FOOTER}</div></body></html>`
         // (button clicks, checkbox toggles). Debounced text edits are silent
         // because the modal already holds the optimistic value.
         fetchInquiries();
-        const response = await axios.get(`${API}/schools/${schoolId}/onboarding`, {
+        const response = await fetchClient.get(`${API}/schools/${schoolId}/onboarding`, {
           headers: getAuthHeaders()
         });
         setShowOnboardingWorkflowModal(prev => (prev ? {
@@ -3805,7 +3805,7 @@ ${FOOTER}</div></body></html>`
   const handleRegenerateWorkflow = async (schoolId) => {
     if (!window.confirm('Regenerate workflow steps based on current program details?\n\nThis will add/remove steps to match the school\'s kit type and training type, while preserving completed step data.')) return;
     try {
-      const response = await axios.post(`${API}/schools/${schoolId}/regenerate-workflow`, {}, {
+      const response = await fetchClient.post(`${API}/schools/${schoolId}/regenerate-workflow`, {}, {
         headers: getAuthHeaders()
       });
       toast.success(response.data.message || 'Workflow regenerated');
@@ -3824,7 +3824,7 @@ ${FOOTER}</div></body></html>`
   // Add a query during onboarding
   const handleAddOnboardingQuery = async (schoolId, queryData) => {
     try {
-      await axios.post(`${API}/schools/${schoolId}/onboarding-query`, queryData, {
+      await fetchClient.post(`${API}/schools/${schoolId}/onboarding-query`, queryData, {
         headers: getAuthHeaders()
       });
       toast.success('Query added');
@@ -3838,7 +3838,7 @@ ${FOOTER}</div></body></html>`
   const fetchSchoolPoData = async (schoolId) => {
     setLoadingPoData(true);
     try {
-      const response = await axios.get(`${API}/schools/${schoolId}/onboarding-po-info`, {
+      const response = await fetchClient.get(`${API}/schools/${schoolId}/onboarding-po-info`, {
         headers: getAuthHeaders()
       });
       setSchoolPoData(response.data);
@@ -3872,7 +3872,7 @@ ${FOOTER}</div></body></html>`
     setSyncingExpenses(true);
     try {
       const payload = poNumber ? { po_number: poNumber } : {};
-      const response = await axios.post(`${API}/schools/${schoolId}/sync-po-expenses`, payload, {
+      const response = await fetchClient.post(`${API}/schools/${schoolId}/sync-po-expenses`, payload, {
         headers: getAuthHeaders()
       });
       
@@ -3893,7 +3893,7 @@ ${FOOTER}</div></body></html>`
     if (!poDeliveryDate) { toast.error('Please select a delivery date'); return; }
     setLoadingPoPreview(true);
     try {
-      const res = await axios.post(`${API}/schools/${showOnboardingWorkflowModal.id}/po-preview`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/schools/${showOnboardingWorkflowModal.id}/po-preview`, {}, { headers: getAuthHeaders() });
       setPoPreviewProducts((res.data.products || []).map((p, i) => ({ ...p, _id: i })));
       setPoPreviewLoaded(true);
     } catch (err) {
@@ -3910,7 +3910,7 @@ ${FOOTER}</div></body></html>`
     }
     setRaisingPO(true);
     try {
-      const res = await axios.post(`${API}/schools/${showOnboardingWorkflowModal.id}/raise-po`, {
+      const res = await fetchClient.post(`${API}/schools/${showOnboardingWorkflowModal.id}/raise-po`, {
         delivery_date: poDeliveryDate,
         products: poPreviewLoaded ? poPreviewProducts : undefined,
       }, { headers: getAuthHeaders() });
@@ -3923,7 +3923,7 @@ ${FOOTER}</div></body></html>`
       // Refresh school data
       fetchInquiries();
       // Refresh the modal data
-      const updated = await axios.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding`, { headers: getAuthHeaders() });
+      const updated = await fetchClient.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding`, { headers: getAuthHeaders() });
       if (updated.data) {
         setShowOnboardingWorkflowModal(prev => ({
           ...prev,
@@ -3987,14 +3987,14 @@ ${FOOTER}</div></body></html>`
         updateData.meeting_address = followupData.mode === 'offline' ? followupData.address : '';
       }
       
-      await axios.patch(`${API}/schools/inquiry/${showFollowupModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showFollowupModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
       // If auto_email is enabled, schedule the email
       if (followupData.auto_email && showFollowupModal.email) {
         try {
-          await axios.post(`${API}/schools/schedule-followup-email`, {
+          await fetchClient.post(`${API}/schools/schedule-followup-email`, {
             school_id: showFollowupModal.id,
             school_name: showFollowupModal.school_name,
             contact_name: showFollowupModal.contact_name,
@@ -4023,7 +4023,7 @@ ${FOOTER}</div></body></html>`
   const handleAssignLead = async (userId) => {
     if (!showAssignModal) return;
     try {
-      await axios.patch(`${API}/schools/inquiry/${showAssignModal.id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${showAssignModal.id}`, {
         assigned_to: userId
       }, {
         headers: getAuthHeaders()
@@ -4039,7 +4039,7 @@ ${FOOTER}</div></body></html>`
   // Download CSV template for bulk import
   const handleDownloadTemplate = async () => {
     try {
-      const response = await axios.get(`${API}/schools/bulk-import/template`, {
+      const response = await fetchClient.get(`${API}/schools/bulk-import/template`, {
         headers: getAuthHeaders()
       });
       const { columns, sample, instructions } = response.data;
@@ -4110,7 +4110,7 @@ ${FOOTER}</div></body></html>`
     
     setBulkImporting(true);
     try {
-      const response = await axios.post(`${API}/schools/bulk-import`, {
+      const response = await fetchClient.post(`${API}/schools/bulk-import`, {
         schools: bulkImportData
       }, {
         headers: getAuthHeaders()
@@ -4142,7 +4142,7 @@ ${FOOTER}</div></body></html>`
   // ── LMS sync ────────────────────────────────────────────────────────────
   const fetchLmsSyncStatus = async () => {
     try {
-      const res = await axios.get(`${API}/lms/sync-status`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/lms/sync-status`, { headers: getAuthHeaders() });
       setLmsSyncStatus(res.data || null);
     } catch (err) {
       // Non-fatal — the button still works if this call fails
@@ -4154,7 +4154,7 @@ ${FOOTER}</div></body></html>`
     setLmsSyncing(true);
     const toastId = toast.loading('Syncing schools from LMS…');
     try {
-      const res = await axios.post(`${API}/lms/import-schools`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/lms/import-schools`, {}, { headers: getAuthHeaders() });
       const { created = 0, linked = 0, total_lms_schools = 0 } = res.data || {};
       toast.success(
         `LMS sync complete · ${created} new · ${linked} linked · ${total_lms_schools} total`,
@@ -4238,7 +4238,7 @@ ${FOOTER}</div></body></html>`
     
     // Fallback: try to fetch from separate onboarding endpoint
     try {
-      const response = await axios.get(`${API}/schools/onboarding/${school.id}`, {
+      const response = await fetchClient.get(`${API}/schools/onboarding/${school.id}`, {
         headers: getAuthHeaders()
       });
       setEditOnboardData({
@@ -4414,7 +4414,7 @@ ${FOOTER}</div></body></html>`
 
       // Update school inquiry basic info AND onboarding_data for renewed/converted schools
       // Also update conversion_amount to keep it in sync with total_amount
-      await axios.patch(`${API}/schools/inquiry/${editOnboardData.school_id}`, {
+      await fetchClient.patch(`${API}/schools/inquiry/${editOnboardData.school_id}`, {
         school_name: editOnboardData.school_name,
         contact_name: editOnboardData.contact_name,
         phone: editOnboardData.phone,
@@ -4440,7 +4440,7 @@ ${FOOTER}</div></body></html>`
       
       // Also update separate onboarding record if it exists (for backward compatibility)
       if (editOnboardData.id && !editOnboardData.is_direct_onboarding_data) {
-        await axios.put(`${API}/schools/onboarding/${editOnboardData.id}`, onboardingData, {
+        await fetchClient.put(`${API}/schools/onboarding/${editOnboardData.id}`, onboardingData, {
           headers: getAuthHeaders()
         });
       }
@@ -8074,7 +8074,7 @@ ${FOOTER}</div></body></html>`
                         try {
                           await submitExtraStudents(showRenewalConvertModal.id);
                           try {
-                            const r = await axios.get(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, { headers: getAuthHeaders() });
+                            const r = await fetchClient.get(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, { headers: getAuthHeaders() });
                             const od = r.data?.onboarding_data || {};
                             setRenewalConvertData(prev => ({
                               ...prev,
@@ -8615,7 +8615,7 @@ ${FOOTER}</div></body></html>`
                             const formData = new FormData();
                             formData.append('file', file);
                             try {
-                              const res = await axios.post(`${API}/upload`, formData, {
+                              const res = await fetchClient.post(`${API}/upload`, formData, {
                                 headers: getAuthHeaders()
                               });
                               setRenewalConvertData(prev => ({ ...prev, parent_circular_url: res.data.url }));
@@ -9746,7 +9746,7 @@ ${FOOTER}</div></body></html>`
                     // Parse the comma-separated recipient / cc / bcc strings
                     // so admins can type "a@x.com, b@y.com" naturally.
                     const parseEmails = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean);
-                    await axios.post(`${API}/schools/${showEmailModal.id}/send-crm-email`, {
+                    await fetchClient.post(`${API}/schools/${showEmailModal.id}/send-crm-email`, {
                       email_type: emailModalType,
                       to_email: emailModalToEmail,
                       custom_message: emailModalCustomMsg,
@@ -11235,7 +11235,7 @@ ${FOOTER}</div></body></html>`
                             const formData = new FormData();
                             formData.append('file', file);
                             try {
-                              const res = await axios.post(`${API}/upload`, formData, {
+                              const res = await fetchClient.post(`${API}/upload`, formData, {
                                 headers: getAuthHeaders()
                               });
                               setOnboardData(prev => ({ ...prev, parent_circular_url: res.data.url }));
@@ -11706,7 +11706,7 @@ ${FOOTER}</div></body></html>`
                             const formData = new FormData();
                             formData.append('file', file);
                             try {
-                              const response = await axios.post(`${API}/upload?type=mou`, formData, {
+                              const response = await fetchClient.post(`${API}/upload?type=mou`, formData, {
                                 headers: getAuthHeaders()
                               });
                               const url = response.data?.url;
@@ -11923,7 +11923,7 @@ ${FOOTER}</div></body></html>`
                             // appended (Extra) row and the admin doesn't overwrite
                             // it on the next Save.
                             try {
-                              const r = await axios.get(`${API}/schools/inquiry/${showEditOnboardingModal.id}`, { headers: getAuthHeaders() });
+                              const r = await fetchClient.get(`${API}/schools/inquiry/${showEditOnboardingModal.id}`, { headers: getAuthHeaders() });
                               const od = r.data?.onboarding_data || {};
                               setEditOnboardData(prev => prev ? {
                                 ...prev,
@@ -12755,7 +12755,7 @@ ${FOOTER}</div></body></html>`
                     onClick={async () => {
                       try {
                         const token = localStorage.getItem('oll_token');
-                        const response = await axios.get(`${API}/api/school-payment/tracker/${showOnboardingWorkflowModal.id}`, {
+                        const response = await fetchClient.get(`${API}/api/school-payment/tracker/${showOnboardingWorkflowModal.id}`, {
                           headers: { Authorization: `Bearer ${token}` }
                         });
                         
@@ -13446,7 +13446,7 @@ ${FOOTER}</div></body></html>`
                           const fd = new FormData();
                           fd.append('file', file);
                           try {
-                            const res = await axios.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
+                            const res = await fetchClient.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
                             setCalFile({
                               url: res.data.url,
                               name: file.name,

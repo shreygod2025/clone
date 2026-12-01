@@ -15,7 +15,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { toast } from 'sonner';
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, subDays, subMonths } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   LineChart, Line, Area, AreaChart, PieChart as RechartsPie, Pie, Cell
@@ -320,7 +320,7 @@ const AdminReports = () => {
   const loadSocial = async (force = false) => {
     setSocialLoading(true); setSocialError('');
     try {
-      const r = await axios.get(
+      const r = await fetchClient.get(
         `${process.env.REACT_APP_BACKEND_URL}/api/admin/reports/social-media/instagram${force ? '?refresh=true' : ''}`,
         { headers: getAuthHeaders() },
       );
@@ -332,7 +332,7 @@ const AdminReports = () => {
   const loadSocialTrend = async (granularity) => {
     setSocialTrendLoading(true);
     try {
-      const r = await axios.get(
+      const r = await fetchClient.get(
         `${process.env.REACT_APP_BACKEND_URL}/api/admin/reports/social-media/instagram/trend?granularity=${granularity}`,
         { headers: getAuthHeaders() },
       );
@@ -342,7 +342,7 @@ const AdminReports = () => {
   };
   const captureSocialSnapshot = async () => {
     try {
-      await axios.post(
+      await fetchClient.post(
         `${process.env.REACT_APP_BACKEND_URL}/api/admin/reports/social-media/instagram/snapshot`,
         {}, { headers: getAuthHeaders() },
       );
@@ -370,7 +370,7 @@ const AdminReports = () => {
   const loadYouTube = async (force = false) => {
     setYtLoading(true); setYtError('');
     try {
-      const r = await axios.get(
+      const r = await fetchClient.get(
         `${process.env.REACT_APP_BACKEND_URL}/api/admin/reports/social-media/youtube${force ? '?refresh=true' : ''}`,
         { headers: getAuthHeaders() },
       );
@@ -382,7 +382,7 @@ const AdminReports = () => {
   const loadYtTrend = async (granularity) => {
     setYtTrendLoading(true);
     try {
-      const r = await axios.get(
+      const r = await fetchClient.get(
         `${process.env.REACT_APP_BACKEND_URL}/api/admin/reports/social-media/youtube/trend?granularity=${granularity}`,
         { headers: getAuthHeaders() },
       );
@@ -392,7 +392,7 @@ const AdminReports = () => {
   };
   const captureYtSnapshot = async () => {
     try {
-      await axios.post(
+      await fetchClient.post(
         `${process.env.REACT_APP_BACKEND_URL}/api/admin/reports/social-media/youtube/snapshot`,
         {}, { headers: getAuthHeaders() },
       );
@@ -434,7 +434,7 @@ const AdminReports = () => {
   // Fetch team members for filter
   const fetchTeamMembers = async () => {
     try {
-      const res = await axios.get(`${API}/team-users`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() });
       setTeamMembers(res.data || []);
     } catch (error) {
       console.error('Failed to fetch team members:', error);
@@ -451,7 +451,7 @@ const AdminReports = () => {
     setExpandedReplies({});
     try {
       const params = { ...getDateParams(), subcategory };
-      const res = await axios.get(`${API}/admin/reports/support-subcategory-tickets`, {
+      const res = await fetchClient.get(`${API}/admin/reports/support-subcategory-tickets`, {
         params, headers: getAuthHeaders()
       });
       setSubcategoryTickets(res.data?.tickets || []);
@@ -480,23 +480,23 @@ const AdminReports = () => {
     try {
       const [overviewRes, studentFunnelRes, schoolFunnelRes, educatorRes, supportRes, stagesRes, expensesRes, categoriesRes, b2cInsightsRes, b2bInsightsRes, supportInsightsRes, supportTimelineRes, cashflowRes,
         b2cConsolidatedRes, centersBatchesRes, revenueSplitRes, expensesSummaryRes] = await Promise.all([
-        axios.get(`${API}/admin/reports/overview`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/sales-funnel`, { params: { ...params, user_type: 'students' }, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/sales-funnel`, { params: { ...params, user_type: 'schools' }, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/educator-metrics`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/support-metrics`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/user-stages`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/expenses`, { params, headers }).catch(() => ({ data: { expenses: [], total: 0 } })),
-        axios.get(`${API}/expenses/categories`, { headers }).catch(() => ({ data: { categories: [], subcategories: {} } })),
-        axios.get(`${API}/admin/reports/b2c-insights`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/b2b-insights`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/support-insights`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/support-timeline`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/cashflow`, { headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/b2c-consolidated`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/centers-batches`, { headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/revenue-split`, { params, headers }).catch(() => ({ data: null })),
-        axios.get(`${API}/admin/reports/expenses-summary`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/overview`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/sales-funnel`, { params: { ...params, user_type: 'students' }, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/sales-funnel`, { params: { ...params, user_type: 'schools' }, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/educator-metrics`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/support-metrics`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/user-stages`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/expenses`, { params, headers }).catch(() => ({ data: { expenses: [], total: 0 } })),
+        fetchClient.get(`${API}/expenses/categories`, { headers }).catch(() => ({ data: { categories: [], subcategories: {} } })),
+        fetchClient.get(`${API}/admin/reports/b2c-insights`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/b2b-insights`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/support-insights`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/support-timeline`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/cashflow`, { headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/b2c-consolidated`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/centers-batches`, { headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/revenue-split`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/expenses-summary`, { params, headers }).catch(() => ({ data: null })),
       ]);
       
       setReportData({
@@ -539,10 +539,10 @@ const AdminReports = () => {
     try {
       const payload = { ...expenseForm, amount: parseFloat(expenseForm.amount) };
       if (editingExpense) {
-        await axios.patch(`${API}/expenses/${editingExpense.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/expenses/${editingExpense.id}`, payload, { headers: getAuthHeaders() });
         toast.success('Expense updated');
       } else {
-        await axios.post(`${API}/expenses`, payload, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/expenses`, payload, { headers: getAuthHeaders() });
         toast.success('Expense added');
       }
       setShowExpenseModal(false);
@@ -557,7 +557,7 @@ const AdminReports = () => {
   const handleDeleteExpense = async (id) => {
     if (!window.confirm('Delete this expense?')) return;
     try {
-      await axios.delete(`${API}/expenses/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/expenses/${id}`, { headers: getAuthHeaders() });
       toast.success('Expense deleted');
       fetchAllData();
     } catch (error) {
@@ -568,7 +568,7 @@ const AdminReports = () => {
   // Public Link Management Functions
   const fetchPublicLinkInfo = async () => {
     try {
-      const res = await axios.get(`${API}/admin/reports/public-link`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/reports/public-link`, { headers: getAuthHeaders() });
       setPublicLinkInfo(res.data);
     } catch (error) {
       console.error('Failed to fetch public link info:', error);
@@ -587,7 +587,7 @@ const AdminReports = () => {
     }
     setPublicLinkLoading(true);
     try {
-      const res = await axios.post(`${API}/admin/reports/public-link`, {
+      const res = await fetchClient.post(`${API}/admin/reports/public-link`, {
         password: publicLinkPassword
       }, { headers: getAuthHeaders() });
       
@@ -608,7 +608,7 @@ const AdminReports = () => {
     }
     setPublicLinkLoading(true);
     try {
-      await axios.patch(`${API}/admin/reports/public-link/password`, {
+      await fetchClient.patch(`${API}/admin/reports/public-link/password`, {
         new_password: publicLinkPassword
       }, { headers: getAuthHeaders() });
       
@@ -624,7 +624,7 @@ const AdminReports = () => {
   const handleDeletePublicLink = async () => {
     if (!window.confirm('Delete the public report link? Anyone with the link will no longer be able to access reports.')) return;
     try {
-      await axios.delete(`${API}/admin/reports/public-link`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/reports/public-link`, { headers: getAuthHeaders() });
       toast.success('Public link deleted');
       setPublicLinkInfo({ exists: false });
     } catch (error) {

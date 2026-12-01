@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle2, Loader2, ShieldCheck, Sparkles, AlertTriangle, ArrowRight, Clock } from 'lucide-react';
 import { openCashfreeCheckout } from '../utils/cashfreeCheckout';
 
@@ -33,7 +33,7 @@ export default function PaymentRedirect() {
     let cancelled = false;
     (async () => {
       try {
-        const r = await axios.get(`${API}/future-skills/pay/${token}`);
+        const r = await fetchClient.get(`${API}/future-skills/pay/${token}`);
         if (!cancelled) setState({ loading: false, data: r.data, error: null });
       } catch (e) {
         if (!cancelled) setState({

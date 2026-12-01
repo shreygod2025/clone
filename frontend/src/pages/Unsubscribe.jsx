@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -14,7 +14,7 @@ export default function Unsubscribe() {
       setState({ loading: false, error: 'Missing unsubscribe token', email: '', alreadyUnsub: false, done: false });
       return;
     }
-    axios.get(`${API}/unsubscribe/${token}`)
+    fetchClient.get(`${API}/unsubscribe/${token}`)
       .then(r => setState({ loading: false, email: r.data.email, alreadyUnsub: r.data.already_unsubscribed, error: '', done: false }))
       .catch(e => setState({ loading: false, error: e.response?.data?.detail || 'Invalid link', email: '', alreadyUnsub: false, done: false }));
   }, [token]);
@@ -22,7 +22,7 @@ export default function Unsubscribe() {
   const confirm = async () => {
     setState(s => ({ ...s, loading: true }));
     try {
-      await axios.post(`${API}/unsubscribe/${token}`);
+      await fetchClient.post(`${API}/unsubscribe/${token}`);
       setState(s => ({ ...s, loading: false, done: true, alreadyUnsub: true }));
     } catch (e) {
       setState(s => ({ ...s, loading: false, error: e.response?.data?.detail || 'Could not process' }));

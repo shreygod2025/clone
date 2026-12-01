@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Trophy, Building2, GraduationCap, User, Download, Upload, Search,
@@ -382,7 +382,7 @@ export default function AdminCompetitions() {
   const [teamsList, setTeamsList] = useState([]);
   const loadTeams = async () => {
     try {
-      const res = await axios.get(`${API}/admin/techfest/students/teams`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/techfest/students/teams`, { headers: getAuthHeaders() });
       setTeamsList(res.data?.items || []);
     } catch { /* non-fatal */ }
   };
@@ -398,7 +398,7 @@ export default function AdminCompetitions() {
   const loadCombined = async () => {
     setCombinedLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/techfest/combined-view`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/techfest/combined-view`, { headers: getAuthHeaders() });
       setCombined(res.data?.items || []);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load combined data');
@@ -414,7 +414,7 @@ export default function AdminCompetitions() {
       return false;
     }
     try {
-      await axios.patch(`${API}/admin/techfest/registrations/${regId}`, patch, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/techfest/registrations/${regId}`, patch, { headers: getAuthHeaders() });
       return true;
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Update failed');
@@ -431,7 +431,7 @@ export default function AdminCompetitions() {
         ? `${API}/admin/techfest/students`
         : `${API}/admin/techfest/registrations`;
       const params = tab === 'student' ? {} : { type: tab };
-      const res = await axios.get(url, { headers: getAuthHeaders(), params });
+      const res = await fetchClient.get(url, { headers: getAuthHeaders(), params });
       setRows(res.data?.items || []);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load registrations');
@@ -441,7 +441,7 @@ export default function AdminCompetitions() {
   const loadReferrers = async () => {
     setRefLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/techfest/referrers`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/techfest/referrers`, { headers: getAuthHeaders() });
       setReferrers(res.data?.items || []);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load referrers');
@@ -451,7 +451,7 @@ export default function AdminCompetitions() {
   const loadSubmissions = async () => {
     setSubLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/techfest/submissions`, {
+      const res = await fetchClient.get(`${API}/admin/techfest/submissions`, {
         headers: getAuthHeaders(),
       });
       setSubmissions(res.data?.items || []);
@@ -482,7 +482,7 @@ export default function AdminCompetitions() {
     if (!isAdmin) return;
     (async () => {
       try {
-        const res = await axios.get(`${API}/team-users`, { headers: getAuthHeaders() });
+        const res = await fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() });
         setTeamUsers((res.data || []).filter((u) => u.is_active !== false));
       } catch { /* silent — the picker just shows no options */ }
     })();
@@ -493,7 +493,7 @@ export default function AdminCompetitions() {
   // Admin sees this as a helper card; team members see it as their primary tool.
   const loadMyRef = async () => {
     try {
-      const res = await axios.get(`${API}/admin/techfest/referrers/me`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/techfest/referrers/me`, { headers: getAuthHeaders() });
       setMyRef(res.data || null);
     } catch (err) {
       // Silently ignore — page still works without a personal link.
@@ -595,7 +595,7 @@ export default function AdminCompetitions() {
         ? `${API}/admin/techfest/students/export`
         : `${API}/admin/techfest/registrations/export`;
       const params = tab === 'student' ? {} : { type: tab };
-      const res = await axios.get(url, {
+      const res = await fetchClient.get(url, {
         headers: getAuthHeaders(), params, responseType: 'blob',
       });
       const blob = new Blob([res.data], { type: 'text/csv' });
@@ -613,7 +613,7 @@ export default function AdminCompetitions() {
     if (!ids.length) { toast.error('Select at least one student'); return; }
     setBulkSaving(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/admin/techfest/students/bulk-update`,
         { ids, patch },
         { headers: getAuthHeaders() },
@@ -632,7 +632,7 @@ export default function AdminCompetitions() {
     if (!editStudent?._id) return;
     setSavingStudent(true);
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/admin/techfest/students/${editStudent._id}`,
         editStudentForm,
         { headers: getAuthHeaders() },
@@ -678,7 +678,7 @@ export default function AdminCompetitions() {
     setBulkSaving(true);
     try {
       const body = { reg_ids: ids, ...patch };
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/admin/techfest/registrations/bulk-update`,
         body,
         { headers: getAuthHeaders() },
@@ -705,7 +705,7 @@ export default function AdminCompetitions() {
     if (!regIds.length) { toast.error('Selected schools have no registration ids'); return; }
     setBulkSaving(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/admin/techfest/registrations/bulk-update`,
         { reg_ids: regIds, ...patch },
         { headers: getAuthHeaders() },
@@ -730,7 +730,7 @@ export default function AdminCompetitions() {
       const endpoint = tab === 'student'
         ? `${API}/admin/techfest/students/import`
         : `${API}/admin/techfest/registrations/import`;
-      const res = await axios.post(endpoint, fd, {
+      const res = await fetchClient.post(endpoint, fd, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       const { inserted = 0, updated = 0, skipped = 0, schools_linked = 0, errors = [] } = res.data || {};
@@ -777,7 +777,7 @@ export default function AdminCompetitions() {
     if (!editReg) return;
     setSavingReg(true);
     try {
-      await axios.patch(`${API}/admin/techfest/registrations/${editReg._id}`, editForm, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/techfest/registrations/${editReg._id}`, editForm, { headers: getAuthHeaders() });
       toast.success('Registration updated');
       setEditReg(null);
       await load();
@@ -789,7 +789,7 @@ export default function AdminCompetitions() {
   const deleteReg = async (row) => {
     if (!window.confirm(`Delete registration for ${row.name}? This can be undone by an admin from the database.`)) return;
     try {
-      await axios.delete(`${API}/admin/techfest/registrations/${row._id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/techfest/registrations/${row._id}`, { headers: getAuthHeaders() });
       toast.success('Registration deleted');
       await load();
     } catch (err) {
@@ -811,12 +811,12 @@ export default function AdminCompetitions() {
     setSavingRef(true);
     try {
       if (showRefModal?._id) {
-        await axios.patch(`${API}/admin/techfest/referrers/${showRefModal._id}`, {
+        await fetchClient.patch(`${API}/admin/techfest/referrers/${showRefModal._id}`, {
           name: refForm.name, notes: refForm.notes,
         }, { headers: getAuthHeaders() });
         toast.success('Referrer updated');
       } else {
-        await axios.post(`${API}/admin/techfest/referrers`, refForm, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/admin/techfest/referrers`, refForm, { headers: getAuthHeaders() });
         toast.success('Referrer link created');
       }
       setShowRefModal(null);
@@ -828,7 +828,7 @@ export default function AdminCompetitions() {
   const deleteReferrer = async (ref) => {
     if (!window.confirm(`Delete referrer "${ref.name}"? Existing registrations attributed to them will remain.`)) return;
     try {
-      await axios.delete(`${API}/admin/techfest/referrers/${ref._id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/techfest/referrers/${ref._id}`, { headers: getAuthHeaders() });
       toast.success('Referrer deleted');
       await loadReferrers();
     } catch (err) {

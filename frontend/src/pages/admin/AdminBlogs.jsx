@@ -8,7 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Switch } from '../../components/ui/switch';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import RichTextEditor from '../../components/RichTextEditor';
 import ImageUploadField from '../../components/admin/ImageUploadField';
 
@@ -62,7 +62,7 @@ const AdminBlogs = () => {
   const fetchBlogs = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/blogs?published_only=false`, {
+      const response = await fetchClient.get(`${API}/blogs?published_only=false`, {
         headers: getAuthHeaders()
       });
       setBlogs(response.data);
@@ -91,12 +91,12 @@ const AdminBlogs = () => {
       };
 
       if (editingBlog) {
-        await axios.patch(`${API}/blogs/${editingBlog.id}`, data, {
+        await fetchClient.patch(`${API}/blogs/${editingBlog.id}`, data, {
           headers: getAuthHeaders()
         });
         toast.success('Content updated successfully');
       } else {
-        await axios.post(`${API}/blogs`, data, {
+        await fetchClient.post(`${API}/blogs`, data, {
           headers: getAuthHeaders()
         });
         toast.success('Content created successfully');
@@ -126,7 +126,7 @@ const AdminBlogs = () => {
     if (!window.confirm('Are you sure you want to delete this content?')) return;
 
     try {
-      await axios.delete(`${API}/blogs/${id}`, {
+      await fetchClient.delete(`${API}/blogs/${id}`, {
         headers: getAuthHeaders()
       });
       toast.success('Content deleted');

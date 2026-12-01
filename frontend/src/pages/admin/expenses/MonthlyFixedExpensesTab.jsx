@@ -5,7 +5,7 @@
  * re-uses the existing `ImportSalariesModal`.
  */
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import {
@@ -53,8 +53,8 @@ export default function MonthlyFixedExpensesTab() {
     setLoading(true);
     try {
       const [listRes, sumRes] = await Promise.all([
-        axios.get(`${API}/salaries?month=${month}&limit=500`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/salaries/summary?month=${month}`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/salaries?month=${month}&limit=500`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/salaries/summary?month=${month}`, { headers: getAuthHeaders() }),
       ]);
       setRecords(Array.isArray(listRes.data) ? listRes.data : []);
       setSummary(sumRes.data || {});

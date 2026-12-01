@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle, Loader2, AlertTriangle, ArrowRight } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -17,7 +17,7 @@ const DiscoverSuccess = () => {
     }
     (async () => {
       try {
-        const res = await axios.get(`${API}/discover/verify/${orderId}`);
+        const res = await fetchClient.get(`${API}/discover/verify/${orderId}`);
         setState({ loading: false, data: res.data, error: '' });
       } catch (e) {
         setState({ loading: false, data: null, error: e?.response?.data?.detail || 'Could not verify payment' });

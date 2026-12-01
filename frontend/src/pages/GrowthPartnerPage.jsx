@@ -6,7 +6,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import PhoneInput from '../components/PhoneInput';
 import CitySearch from '../components/CitySearch';
 
@@ -110,7 +110,7 @@ const GrowthPartnerPage = () => {
     setSubmitting(true);
     try {
       const fullPhone = formData.countryCode + formData.phone;
-      await axios.post(`${API}/growth-partners`, {
+      await fetchClient.post(`${API}/growth-partners`, {
         name: formData.name,
         email: formData.email || '',
         phone: fullPhone,

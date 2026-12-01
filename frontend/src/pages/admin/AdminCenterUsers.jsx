@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -35,7 +35,7 @@ const AdminCenterUsers = () => {
 
   const fetchCenterUsers = async () => {
     try {
-      const response = await axios.get(`${API}/center-users`, {
+      const response = await fetchClient.get(`${API}/center-users`, {
         headers: getAuthHeaders()
       });
       setCenterUsers(response.data);
@@ -48,7 +48,7 @@ const AdminCenterUsers = () => {
 
   const fetchCenters = async () => {
     try {
-      const response = await axios.get(`${API}/centers`);
+      const response = await fetchClient.get(`${API}/centers`);
       setCenters(response.data);
     } catch (error) {
       console.error('Failed to fetch centers');
@@ -74,7 +74,7 @@ const AdminCenterUsers = () => {
 
     setSubmitting(true);
     try {
-      await axios.post(`${API}/center-users`, newUser, {
+      await fetchClient.post(`${API}/center-users`, newUser, {
         headers: getAuthHeaders()
       });
       toast.success('Center user created successfully');
@@ -92,7 +92,7 @@ const AdminCenterUsers = () => {
     if (!window.confirm('Are you sure you want to delete this center user?')) return;
     
     try {
-      await axios.delete(`${API}/center-users/${userId}`, {
+      await fetchClient.delete(`${API}/center-users/${userId}`, {
         headers: getAuthHeaders()
       });
       toast.success('User deleted');

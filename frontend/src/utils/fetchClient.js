@@ -1,0 +1,354 @@
+/**
+ * Native Fetch-based HTTP Client
+ *
+ * Zero-dependency replacement for axios built entirely on the standard Fetch API.
+ * Supports baseURL, query params, timeouts (AbortController), FormData, blob/text/json
+ * responses, request/response interceptors, custom cache adapters, and abort cancellation.
+ */
+
+function createInterceptorManager() {
+  const handlers = [];
+  return {
+    handlers,
+    use(fulfilled, rejected) {
+      handlers.push({ fulfilled, rejected });
+      return handlers.length - 1;
+    },
+    eject(id) {
+      if (handlers[id]) {
+        handlers[id] = null;
+      }
+    },
+  };
+}
+
+function buildUrl(baseURL, url, params) {
+  let fullUrl = url || '';
+  if (baseURL && !/^https?:\/\//i.test(fullUrl)) {
+    const cleanBase = baseURL.replace(/\/+$/, '');
+    const cleanPath = fullUrl.startsWith('/') ? fullUrl : `/${fullUrl}`;
+    fullUrl = `${cleanBase}${cleanPath}`;
+  }
+
+  if (params) {
+    const searchParams =
+      params instanceof URLSearchParams ? new URLSearchParams(params) : new URLSearchParams();
+
+    if (!(params instanceof URLSearchParams) && typeof params === 'object') {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value === undefined || value === null) return;
+        if (Array.isArray(value)) {
+          value.forEach((v) => {
+            if (v !== undefined && v !== null) searchParams.append(key, String(v));
+          });
+        } else {
+          searchParams.append(key, String(value));
+        }
+      });
+    }
+
+    const qs = searchParams.toString();
+    if (qs) {
+      fullUrl += (fullUrl.includes('?') ? '&' : '?') + qs;
+    }
+  }
+
+  return fullUrl;
+}
+
+function normalizeHeaders(headersObj = {}) {
+  const result = {};
+  Object.entries(headersObj).forEach(([key, val]) => {
+    if (val !== undefined && val !== null) {
+      result[key] = val;
+    }
+  });
+  return result;
+}
+
+function hasHeader(headers, name) {
+  const lower = name.toLowerCase();
+  return Object.keys(headers).some((k) => k.toLowerCase() === lower);
+}
+
+function removeHeader(headers, name) {
+  const lower = name.toLowerCase();
+  Object.keys(headers).forEach((k) => {
+    if (k.toLowerCase() === lower) {
+      delete headers[k];
+    }
+  });
+}
+
+function parseResponseHeaders(headers) {
+  const obj = {};
+  if (headers && typeof headers.forEach === 'function') {
+    headers.forEach((value, key) => {
+      obj[key.toLowerCase()] = value;
+    });
+  }
+  return obj;
+}
+
+async function parseResponseBody(response, responseType) {
+  if (response.status === 204 || response.status === 205) {
+    return null;
+  }
+
+  if (responseType === 'blob') {
+    return response.blob();
+  }
+  if (responseType === 'arraybuffer') {
+    return response.arrayBuffer();
+  }
+  if (responseType === 'text') {
+    return response.text();
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json') || contentType.includes('+json')) {
+    const text = await response.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+export function isCancel(err) {
+  return Boolean(
+    err &&
+      (err.name === 'AbortError' ||
+        err.name === 'CanceledError' ||
+        err.code === 'ERR_CANCELED')
+  );
+}
+
+export function createFetchClient(defaultConfig = {}) {
+  const instance = {
+    defaults: {
+      baseURL: defaultConfig.baseURL || '',
+      timeout: defaultConfig.timeout || 0,
+      headers: normalizeHeaders(defaultConfig.headers || {}),
+    },
+    interceptors: {
+      request: createInterceptorManager(),
+      response: createInterceptorManager(),
+    },
+    isCancel,
+    create: (cfg = {}) => createFetchClient(cfg),
+  };
+
+  async function request(config = {}) {
+    let mergedConfig = {
+      ...config,
+      method: (config.method || 'get').toLowerCase(),
+      baseURL: config.baseURL !== undefined ? config.baseURL : instance.defaults.baseURL,
+      timeout: config.timeout !== undefined ? config.timeout : instance.defaults.timeout,
+      headers: {
+        ...normalizeHeaders(instance.defaults.headers),
+        ...normalizeHeaders(config.headers),
+      },
+    };
+
+    // Run request interceptors
+    for (const handler of instance.interceptors.request.handlers) {
+      if (!handler) continue;
+      try {
+        if (handler.fulfilled) {
+          mergedConfig = await handler.fulfilled(mergedConfig);
+        }
+      } catch (err) {
+        if (handler.rejected) {
+          mergedConfig = await handler.rejected(err);
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    const executeFetch = async (cfg) => {
+      // Allow cache or custom adapter to short-circuit network fetch
+      if (typeof cfg.adapter === 'function') {
+        return cfg.adapter(cfg);
+      }
+
+      const fullUrl = buildUrl(cfg.baseURL, cfg.url, cfg.params);
+      const method = (cfg.method || 'get').toUpperCase();
+      const headers = { ...cfg.headers };
+
+      let body;
+      if (cfg.data !== undefined && method !== 'GET' && method !== 'HEAD') {
+        if (
+          cfg.data instanceof FormData ||
+          cfg.data instanceof Blob ||
+          cfg.data instanceof ArrayBuffer ||
+          cfg.data instanceof URLSearchParams ||
+          typeof cfg.data === 'string'
+        ) {
+          body = cfg.data;
+          if (cfg.data instanceof FormData) {
+            // Let the browser automatically set the multipart boundary
+            removeHeader(headers, 'Content-Type');
+          }
+        } else {
+          body = JSON.stringify(cfg.data);
+          if (!hasHeader(headers, 'Content-Type')) {
+            headers['Content-Type'] = 'application/json';
+          }
+        }
+      } else {
+        // Avoid unnecessary Content-Type on bodyless GET/HEAD requests
+        if (method === 'GET' || method === 'HEAD') {
+          removeHeader(headers, 'Content-Type');
+        }
+      }
+
+      const controller = new AbortController();
+      let timeoutId = null;
+      let timedOut = false;
+
+      // Forward external AbortSignal if provided
+      const externalSignal = cfg.signal;
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort();
+        } else {
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+
+      if (cfg.timeout && cfg.timeout > 0) {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, cfg.timeout);
+      }
+
+      try {
+        const fetchResponse = await fetch(fullUrl, {
+          method,
+          headers,
+          body,
+          signal: controller.signal,
+          credentials: cfg.withCredentials ? 'include' : cfg.credentials || 'same-origin',
+        });
+
+        const responseHeaders = parseResponseHeaders(fetchResponse.headers);
+        const data = await parseResponseBody(fetchResponse, cfg.responseType);
+
+        const responseObj = {
+          data,
+          status: fetchResponse.status,
+          statusText: fetchResponse.statusText,
+          headers: responseHeaders,
+          config: cfg,
+          request: {},
+        };
+
+        if (!fetchResponse.ok) {
+          const errorMsg =
+            (data && typeof data === 'object' && (data.detail || data.message)) ||
+            `Request failed with status code ${fetchResponse.status}`;
+          const error = new Error(
+            typeof errorMsg === 'string' ? errorMsg : JSON.stringify(errorMsg)
+          );
+          error.response = responseObj;
+          error.config = cfg;
+          error.status = fetchResponse.status;
+          error.isFetchError = true;
+          throw error;
+        }
+
+        return responseObj;
+      } catch (err) {
+        if (err && err.response) {
+          throw err;
+        }
+        if (timedOut) {
+          const timeoutErr = new Error(`timeout of ${cfg.timeout}ms exceeded`);
+          timeoutErr.code = 'ECONNABORTED';
+          timeoutErr.config = cfg;
+          timeoutErr.request = {};
+          throw timeoutErr;
+        }
+        if (err && err.name === 'AbortError') {
+          const cancelErr = new Error('canceled');
+          cancelErr.name = 'CanceledError';
+          cancelErr.code = 'ERR_CANCELED';
+          cancelErr.config = cfg;
+          cancelErr.request = {};
+          throw cancelErr;
+        }
+        err.config = cfg;
+        err.request = {};
+        throw err;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (externalSignal) {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+      }
+    };
+
+    let response;
+    let error;
+    try {
+      response = await executeFetch(mergedConfig);
+    } catch (err) {
+      error = err;
+    }
+
+    // Run response interceptors
+    for (const handler of instance.interceptors.response.handlers) {
+      if (!handler) continue;
+      if (error) {
+        if (handler.rejected) {
+          try {
+            response = await handler.rejected(error);
+            error = null;
+          } catch (newErr) {
+            error = newErr;
+          }
+        }
+      } else if (handler.fulfilled) {
+        try {
+          response = await handler.fulfilled(response);
+        } catch (newErr) {
+          error = newErr;
+        }
+      }
+    }
+
+    if (error) {
+      throw error;
+    }
+    return response;
+  }
+
+  instance.request = request;
+  instance.get = (url, config = {}) => request({ ...config, url, method: 'get' });
+  instance.delete = (url, config = {}) => request({ ...config, url, method: 'delete' });
+  instance.head = (url, config = {}) => request({ ...config, url, method: 'head' });
+  instance.options = (url, config = {}) => request({ ...config, url, method: 'options' });
+  instance.post = (url, data, config = {}) => request({ ...config, url, data, method: 'post' });
+  instance.put = (url, data, config = {}) => request({ ...config, url, data, method: 'put' });
+  instance.patch = (url, data, config = {}) => request({ ...config, url, data, method: 'patch' });
+
+  return instance;
+}
+
+const fetchClient = createFetchClient();
+
+export default fetchClient;

@@ -1,0 +1,356 @@
+import { createContext, useContext, useState, useCallback } from 'react';
+import { useAuth } from './AuthContext';
+import { invalidateCache } from '../utils/apiCache';
+
+export const FranchiseCRMContext = createContext(null);
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
+const API_BASE = `${BACKEND_URL}/api/franchise-crm`;
+
+/**
+ * Build a URL with query parameters, omitting undefined / null / empty values.
+ */
+function buildUrlWithParams(path, params = {}) {
+  const url = `${API_BASE}${path}`;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.set(key, String(value));
+    }
+  });
+  const qs = searchParams.toString();
+  return qs ? `${url}?${qs}` : url;
+}
+
+/**
+ * Extract a human-readable error message from a FastAPI error payload.
+ */
+function extractErrorMessage(data, fallback) {
+  if (!data) return fallback;
+  const detail = data.detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => `${d.loc ? `${d.loc.slice(-1)[0]}: ` : ''}${d.msg}`)
+      .join(', ');
+  }
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail;
+  }
+  if (typeof data.message === 'string' && data.message.trim()) {
+    return data.message;
+  }
+  return fallback;
+}
+
+export const FranchiseCRMProvider = ({ children }) => {
+  const { getAuthHeaders } = useAuth();
+
+  // Leads state
+  const [leads, setLeads] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [totalLeads, setTotalLeads] = useState(0);
+  const [statusCounts, setStatusCounts] = useState({});
+  const [error, setError] = useState(null);
+
+  // Assignees state
+  const [assignees, setAssignees] = useState([]);
+  const [loadingAssignees, setLoadingAssignees] = useState(false);
+
+  // Tracksheet state
+  const [tracksheetData, setTracksheetData] = useState(null);
+  const [tracksheetLoading, setTracksheetLoading] = useState(false);
+
+  /**
+   * Core native fetch wrapper for Franchise CRM endpoints.
+   */
+  const crmFetch = useCallback(
+    async (path, { method = 'GET', params, body, responseType = 'json', signal } = {}) => {
+      const url = buildUrlWithParams(path, params);
+      const authHeaders = getAuthHeaders ? getAuthHeaders() : {};
+      const headers = { ...authHeaders };
+
+      let requestBody;
+      if (body !== undefined && body !== null) {
+        if (body instanceof FormData) {
+          requestBody = body;
+          // Do not set Content-Type for FormData so the browser sets the multipart boundary
+          delete headers['Content-Type'];
+        } else {
+          headers['Content-Type'] = 'application/json';
+          requestBody = JSON.stringify(body);
+        }
+      }
+
+      const response = await fetch(url, {
+        method,
+        headers,
+        body: requestBody,
+        signal,
+      });
+
+      if (!response.ok) {
+        let errorData = null;
+        try {
+          errorData = await response.json();
+        } catch {
+          try {
+            const text = await response.text();
+            errorData = text ? { detail: text } : null;
+          } catch {
+            errorData = null;
+          }
+        }
+        const message = extractErrorMessage(
+          errorData,
+          `Request failed with status ${response.status}`
+        );
+        const err = new Error(message);
+        err.status = response.status;
+        err.data = errorData;
+        throw err;
+      }
+
+      if (response.status === 204) return null;
+      if (responseType === 'blob') return response.blob();
+      if (responseType === 'text') return response.text();
+      return response.json();
+    },
+    [getAuthHeaders]
+  );
+
+  // ── Queries ──────────────────────────────────────────────────────────
+
+  const fetchLeads = useCallback(
+    async ({ search, stage, assignee, limit = 1000, page } = {}) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await crmFetch('/leads', {
+          method: 'GET',
+          params: {
+            search: search || undefined,
+            status: stage && stage !== 'all' ? stage : undefined,
+            assigned_to: assignee && assignee !== 'all' ? assignee : undefined,
+            page: page || undefined,
+            limit,
+          },
+        });
+        setLeads(data?.leads || []);
+        setTotalLeads(data?.total || 0);
+        setStatusCounts(data?.status_counts || {});
+        return data;
+      } catch (err) {
+        setError(err.message || 'Failed to load franchise leads');
+        throw err;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [crmFetch]
+  );
+
+  const fetchAssignees = useCallback(async () => {
+    setLoadingAssignees(true);
+    try {
+      const data = await crmFetch('/assignees', { method: 'GET' });
+      setAssignees(data?.assignees || []);
+      return data?.assignees || [];
+    } finally {
+      setLoadingAssignees(false);
+    }
+  }, [crmFetch]);
+
+  const fetchTracksheet = useCallback(
+    async ({ range = 'month', fromDate, toDate, userId } = {}) => {
+      setTracksheetLoading(true);
+      try {
+        const data = await crmFetch('/tracksheet', {
+          method: 'GET',
+          params: {
+            range,
+            from_date: range === 'custom' ? fromDate : undefined,
+            to_date: range === 'custom' ? toDate : undefined,
+            user_id: userId && userId !== 'all' ? userId : undefined,
+          },
+        });
+        setTracksheetData(data);
+        return data;
+      } finally {
+        setTracksheetLoading(false);
+      }
+    },
+    [crmFetch]
+  );
+
+  const downloadSampleTemplate = useCallback(async () => {
+    return crmFetch('/sample-template.xlsx', {
+      method: 'GET',
+      responseType: 'blob',
+    });
+  }, [crmFetch]);
+
+  // ── Mutations ────────────────────────────────────────────────────────
+
+  const createLead = useCallback(
+    async (payload) => {
+      const data = await crmFetch('/leads', { method: 'POST', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const updateLead = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}`, { method: 'PUT', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const deleteLead = useCallback(
+    async (leadId) => {
+      const data = await crmFetch(`/leads/${leadId}`, { method: 'DELETE' });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const assignLead = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/assign`, { method: 'POST', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const bulkAssignLeads = useCallback(
+    async (payload) => {
+      const data = await crmFetch('/leads/bulk-assign', { method: 'POST', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const logDemo = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/log-demo`, { method: 'POST', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const scheduleDemo = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/schedule-demo`, {
+        method: 'POST',
+        body: payload,
+      });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const scheduleFollowup = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/schedule-followup`, {
+        method: 'POST',
+        body: payload,
+      });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const createTicket = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/ticket`, { method: 'POST', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const addComment = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/comments`, { method: 'POST', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const updateLeadStatus = useCallback(
+    async (leadId, payload) => {
+      const data = await crmFetch(`/leads/${leadId}/status`, { method: 'PATCH', body: payload });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  const importExcelLeads = useCallback(
+    async (formData) => {
+      const data = await crmFetch('/import-excel', { method: 'POST', body: formData });
+      invalidateCache('franchise-crm');
+      return data;
+    },
+    [crmFetch]
+  );
+
+  return (
+    <FranchiseCRMContext.Provider
+      value={{
+        // State
+        leads,
+        loading,
+        totalLeads,
+        statusCounts,
+        error,
+        assignees,
+        loadingAssignees,
+        tracksheetData,
+        tracksheetLoading,
+
+        // Queries
+        fetchLeads,
+        fetchAssignees,
+        fetchTracksheet,
+        downloadSampleTemplate,
+
+        // Mutations
+        createLead,
+        updateLead,
+        deleteLead,
+        assignLead,
+        bulkAssignLeads,
+        logDemo,
+        scheduleDemo,
+        scheduleFollowup,
+        createTicket,
+        addComment,
+        updateLeadStatus,
+        importExcelLeads,
+      }}
+    >
+      {children}
+    </FranchiseCRMContext.Provider>
+  );
+};
+
+export const useFranchiseCRM = () => {
+  const context = useContext(FranchiseCRMContext);
+  if (!context) {
+    throw new Error('useFranchiseCRM must be used within a FranchiseCRMProvider');
+  }
+  return context;
+};
+
+export default FranchiseCRMContext;

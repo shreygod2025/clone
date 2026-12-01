@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle2, Loader2, Calendar, Clock, MapPin, ArrowRight, AlertCircle } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -25,7 +25,7 @@ export default function WorkshopSuccessPage() {
     const tick = async () => {
       attempts += 1;
       try {
-        const r = await axios.get(`${API}/workshops/verify/${bookingId}`);
+        const r = await fetchClient.get(`${API}/workshops/verify/${bookingId}`);
         if (!mounted) return;
         setBooking(r.data?.booking);
         if (r.data?.status === 'PAID') { setStatus('paid'); return; }

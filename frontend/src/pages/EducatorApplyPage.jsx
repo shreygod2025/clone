@@ -7,7 +7,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, addDays } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import ResumeUpload from '../components/ResumeUpload';
 
 const API = process.env.REACT_APP_BACKEND_URL;
@@ -61,7 +61,7 @@ export default function EducatorApplyPage() {
   const fetchRequirement = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/api/requirements/${reqId}`);
+      const res = await fetchClient.get(`${API}/api/requirements/${reqId}`);
       setRequirement(res.data);
       setFormData(prev => ({ ...prev, available_days: res.data.days || [] }));
     } catch {
@@ -90,7 +90,7 @@ export default function EducatorApplyPage() {
     // Send OTP
     setOtpSending(true);
     try {
-      const otpRes = await axios.post(`${API}/api/auth/send-otp`, { phone: fullPhone(), user_type: 'educator', email: formData.email });
+      const otpRes = await fetchClient.post(`${API}/api/auth/send-otp`, { phone: fullPhone(), user_type: 'educator', email: formData.email });
       setStep('otp');
       const ch = otpRes.data?.channel;
       toast.success(ch === 'email' ? 'OTP sent to your email' : ch === 'whatsapp+email' ? 'OTP sent to WhatsApp & email' : 'OTP sent to your WhatsApp');
@@ -114,11 +114,11 @@ export default function EducatorApplyPage() {
       // alone is authoritative — otherwise a missing legacy flag was
       // making the UI shout "Invalid OTP" even when verification passed
       // AND consumed the token, blocking any retry.
-      await axios.post(`${API}/api/auth/verify-otp`, {
+      await fetchClient.post(`${API}/api/auth/verify-otp`, {
         phone: fullPhone(),
         otp,
       });
-      const submitRes = await axios.post(`${API}/api/educators/apply`, {
+      const submitRes = await fetchClient.post(`${API}/api/educators/apply`, {
         name: formData.name,
         email: formData.email,
         phone: fullPhone(),
@@ -277,7 +277,7 @@ export default function EducatorApplyPage() {
               setOtp('');
               try {
                 setOtpSending(true);
-                await axios.post(`${API}/api/auth/send-otp`, { phone: fullPhone(), user_type: 'educator', email: formData.email });
+                await fetchClient.post(`${API}/api/auth/send-otp`, { phone: fullPhone(), user_type: 'educator', email: formData.email });
                 toast.success('OTP resent! Valid for 10 minutes.');
               } catch(e) {
                 toast.error(e.response?.data?.detail || 'Could not resend. Please wait a moment and try again.');

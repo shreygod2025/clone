@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Check, ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
 
@@ -67,9 +67,9 @@ const DiscoverPayment = () => {
     }
     setBusy(true);
     try {
-      const create = await axios.post(`${API}/discover/create-booking`, form);
+      const create = await fetchClient.post(`${API}/discover/create-booking`, form);
       const bookingId = create.data.booking_id;
-      const init = await axios.post(`${API}/discover/initiate-payment`, {
+      const init = await fetchClient.post(`${API}/discover/initiate-payment`, {
         booking_id: bookingId,
         frontend_url: window.location.origin,
       });

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Users, Phone, Search, Download, MessageSquare, Instagram, Youtube,
@@ -41,7 +41,7 @@ export default function SocialMediaInternCRM({ getAuthHeaders }) {
       const params = {};
       if (search.trim()) params.search = search.trim();
       if (filter !== 'all') params.crm_status = filter;
-      const res = await axios.get(`${API}/social-media-intern/crm`, {
+      const res = await fetchClient.get(`${API}/social-media-intern/crm`, {
         headers: getAuthHeaders(), params,
       });
       setLeads(res.data.leads || []);
@@ -57,7 +57,7 @@ export default function SocialMediaInternCRM({ getAuthHeaders }) {
 
   const updateStatus = async (leadId, crm_status, reason) => {
     try {
-      await axios.patch(`${API}/social-media-intern/${leadId}/crm-status`,
+      await fetchClient.patch(`${API}/social-media-intern/${leadId}/crm-status`,
         { crm_status, lost_reason: reason },
         { headers: getAuthHeaders() });
       toast.success('Status updated');
@@ -70,7 +70,7 @@ export default function SocialMediaInternCRM({ getAuthHeaders }) {
   const addComment = async (leadId) => {
     if (!newComment.trim()) return;
     try {
-      await axios.post(`${API}/social-media-intern/${leadId}/comment`,
+      await fetchClient.post(`${API}/social-media-intern/${leadId}/comment`,
         { text: newComment.trim(), author: 'Admin', comment_type: 'comment' },
         { headers: getAuthHeaders() });
       toast.success('Comment added');
@@ -82,7 +82,7 @@ export default function SocialMediaInternCRM({ getAuthHeaders }) {
 
   const deleteLead = async (leadId) => {
     try {
-      await axios.delete(`${API}/social-media-intern/${leadId}`,
+      await fetchClient.delete(`${API}/social-media-intern/${leadId}`,
         { headers: getAuthHeaders() });
       toast.success('Lead deleted');
       setDeleteModal(null);

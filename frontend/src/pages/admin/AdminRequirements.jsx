@@ -8,7 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Switch } from '../../components/ui/switch';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -48,9 +48,9 @@ const AdminRequirements = () => {
     setLoading(true);
     try {
       const [reqRes, citiesRes, appsRes] = await Promise.all([
-        axios.get(`${API}/requirements`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/cities`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/educators/applications`, { headers: getAuthHeaders() })
+        fetchClient.get(`${API}/requirements`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/cities`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/educators/applications`, { headers: getAuthHeaders() })
       ]);
       setRequirements(reqRes.data);
       setCities(citiesRes.data);
@@ -80,12 +80,12 @@ const AdminRequirements = () => {
 
     try {
       if (editingReq) {
-        await axios.patch(`${API}/requirements/${editingReq.id}`, formData, {
+        await fetchClient.patch(`${API}/requirements/${editingReq.id}`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('Requirement updated successfully');
       } else {
-        await axios.post(`${API}/requirements`, formData, {
+        await fetchClient.post(`${API}/requirements`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('Requirement created successfully');
@@ -104,7 +104,7 @@ const AdminRequirements = () => {
     if (!window.confirm('Are you sure you want to delete this requirement?')) return;
 
     try {
-      await axios.delete(`${API}/requirements/${id}`, {
+      await fetchClient.delete(`${API}/requirements/${id}`, {
         headers: getAuthHeaders()
       });
       toast.success('Requirement deleted');

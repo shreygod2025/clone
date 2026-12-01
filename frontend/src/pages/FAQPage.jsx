@@ -20,7 +20,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   Send, Sparkles, MessageSquare, Loader2, ThumbsUp, ThumbsDown,
   Lightbulb, RotateCcw, CheckCircle2, ExternalLink, ArrowRight,
@@ -159,7 +159,7 @@ const FAQPage = () => {
   });
 
   useEffect(() => {
-    axios.get(`${API}/faq-chat/suggestions`)
+    fetchClient.get(`${API}/faq-chat/suggestions`)
       .then((r) => setSuggestions(r.data?.suggestions || []))
       .catch(() => {});
   }, []);
@@ -171,7 +171,7 @@ const FAQPage = () => {
     setInput('');
     setSending(true);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/faq-chat`,
         { session_id: sessionId, message },
         { headers: { ...authHeader(), 'X-Visitor-Id': getVisitorId() }, timeout: 60000 },
@@ -189,7 +189,7 @@ const FAQPage = () => {
   }, [input, sending, sessionId]);
 
   const resetChat = async () => {
-    try { await axios.post(`${API}/faq-chat/reset`, null, { params: { session_id: sessionId } }); } catch {}
+    try { await fetchClient.post(`${API}/faq-chat/reset`, null, { params: { session_id: sessionId } }); } catch {}
     sessionStorage.removeItem('oll_faq_session');
     setMessages([{ role: 'assistant', content: WELCOME, feedback: null, isWelcome: true }]);
     setEscalateFor(null);
@@ -208,7 +208,7 @@ const FAQPage = () => {
     try {
       const latest = messagesRef.current;
       const lastUserQ = latest.slice(0, idx).reverse().find((x) => x.role === 'user')?.content || '';
-      axios.post(`${API}/faq-chat/feedback`, {
+      fetchClient.post(`${API}/faq-chat/feedback`, {
         session_id: sessionId,
         verdict: value,
         question: lastUserQ,
@@ -427,7 +427,7 @@ export const BubbleContent = React.memo(function BubbleContent({ content, isUser
       const url = el.getAttribute('data-url') || `https://oll.co/shop/product/${slug}`;
       el.innerHTML = `<div class="animate-pulse rounded-xl bg-slate-100 h-24 w-full"></div>`;
       try {
-        const r = await axios.get(`${API}/faq-chat/product-lookup`, { params: { slug } });
+        const r = await fetchClient.get(`${API}/faq-chat/product-lookup`, { params: { slug } });
         const p = r.data;
         if (!p?.found) {
           el.innerHTML = `<a href="${url}" target="_blank" rel="noreferrer" class="text-[#D63031] font-semibold underline">${url}</a>`;
@@ -650,7 +650,7 @@ const EscalateDialog = ({ sessionId, messages, onClose, onDone }) => {
     if (!message.trim()) { toast.error('Please add a short description.'); return; }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/faq-chat/raise-ticket`, {
+      await fetchClient.post(`${API}/faq-chat/raise-ticket`, {
         session_id: sessionId,
         name, email, phone, school_name: schoolName,
         category, subcategory, message,

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { ArrowLeft, Shield, Loader2, Truck, Store, MapPin, Tag, X, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCart } from '../context/CartContext';
@@ -52,7 +52,7 @@ const ShopCheckoutPage = () => {
   // Re-check stock for cart items against the live vendor catalog.
   useEffect(() => {
     if (items.length === 0) return;
-    axios.get(`${API}/shop/products`).then((r) => {
+    fetchClient.get(`${API}/shop/products`).then((r) => {
       const oos = new Set((r.data?.products || []).filter((p) => p.in_stock === false).map((p) => p.id));
       setOosItems(items.filter((it) => oos.has(it.product_id)));
     }).catch(() => {});
@@ -65,7 +65,7 @@ const ShopCheckoutPage = () => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await axios.post(`${API}/shop/coupons/validate`, {
+        const res = await fetchClient.post(`${API}/shop/coupons/validate`, {
           code: coupon.code,
           items: items.map((it) => ({ product_id: it.product_id, quantity: it.quantity, unit_price: it.unit_price })),
         });
@@ -88,7 +88,7 @@ const ShopCheckoutPage = () => {
     if (!code) return;
     setApplyingCoupon(true);
     try {
-      const res = await axios.post(`${API}/shop/coupons/validate`, {
+      const res = await fetchClient.post(`${API}/shop/coupons/validate`, {
         code,
         items: items.map((it) => ({ product_id: it.product_id, quantity: it.quantity, unit_price: it.unit_price })),
       });
@@ -131,7 +131,7 @@ const ShopCheckoutPage = () => {
     setSubmitting(true);
     try {
       // 1. Create order
-      const createRes = await axios.post(`${API}/shop/orders`, {
+      const createRes = await fetchClient.post(`${API}/shop/orders`, {
         items: items.map((it) => ({ product_id: it.product_id, quantity: it.quantity })),
         fulfillment_type: fulfillmentType,
         coupon_code: coupon?.code || null,
@@ -143,7 +143,7 @@ const ShopCheckoutPage = () => {
       const orderId = createRes.data.order_id;
 
       // 2. Init Cashfree payment
-      const payRes = await axios.post(`${API}/shop/initiate-payment`, {
+      const payRes = await fetchClient.post(`${API}/shop/initiate-payment`, {
         order_id: orderId,
         frontend_url: window.location.origin,
       });

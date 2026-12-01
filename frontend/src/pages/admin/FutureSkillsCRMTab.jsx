@@ -9,7 +9,7 @@
  *                  when the order is captured, so "Converted" here is 1:1 with real revenue.
  */
 import { useCallback, useEffect, useState, useMemo } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { format, parseISO } from 'date-fns';
 import {
@@ -66,7 +66,7 @@ const FutureSkillsCRMTab = ({ getAuthHeaders }) => {
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (search.trim()) params.set('q', search.trim());
       const path = subTab === 'trials' ? 'trials' : 'subscriptions';
-      const r = await axios.get(`${API}/admin/future-skills/${path}?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/${path}?${params}`, { headers: getAuthHeaders() });
       setRows(r.data?.[path] || []);
       setStats(r.data?.stats || null);
     } catch (e) {
@@ -104,7 +104,7 @@ const FutureSkillsCRMTab = ({ getAuthHeaders }) => {
     setSaving(true);
     try {
       const path = subTab === 'trials' ? `trials/${selected.id}` : `subscriptions/${selected.id}`;
-      const r = await axios.patch(`${API}/admin/future-skills/${path}`, editing, { headers: getAuthHeaders() });
+      const r = await fetchClient.patch(`${API}/admin/future-skills/${path}`, editing, { headers: getAuthHeaders() });
       const updated = r.data?.trial || r.data?.subscription;
       toast.success('Saved');
       setSelected(updated);
@@ -122,7 +122,7 @@ const FutureSkillsCRMTab = ({ getAuthHeaders }) => {
     if (!selected || subTab !== 'subscriptions') return;
     setVerifying(true);
     try {
-      const r = await axios.get(`${API}/future-skills/verify/${selected.id}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/future-skills/verify/${selected.id}`, { headers: getAuthHeaders() });
       const updated = r.data?.subscription;
       if (updated) {
         setSelected(updated);

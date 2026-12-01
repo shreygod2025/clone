@@ -8,7 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Switch } from '../../components/ui/switch';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -39,8 +39,8 @@ const AdminCenters = () => {
     setLoading(true);
     try {
       const [centersRes, citiesRes] = await Promise.all([
-        axios.get(`${API}/centers`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/cities`, { headers: getAuthHeaders() })
+        fetchClient.get(`${API}/centers`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/cities`, { headers: getAuthHeaders() })
       ]);
       setCenters(centersRes.data);
       setCities(citiesRes.data);
@@ -60,12 +60,12 @@ const AdminCenters = () => {
 
     try {
       if (editingCenter) {
-        await axios.patch(`${API}/centers/${editingCenter.id}`, formData, {
+        await fetchClient.patch(`${API}/centers/${editingCenter.id}`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('Center updated successfully');
       } else {
-        await axios.post(`${API}/centers`, formData, {
+        await fetchClient.post(`${API}/centers`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('Center added successfully');
@@ -82,7 +82,7 @@ const AdminCenters = () => {
   const handleDelete = async (id) => {
     if (!window.confirm('Are you sure you want to delete this center?')) return;
     try {
-      await axios.delete(`${API}/centers/${id}`, {
+      await fetchClient.delete(`${API}/centers/${id}`, {
         headers: getAuthHeaders()
       });
       toast.success('Center deleted');

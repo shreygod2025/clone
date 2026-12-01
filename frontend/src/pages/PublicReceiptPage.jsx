@@ -3,7 +3,7 @@ import { Phone, KeyRound, Receipt, Download, Loader2, ArrowLeft, CheckCircle2, A
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { toast, Toaster } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -33,7 +33,7 @@ export default function PublicReceiptPage() {
     }
     setSending(true);
     try {
-      const res = await axios.post(`${API}/receipts/school-student/send-otp`, { phone: clean });
+      const res = await fetchClient.post(`${API}/receipts/school-student/send-otp`, { phone: clean });
       setMaskedPhone(res.data?.masked_phone || `******${clean.slice(-4)}`);
       toast.success(`OTP sent to WhatsApp ${res.data?.masked_phone || ''}`);
       setStep('otp');
@@ -53,7 +53,7 @@ export default function PublicReceiptPage() {
     setVerifying(true);
     try {
       const clean = phone.replace(/\D/g, '').slice(-10);
-      const res = await axios.post(`${API}/receipts/school-student/verify-otp`, { phone: clean, otp });
+      const res = await fetchClient.post(`${API}/receipts/school-student/verify-otp`, { phone: clean, otp });
       setToken(res.data?.token || '');
       setPayments(res.data?.payments || []);
       toast.success(`Found ${res.data?.payments?.length || 0} receipt${res.data?.payments?.length === 1 ? '' : 's'}`);

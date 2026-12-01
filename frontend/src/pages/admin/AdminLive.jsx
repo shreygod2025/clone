@@ -14,7 +14,7 @@
  *   └─────────────────────── Activity ticker (marquee) ─────────────────────────────────┘
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { MapContainer, TileLayer, CircleMarker, Tooltip, Popup } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -209,7 +209,7 @@ export default function AdminLive() {
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await axios.get(`${API}/live-dashboard/snapshot`);
+        const res = await fetchClient.get(`${API}/live-dashboard/snapshot`);
         if (!cancelled) {
           setData(res.data);
           setLastUpdated(new Date());

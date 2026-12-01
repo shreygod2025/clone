@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle, Loader2, AlertTriangle, ArrowRight, Heart, MapPin } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -14,7 +14,7 @@ const FriendshipDaySuccess = () => {
     if (!orderId) { setState({ loading: false, data: null, error: 'Missing order id' }); return; }
     (async () => {
       try {
-        const res = await axios.get(`${API}/friendship-day/verify/${orderId}`);
+        const res = await fetchClient.get(`${API}/friendship-day/verify/${orderId}`);
         setState({ loading: false, data: res.data, error: '' });
       } catch (e) {
         setState({ loading: false, data: null, error: e?.response?.data?.detail || 'Could not verify payment' });

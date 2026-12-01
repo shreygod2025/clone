@@ -6,7 +6,7 @@ import { Input } from '../../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import * as XLSX from 'xlsx';
 import { downloadReceiptPDF } from '../../utils/receiptPdfGenerator';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -58,7 +58,7 @@ const SchoolPaymentTracker = () => {
     const toastId = toast.loading('Syncing pending payments with Cashfree...');
     try {
       const token = localStorage.getItem('oll_token');
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/api/payments/sync-all?payment_type=school`,
         {},
         { headers: { Authorization: `Bearer ${token}` } }
@@ -85,7 +85,7 @@ const SchoolPaymentTracker = () => {
     setSyncingPayment(paymentId);
     try {
       const token = localStorage.getItem('oll_token');
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/api/payments/sync-single/${paymentId}`,
         {},
         { headers: { Authorization: `Bearer ${token}` } }
@@ -130,7 +130,7 @@ const SchoolPaymentTracker = () => {
       const params = {};
       if (gradeFilter && gradeFilter !== 'all') params.grade = gradeFilter;
       
-      const response = await axios.get(`${API}/api/school-payment/tracker/${schoolId}`, {
+      const response = await fetchClient.get(`${API}/api/school-payment/tracker/${schoolId}`, {
         headers: { Authorization: `Bearer ${token}` },
         params
       });
@@ -209,7 +209,7 @@ const SchoolPaymentTracker = () => {
     setSaving(true);
     try {
       const token = localStorage.getItem('oll_token');
-      await axios.patch(`${API}/api/school-payment/student/${editModal.id}`, editData, {
+      await fetchClient.patch(`${API}/api/school-payment/student/${editModal.id}`, editData, {
         headers: { Authorization: `Bearer ${token}` }
       });
       toast.success('Student record updated');
@@ -228,7 +228,7 @@ const SchoolPaymentTracker = () => {
     setMarkingRefunded(true);
     try {
       const token = localStorage.getItem('oll_token');
-      await axios.patch(`${API}/api/school-payment/status/${unifiedRefundModal.id}`,
+      await fetchClient.patch(`${API}/api/school-payment/status/${unifiedRefundModal.id}`,
         { status: 'REFUNDED', refund_platform: refundPlatform },
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -255,7 +255,7 @@ const SchoolPaymentTracker = () => {
     setRefunding(true);
     try {
       const token = localStorage.getItem('oll_token');
-      const res = await axios.post(`${API}/api/school-payment/refund/${unifiedRefundModal.id}`, {
+      const res = await fetchClient.post(`${API}/api/school-payment/refund/${unifiedRefundModal.id}`, {
         refund_amount: parseFloat(refundAmount),
         refund_note: refundNote || 'Admin initiated refund'
       }, { headers: { Authorization: `Bearer ${token}` } });

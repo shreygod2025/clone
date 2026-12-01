@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { OLL_LOGO_B64 } from './ollAssets';
 
 /**
@@ -774,14 +774,14 @@ export async function generateMOUDocument(school, data, { API, getAuthHeaders, u
       const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
       const formData = new FormData();
       formData.append('file', pdfFile);
-      const uploadRes = await axios.post(`${API}/upload`, formData, {
+      const uploadRes = await fetchClient.post(`${API}/upload`, formData, {
         headers: getAuthHeaders(),
       });
       const fileUrl = uploadRes.data.url;
       if (!fileUrl) throw new Error('Upload returned no URL');
 
       // Atomically append to documents (avoids stale state overwrite)
-      await axios.post(`${API}/schools/${school.id}/add-document`, {
+      await fetchClient.post(`${API}/schools/${school.id}/add-document`, {
         type: 'MOU',
         url: fileUrl,
         name: fileName,

@@ -8,7 +8,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Mail, Send, Save, ChevronDown, X, Eye, EyeOff, Plus } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -57,7 +57,7 @@ export default function BulkEmailModal({
   // Load saved templates
   useEffect(() => {
     if (open) {
-      axios.get(`${API}/email-templates`, { headers: getAuthHeaders() })
+      fetchClient.get(`${API}/email-templates`, { headers: getAuthHeaders() })
         .then(r => setTemplates(r.data || []))
         .catch(() => {});
     }
@@ -70,7 +70,7 @@ export default function BulkEmailModal({
     try {
       let res;
       if (mode === 'bulk') {
-        res = await axios.post(`${API}/schools/contacts/bulk-email`, {
+        res = await fetchClient.post(`${API}/schools/contacts/bulk-email`, {
           contacts: recipients,
           subject, body_html: body,
           save_as_template: saveTemplate,
@@ -78,17 +78,17 @@ export default function BulkEmailModal({
         }, { headers: getAuthHeaders() });
         toast.success(res.data.message || 'Emails sent!');
       } else if (mode === 'meeting_followup') {
-        res = await axios.post(`${API}/schools/${schoolId}/send-meeting-followup`, {
+        res = await fetchClient.post(`${API}/schools/${schoolId}/send-meeting-followup`, {
           subject, body_html: body, notes, next_steps: nextSteps,
         }, { headers: getAuthHeaders() });
         toast.success(res.data.message || 'Followup email sent!');
       } else if (mode === 'onboarding_step') {
-        res = await axios.post(`${API}/schools/${schoolId}/send-onboarding-step-email`, {
+        res = await fetchClient.post(`${API}/schools/${schoolId}/send-onboarding-step-email`, {
           step_key: stepKey, step_title: stepTitle, subject, body_html: body,
         }, { headers: getAuthHeaders() });
         toast.success(res.data.message || 'Email sent!');
       } else if (mode === 'payment') {
-        res = await axios.post(`${API}/schools/${schoolId}/send-payment-email`, {
+        res = await fetchClient.post(`${API}/schools/${schoolId}/send-payment-email`, {
           type: paymentType, tranche, tranche_index: trancheIndex, subject,
         }, { headers: getAuthHeaders() });
         toast.success(res.data.message || 'Payment email sent!');

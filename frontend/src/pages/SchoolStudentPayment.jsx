@@ -7,7 +7,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -57,7 +57,7 @@ const SchoolStudentPayment = () => {
   useEffect(() => {
     const fetchSchoolInfo = async () => {
       try {
-        const response = await axios.get(`${API}/school-payment/${schoolId}`);
+        const response = await fetchClient.get(`${API}/school-payment/${schoolId}`);
         const data = response.data;
         setSchoolInfo(data);
         // Handle full link deactivation
@@ -144,7 +144,7 @@ const SchoolStudentPayment = () => {
 
     try {
       // Create payment session
-      const response = await axios.post(`${API}/school-payment/create-session`, {
+      const response = await fetchClient.post(`${API}/school-payment/create-session`, {
         school_id: schoolId,
         student_name: studentName.trim(),
         phone: phone.trim(),
@@ -183,7 +183,7 @@ const SchoolStudentPayment = () => {
         const maxAttempts = 5;  // More retries for slow network
         const verifyPayment = async () => {
           try {
-            const verifyResponse = await axios.get(`${API}/school-payment/verify/${order_id}`);
+            const verifyResponse = await fetchClient.get(`${API}/school-payment/verify/${order_id}`);
             const status = verifyResponse.data.status;
             
             console.log(`Payment verification attempt ${attempts + 1}: Status = ${status}`);

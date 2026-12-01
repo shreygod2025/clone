@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { Checkbox } from '../../components/ui/checkbox';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import CitySearch from '../../components/CitySearch';
 import BulkEmailModal from '../../components/BulkEmailModal';
 import ImportSalariesModal from '../../components/ImportSalariesModal';
@@ -164,7 +164,7 @@ const AdminUsers = () => {
   useEffect(() => {
     fetchData();
     // Fetch KPI catalog for role builder
-    axios.get(`${API}/kpis/catalog`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/kpis/catalog`, { headers: getAuthHeaders() })
       .then(res => setKpiCatalog(res.data || { grouped: {}, catalog: [] }))
       .catch(() => setKpiCatalog({ grouped: {}, catalog: [] }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -177,8 +177,8 @@ const AdminUsers = () => {
     }
     try {
       const [usersRes, rolesRes] = await Promise.all([
-        axios.get(`${API}/team-users`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/roles`, { headers: getAuthHeaders() }).catch(() => ({ data: [] }))
+        fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/roles`, { headers: getAuthHeaders() }).catch(() => ({ data: [] }))
       ]);
       setUsers(usersRes.data || []);
       
@@ -186,7 +186,7 @@ const AdminUsers = () => {
       let fetchedRoles = rolesRes.data || [];
       if (fetchedRoles.length === 0) {
         await createDefaultRoles();
-        const newRolesRes = await axios.get(`${API}/roles`, { headers: getAuthHeaders() });
+        const newRolesRes = await fetchClient.get(`${API}/roles`, { headers: getAuthHeaders() });
         fetchedRoles = newRolesRes.data || [];
       }
       setRoles(fetchedRoles);
@@ -201,7 +201,7 @@ const AdminUsers = () => {
   const createDefaultRoles = async () => {
     for (const role of DEFAULT_ROLES) {
       try {
-        await axios.post(`${API}/roles`, role, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/roles`, role, { headers: getAuthHeaders() });
       } catch (error) {
         console.error('Failed to create default role:', error);
       }
@@ -243,10 +243,10 @@ const AdminUsers = () => {
       if (editUser) {
         // Don't send password if empty (not changing)
         if (!userData.password) delete userData.password;
-        await axios.patch(`${API}/team-users/${editUser.id}`, userData, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/team-users/${editUser.id}`, userData, { headers: getAuthHeaders() });
         toast.success('User updated successfully');
       } else {
-        await axios.post(`${API}/team-users`, userData, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/team-users`, userData, { headers: getAuthHeaders() });
         toast.success('User created successfully');
       }
       
@@ -261,7 +261,7 @@ const AdminUsers = () => {
 
   const handleDeleteUser = async (id) => {
     try {
-      await axios.delete(`${API}/team-users/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/team-users/${id}`, { headers: getAuthHeaders() });
       toast.success('User deleted');
       setShowDeleteConfirm(null);
       fetchData();
@@ -272,7 +272,7 @@ const AdminUsers = () => {
 
   const toggleUserStatus = async (user) => {
     try {
-      await axios.patch(`${API}/team-users/${user.id}`, {
+      await fetchClient.patch(`${API}/team-users/${user.id}`, {
         is_active: !user.is_active
       }, { headers: getAuthHeaders() });
       toast.success(user.is_active ? 'User deactivated' : 'User activated');
@@ -320,7 +320,7 @@ const AdminUsers = () => {
     }
     setTransferBusy(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/team-users/${transferUser.id}/transfer-deactivate`,
         { target_user_id: transferTargetId, reason: transferReason },
         { headers: getAuthHeaders() },
@@ -339,7 +339,7 @@ const AdminUsers = () => {
   const loadPastUsers = async () => {
     setPastLoading(true);
     try {
-      const res = await axios.get(`${API}/team-users/past/list`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/team-users/past/list`, { headers: getAuthHeaders() });
       setPastUsers(res.data || []);
     } catch (e) {
       toast.error('Failed to load past team members');
@@ -351,7 +351,7 @@ const AdminUsers = () => {
   const undoTransfer = async (u) => {
     if (!window.confirm(`Undo transfer for ${u.name}? Their schools & queries will move back, and login will be re-enabled.`)) return;
     try {
-      const res = await axios.post(`${API}/team-users/${u.id}/undo-transfer`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/team-users/${u.id}/undo-transfer`, {}, { headers: getAuthHeaders() });
       toast.success(res.data?.message || 'Transfer undone');
       loadPastUsers();
       fetchData();
@@ -374,10 +374,10 @@ const AdminUsers = () => {
     
     try {
       if (editRole) {
-        await axios.patch(`${API}/roles/${editRole.id}`, roleForm, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/roles/${editRole.id}`, roleForm, { headers: getAuthHeaders() });
         toast.success('Role updated successfully');
       } else {
-        await axios.post(`${API}/roles`, roleForm, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/roles`, roleForm, { headers: getAuthHeaders() });
         toast.success('Role created successfully');
       }
       
@@ -392,7 +392,7 @@ const AdminUsers = () => {
 
   const handleDeleteRole = async (id) => {
     try {
-      await axios.delete(`${API}/roles/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/roles/${id}`, { headers: getAuthHeaders() });
       toast.success('Role deleted');
       setShowDeleteRoleConfirm(null);
       fetchData();

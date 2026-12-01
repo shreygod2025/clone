@@ -3,7 +3,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { Calendar, User, ArrowRight, Clock, ChevronRight } from 'lucide-react';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import DOMPurify from 'dompurify';
 import Footer from '../components/Footer';
 
@@ -124,7 +124,7 @@ const BlogDetailPage = () => {
       setLoading(true);
       setNotFound(false);
       try {
-        const response = await axios.get(`${API}/blogs/${slug}`);
+        const response = await fetchClient.get(`${API}/blogs/${slug}`);
         if (!cancelled) setBlog(response.data);
       } catch {
         if (!cancelled) setNotFound(true);

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -64,8 +64,8 @@ const AdminSuccessStories = () => {
       if (levelFilter !== 'all') params.append('level', levelFilter);
       if (search) params.append('search', search);
       const [listRes, statsRes] = await Promise.all([
-        axios.get(`${API}/success-stories?${params.toString()}`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/success-stories/stats`, { headers: getAuthHeaders() }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/success-stories?${params.toString()}`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/success-stories/stats`, { headers: getAuthHeaders() }).catch(() => ({ data: null })),
       ]);
       setStories(listRes.data || []);
       if (statsRes.data?.by_level) {
@@ -91,7 +91,7 @@ const AdminSuccessStories = () => {
   const handleDelete = async (s) => {
     if (!window.confirm(`Delete "${s.student_name}"'s story? This cannot be undone.`)) return;
     try {
-      await axios.delete(`${API}/success-stories/${s.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/success-stories/${s.id}`, { headers: getAuthHeaders() });
       toast.success('Story deleted');
       load();
     } catch {
@@ -304,7 +304,7 @@ const StoryModal = ({ initial, isEdit, onClose, onSaved, getAuthHeaders }) => {
       fd.append('type', 'images');
       // NOTE: do NOT set Content-Type manually — axios needs to auto-add the
       // multipart boundary. /api/upload requires auth, so pass auth headers.
-      const res = await axios.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
       upd('image_url', res.data.url);
       toast.success('Image uploaded');
     } catch (err) {
@@ -323,7 +323,7 @@ const StoryModal = ({ initial, isEdit, onClose, onSaved, getAuthHeaders }) => {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('type', 'documents');
-        const res = await axios.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
+        const res = await fetchClient.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
         setForm(prev => ({ ...prev, attachments: [...prev.attachments, { name: file.name, url: res.data.url, type: file.type }] }));
       } catch (err) {
         toast.error(err?.response?.data?.detail || `Failed: ${file.name}`);
@@ -363,10 +363,10 @@ const StoryModal = ({ initial, isEdit, onClose, onSaved, getAuthHeaders }) => {
         level: Number(form.level),
       };
       if (isEdit) {
-        await axios.patch(`${API}/success-stories/${initial.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/success-stories/${initial.id}`, payload, { headers: getAuthHeaders() });
         toast.success('Story updated');
       } else {
-        await axios.post(`${API}/success-stories`, payload, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/success-stories`, payload, { headers: getAuthHeaders() });
         toast.success('Story published');
       }
       onSaved();

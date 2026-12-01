@@ -5,7 +5,7 @@ import { MessageSquare, User, Mail, Clock } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -41,7 +41,7 @@ const AdminSupport = () => {
       if (statusFilter) params.append('status', statusFilter);
       if (userTypeFilter) params.append('user_type', userTypeFilter);
       const queryString = params.toString() ? `?${params.toString()}` : '';
-      const response = await axios.get(`${API}/support/tickets${queryString}`, {
+      const response = await fetchClient.get(`${API}/support/tickets${queryString}`, {
         headers: getAuthHeaders()
       });
       setTickets(response.data);
@@ -54,7 +54,7 @@ const AdminSupport = () => {
 
   const updateStatus = async (ticketId, newStatus) => {
     try {
-      await axios.patch(`${API}/support/tickets/${ticketId}?status=${newStatus}`, {}, {
+      await fetchClient.patch(`${API}/support/tickets/${ticketId}?status=${newStatus}`, {}, {
         headers: getAuthHeaders()
       });
       toast.success('Status updated');

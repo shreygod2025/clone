@@ -13,7 +13,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, parseISO, isToday, isTomorrow, addHours, isAfter, isBefore, addDays } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -129,7 +129,7 @@ const EducatorDashboard = () => {
   const checkOnboardingStatus = async () => {
     try {
       const educatorId = user?.educator_id || user?.id;
-      const response = await axios.get(`${API}/educator/onboarding/${educatorId}`, {
+      const response = await fetchClient.get(`${API}/educator/onboarding/${educatorId}`, {
         headers: getAuthHeaders()
       });
       const onboarding = response.data?.onboarding;
@@ -155,7 +155,7 @@ const EducatorDashboard = () => {
 
   const fetchApplicationData = async () => {
     try {
-      const response = await axios.get(`${API}/educator/my-application`, { 
+      const response = await fetchClient.get(`${API}/educator/my-application`, { 
         headers: getAuthHeaders() 
       });
       setApplicationData(response.data);
@@ -173,7 +173,7 @@ const EducatorDashboard = () => {
     setTogglingAvailability(true);
     try {
       const newAvailability = !isAvailable;
-      await axios.patch(`${API}/educator/toggle-availability`, {
+      await fetchClient.patch(`${API}/educator/toggle-availability`, {
         is_available: newAvailability
       }, { headers: getAuthHeaders() });
       
@@ -192,8 +192,8 @@ const EducatorDashboard = () => {
   const fetchDemos = async () => {
     try {
       const [upcomingRes, historyRes] = await Promise.all([
-        axios.get(`${API}/educator/my-demos`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/educator/demo-history`, { headers: getAuthHeaders() })
+        fetchClient.get(`${API}/educator/my-demos`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/educator/demo-history`, { headers: getAuthHeaders() })
       ]);
       setDemos(upcomingRes.data || []);
       setHistory(historyRes.data || []);
@@ -209,7 +209,7 @@ const EducatorDashboard = () => {
 
   const fetchSessions = async () => {
     try {
-      const response = await axios.get(`${API}/educator/my-sessions`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/educator/my-sessions`, { headers: getAuthHeaders() });
       setSessions(response.data || []);
     } catch (error) {
       console.error('Failed to fetch sessions:', error);
@@ -218,7 +218,7 @@ const EducatorDashboard = () => {
 
   const fetchAvailableEducators = async () => {
     try {
-      const response = await axios.get(`${API}/educator/available-educators`, { 
+      const response = await fetchClient.get(`${API}/educator/available-educators`, { 
         headers: getAuthHeaders() 
       });
       setAvailableEducators(response.data || []);
@@ -234,7 +234,7 @@ const EducatorDashboard = () => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/educator/pass-demo/${showPassModal.id}`, {
+      await fetchClient.post(`${API}/educator/pass-demo/${showPassModal.id}`, {
         target_educator_id: selectedEducator,
         reason: passReason
       }, { headers: getAuthHeaders() });
@@ -254,7 +254,7 @@ const EducatorDashboard = () => {
   const handleCompleteDemo = async () => {
     setSubmitting(true);
     try {
-      await axios.post(`${API}/educator/complete-demo/${showCompleteModal.id}`, {
+      await fetchClient.post(`${API}/educator/complete-demo/${showCompleteModal.id}`, {
         feedback
       }, { headers: getAuthHeaders() });
       
@@ -277,7 +277,7 @@ const EducatorDashboard = () => {
     setSubmitting(true);
     try {
       const reasonLabel = INCOMPLETE_REASONS.find(r => r.value === incompleteReason)?.label || incompleteReason;
-      await axios.post(`${API}/educator/incomplete-demo/${showIncompleteModal.id}`, {
+      await fetchClient.post(`${API}/educator/incomplete-demo/${showIncompleteModal.id}`, {
         reason: reasonLabel
       }, { headers: getAuthHeaders() });
       
@@ -294,7 +294,7 @@ const EducatorDashboard = () => {
 
   const handleNotifyStudentNotJoined = async (demo) => {
     try {
-      await axios.post(`${API}/educator/notify-not-joined/${demo.id}`, {}, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/educator/notify-not-joined/${demo.id}`, {}, { headers: getAuthHeaders() });
       toast.success('Student has been notified that they haven\'t joined yet');
     } catch (error) {
       toast.error(error.response?.data?.detail || 'Failed to send notification');
@@ -308,7 +308,7 @@ const EducatorDashboard = () => {
     }
     setSubmitting(true);
     try {
-      await axios.patch(`${API}/educator/reschedule-demo`, {
+      await fetchClient.patch(`${API}/educator/reschedule-demo`, {
         demo_date: format(rescheduleData.date, 'yyyy-MM-dd'),
         demo_time: rescheduleData.time
       }, { headers: getAuthHeaders() });
@@ -331,7 +331,7 @@ const EducatorDashboard = () => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/educator/submit-query`, {
+      await fetchClient.post(`${API}/educator/submit-query`, {
         category: selectedCategory.id,
         subcategory: selectedSubcategory.id,
         category_label: selectedCategory.label,

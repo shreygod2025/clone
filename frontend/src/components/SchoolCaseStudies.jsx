@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Play, School, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from './ui/button';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
@@ -35,7 +35,7 @@ const SchoolCaseStudies = ({ title = "Our School Partners", subtitle = "See what
   useEffect(() => {
     const fetchCaseStudies = async () => {
       try {
-        const response = await axios.get(`${API}/api/case-studies`);
+        const response = await fetchClient.get(`${API}/api/case-studies`);
         setCaseStudies(response.data || []);
       } catch (error) {
         console.error('Failed to fetch case studies:', error);

@@ -9,7 +9,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, addDays, parseISO, isAfter, isBefore, addHours } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import CitySearch from '../../components/CitySearch';
 import EducatorPaymentsTab from './educators/EducatorPaymentsTab';
 import EducatorReportModal from './educators/EducatorReportModal';
@@ -177,8 +177,8 @@ const AdminEducators = () => {
   const fetchRequirements = async () => {
     try {
       const [reqRes, citiesRes] = await Promise.all([
-        axios.get(`${API}/requirements?include_inactive=true`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/cities`, { headers: getAuthHeaders() })
+        fetchClient.get(`${API}/requirements?include_inactive=true`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/cities`, { headers: getAuthHeaders() })
       ]);
       setRequirements(reqRes.data || []);
       setCities(citiesRes.data || []);
@@ -194,12 +194,12 @@ const AdminEducators = () => {
     }
     try {
       if (editingRequirement) {
-        await axios.patch(`${API}/requirements/${editingRequirement.id}`, requirementForm, {
+        await fetchClient.patch(`${API}/requirements/${editingRequirement.id}`, requirementForm, {
           headers: getAuthHeaders()
         });
         toast.success('Requirement updated');
       } else {
-        await axios.post(`${API}/requirements`, requirementForm, {
+        await fetchClient.post(`${API}/requirements`, requirementForm, {
           headers: getAuthHeaders()
         });
         toast.success('Requirement created');
@@ -224,7 +224,7 @@ const AdminEducators = () => {
       return;
     }
     try {
-      await axios.post(`${API}/educators/add-active`, {
+      await fetchClient.post(`${API}/educators/add-active`, {
         ...addEducatorForm,
         status: 'active'
       }, {
@@ -296,7 +296,7 @@ const AdminEducators = () => {
     formData.append('import_as', bulkImportMode);
 
     try {
-      const response = await axios.post(`${API}/educators/bulk-import`, formData, {
+      const response = await fetchClient.post(`${API}/educators/bulk-import`, formData, {
         headers: {
           ...getAuthHeaders(),
           'Content-Type': 'multipart/form-data'
@@ -328,7 +328,7 @@ const AdminEducators = () => {
     if (!window.confirm('This will remove duplicate educator applications (same phone number), keeping only the oldest entry. Continue?')) return;
     setDeduplicating(true);
     try {
-      const res = await axios.post(`${API}/educators/deduplicate`, {}, { headers: { Authorization: `Bearer ${localStorage.getItem('oll_token')}` } });
+      const res = await fetchClient.post(`${API}/educators/deduplicate`, {}, { headers: { Authorization: `Bearer ${localStorage.getItem('oll_token')}` } });
       const { deleted, affected_phones } = res.data;
       if (deleted === 0) {
         toast.success('No duplicates found — all clean!');
@@ -364,7 +364,7 @@ const AdminEducators = () => {
 
   const fetchTeamUsers = async () => {
     try {
-      const response = await axios.get(`${API}/team-users`, {
+      const response = await fetchClient.get(`${API}/team-users`, {
         headers: getAuthHeaders()
       });
       setTeamUsers(response.data || []);
@@ -375,7 +375,7 @@ const AdminEducators = () => {
 
   const fetchOnboardingProgress = async () => {
     try {
-      const response = await axios.get(`${API}/admin/educators/onboarding-progress`, {
+      const response = await fetchClient.get(`${API}/admin/educators/onboarding-progress`, {
         headers: getAuthHeaders()
       });
       setOnboardingData(response.data || []);
@@ -390,7 +390,7 @@ const AdminEducators = () => {
       return;
     }
     try {
-      await axios.post(`${API}/admin/educators/direct-onboard`, {
+      await fetchClient.post(`${API}/admin/educators/direct-onboard`, {
         ...directOnboardForm,
         skills: directOnboardForm.skills.split(',').map(s => s.trim()).filter(Boolean)
       }, { headers: getAuthHeaders() });
@@ -407,7 +407,7 @@ const AdminEducators = () => {
 
   const fetchOnboardingDetails = async (educatorId) => {
     try {
-      const response = await axios.get(`${API}/educator/onboarding/${educatorId}`, {
+      const response = await fetchClient.get(`${API}/educator/onboarding/${educatorId}`, {
         headers: getAuthHeaders()
       });
       setSelectedOnboarding(response.data?.onboarding);
@@ -419,7 +419,7 @@ const AdminEducators = () => {
 
   const handleVerifyDocuments = async (educatorId, verified) => {
     try {
-      await axios.post(`${API}/admin/educators/${educatorId}/verify-documents`, {
+      await fetchClient.post(`${API}/admin/educators/${educatorId}/verify-documents`, {
         verified,
         notes: verificationNotes
       }, { headers: getAuthHeaders() });
@@ -434,7 +434,7 @@ const AdminEducators = () => {
   const fetchEducators = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/educators/applications`, {
+      const response = await fetchClient.get(`${API}/educators/applications`, {
         headers: getAuthHeaders()
       });
       setEducators(response.data);
@@ -447,7 +447,7 @@ const AdminEducators = () => {
 
   const handleStatusChange = async (educator, newStatus, additionalData = {}) => {
     try {
-      await axios.patch(`${API}/educators/application/${educator.id}`, { 
+      await fetchClient.patch(`${API}/educators/application/${educator.id}`, { 
         status: newStatus,
         ...additionalData
       }, {
@@ -465,7 +465,7 @@ const AdminEducators = () => {
     if (!showScheduleModal || !scheduleData.date) { setBookedSlots([]); return; }
     const dateStr = format(scheduleData.date, 'yyyy-MM-dd');
     const interviewer = showScheduleModal.assigned_to || '';
-    axios.get(`${API}/educators/hr-demo-booked-slots`, {
+    fetchClient.get(`${API}/educators/hr-demo-booked-slots`, {
       headers: getAuthHeaders(),
       params: { date: dateStr, interviewer, exclude_id: showScheduleModal.id || '' },
     })
@@ -479,7 +479,7 @@ const AdminEducators = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/educators/application/${showScheduleModal.id}`, {
+      await fetchClient.patch(`${API}/educators/application/${showScheduleModal.id}`, {
         status: 'demo_scheduled',
         demo_date: format(scheduleData.date, 'yyyy-MM-dd'),
         demo_time: scheduleData.time
@@ -513,7 +513,7 @@ const AdminEducators = () => {
     if (!showRatingModal) return;
     
     try {
-      await axios.post(`${API}/educators/complete-demo/${showRatingModal.id}`, {
+      await fetchClient.post(`${API}/educators/complete-demo/${showRatingModal.id}`, {
         rating: ratingData,
         feedback: ratingData.feedback,
         recommendation: ratingData.recommendation
@@ -568,7 +568,7 @@ const AdminEducators = () => {
     });
     // Create onboarding record
     try {
-      await axios.get(`${API}/educator/onboarding/${educator.id}`, {
+      await fetchClient.get(`${API}/educator/onboarding/${educator.id}`, {
         headers: getAuthHeaders()
       });
     } catch (error) {
@@ -579,7 +579,7 @@ const AdminEducators = () => {
   const handleActivate = async (educator) => {
     // Check if onboarding is complete and documents verified
     try {
-      const response = await axios.get(`${API}/educator/onboarding/${educator.id}`, {
+      const response = await fetchClient.get(`${API}/educator/onboarding/${educator.id}`, {
         headers: getAuthHeaders()
       });
       const onboarding = response.data?.onboarding;
@@ -615,7 +615,7 @@ const AdminEducators = () => {
   const handleCloseRequirement = async (req) => {
     try {
       const newState = !req.is_active;
-      await axios.patch(`${API}/requirements/${req.id}`, { is_active: newState }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/requirements/${req.id}`, { is_active: newState }, { headers: getAuthHeaders() });
       toast.success(newState ? 'Requirement reopened' : 'Requirement closed');
       fetchRequirements();
     } catch {
@@ -626,7 +626,7 @@ const AdminEducators = () => {
   const handleDeleteRequirement = async (req) => {
     if (!window.confirm(`Delete "${req.title}"? This cannot be undone.`)) return;
     try {
-      await axios.delete(`${API}/requirements/${req.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/requirements/${req.id}`, { headers: getAuthHeaders() });
       toast.success('Requirement deleted');
       fetchRequirements();
     } catch {
@@ -643,7 +643,7 @@ const AdminEducators = () => {
     const emails = input.split(',').map(e => e.trim()).filter(Boolean);
     if (emails.length === 0) return;
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/requirements/${req.id}/test-email`,
         { emails },
         { headers: getAuthHeaders() }
@@ -657,7 +657,7 @@ const AdminEducators = () => {
   const handleResendBroadcast = async (req) => {
     if (!window.confirm(`Re-send the email for "${req.title}" to ALL existing educators? Each educator will receive their own unique referral link.`)) return;
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/requirements/${req.id}/resend-broadcast`,
         {},
         { headers: getAuthHeaders() }
@@ -674,7 +674,7 @@ const AdminEducators = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/educators/application/${showTechScheduleModal.id}`, {
+      await fetchClient.patch(`${API}/educators/application/${showTechScheduleModal.id}`, {
         status: 'tech_scheduled',
         tech_demo_date: format(techScheduleData.date, 'yyyy-MM-dd'),
         tech_demo_time: techScheduleData.time
@@ -726,7 +726,7 @@ const AdminEducators = () => {
   const handleSaveEducator = async () => {
     if (!showEditEducatorModal) return;
     try {
-      await axios.patch(`${API}/educators/application/${showEditEducatorModal.id}`, {
+      await fetchClient.patch(`${API}/educators/application/${showEditEducatorModal.id}`, {
         name: editEducatorForm.name,
         email: editEducatorForm.email,
         phone: editEducatorForm.phone,
@@ -745,7 +745,7 @@ const AdminEducators = () => {
 
   const handleSendEmail = async (educator, emailType) => {
     try {
-      await axios.post(`${API}/educators/${educator.id}/send-email/${emailType}`, {}, {
+      await fetchClient.post(`${API}/educators/${educator.id}/send-email/${emailType}`, {}, {
         headers: getAuthHeaders()
       });
       toast.success(`${emailType.replace('_', ' ')} email sent to ${educator.email}`);
@@ -757,7 +757,7 @@ const AdminEducators = () => {
   const handleAssignLead = async (userId) => {
     if (!showAssignModal) return;
     try {
-      await axios.patch(`${API}/educators/application/${showAssignModal.id}`, {
+      await fetchClient.patch(`${API}/educators/application/${showAssignModal.id}`, {
         assigned_to: userId
       }, {
         headers: getAuthHeaders()
@@ -776,7 +776,7 @@ const AdminEducators = () => {
       return;
     }
     try {
-      await axios.post(`${API}/educators/comment/${showCommentModal.id}`, 
+      await fetchClient.post(`${API}/educators/comment/${showCommentModal.id}`, 
         { text: newComment },
         { headers: getAuthHeaders() }
       );
@@ -792,7 +792,7 @@ const AdminEducators = () => {
   const handleSaveEdit = async () => {
     if (!viewEducator) return;
     try {
-      await axios.patch(`${API}/educators/application/${viewEducator.id}`, {
+      await fetchClient.patch(`${API}/educators/application/${viewEducator.id}`, {
         name: editData.name,
         phone: editData.phone,
         email: editData.email,
@@ -815,14 +815,14 @@ const AdminEducators = () => {
   const handleAddViewComment = async () => {
     if (!viewComment.trim() || !viewEducator) return;
     try {
-      await axios.post(`${API}/educators/comment/${viewEducator.id}`, 
+      await fetchClient.post(`${API}/educators/comment/${viewEducator.id}`, 
         { text: viewComment },
         { headers: getAuthHeaders() }
       );
       toast.success('Comment added');
       setViewComment('');
       // Refresh the viewEducator data
-      const response = await axios.get(`${API}/educators/applications`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/educators/applications`, { headers: getAuthHeaders() });
       const updated = response.data.find(i => i.id === viewEducator.id);
       if (updated) setViewEducator(updated);
       fetchEducators();
@@ -1409,7 +1409,7 @@ const AdminEducators = () => {
                 size="sm" variant="outline"
                 onClick={async () => {
                   try {
-                    const res = await axios.post(`${API}/jobs/send-educator-applicant-demo-reminders`, {}, { headers: getAuthHeaders() });
+                    const res = await fetchClient.post(`${API}/jobs/send-educator-applicant-demo-reminders`, {}, { headers: getAuthHeaders() });
                     toast.success(`WhatsApp reminders sent · Applicants: ${res.data.sent_applicant || 0} · HR: ${res.data.sent_hr || 0}`);
                   } catch (e) {
                     toast.error(e.response?.data?.detail || 'Failed to send reminders');
@@ -1447,7 +1447,7 @@ const AdminEducators = () => {
                     onClick={async () => {
                       setSendingReminderId(d.id);
                       try {
-                        await axios.post(`${API}/jobs/send-educator-applicant-demo-reminder/${d.id}`, {}, { headers: getAuthHeaders() });
+                        await fetchClient.post(`${API}/jobs/send-educator-applicant-demo-reminder/${d.id}`, {}, { headers: getAuthHeaders() });
                         toast.success(`Reminder sent to ${d.name}`);
                       } catch (e) {
                         toast.error(e.response?.data?.detail || 'Failed to send');
@@ -2158,7 +2158,7 @@ const AdminEducators = () => {
                         <button
                           onClick={async () => {
                             try {
-                              const res = await axios.get(`${API}/admin/educator-interviews/${viewEducator.interview_session_id}`, { headers: getAuthHeaders() });
+                              const res = await fetchClient.get(`${API}/admin/educator-interviews/${viewEducator.interview_session_id}`, { headers: getAuthHeaders() });
                               setInterviewDetail(res.data);
                             } catch {
                               toast.error('Failed to load interview details');

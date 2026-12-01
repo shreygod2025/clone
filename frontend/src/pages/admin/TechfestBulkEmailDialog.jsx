@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
@@ -52,7 +52,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
     if (!open) return;
     (async () => {
       try {
-        const { data } = await axios.get(`${API}/admin/techfest/bulk-email/default-template`, {
+        const { data } = await fetchClient.get(`${API}/admin/techfest/bulk-email/default-template`, {
           headers: getAuthHeaders(),
         });
         setSubject(data.subject || '');
@@ -78,7 +78,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
     }
     setPreviewLoading(true);
     try {
-      const { data } = await axios.post(
+      const { data } = await fetchClient.post(
         `${API}/admin/techfest/bulk-email/preview`,
         { types, zones, competitions },
         { headers: getAuthHeaders() },
@@ -95,7 +95,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
   const loadCampaigns = async () => {
     setCampaignsLoading(true);
     try {
-      const { data } = await axios.get(`${API}/admin/techfest/bulk-email/campaigns`, {
+      const { data } = await fetchClient.get(`${API}/admin/techfest/bulk-email/campaigns`, {
         headers: getAuthHeaders(),
       });
       setCampaigns(data.items || []);
@@ -125,7 +125,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
     }
     setSendingSample(true);
     try {
-      const { data } = await axios.post(
+      const { data } = await fetchClient.post(
         `${API}/admin/techfest/bulk-email/send-sample`,
         { to_email: testEmail, subject, html },
         { headers: getAuthHeaders() },
@@ -143,7 +143,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
     if (!preview || preview.count === 0) { toast.error('Audience is empty'); return; }
     setSendingBlast(true);
     try {
-      const { data } = await axios.post(
+      const { data } = await fetchClient.post(
         `${API}/admin/techfest/bulk-email/send`,
         { types, zones, competitions, subject, html, name },
         { headers: getAuthHeaders() },
@@ -157,7 +157,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
       const pollId = data.campaign_id;
       const tick = async () => {
         try {
-          const { data: c } = await axios.get(
+          const { data: c } = await fetchClient.get(
             `${API}/admin/techfest/bulk-email/campaigns/${pollId}`,
             { headers: getAuthHeaders() },
           );
@@ -311,7 +311,7 @@ export default function TechfestBulkEmailDialog({ open, onClose, getAuthHeaders 
                   <span>HTML body — <span className="normal-case text-slate-400">use <code className="bg-slate-100 px-1 rounded">{'{{first_name}}'}</code>, <code className="bg-slate-100 px-1 rounded">{'{{name}}'}</code>, <code className="bg-slate-100 px-1 rounded">{'{{school}}'}</code></span></span>
                   <button
                     onClick={async () => {
-                      const { data } = await axios.get(`${API}/admin/techfest/bulk-email/default-template`, { headers: getAuthHeaders() });
+                      const { data } = await fetchClient.get(`${API}/admin/techfest/bulk-email/default-template`, { headers: getAuthHeaders() });
                       setSubject(data.subject); setHtml(data.html);
                       toast.success('Reset to default checklist');
                     }}

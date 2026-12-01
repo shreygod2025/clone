@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Mail, Loader2 } from 'lucide-react';
 import {
@@ -41,7 +41,7 @@ export default function SendSelectionMailButton({ ids, headers, statusFilter, on
     if (!ids.length) return toast.info('No submissions match the current filters.');
     setBusy(true);
     try {
-      const r = await axios.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids, dry_run: true, mode }, { headers });
+      const r = await fetchClient.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids, dry_run: true, mode }, { headers });
       setResult(null); setInfo(r.data);
     } catch (e) { toast.error(e.response?.data?.detail || 'Could not count recipients'); } finally { setBusy(false); }
   };
@@ -49,12 +49,12 @@ export default function SendSelectionMailButton({ ids, headers, statusFilter, on
   const send = async () => {
     setBusy(true);
     try {
-      const r = await axios.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids, dry_run: false, mode }, { headers });
+      const r = await fetchClient.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids, dry_run: false, mode }, { headers });
       let job = { status: 'running', total: r.data.to_send, sent: 0, failed: 0, skipped: r.data.already_sent + r.data.invalid_email };
       setResult(job);
       while (job.status !== 'done') {
         await sleep(2000);
-        job = (await axios.get(`${API}/admin/techfest/mail-jobs/${r.data.job_id}`, { headers })).data;
+        job = (await fetchClient.get(`${API}/admin/techfest/mail-jobs/${r.data.job_id}`, { headers })).data;
         setResult(job);
       }
       toast.success(`${mode === 'rejected' ? 'Rejection' : 'Selection'} emails — Sent: ${job.sent}, Failed: ${job.failed}, Skipped: ${job.skipped}`);

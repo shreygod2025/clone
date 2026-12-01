@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, addDays } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import PhoneInput from '../components/PhoneInput';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -273,7 +273,7 @@ const InquiryPage = () => {
         return;
       }
       try {
-        const response = await axios.get(`${API}/team-users/by-username/${username}`);
+        const response = await fetchClient.get(`${API}/team-users/by-username/${username}`);
         setTeamUser(response.data);
       } catch (error) {
         toast.error('Invalid user link');
@@ -288,7 +288,7 @@ const InquiryPage = () => {
   useEffect(() => {
     const fetchCities = async () => {
       try {
-        const response = await axios.get(`${API}/cities`);
+        const response = await fetchClient.get(`${API}/cities`);
         setCities(response.data.filter(c => c.is_active));
       } catch (error) {
         console.error('Failed to fetch cities');
@@ -301,7 +301,7 @@ const InquiryPage = () => {
   useEffect(() => {
     const fetchOfferings = async () => {
       try {
-        const response = await axios.get(`${API}/school-offerings`);
+        const response = await fetchClient.get(`${API}/school-offerings`);
         setOfferings(response.data || []);
       } catch (error) {
         console.error('Failed to fetch offerings');
@@ -315,7 +315,7 @@ const InquiryPage = () => {
     const fetchCenters = async () => {
       if (formData.city && formData.learning_mode === 'offline_center') {
         try {
-          const response = await axios.get(`${API}/centers/by-city/${formData.city}`);
+          const response = await fetchClient.get(`${API}/centers/by-city/${formData.city}`);
           setCenters(response.data || []);
         } catch (error) {
           console.error('Failed to fetch centers');
@@ -342,7 +342,7 @@ const InquiryPage = () => {
       
       const typeParam = dataType ? `&data_type=${dataType}` : '';
       // Use PUBLIC endpoint (no auth required)
-      const response = await axios.get(`${API}/public/autocomplete?q=${encodeURIComponent(query)}${typeParam}`);
+      const response = await fetchClient.get(`${API}/public/autocomplete?q=${encodeURIComponent(query)}${typeParam}`);
       setAutocompleteSuggestions(response.data || []);
       setAutocompleteField(field);
       setShowAutocomplete(response.data && response.data.length > 0);
@@ -440,7 +440,7 @@ const InquiryPage = () => {
         const formDataUpload = new FormData();
         formDataUpload.append('file', file);
         
-        const response = await axios.post(`${API}/upload`, formDataUpload, {
+        const response = await fetchClient.post(`${API}/upload`, formDataUpload, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
         
@@ -525,7 +525,7 @@ const InquiryPage = () => {
       const formDataUpload = new FormData();
       formDataUpload.append('file', audioBlob, 'voice-note.webm');
       
-      const response = await axios.post(`${API}/upload`, formDataUpload, {
+      const response = await fetchClient.post(`${API}/upload`, formDataUpload, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       
@@ -623,7 +623,7 @@ const InquiryPage = () => {
         skillsList.push(formData.otherSkill);
       }
       
-      await axios.post(`${API}/students/inquiry`, {
+      await fetchClient.post(`${API}/students/inquiry`, {
         learner_type: 'self',
         age_group: formData.age_group,
         skill: skillsList.length > 0 ? skillsList.join(', ') : formData.skill,
@@ -646,7 +646,7 @@ const InquiryPage = () => {
       toast.success(demoDate ? 'Student lead added with demo booking!' : 'Student lead added to CRM!');
     } 
     else if (inquiry_type === 'school') {
-      const schoolResponse = await axios.post(`${API}/schools/inquiry`, {
+      const schoolResponse = await fetchClient.post(`${API}/schools/inquiry`, {
         school_name: formData.school_name || formData.name,
         contact_name: formData.name,
         email: formData.email || `${formData.phone}@school.oll`,
@@ -672,7 +672,7 @@ const InquiryPage = () => {
       // Send personalized email if checkbox is checked
       if (formData.send_personalized_email && formData.email) {
         try {
-          await axios.post(`${API}/schools/send-personalized-email`, {
+          await fetchClient.post(`${API}/schools/send-personalized-email`, {
             school_id: schoolResponse.data?.id,
             school_name: formData.school_name || formData.name,
             contact_name: formData.name,
@@ -698,7 +698,7 @@ const InquiryPage = () => {
         educatorSkillsList.push(formData.otherEducatorSkill);
       }
       
-      await axios.post(`${API}/educators/apply`, {
+      await fetchClient.post(`${API}/educators/apply`, {
         name: formData.name,
         email: formData.email || `${formData.phone}@educator.oll`,
         phone: fullPhone,
@@ -718,7 +718,7 @@ const InquiryPage = () => {
       toast.success(demoDate ? 'Educator added with demo scheduled!' : 'Educator application added!');
     }
     else if (inquiry_type === 'growth_partner') {
-      await axios.post(`${API}/growth-partners`, {
+      await fetchClient.post(`${API}/growth-partners`, {
         name: formData.name,
         email: formData.email || '',
         phone: fullPhone,
@@ -732,7 +732,7 @@ const InquiryPage = () => {
       toast.success('Growth Partner lead added!');
     }
     else if (inquiry_type === 'team') {
-      await axios.post(`${API}/team-applications`, {
+      await fetchClient.post(`${API}/team-applications`, {
         name: formData.name,
         email: formData.email || '',
         phone: fullPhone,
@@ -748,7 +748,7 @@ const InquiryPage = () => {
 
   const submitQuery = async () => {
     const fullPhone = formData.countryCode === '+91' ? formData.phone : `${formData.countryCode}${formData.phone}`;
-    await axios.post(`${API}/inquiry/query`, {
+    await fetchClient.post(`${API}/inquiry/query`, {
       inquiry_type: formData.inquiry_type,
       action_type: 'query',
       name: formData.name,

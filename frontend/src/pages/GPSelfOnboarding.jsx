@@ -12,7 +12,7 @@ import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -254,7 +254,7 @@ const GPSelfOnboarding = () => {
   const fetchOnboarding = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/gp-onboard/${token}`);
+      const res = await fetchClient.get(`${API}/gp-onboard/${token}`);
       setOnboarding(res.data);
       
       // Pre-fill forms with existing data
@@ -298,7 +298,7 @@ const GPSelfOnboarding = () => {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('type', type);
-      const res = await axios.post(`${API}/upload`, formData);
+      const res = await fetchClient.post(`${API}/upload`, formData);
       return res.data.url;
     } catch (err) {
       toast.error('Failed to upload file');
@@ -325,7 +325,7 @@ const GPSelfOnboarding = () => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/gp-onboard/${token}/personal-info`, personalInfo);
+      await fetchClient.post(`${API}/gp-onboard/${token}/personal-info`, personalInfo);
       toast.success('Personal information saved');
       setCurrentStep('bank_details');
       fetchOnboarding();
@@ -343,7 +343,7 @@ const GPSelfOnboarding = () => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/gp-onboard/${token}/bank-details`, bankDetails);
+      await fetchClient.post(`${API}/gp-onboard/${token}/bank-details`, bankDetails);
       toast.success('Bank details saved');
       setCurrentStep('contract_signing');
       fetchOnboarding();
@@ -361,7 +361,7 @@ const GPSelfOnboarding = () => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/gp-onboard/${token}/contract`, { 
+      await fetchClient.post(`${API}/gp-onboard/${token}/contract`, { 
         agreed: true,
         signed_contract_url: signedContractUrl 
       });
@@ -382,7 +382,7 @@ const GPSelfOnboarding = () => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/gp-onboard/${token}/payment`, paymentData);
+      await fetchClient.post(`${API}/gp-onboard/${token}/payment`, paymentData);
       toast.success('Payment proof submitted. Awaiting admin verification.');
       setCurrentStep('kit_delivery');
       fetchOnboarding();
@@ -396,7 +396,7 @@ const GPSelfOnboarding = () => {
   const confirmKitDelivery = async () => {
     setSubmitting(true);
     try {
-      await axios.post(`${API}/gp-onboard/${token}/confirm-kit`, {});
+      await fetchClient.post(`${API}/gp-onboard/${token}/confirm-kit`, {});
       toast.success('Kit delivery confirmed');
       setCurrentStep('training');
       fetchOnboarding();
@@ -410,7 +410,7 @@ const GPSelfOnboarding = () => {
   const submitTrainingStep = async (step, data, markComplete = false) => {
     setSubmitting(true);
     try {
-      await axios.post(`${API}/gp-onboard/${token}/training/${step}`, {
+      await fetchClient.post(`${API}/gp-onboard/${token}/training/${step}`, {
         ...data,
         mark_complete: markComplete
       });

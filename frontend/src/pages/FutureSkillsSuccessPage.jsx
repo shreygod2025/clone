@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import useSeo from '../hooks/useSeo';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle2, Loader2, Calendar, Clock, AlertCircle, MapPin, ExternalLink } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
@@ -28,7 +28,7 @@ const FutureSkillsSuccessPage = () => {
     const tick = async () => {
       attempts += 1;
       try {
-        const r = await axios.get(`${API}/future-skills/verify/${subId}`);
+        const r = await fetchClient.get(`${API}/future-skills/verify/${subId}`);
         setSub(r.data?.subscription || null);
         if (r.data?.status === 'PAID') { setStatus('paid'); return; }
         if (attempts >= 8) { setStatus('pending'); return; }

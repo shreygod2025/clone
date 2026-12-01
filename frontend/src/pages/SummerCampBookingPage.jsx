@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { ArrowLeft, ArrowRight, Check, MapPin, Bell, Sparkles } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -161,7 +161,7 @@ export default function SummerCampBookingPage() {
     setError('');
     try {
       const campRef = sessionStorage.getItem('camp_ref') || '';
-      await axios.post(`${API}/summer-camp/capture-lead`, {
+      await fetchClient.post(`${API}/summer-camp/capture-lead`, {
         parent_phone: form.parent_phone,
         age_group: form.age_group,
         batch_type: 'weekday',

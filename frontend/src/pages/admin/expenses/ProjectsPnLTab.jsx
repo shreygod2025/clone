@@ -7,7 +7,7 @@
  *   /api/school-expenses/project/{project_id}  → per-project expenses
  */
 import { useEffect, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   RefreshCw, IndianRupee, ChevronDown, ChevronRight, Briefcase,
@@ -44,7 +44,7 @@ export default function ProjectsPnLTab() {
   const fetchProjects = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/projects`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/projects`, { headers: getAuthHeaders() });
       const items = Array.isArray(res.data) ? res.data : [];
       setProjects(items);
 
@@ -52,8 +52,8 @@ export default function ProjectsPnLTab() {
       const nextTotals = {};
       await Promise.all(items.map(async (p) => {
         try {
-          const r = await axios.get(`${API}/school-expenses/project/${p.id}`, { headers: getAuthHeaders() });
-          const er = await axios.get(`${API}/projects/${p.id}/earnings`, { headers: getAuthHeaders() })
+          const r = await fetchClient.get(`${API}/school-expenses/project/${p.id}`, { headers: getAuthHeaders() });
+          const er = await fetchClient.get(`${API}/projects/${p.id}/earnings`, { headers: getAuthHeaders() })
             .catch(() => ({ data: { total: 0, earnings: [] } }));
           nextTotals[p.id] = { total: r.data.total || 0, count: r.data.count || 0, expenses: r.data.expenses || [],
             earned: er.data.total || 0, earnings: er.data.earnings || [] };

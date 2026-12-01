@@ -4,7 +4,7 @@ import { Helmet } from 'react-helmet-async';
 import { Calendar, User, ArrowRight, Search } from 'lucide-react';
 import { Input } from '../components/ui/input';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { BlogSuccessStories } from '../components/BlogSuccessStories';
@@ -101,7 +101,7 @@ const BlogsPage = () => {
   const fetchBlogs = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/blogs`);
+      const response = await fetchClient.get(`${API}/blogs`);
       if (response.data.length > 0) {
         setBlogs(response.data);
       }

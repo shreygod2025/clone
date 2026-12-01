@@ -13,7 +13,7 @@
  *   include_live_products                               — toggle
  */
 import { useCallback, useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Save, Loader2, Trophy, ShoppingBag, GraduationCap, LifeBuoy, Globe,
@@ -113,7 +113,7 @@ const AdminFaqSettings = () => {
       // Cache-buster query param defeats any browser/proxy cache that could
       // otherwise serve a stale copy of the settings and make a Save look
       // like it "reverted" on the next page load.
-      const r = await axios.get(`${API}/admin/faq-settings?t=${Date.now()}`, {
+      const r = await fetchClient.get(`${API}/admin/faq-settings?t=${Date.now()}`, {
         headers: { ...getAuthHeaders(), 'Cache-Control': 'no-cache' },
       });
       setSettings(r.data);
@@ -147,7 +147,7 @@ const AdminFaqSettings = () => {
     if (!settings) return;
     setSaving(true);
     try {
-      const r = await axios.put(`${API}/admin/faq-settings`, settings, { headers: getAuthHeaders() });
+      const r = await fetchClient.put(`${API}/admin/faq-settings`, settings, { headers: getAuthHeaders() });
       // Backend returns the authoritative saved doc — re-sync state so what you
       // see is what's actually in the DB (no optimistic / cached mismatch).
       if (r.data?.settings) setSettings(r.data.settings);

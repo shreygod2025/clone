@@ -7,7 +7,7 @@
  * plus a daily breakdown.  CSV download + "Email to educator" actions.
  */
 import { useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 import { Button } from '../../../components/ui/button';
@@ -74,7 +74,7 @@ export default function EducatorReportModal({ educator, onClose }) {
     if (!educator) return;
     let cancelled = false;
     setLoading(true);
-    axios.get(`${API}/admin/educators/${educator.id}/report`, {
+    fetchClient.get(`${API}/admin/educators/${educator.id}/report`, {
       params: { month },
       headers: getAuthHeaders(),
     }).then((res) => {
@@ -88,7 +88,7 @@ export default function EducatorReportModal({ educator, onClose }) {
   const downloadPdf = async () => {
     setDownloading(true);
     try {
-      const res = await axios.get(`${API}/admin/educators/${educator.id}/report.pdf`, {
+      const res = await fetchClient.get(`${API}/admin/educators/${educator.id}/report.pdf`, {
         params: { month }, headers: getAuthHeaders(), responseType: 'blob',
       });
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
@@ -107,7 +107,7 @@ export default function EducatorReportModal({ educator, onClose }) {
     if (!window.confirm(`Email this monthly report to ${educator.email}?`)) return;
     setEmailing(true);
     try {
-      await axios.post(`${API}/admin/educators/${educator.id}/report/email`, null, {
+      await fetchClient.post(`${API}/admin/educators/${educator.id}/report/email`, null, {
         params: { month }, headers: getAuthHeaders(),
       });
       toast.success(`Report sent to ${educator.email}`);

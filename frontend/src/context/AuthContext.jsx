@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { clearCache } from '../utils/apiCache';
 
 const AuthContext = createContext(null);
@@ -18,7 +18,7 @@ export const AuthProvider = ({ children }) => {
     verifyAttempted.current = true;
     
     try {
-      const response = await axios.get(`${API}/auth/me`, {
+      const response = await fetchClient.get(`${API}/auth/me`, {
         headers: { Authorization: `Bearer ${token}` },
         timeout: 10000 // 10 second timeout
       });
@@ -80,7 +80,7 @@ export const AuthProvider = ({ children }) => {
       const token = localStorage.getItem('oll_token');
       if (!token) return;
       try {
-        const r = await axios.get(`${API}/auth/me`, {
+        const r = await fetchClient.get(`${API}/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
           timeout: 10000,
         });
@@ -105,14 +105,14 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const login = async (email, password) => {
-    const response = await axios.post(`${API}/auth/login`, { email, password });
+    const response = await fetchClient.post(`${API}/auth/login`, { email, password });
     const { access_token, user: userData } = response.data;
     localStorage.setItem('oll_token', access_token);
     clearCache(); // Fresh cache for newly authenticated session
     // Fetch enriched profile (adds is_manager, etc.) — falls back to login payload if it fails
     let fullUser = userData;
     try {
-      const meRes = await axios.get(`${API}/auth/me`, { headers: { Authorization: `Bearer ${access_token}` } });
+      const meRes = await fetchClient.get(`${API}/auth/me`, { headers: { Authorization: `Bearer ${access_token}` } });
       fullUser = meRes.data;
     } catch (_) { /* fall back to login payload */ }
     localStorage.setItem('oll_user', JSON.stringify(fullUser));
@@ -123,7 +123,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const register = async (email, password, name) => {
-    const response = await axios.post(`${API}/auth/register`, { email, password, name });
+    const response = await fetchClient.post(`${API}/auth/register`, { email, password, name });
     const { access_token, user: userData } = response.data;
     localStorage.setItem('oll_token', access_token);
     localStorage.setItem('oll_user', JSON.stringify(userData)); // Cache user data

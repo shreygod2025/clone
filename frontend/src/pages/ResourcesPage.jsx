@@ -3,7 +3,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { BookOpen, ChevronRight, Search, ArrowLeft, Clock, User, Tag, Menu, X } from 'lucide-react';
 import { Input } from '../components/ui/input';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 
@@ -36,7 +36,7 @@ const ResourcesPage = () => {
   const fetchResources = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/blogs?blog_type=resource&published_only=true`);
+      const response = await fetchClient.get(`${API}/blogs?blog_type=resource&published_only=true`);
       const sorted = response.data.sort((a, b) => {
         if (a.order !== b.order) return a.order - b.order;
         return new Date(a.created_at) - new Date(b.created_at);

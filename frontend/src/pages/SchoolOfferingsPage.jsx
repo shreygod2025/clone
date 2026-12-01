@@ -8,7 +8,7 @@ import {
   GraduationCap, Award, Target, Clock, Phone, Play, ChevronRight, School
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Footer from '../components/Footer';
 import SchoolCaseStudies from '../components/SchoolCaseStudies';
 
@@ -133,12 +133,12 @@ const SchoolOfferingsPage = () => {
 
   useEffect(() => {
     // Fetch case studies from backend
-    axios.get(`${API}/case-studies`)
+    fetchClient.get(`${API}/case-studies`)
       .then(res => setCaseStudies(res.data || []))
       .catch(() => setCaseStudies([]));
     
     // Fetch partner schools
-    axios.get(`${API}/partner-schools`)
+    fetchClient.get(`${API}/partner-schools`)
       .then(res => setPartnerSchools(res.data || []))
       .catch(() => setPartnerSchools(PARTNER_SCHOOLS));
   }, []);

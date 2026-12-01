@@ -14,7 +14,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select';
 import { Inbox, Send, Loader2, ExternalLink, Paperclip, X, CheckCircle2, AlertCircle, FileText, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const CUSTOM_OPT = '__custom__';
@@ -60,7 +60,7 @@ const GmailReplyModal = ({ ticket, onClose, onSent, getAuthHeaders }) => {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    axios.get(`${API}/gmail/templates`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/gmail/templates`, { headers: getAuthHeaders() })
       .then(res => setTemplates(res.data?.templates || []))
       .catch(() => toast.error('Could not load reply templates'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,7 +96,7 @@ const GmailReplyModal = ({ ticket, onClose, onSent, getAuthHeaders }) => {
         }
         const fd = new FormData();
         fd.append('file', f);
-        const r = await axios.post(`${API}/gmail/attachments`, fd, {
+        const r = await fetchClient.post(`${API}/gmail/attachments`, fd, {
           headers: { ...getAuthHeaders() },
         });
         setAttachments((prev) => [...prev, r.data]);
@@ -123,7 +123,7 @@ const GmailReplyModal = ({ ticket, onClose, onSent, getAuthHeaders }) => {
     }
     try {
       setSending(true);
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/gmail/reply/${ticket.id}`,
         { body, subject: subject.trim(), attachment_ids: attachments.map((a) => a.id) },
         { headers: getAuthHeaders() }

@@ -312,8 +312,127 @@ async def create_team_user(data: TeamUserCreate, user: dict = Depends(get_curren
 
 @router.get("/team-users")
 async def get_team_users(user: dict = Depends(get_current_user)):
-    users = await db.team_users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(100)
+    users = await db.team_users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(1000)
     return users
+
+
+_INACTIVE_USER_STATUSES = {"inactive", "disabled", "deactivated", "archived", "terminated", "past"}
+
+
+def _is_user_active(doc: dict) -> bool:
+    if not doc:
+        return False
+    if doc.get("is_active") is False:
+        return False
+    status_val = str(doc.get("status") or "").strip().lower()
+    if status_val in _INACTIVE_USER_STATUSES:
+        return False
+    if doc.get("deactivated_at"):
+        return False
+    return True
+
+
+def _normalize_user_doc(doc: dict) -> dict:
+    item = dict(doc)
+    raw_oid = item.pop("_id", None)
+    item.pop("password_hash", None)
+    item.pop("password", None)
+    item.pop("hashed_password", None)
+    if not item.get("id") and raw_oid is not None:
+        item["id"] = str(raw_oid)
+    if not item.get("name"):
+        item["name"] = item.get("full_name") or item.get("username") or item.get("email") or ""
+    if not item.get("reports_to"):
+        item["reports_to"] = item.get("manager_id") or item.get("reporting_manager_id") or None
+    item["is_active"] = _is_user_active(item)
+    return item
+
+
+@router.get("/users")
+async def get_users_collection(
+    active_only: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    """List users from the new `users` collection (falling back/merging any non-duplicate
+    records from `team_users` if present). Supports `active_only=true` for the org chart.
+    """
+    raw_users = await db.users.find({}).sort("created_at", -1).to_list(1000)
+    normalized: List[dict] = []
+    seen_ids = set()
+    seen_emails = set()
+
+    for doc in raw_users:
+        u = _normalize_user_doc(doc)
+        if active_only and not u["is_active"]:
+            continue
+        uid = u.get("id")
+        email_key = (u.get("email") or "").strip().lower()
+        if uid:
+            seen_ids.add(uid)
+        if email_key:
+            seen_emails.add(email_key)
+        normalized.append(u)
+
+    # Include any non-duplicate legacy team_users so nothing is lost during migration
+    raw_team_users = await db.team_users.find({}).sort("created_at", -1).to_list(1000)
+    for doc in raw_team_users:
+        u = _normalize_user_doc(doc)
+        uid = u.get("id")
+        email_key = (u.get("email") or "").strip().lower()
+        if (uid and uid in seen_ids) or (email_key and email_key in seen_emails):
+            continue
+        if active_only and not u["is_active"]:
+            continue
+        if uid:
+            seen_ids.add(uid)
+        if email_key:
+            seen_emails.add(email_key)
+        normalized.append(u)
+
+    return normalized
+
+
+@router.post("/users")
+async def create_user_in_users_collection(
+    data: TeamUserCreate,
+    user: dict = Depends(get_current_user),
+):
+    """Create a new active user in the `users` collection so they appear in the org chart."""
+    if user.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Only admins can create users")
+
+    existing_username = await db.users.find_one({"username": data.username})
+    if existing_username:
+        raise HTTPException(status_code=400, detail="Username already exists")
+
+    existing_email = await db.users.find_one({"email": data.email})
+    if existing_email:
+        raise HTTPException(status_code=400, detail="Email already exists")
+
+    team_user = TeamUser(
+        email=data.email,
+        name=data.name,
+        phone=data.phone,
+        username=data.username,
+        password_hash=bcrypt.hashpw(data.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8'),
+        role_id=data.role_id,
+        city=data.city,
+        reports_to=data.reports_to,
+        permissions=data.permissions,
+        date_of_birth=data.date_of_birth,
+        marital_status=data.marital_status,
+        anniversary_date=data.anniversary_date,
+        joining_date=data.joining_date,
+        work_mode=data.work_mode,
+        is_active=True,
+    )
+    doc = team_user.model_dump()
+    doc["full_name"] = data.name
+    doc["status"] = "active"
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.users.insert_one(doc)
+
+    return _normalize_user_doc(doc)
 
 @router.get("/team-users/{user_id}")
 async def get_team_user(user_id: str, user: dict = Depends(get_current_user)):

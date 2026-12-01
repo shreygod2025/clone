@@ -7,7 +7,7 @@
  * can add a payment here and it will appear in the P&L automatically.
  */
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Plus, RefreshCw, IndianRupee, GraduationCap, Building2, Calendar,
@@ -92,10 +92,10 @@ const PaymentModal = ({ open, onClose, educators, schools, editing, onSaved }) =
     setSaving(true);
     try {
       if (editing) {
-        await axios.patch(`${API}/school-expenses/${editing.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/school-expenses/${editing.id}`, payload, { headers: getAuthHeaders() });
         toast.success('Payment updated');
       } else {
-        await axios.post(`${API}/school-expenses`, payload, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/school-expenses`, payload, { headers: getAuthHeaders() });
         toast.success('Payment recorded — will reflect in the School P&L Educator Cost column');
       }
       onSaved();
@@ -240,10 +240,10 @@ export default function EducatorPaymentsTab() {
     setLoading(true);
     try {
       const [sumRes, listRes, eduRes, schRes] = await Promise.all([
-        axios.get(`${API}/educator-payments/summary`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/educator-payments`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/educators?limit=500`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/school-inquiries?limit=500`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/educator-payments/summary`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/educator-payments`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/educators?limit=500`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/school-inquiries?limit=500`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
       ]);
       setSummary(sumRes.data || { educators: [], totals: {} });
       setRecords(Array.isArray(listRes.data) ? listRes.data : []);
@@ -274,7 +274,7 @@ export default function EducatorPaymentsTab() {
   const removeRecord = async (rec) => {
     if (!confirm('Delete this payment record? This also removes it from the School P&L Educator Cost.')) return;
     try {
-      await axios.delete(`${API}/school-expenses/${rec.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/school-expenses/${rec.id}`, { headers: getAuthHeaders() });
       toast.success('Payment deleted');
       fetchAll();
     } catch (e) {

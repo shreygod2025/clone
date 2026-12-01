@@ -944,7 +944,9 @@ async def import_franchise_excel(
 @router.get("/")
 async def list_franchise_leads(
     status: Optional[str] = None,
+    stage: Optional[str] = None,
     assigned_to: Optional[str] = None,
+    assignee: Optional[str] = None,
     search: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
@@ -958,45 +960,53 @@ async def list_franchise_leads(
     _require_franchise_access(user)
     await _sync_growth_partners_franchise_leads()
 
+    is_mgr = _is_manager(user)
+    effective_status = status or stage
+    effective_assigned_to = assigned_to or assignee
+
     query: Dict[str, Any] = {}
+    and_clauses: List[Dict[str, Any]] = []
     curr_uid = str(user.get("id") or user.get("_id") or "")
 
     # Super admins see all leads.
     # Franchise / GP Managers see only their leads and leads assigned by them.
+    fm_scope = {
+        "$or": [
+            {"assigned_to": curr_uid},
+            {"assigned_by": curr_uid},
+            {"created_by": curr_uid},
+            {"franchise_manager_id": curr_uid},
+            {"assigned_to_email": user.get("email")},
+        ]
+    }
     if not _is_admin(user):
-        fm_scope = {
-            "$or": [
-                {"assigned_to": curr_uid},
-                {"assigned_by": curr_uid},
-                {"created_by": curr_uid},
-                {"franchise_manager_id": curr_uid},
-                {"assigned_to_email": user.get("email")},
-            ]
-        }
-        if assigned_to:
-            if assigned_to == "unassigned":
-                query["$and"] = [fm_scope, {"$or": [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]}]
-            else:
-                query["$and"] = [fm_scope, {"assigned_to": assigned_to}]
-        else:
-            query.update(fm_scope)
-    elif assigned_to:
-        if assigned_to == "unassigned":
-            query["$or"] = [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]
-        else:
-            query["assigned_to"] = assigned_to
+        and_clauses.append(fm_scope)
 
-    if status and status != "all":
-        query["status"] = status
+    if effective_assigned_to and effective_assigned_to != "all":
+        if effective_assigned_to == "unassigned":
+            and_clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]})
+        else:
+            and_clauses.append({"assigned_to": effective_assigned_to})
+
+    if effective_status and effective_status != "all":
+        query["status"] = effective_status
 
     if search:
         s = search.strip()
-        query["$or"] = [
-            {"name": {"$regex": s, "$options": "i"}},
-            {"phone": {"$regex": s, "$options": "i"}},
-            {"email": {"$regex": s, "$options": "i"}},
-            {"city": {"$regex": s, "$options": "i"}},
-        ]
+        and_clauses.append({
+            "$or": [
+                {"name": {"$regex": s, "$options": "i"}},
+                {"phone": {"$regex": s, "$options": "i"}},
+                {"email": {"$regex": s, "$options": "i"}},
+                {"city": {"$regex": s, "$options": "i"}},
+            ]
+        })
+
+    if and_clauses:
+        if len(and_clauses) == 1:
+            query.update(and_clauses[0])
+        else:
+            query["$and"] = and_clauses
 
     if date_from or date_to:
         date_q: Dict[str, Any] = {}
@@ -1014,7 +1024,7 @@ async def list_franchise_leads(
     ).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
 
     # Compute quick stats
-    stats_match = {} if is_mgr else {"assigned_to": curr_uid}
+    stats_match = {} if _is_admin(user) else (fm_scope if is_mgr else {"assigned_to": curr_uid})
     stats_pipeline = [
         {"$match": stats_match},
         {"$group": {"_id": "$status", "count": {"$sum": 1}}},

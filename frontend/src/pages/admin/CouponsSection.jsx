@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Tag, Plus, Pencil, Trash2, Loader2, Percent, IndianRupee, X, Search, Calendar } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -33,8 +33,8 @@ export default function CouponsSection({ searchQuery = '' }) {
     setLoading(true);
     try {
       const [cRes, pRes] = await Promise.all([
-        axios.get(`${API}/admin/shop/coupons`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/admin/shop/products`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/admin/shop/coupons`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/admin/shop/products`, { headers: getAuthHeaders() }),
       ]);
       setCoupons(cRes.data?.items || []);
       setProducts(pRes.data?.products || pRes.data?.items || []);
@@ -95,10 +95,10 @@ export default function CouponsSection({ searchQuery = '' }) {
     setSaving(true);
     try {
       if (editing) {
-        await axios.patch(`${API}/admin/shop/coupons/${editing.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/shop/coupons/${editing.id}`, payload, { headers: getAuthHeaders() });
         toast.success('Coupon updated');
       } else {
-        await axios.post(`${API}/admin/shop/coupons`, payload, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/admin/shop/coupons`, payload, { headers: getAuthHeaders() });
         toast.success('Coupon created');
       }
       close();
@@ -111,7 +111,7 @@ export default function CouponsSection({ searchQuery = '' }) {
   const remove = async (c) => {
     if (!window.confirm(`Delete coupon ${c.code}? This cannot be undone.`)) return;
     try {
-      await axios.delete(`${API}/admin/shop/coupons/${c.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/shop/coupons/${c.id}`, { headers: getAuthHeaders() });
       toast.success('Coupon deleted');
       await load();
     } catch (err) {

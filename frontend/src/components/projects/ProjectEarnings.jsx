@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Plus, Pencil, Trash2, Paperclip, Loader2, X, IndianRupee } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -28,7 +28,7 @@ const EarningForm = ({ open, initial, onClose, onSave, getAuthHeaders }) => {
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await axios.post(`${API}/upload?type=invoices`, fd, { headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' } });
+      const res = await fetchClient.post(`${API}/upload?type=invoices`, fd, { headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' } });
       setF((p) => ({ ...p, invoice_url: res.data.url }));
     } catch (e) { toast.error(e?.response?.data?.detail || 'Upload failed'); }
     finally { setUploading(false); }
@@ -88,7 +88,7 @@ export default function ProjectEarnings({ projectId, getAuthHeaders }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await axios.get(`${API}/projects/${projectId}/earnings`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/projects/${projectId}/earnings`, { headers: getAuthHeaders() });
       setData(r.data);
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed to load earnings'); }
   }, [projectId, getAuthHeaders]);
@@ -96,14 +96,14 @@ export default function ProjectEarnings({ projectId, getAuthHeaders }) {
 
   const save = async (payload) => {
     const h = { headers: getAuthHeaders() };
-    if (form.initial) await axios.put(`${API}/projects/earnings/${form.initial.id}`, payload, h);
-    else await axios.post(`${API}/projects/${projectId}/earnings`, payload, h);
+    if (form.initial) await fetchClient.put(`${API}/projects/earnings/${form.initial.id}`, payload, h);
+    else await fetchClient.post(`${API}/projects/${projectId}/earnings`, payload, h);
     toast.success('Earning saved');
     load();
   };
   const remove = async (e) => {
     if (!window.confirm('Delete this earning?')) return;
-    try { await axios.delete(`${API}/projects/earnings/${e.id}`, { headers: getAuthHeaders() }); toast.success('Deleted'); load(); }
+    try { await fetchClient.delete(`${API}/projects/earnings/${e.id}`, { headers: getAuthHeaders() }); toast.success('Deleted'); load(); }
     catch (err) { toast.error(err?.response?.data?.detail || 'Delete failed'); }
   };
 

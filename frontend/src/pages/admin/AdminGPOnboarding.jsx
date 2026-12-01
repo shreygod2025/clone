@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -55,7 +55,7 @@ const AdminGPOnboarding = () => {
   const fetchOnboardings = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/gp-onboarding`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/gp-onboarding`, { headers: getAuthHeaders() });
       setOnboardings(res.data || []);
     } catch (error) {
       console.error('Failed to fetch GP onboardings:', error);
@@ -66,7 +66,7 @@ const AdminGPOnboarding = () => {
 
   const fetchRoles = async () => {
     try {
-      const res = await axios.get(`${API}/roles`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/roles`, { headers: getAuthHeaders() });
       setRoles(res.data || []);
     } catch (error) {
       console.error('Failed to fetch roles:', error);
@@ -76,7 +76,7 @@ const AdminGPOnboarding = () => {
   const handleCompleteStep = async () => {
     if (!showStepModal) return;
     try {
-      await axios.post(`${API}/gp-onboarding/${showStepModal.onboardingId}/complete-step`, {
+      await fetchClient.post(`${API}/gp-onboarding/${showStepModal.onboardingId}/complete-step`, {
         step: showStepModal.step,
         data: stepData
       }, { headers: getAuthHeaders() });
@@ -94,7 +94,7 @@ const AdminGPOnboarding = () => {
   const handleActivate = async () => {
     if (!showActivateModal) return;
     try {
-      const res = await axios.post(`${API}/gp-onboarding/${showActivateModal.id}/activate`, {
+      const res = await fetchClient.post(`${API}/gp-onboarding/${showActivateModal.id}/activate`, {
         role_id: selectedRoleId || undefined
       }, { headers: getAuthHeaders() });
       toast.success(`Growth Partner activated! Username: ${res.data.username}`);
@@ -114,7 +114,7 @@ const AdminGPOnboarding = () => {
       return;
     }
     try {
-      await axios.post(`${API}/gp-onboarding/${showDiscontinueModal.id}/discontinue`, {
+      await fetchClient.post(`${API}/gp-onboarding/${showDiscontinueModal.id}/discontinue`, {
         reason: discontinueReason
       }, { headers: getAuthHeaders() });
       toast.success('Growth Partner discontinued');

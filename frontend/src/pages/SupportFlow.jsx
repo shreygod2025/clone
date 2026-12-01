@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { format, addDays } from 'date-fns';
 import { useUserAuth } from '../context/UserAuthContext';
 
@@ -143,7 +143,7 @@ const SupportFlow = ({ onBack }) => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/support/query`, {
+      await fetchClient.post(`${API}/support/query`, {
         main_category: mainCategory,
         category,
         sub_category: subCategory,

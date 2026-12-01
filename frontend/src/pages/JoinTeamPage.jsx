@@ -7,7 +7,7 @@ import CitySearch from '../components/CitySearch';
 import { Textarea } from '../components/ui/textarea';
 import { Button } from '../components/ui/button';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Footer from '../components/Footer';
 import PhoneInput from '../components/PhoneInput';
 
@@ -63,7 +63,7 @@ const JoinTeamPage = () => {
 
   const fetchOpenPositions = async () => {
     try {
-      const response = await axios.get(`${API}/team-requirements`);
+      const response = await fetchClient.get(`${API}/team-requirements`);
       setOpenPositions(response.data);
     } catch (error) {
       console.error('Failed to fetch positions:', error);
@@ -91,7 +91,7 @@ const JoinTeamPage = () => {
     formData.append('type', 'resume');
 
     try {
-      const response = await axios.post(`${API}/upload`, formData, {
+      const response = await fetchClient.post(`${API}/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       setForm(prev => ({ ...prev, resume_url: response.data.url }));
@@ -137,7 +137,7 @@ const JoinTeamPage = () => {
       delete submitData.countryCode;
       delete submitData.otherCity;
       
-      await axios.post(`${API}/team-applications`, submitData);
+      await fetchClient.post(`${API}/team-applications`, submitData);
       setSubmitted(true);
       toast.success('Application submitted successfully!');
     } catch (error) {

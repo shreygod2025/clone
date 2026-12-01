@@ -4,7 +4,7 @@
  * timings / dates that students see on the booking form.
  */
 import { useCallback, useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Calendar, Clock, Users, Plus, Trash2, Save, X, Edit3, RefreshCw, Loader2 } from 'lucide-react';
 
@@ -39,7 +39,7 @@ const AiFoundationsBatchesSection = ({ getAuthHeaders }) => {
   const fetchBatches = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/admin/ai-foundations/batches`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/ai-foundations/batches`, { headers: getAuthHeaders() });
       setBatches(r.data?.batches || []);
     } catch (e) {
       toast.error('Failed to load batches');
@@ -70,10 +70,10 @@ const AiFoundationsBatchesSection = ({ getAuthHeaders }) => {
     try {
       const payload = { ...form, capacity: Number(form.capacity) || 10 };
       if (editingId) {
-        await axios.patch(`${API}/admin/ai-foundations/batches/${editingId}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/ai-foundations/batches/${editingId}`, payload, { headers: getAuthHeaders() });
         toast.success('Batch updated');
       } else {
-        await axios.post(`${API}/admin/ai-foundations/batches`, payload, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/admin/ai-foundations/batches`, payload, { headers: getAuthHeaders() });
         toast.success('Batch created');
       }
       setShowForm(false);
@@ -90,7 +90,7 @@ const AiFoundationsBatchesSection = ({ getAuthHeaders }) => {
   const remove = async (id) => {
     if (!window.confirm('Delete this batch? Students with existing bookings will keep their batch_id reference.')) return;
     try {
-      await axios.delete(`${API}/admin/ai-foundations/batches/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/ai-foundations/batches/${id}`, { headers: getAuthHeaders() });
       toast.success('Batch deleted');
       fetchBatches();
     } catch (e) {

@@ -10,7 +10,7 @@ import { Calendar as CalendarComponent } from '../../components/ui/calendar';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import { format, addDays, isToday, isTomorrow, parseISO, isBefore, isAfter, addHours } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -73,7 +73,7 @@ const CenterDashboard = () => {
 
   const fetchDemos = async () => {
     try {
-      const response = await axios.get(`${API}/center/demos`, {
+      const response = await fetchClient.get(`${API}/center/demos`, {
         headers: getAuthHeaders()
       });
       setDemos(response.data);
@@ -93,7 +93,7 @@ const CenterDashboard = () => {
 
     setSubmitting(true);
     try {
-      await axios.post(`${API}/center/demos`, {
+      await fetchClient.post(`${API}/center/demos`, {
         name: newDemo.name,
         email: newDemo.email || `${newDemo.phone}@student.oll`,
         phone: newDemo.phone,
@@ -128,7 +128,7 @@ const CenterDashboard = () => {
 
   const handleStatusChange = async (inquiry, newStatus, additionalData = {}) => {
     try {
-      await axios.patch(`${API}/center/demos/${inquiry.id}`, { 
+      await fetchClient.patch(`${API}/center/demos/${inquiry.id}`, { 
         status: newStatus,
         ...additionalData
       }, {
@@ -151,7 +151,7 @@ const CenterDashboard = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/center/demos/${showRescheduleModal.id}`, {
+      await fetchClient.patch(`${API}/center/demos/${showRescheduleModal.id}`, {
         demo_date: format(rescheduleData.date, 'yyyy-MM-dd'),
         demo_time: rescheduleData.time,
         notes: showRescheduleModal.notes 
@@ -175,7 +175,7 @@ const CenterDashboard = () => {
       return;
     }
     try {
-      await axios.patch(`${API}/center/demos/${showConvertModal.id}`, {
+      await fetchClient.patch(`${API}/center/demos/${showConvertModal.id}`, {
         status: 'converted',
         conversion_amount: convertData.amount,
         sessions_count: convertData.sessions,
@@ -204,7 +204,7 @@ const CenterDashboard = () => {
       return;
     }
     try {
-      await axios.post(`${API}/center/demos/${showCommentModal.id}/comment`, 
+      await fetchClient.post(`${API}/center/demos/${showCommentModal.id}/comment`, 
         { text: newComment },
         { headers: getAuthHeaders() }
       );
@@ -220,7 +220,7 @@ const CenterDashboard = () => {
   const handleSaveEdit = async () => {
     if (!viewInquiry) return;
     try {
-      await axios.patch(`${API}/center/demos/${viewInquiry.id}`, {
+      await fetchClient.patch(`${API}/center/demos/${viewInquiry.id}`, {
         name: editData.name,
         phone: editData.phone,
         email: editData.email,
@@ -242,14 +242,14 @@ const CenterDashboard = () => {
   const handleAddViewComment = async () => {
     if (!viewComment.trim() || !viewInquiry) return;
     try {
-      await axios.post(`${API}/center/demos/${viewInquiry.id}/comment`, 
+      await fetchClient.post(`${API}/center/demos/${viewInquiry.id}/comment`, 
         { text: viewComment },
         { headers: getAuthHeaders() }
       );
       toast.success('Comment added');
       setViewComment('');
       // Refresh the viewInquiry data
-      const response = await axios.get(`${API}/center/demos`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/center/demos`, { headers: getAuthHeaders() });
       const updatedInquiry = response.data.find(i => i.id === viewInquiry.id);
       if (updatedInquiry) setViewInquiry(updatedInquiry);
       fetchDemos();

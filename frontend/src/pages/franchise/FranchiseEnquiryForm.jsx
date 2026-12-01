@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Loader2, CheckCircle2, ArrowRight } from 'lucide-react';
 import { CityCombobox } from './CityCombobox';
@@ -46,7 +46,7 @@ export const FranchiseEnquiryForm = () => {
     setBusy(true);
     try {
       const { occupation_other: _o, ...rest } = f;
-      await axios.post(`${API}/franchise/enquiry`, { ...rest, occupation, phone: f.phone.replace(/\D/g, '').slice(-10) });
+      await fetchClient.post(`${API}/franchise/enquiry`, { ...rest, occupation, phone: f.phone.replace(/\D/g, '').slice(-10) });
       setDone(true);
     } catch (err) {
       const d = err.response?.data?.detail;

@@ -25,7 +25,7 @@ import {
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -168,7 +168,7 @@ const RichTextEditor = ({ content, onChange, placeholder = 'Start writing...', g
       const formData = new FormData();
       formData.append('file', file);
 
-      const response = await axios.post(`${API}/upload/image`, formData, {
+      const response = await fetchClient.post(`${API}/upload/image`, formData, {
         headers: {
           ...getAuthHeaders(),
           'Content-Type': 'multipart/form-data',

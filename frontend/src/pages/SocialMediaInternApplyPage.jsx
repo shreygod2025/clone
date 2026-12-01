@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { ArrowLeft, ArrowRight, Check, Phone, User, School, Instagram, Youtube, Lock, Shield, Zap, CreditCard } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const CASHFREE_ENV = 'production';
@@ -113,7 +113,7 @@ export default function SocialMediaInternApplyPage() {
     if (clean.length !== 10) { setError('Please enter a valid 10-digit phone number.'); return; }
     setSubmitting(true);
     try {
-      const res = await axios.post(`${API}/social-media-intern/capture-lead`, { phone: clean });
+      const res = await fetchClient.post(`${API}/social-media-intern/capture-lead`, { phone: clean });
       setLeadId(res.data.lead_id);
       setForm(p => ({ ...p, phone: clean }));
       setStep(1);
@@ -134,7 +134,7 @@ export default function SocialMediaInternApplyPage() {
     setError('');
     setSubmitting(true);
     try {
-      const reg = await axios.post(`${API}/social-media-intern/register`, {
+      const reg = await fetchClient.post(`${API}/social-media-intern/register`, {
         lead_id: leadId,
         phone: form.phone,
         student_name: form.student_name,
@@ -151,7 +151,7 @@ export default function SocialMediaInternApplyPage() {
       });
       const lid = reg.data.lead_id || leadId;
 
-      const pay = await axios.post(`${API}/social-media-intern/initiate-payment`, {
+      const pay = await fetchClient.post(`${API}/social-media-intern/initiate-payment`, {
         lead_id: lid,
         frontend_url: window.location.origin,
         amount: form.payment_mode === 'seat_reserve' ? 2000 : 19900,

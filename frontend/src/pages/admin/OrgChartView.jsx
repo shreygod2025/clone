@@ -14,7 +14,7 @@
  * <OrgNode> self-reference.
  */
 import { useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -48,13 +48,33 @@ const initialsOf = (name) => (name || '?')
   .join('')
   .toUpperCase();
 
+const INACTIVE_STATUSES = new Set([
+  'inactive', 'disabled', 'deactivated', 'archived', 'terminated', 'past',
+]);
+
+const isUserActive = (u) => {
+  if (!u) return false;
+  if (u.is_active === false) return false;
+  if (u.deactivated_at) return false;
+  const st = (u.status || '').toString().trim().toLowerCase();
+  if (st && INACTIVE_STATUSES.has(st)) return false;
+  return true;
+};
+
 // Build the reports_to → children forest from a flat user list.
 const buildTree = (users) => {
-  const byId = new Map(users.map((u) => [u.id, { ...u, children: [] }]));
+  const normalized = users.map((u) => ({
+    ...u,
+    id: u.id || u._id,
+    name: u.name || u.full_name || u.username || u.email || 'Unnamed',
+    reports_to: u.reports_to || u.manager_id || u.reporting_manager_id || null,
+    children: [],
+  }));
+  const byId = new Map(normalized.map((u) => [u.id, u]));
   const roots = [];
   byId.forEach((node) => {
     const parentId = node.reports_to;
-    if (parentId && byId.has(parentId)) {
+    if (parentId && parentId !== node.id && byId.has(parentId)) {
       byId.get(parentId).children.push(node);
     } else {
       roots.push(node);
@@ -300,8 +320,11 @@ export default function OrgChartView({ users, roles }) {
     [roles],
   );
   const visibleUsers = useMemo(
-    () => users.filter((u) => !excludedRoleIds.has(u.role_id) &&
-      !EXCLUDED_ROLE_NAMES.includes((u.role || '').trim().toLowerCase())),
+    () => (users || []).filter((u) =>
+      isUserActive(u) &&
+      !excludedRoleIds.has(u.role_id) &&
+      !EXCLUDED_ROLE_NAMES.includes((u.role || '').trim().toLowerCase()),
+    ),
     [users, excludedRoleIds],
   );
 
@@ -314,7 +337,7 @@ export default function OrgChartView({ users, roles }) {
     if (!selectedId) return;
     if (salaryCache[selectedId]) return;
     setSalaryCache((prev) => ({ ...prev, [selectedId]: { salary: null, loading: true } }));
-    axios
+    fetchClient
       .get(`${API}/salaries?user_id=${selectedId}&limit=1`, { headers: getAuthHeaders() })
       .then(({ data }) => {
         setSalaryCache((prev) => ({

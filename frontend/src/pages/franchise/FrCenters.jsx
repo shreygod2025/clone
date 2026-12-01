@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { MapPin, Navigation, Phone } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -27,7 +27,7 @@ const CSS = `
 export const FrCenters = () => {
   const [centers, setCenters] = useState([]);
   useEffect(() => {
-    axios.get(`${API}/future-skills/centers`).then((r) => setCenters(r.data?.centers || [])).catch(() => {});
+    fetchClient.get(`${API}/future-skills/centers`).then((r) => setCenters(r.data?.centers || [])).catch(() => {});
   }, []);
   if (!centers.length) return null;
   const cities = new Set(centers.map((c) => c.city).filter(Boolean));

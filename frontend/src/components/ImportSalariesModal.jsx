@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
@@ -37,7 +37,7 @@ const ImportSalariesModal = ({ open, onClose, onImported }) => {
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await axios.post(`${API}/salaries/import`, fd, {
+      const res = await fetchClient.post(`${API}/salaries/import`, fd, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       setResult(res.data);

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
@@ -47,7 +47,7 @@ export default function LinkLmsSchoolModal({ open, crmSchool, onClose, onLinked 
     (async () => {
       setLoading(true);
       try {
-        const res = await axios.get(`${API}/lms/all-schools`, { headers: getAuthHeaders() });
+        const res = await fetchClient.get(`${API}/lms/all-schools`, { headers: getAuthHeaders() });
         setSchools(res.data?.schools || []);
       } catch (e) {
         setError(e?.response?.data?.detail || 'Failed to load LMS schools');
@@ -66,7 +66,7 @@ export default function LinkLmsSchoolModal({ open, crmSchool, onClose, onLinked 
   const link = async (lmsSchool, deletePrev) => {
     setLinkingId(lmsSchool.lms_school_id);
     try {
-      const res = await axios.patch(
+      const res = await fetchClient.patch(
         `${API}/schools/${crmSchool.id}/link-lms`,
         { lms_school_id: lmsSchool.lms_school_id, delete_previous: !!deletePrev },
         { headers: getAuthHeaders() },
@@ -97,7 +97,7 @@ export default function LinkLmsSchoolModal({ open, crmSchool, onClose, onLinked 
     }
     setPasteBusy(true);
     try {
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/lms/schools/${encodeURIComponent(id)}/verify`,
         { headers: getAuthHeaders() },
       );

@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Mic, MicOff, Volume2, AlertTriangle, CheckCircle2, Loader2, X, ShieldAlert, ArrowRight, Headphones, Sparkles } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
@@ -85,7 +85,7 @@ export default function EducatorInterviewPage() {
     if (phase !== 'running' || !sessionId) return;
     const reportWarning = async () => {
       try {
-        const res = await axios.post(`${API}/api/educator-interview/${sessionId}/anti-cheat`, {});
+        const res = await fetchClient.post(`${API}/api/educator-interview/${sessionId}/anti-cheat`, {});
         const w = res.data?.warnings || 0;
         setWarnings(w);
         if (res.data?.auto_failed) {
@@ -149,7 +149,7 @@ export default function EducatorInterviewPage() {
     }
     setStarting(true);
     try {
-      const res = await axios.post(`${API}/api/educator-interview/start`, { application_id: applicationId });
+      const res = await fetchClient.post(`${API}/api/educator-interview/start`, { application_id: applicationId });
       setSessionId(res.data.session_id);
       setCandidateName(res.data.candidate_name || '');
       setCurrentStage(res.data.stage || 'stage_1');
@@ -214,7 +214,7 @@ export default function EducatorInterviewPage() {
       const fd = new FormData();
       fd.append('audio', blob, 'answer.webm');
       fd.append('question_id', currentQuestion.id);
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/api/educator-interview/${sessionId}/respond`,
         fd,
         { headers: { 'Content-Type': 'multipart/form-data' } }
@@ -225,7 +225,7 @@ export default function EducatorInterviewPage() {
       if (interview_complete) {
         // Fetch scorecard
         try {
-          const det = await axios.get(`${API}/api/educator-interview/${sessionId}`);
+          const det = await fetchClient.get(`${API}/api/educator-interview/${sessionId}`);
           setScorecard(det.data?.scorecard || null);
           setInterviewStatus(det.data?.status || (failure_reason ? 'failed' : 'completed'));
         } catch {/* ignore */}

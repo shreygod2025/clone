@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { CreditCard, CheckCircle2, XCircle, Clock, Loader2, Phone, User, BookOpen, AlertCircle, GraduationCap } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Helmet } from 'react-helmet-async';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -59,7 +59,7 @@ const StudentPayment = () => {
   const fetchPaymentInfo = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/payments/student/${studentId}`);
+      const response = await fetchClient.get(`${API}/payments/student/${studentId}`);
       setPaymentInfo(response.data);
     } catch (err) {
       setError('Unable to fetch payment information. Please check your link.');
@@ -72,7 +72,7 @@ const StudentPayment = () => {
   const verifyPayment = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API}/payments/verify/${orderId}`);
+      const response = await fetchClient.get(`${API}/payments/verify/${orderId}`);
       setVerificationResult(response.data);
     } catch (err) {
       setError('Unable to verify payment. Please contact support.');
@@ -98,7 +98,7 @@ const StudentPayment = () => {
 
     try {
       // Step 1: Create payment session on backend
-      const response = await axios.post(`${API}/payments/create-session/${paymentInfo.student_id}`);
+      const response = await fetchClient.post(`${API}/payments/create-session/${paymentInfo.student_id}`);
       
       if (!response.data.success || !response.data.payment_session_id) {
         throw new Error('Failed to create payment session');

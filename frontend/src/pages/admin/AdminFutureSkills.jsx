@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   Bot, Search, RefreshCw, Loader2, X, Phone, Mail, GraduationCap,
   TrendingUp, Users, IndianRupee, Calendar, MapPin, ExternalLink, Save, Sparkles,
@@ -152,7 +152,7 @@ const AdminFutureSkills = () => {
   const [assigneeMeta, setAssigneeMeta] = useState({ assignees: [], me: null, isManager: false });
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/assignees`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/assignees`, { headers: getAuthHeaders() })
       .then(r => setAssigneeMeta({ assignees: r.data?.assignees || [], me: r.data?.me, isManager: !!r.data?.is_manager }))
       .catch(() => {});
   }, [getAuthHeaders]);
@@ -160,14 +160,14 @@ const AdminFutureSkills = () => {
   // Load centres list once for the filter dropdown (admin only — owner is auto-scoped)
   useEffect(() => {
     if (isCenterOwner) return;
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCentersForFilter(r.data?.centers || []))
       .catch(() => setCentersForFilter([]));
   }, [isCenterOwner, getAuthHeaders]);
 
   // Load batches for centre/batch column rendering (all rows)
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatchesForFilter(r.data?.batches || []))
       .catch(() => setBatchesForFilter([]));
   }, [getAuthHeaders]);
@@ -175,7 +175,7 @@ const AdminFutureSkills = () => {
   // Load managed lead sources so admins can add new ones directly.
   const reloadSources = useCallback(async () => {
     try {
-      const r = await axios.get(`${API}/admin/future-skills/lead-sources`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/lead-sources`, { headers: getAuthHeaders() });
       setLeadSources(r.data?.sources || []);
     } catch { setLeadSources([]); }
   }, [getAuthHeaders]);
@@ -184,7 +184,7 @@ const AdminFutureSkills = () => {
   // ── Fetchers ─────────────────────────────────────────────────────────
   const fetchTabStats = useCallback(async () => {
     try {
-      const r = await axios.get(`${API}/admin/future-skills/stats`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/stats`, { headers: getAuthHeaders() });
       setTabStats(r.data || null);
     } catch (_) { /* ignore */ }
   }, [getAuthHeaders]);
@@ -215,7 +215,7 @@ const AdminFutureSkills = () => {
         if (statusFilter !== 'all') params.set('type', statusFilter);
         path = 'lost'; dataKey = 'lost';
       }
-      const r = await axios.get(`${API}/admin/future-skills/${path}?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/${path}?${params}`, { headers: getAuthHeaders() });
       setRows(r.data?.[dataKey] || []);
       setStats(r.data?.stats || null);
     } catch (e) {
@@ -278,7 +278,7 @@ const AdminFutureSkills = () => {
 
   const assignRow = useCallback(async (entity, row, assigneeId) => {
     try {
-      const r = await axios.patch(`${API}/admin/future-skills/${entity}/${row.id}/assign`, { assignee_id: assigneeId }, { headers: getAuthHeaders() });
+      const r = await fetchClient.patch(`${API}/admin/future-skills/${entity}/${row.id}/assign`, { assignee_id: assigneeId }, { headers: getAuthHeaders() });
       const { assignee_id, assignee_name } = r.data;
       const handedAway = !assigneeMeta.isManager && assignee_id && assignee_id !== assigneeMeta.me;
       setRows(prev => (handedAway ? prev.filter(x => x.id !== row.id) : prev.map(x => (x.id === row.id ? { ...x, assignee_id, assignee_name } : x))));
@@ -308,7 +308,7 @@ const AdminFutureSkills = () => {
     if (!ids.length) return;
     if (!window.confirm(`Delete ${ids.length} lead${ids.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
     try {
-      const r = await axios.post(`${API}/admin/future-skills/leads/bulk-delete`, { ids }, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/future-skills/leads/bulk-delete`, { ids }, { headers: getAuthHeaders() });
       toast.success(`Deleted ${r.data?.deleted ?? ids.length} lead${(r.data?.deleted ?? ids.length) === 1 ? '' : 's'}`);
       refreshAll();
     } catch (e) {
@@ -324,7 +324,7 @@ const AdminFutureSkills = () => {
     if (defaults.default_center_id) fd.append('default_center_id', defaults.default_center_id);
     if (defaults.default_age_group) fd.append('default_age_group', defaults.default_age_group);
     if (defaults.default_source)    fd.append('default_source',    defaults.default_source);
-    const promise = axios.post(`${API}/admin/future-skills/leads/import`, fd, {
+    const promise = fetchClient.post(`${API}/admin/future-skills/leads/import`, fd, {
       headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
     });
     toast.promise(promise, {
@@ -340,7 +340,7 @@ const AdminFutureSkills = () => {
 
   const handleConvertLeadToTrial = async (lead) => {
     try {
-      await axios.post(`${API}/admin/future-skills/leads/${lead.id}/convert-to-trial`, {}, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/leads/${lead.id}/convert-to-trial`, {}, { headers: getAuthHeaders() });
       toast.success(`${lead.name} moved to Free Trial`);
       refreshAll();
       setSelected(null);
@@ -356,7 +356,7 @@ const AdminFutureSkills = () => {
    */
   const handleInlineNotesSave = useCallback(async (lead, nextNotes) => {
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/admin/future-skills/leads/${lead.id}`,
         { notes: nextNotes },
         { headers: getAuthHeaders() },
@@ -373,7 +373,7 @@ const AdminFutureSkills = () => {
    */
   const handleInlineNotesSaveTrial = useCallback(async (trial, nextNotes) => {
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/admin/future-skills/trials/${trial.id}`,
         { notes: nextNotes },
         { headers: getAuthHeaders() },
@@ -387,7 +387,7 @@ const AdminFutureSkills = () => {
   /** Inline notes save for Active Customers (subscriptions). */
   const handleInlineNotesSaveCustomer = useCallback(async (sub, nextNotes) => {
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/admin/future-skills/subscriptions/${sub.id}`,
         { notes: nextNotes },
         { headers: getAuthHeaders() },
@@ -405,7 +405,7 @@ const AdminFutureSkills = () => {
   const syncPendingPayments = useCallback(async () => {
     setSyncingPayments(true);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/admin/future-skills/reconcile-payments`,
         {},
         { headers: getAuthHeaders() },
@@ -424,7 +424,7 @@ const AdminFutureSkills = () => {
   // Update lead status directly (from the row's Status dropdown).
   const handleUpdateLeadStatus = useCallback(async (lead, nextStatus) => {
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/admin/future-skills/leads/${lead.id}`,
         { status: nextStatus },
         { headers: getAuthHeaders() },
@@ -718,14 +718,14 @@ const AdminFutureSkills = () => {
                 if (action === 'payment-link') setModal({ type: 'payment-link', trial: r });
                 if (action === 'attended') {
                   try {
-                    await axios.post(`${API}/admin/future-skills/trials/${r.id}/attend`, {}, { headers: getAuthHeaders() });
+                    await fetchClient.post(`${API}/admin/future-skills/trials/${r.id}/attend`, {}, { headers: getAuthHeaders() });
                     toast.success(`${r.student_name || r.trial_ref} marked attended`);
                     refreshAll();
                   } catch (e) { toast.error(e.response?.data?.detail || 'Failed'); }
                 }
                 if (action === 'absent') {
                   try {
-                    await axios.post(`${API}/admin/future-skills/trials/${r.id}/absent`, {}, { headers: getAuthHeaders() });
+                    await fetchClient.post(`${API}/admin/future-skills/trials/${r.id}/absent`, {}, { headers: getAuthHeaders() });
                     toast.success(`${r.student_name || r.trial_ref} marked absent`);
                     refreshAll();
                   } catch (e) { toast.error(e.response?.data?.detail || 'Failed'); }
@@ -1728,13 +1728,13 @@ const DetailDrawer = ({ tab, entity, centers = [], batches = [], onClose, onActi
     setSaving(true);
     try {
       if (tab === 'leads') {
-        await axios.patch(`${API}/admin/future-skills/leads/${entity.id}`, edit, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/future-skills/leads/${entity.id}`, edit, { headers: getAuthHeaders() });
       } else if (tab === 'trials') {
-        await axios.patch(`${API}/admin/future-skills/trials/${entity.id}`, edit, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/future-skills/trials/${entity.id}`, edit, { headers: getAuthHeaders() });
       } else if (tab === 'customers') {
         const payload = { ...edit };
         if (payload.renewal_date) payload.renewal_date = new Date(payload.renewal_date).toISOString();
-        await axios.patch(`${API}/admin/future-skills/subscriptions/${entity.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/future-skills/subscriptions/${entity.id}`, payload, { headers: getAuthHeaders() });
       }
       toast.success('Saved');
       onSaved();
@@ -1989,9 +1989,9 @@ const AddLeadModal = ({ onClose, onSaved, getAuthHeaders }) => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || [])).catch(() => {});
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatches(r.data?.batches || [])).catch(() => {});
   }, [getAuthHeaders]);
 
@@ -2001,7 +2001,7 @@ const AddLeadModal = ({ onClose, onSaved, getAuthHeaders }) => {
     if (!f.phone) { toast.error('Phone is required'); return; }
     setSaving(true);
     try {
-      await axios.post(`${API}/admin/future-skills/leads`, f, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/leads`, f, { headers: getAuthHeaders() });
       toast.success('Lead added');
       onSaved(); onClose();
     } catch (e) {
@@ -2047,9 +2047,9 @@ const AddTrialModal = ({ onClose, onSaved, getAuthHeaders }) => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || []));
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatches(r.data?.batches || []));
   }, [getAuthHeaders]);
 
@@ -2072,7 +2072,7 @@ const AddTrialModal = ({ onClose, onSaved, getAuthHeaders }) => {
         batch_id: f.batch_id || '',
         scheduled_at: f.scheduled_at ? new Date(f.scheduled_at).toISOString() : '',
       };
-      await axios.post(`${API}/admin/future-skills/trials`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/trials`, payload, { headers: getAuthHeaders() });
       toast.success('Trial booking added');
       onSaved(); onClose();
     } catch (e) {
@@ -2135,9 +2135,9 @@ const AddCustomerModal = ({ onClose, onSaved, getAuthHeaders }) => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || []));
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatches(r.data?.batches || []));
   }, [getAuthHeaders]);
 
@@ -2160,7 +2160,7 @@ const AddCustomerModal = ({ onClose, onSaved, getAuthHeaders }) => {
       if (payload.payment_date) payload.payment_date = new Date(payload.payment_date).toISOString();
       if (payload.renewal_date) payload.renewal_date = new Date(payload.renewal_date).toISOString();
       else delete payload.renewal_date;
-      await axios.post(`${API}/admin/future-skills/customers`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/customers`, payload, { headers: getAuthHeaders() });
       toast.success('Customer added');
       onSaved(); onClose();
     } catch (e) {
@@ -2225,7 +2225,7 @@ const ImportModal = ({ onClose, onImport, fileInputRef, centers = [], sources = 
     const name = newSourceName.trim();
     if (!name) return;
     try {
-      const r = await axios.post(`${API}/admin/future-skills/lead-sources`, { name }, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/future-skills/lead-sources`, { name }, { headers: getAuthHeaders() });
       const saved = r.data?.name || name;
       setDefaultSource(saved);
       setNewSourceName('');
@@ -2368,7 +2368,7 @@ const RenewModal = ({ customer, onClose, onSaved, getAuthHeaders }) => {
       if (payload.payment_date) payload.payment_date = new Date(payload.payment_date).toISOString();
       if (payload.renewal_date) payload.renewal_date = new Date(payload.renewal_date).toISOString();
       else delete payload.renewal_date;
-      await axios.post(`${API}/admin/future-skills/customers/${customer.id}/renew`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/customers/${customer.id}/renew`, payload, { headers: getAuthHeaders() });
       toast.success('Customer renewed');
       onSaved();
     } catch (e) {
@@ -2460,7 +2460,7 @@ const MarkLostModal = ({ entity, entityType, prefillNote, onClose, onSaved, getA
       if (entityType === 'lead')     path = `leads/${entity.id}/mark-lost`;
       if (entityType === 'trial')    path = `trials/${entity.id}/mark-lost`;
       if (entityType === 'customer') path = `customers/${entity.id}/mark-lost`;
-      await axios.post(`${API}/admin/future-skills/${path}`, {
+      await fetchClient.post(`${API}/admin/future-skills/${path}`, {
         reason:          finalReason,
         reason_category: selectedReason,   // preserve the picked category
       }, { headers: getAuthHeaders() });
@@ -2533,7 +2533,7 @@ const ConvertTrialModal = ({ trial, onClose, onSaved, getAuthHeaders }) => {
       if (payload.payment_date) payload.payment_date = new Date(payload.payment_date).toISOString();
       if (payload.renewal_date) payload.renewal_date = new Date(payload.renewal_date).toISOString();
       else delete payload.renewal_date;
-      await axios.post(`${API}/admin/future-skills/trials/${trial.id}/convert-to-customer`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/trials/${trial.id}/convert-to-customer`, payload, { headers: getAuthHeaders() });
       toast.success('Trial converted to customer');
       onSaved();
     } catch (e) {
@@ -2569,9 +2569,9 @@ const BookTrialModal = ({ lead, onClose, onSaved, getAuthHeaders }) => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || [])).catch(() => {});
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatches(r.data?.batches || [])).catch(() => {});
   }, [getAuthHeaders]);
 
@@ -2590,7 +2590,7 @@ const BookTrialModal = ({ lead, onClose, onSaved, getAuthHeaders }) => {
         batch_id: f.batch_id || '',
         scheduled_at: f.scheduled_at ? new Date(f.scheduled_at).toISOString() : '',
       };
-      await axios.post(`${API}/admin/future-skills/leads/${lead.id}/book-trial`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/leads/${lead.id}/book-trial`, payload, { headers: getAuthHeaders() });
       toast.success(`Trial booked for ${lead.name || lead.phone}`);
       onSaved();
     } catch (e) {
@@ -2644,9 +2644,9 @@ const RescheduleTrialModal = ({ trial, onClose, onSaved, getAuthHeaders }) => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || [])).catch(() => {});
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatches(r.data?.batches || [])).catch(() => {});
   }, [getAuthHeaders]);
 
@@ -2662,7 +2662,7 @@ const RescheduleTrialModal = ({ trial, onClose, onSaved, getAuthHeaders }) => {
     if (!dateValid) { toast.error(`Selected date does not match batch days (${(selectedBatch?.days || []).join(', ')})`); return; }
     setSaving(true);
     try {
-      await axios.post(`${API}/admin/future-skills/trials/${trial.id}/reschedule`, {
+      await fetchClient.post(`${API}/admin/future-skills/trials/${trial.id}/reschedule`, {
         scheduled_at: new Date(f.scheduled_at).toISOString(),
         batch_id: f.batch_id || '',
         note: f.note || '',
@@ -2782,7 +2782,7 @@ const FollowupModal = ({ entity, entityType, onClose, onSaved, onRequestLost, ge
                  : `customers/${entity.id}/followup`;
       const payload = { ...f };
       if (payload.next_date) payload.next_date = new Date(payload.next_date).toISOString();
-      await axios.post(`${API}/admin/future-skills/${path}`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/future-skills/${path}`, payload, { headers: getAuthHeaders() });
       // Also mirror the note onto the top-level `notes` field so it shows up
       // in the row's inline Notes textarea. (Followup history keeps timestamped
       // entries; the top-level `notes` field is the "current snapshot" for
@@ -2792,7 +2792,7 @@ const FollowupModal = ({ entity, entityType, onClose, onSaved, onRequestLost, ge
           const existing = (entity.notes || '').trim();
           const stamped = `${new Date().toLocaleDateString()} — ${f.note.trim()}`;
           const merged = existing ? `${existing}\n${stamped}` : stamped;
-          await axios.patch(
+          await fetchClient.patch(
             `${API}/admin/future-skills/leads/${entity.id}`,
             { notes: merged },
             { headers: getAuthHeaders() },
@@ -2871,7 +2871,7 @@ const NotesModal = ({ entity, entityType, onClose, onSaved, getAuthHeaders }) =>
     if (!note.trim()) { toast.error('Please write a note'); return; }
     setSaving(true);
     try {
-      await axios.post(`${API}/admin/future-skills/${entityType}/${entity.id}/notes`,
+      await fetchClient.post(`${API}/admin/future-skills/${entityType}/${entity.id}/notes`,
         { note: note.trim() }, { headers: getAuthHeaders() });
       toast.success('Note added');
       setNote('');
@@ -2916,7 +2916,7 @@ const DeleteConfirmModal = ({ entity, entityType, onClose, onSaved, getAuthHeade
   const remove = async () => {
     setSaving(true);
     try {
-      await axios.delete(`${API}/admin/future-skills/${entityType}/${entity.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/future-skills/${entityType}/${entity.id}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
       onSaved();
     } catch (e) {
@@ -2952,9 +2952,9 @@ const CentersManager = ({ getAuthHeaders }) => {
     setLoading(true);
     try {
       const [cRes, bRes, rRes] = await Promise.all([
-        axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/admin/future-skills/batch-requests?status=open`, { headers: getAuthHeaders() }).catch(() => ({ data: { items: [], suggestions: [] } })),
+        fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/admin/future-skills/batch-requests?status=open`, { headers: getAuthHeaders() }).catch(() => ({ data: { items: [], suggestions: [] } })),
       ]);
       setCenters(cRes.data?.centers || []);
       setBatches(bRes.data?.batches || []);
@@ -2969,7 +2969,7 @@ const CentersManager = ({ getAuthHeaders }) => {
   const clearLogin = async (c) => {
     if (!window.confirm(`Remove the login for "${c.name}"?`)) return;
     try {
-      await axios.patch(`${API}/admin/future-skills/centers/${c.id}/login`, { clear_login: true }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/future-skills/centers/${c.id}/login`, { clear_login: true }, { headers: getAuthHeaders() });
       toast.success('Login removed');
       load();
     } catch (e) { toast.error(e.response?.data?.detail || 'Failed'); }
@@ -2978,7 +2978,7 @@ const CentersManager = ({ getAuthHeaders }) => {
   const deleteBatch = async (b) => {
     if (!window.confirm(`Delete batch "${b.name}"?`)) return;
     try {
-      await axios.delete(`${API}/admin/future-skills/batches/${b.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/future-skills/batches/${b.id}`, { headers: getAuthHeaders() });
       toast.success('Batch deleted');
       load();
     } catch (e) { toast.error(e.response?.data?.detail || 'Failed'); }
@@ -2986,7 +2986,7 @@ const CentersManager = ({ getAuthHeaders }) => {
 
   const toggleBatch = async (b) => {
     try {
-      await axios.patch(`${API}/admin/future-skills/batches/${b.id}`, { is_active: !b.is_active }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/future-skills/batches/${b.id}`, { is_active: !b.is_active }, { headers: getAuthHeaders() });
       load();
     } catch (e) { toast.error(e.response?.data?.detail || 'Failed'); }
   };
@@ -3235,7 +3235,7 @@ const CentreLoginModal = ({ center, onClose, onSaved, getAuthHeaders }) => {
     try {
       const payload = { owner_email: f.owner_email, owner_name: f.owner_name };
       if (f.owner_password) payload.owner_password = f.owner_password;
-      await axios.patch(`${API}/admin/future-skills/centers/${center.id}/login`, payload, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/future-skills/centers/${center.id}/login`, payload, { headers: getAuthHeaders() });
       toast.success(hasLogin ? 'Login updated' : 'Login created');
       onSaved(); onClose();
     } catch (e) {
@@ -3294,9 +3294,9 @@ const BatchFormModal = ({ batch, centers, onClose, onSaved, getAuthHeaders }) =>
       // Backend doesn't have "skill" anymore
       delete payload.skill;
       if (editing) {
-        await axios.patch(`${API}/admin/future-skills/batches/${batch.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/future-skills/batches/${batch.id}`, payload, { headers: getAuthHeaders() });
       } else {
-        await axios.post(`${API}/admin/future-skills/batches`, payload, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/admin/future-skills/batches`, payload, { headers: getAuthHeaders() });
       }
       toast.success(editing ? 'Batch updated' : 'Batch added');
       onSaved(); onClose();
@@ -3361,7 +3361,7 @@ const ReportsPanel = ({ getAuthHeaders, kpi = {} }) => {
 
   useEffect(() => {
     if (isCenterOwner) return;
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || [])).catch(() => {});
   }, [isCenterOwner, getAuthHeaders]);
 
@@ -3371,7 +3371,7 @@ const ReportsPanel = ({ getAuthHeaders, kpi = {} }) => {
       const params = new URLSearchParams();
       if (centerId && centerId !== 'all') params.set('center_id', centerId);
       if (month) params.set('month', month);
-      const r = await axios.get(`${API}/admin/future-skills/reports?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/reports?${params}`, { headers: getAuthHeaders() });
       setData(r.data);
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to load reports');
@@ -3746,7 +3746,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
 
   useEffect(() => {
     if (isCenterOwner) return;
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || [])).catch(() => {});
   }, [isCenterOwner, getAuthHeaders]);
 
@@ -3756,7 +3756,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
       const params = new URLSearchParams();
       if (centerId && centerId !== 'all') params.set('center_id', centerId);
       if (month) params.set('month', month);
-      const r = await axios.get(`${API}/admin/future-skills/centre-economics?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/centre-economics?${params}`, { headers: getAuthHeaders() });
       setData(r.data);
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to load economics');
@@ -3767,7 +3767,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
 
   const handleDelete = async (entryId) => {
     try {
-      await axios.delete(`${API}/admin/future-skills/centre-economics/entry/${entryId}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/future-skills/centre-economics/entry/${entryId}`, { headers: getAuthHeaders() });
       toast.success('Entry deleted');
       setConfirmDelete(null);
       load();
@@ -4029,11 +4029,11 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
       if (!isEdit) payload.center_id = form.center_id;
       let savedEntry;
       if (isEdit) {
-        await axios.patch(`${API}/admin/future-skills/centre-economics/${entry.id}`, payload, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/admin/future-skills/centre-economics/${entry.id}`, payload, { headers: getAuthHeaders() });
         savedEntry = { ...entry, ...payload };
         toast.success('Entry updated');
       } else {
-        const r = await axios.post(`${API}/admin/future-skills/centre-economics`, payload, { headers: getAuthHeaders() });
+        const r = await fetchClient.post(`${API}/admin/future-skills/centre-economics`, payload, { headers: getAuthHeaders() });
         savedEntry = r.data?.entry || payload;
         // For ALL — backend fans out one row per centre so the P&L rollup
         // sees the full amount split evenly. Reflect that in the toast.
@@ -4162,7 +4162,7 @@ const BatchRequestsPanel = ({ getAuthHeaders }) => {
       const params = new URLSearchParams();
       if (status) params.set('status', status);
       params.set('limit', '500');
-      const r = await axios.get(`${API}/admin/future-skills/batch-requests?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/batch-requests?${params}`, { headers: getAuthHeaders() });
       setItems(r.data?.items || []);
       setSuggestions(r.data?.suggestions || []);
     } catch (e) {
@@ -4186,7 +4186,7 @@ const BatchRequestsPanel = ({ getAuthHeaders }) => {
   const setStatusFor = async (id, newStatus) => {
     setUpdatingId(id);
     try {
-      await axios.patch(`${API}/admin/future-skills/batch-requests/${id}`, { status: newStatus }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/admin/future-skills/batch-requests/${id}`, { status: newStatus }, { headers: getAuthHeaders() });
       toast.success(`Marked ${newStatus}`);
       // Optimistic update; then reload for aggregate counts
       setItems(prev => prev.map(x => x.id === id ? { ...x, status: newStatus } : x));
@@ -4412,7 +4412,7 @@ const SourceLinksPanel = ({ getAuthHeaders }) => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/admin/future-skills/source-links`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/future-skills/source-links`, { headers: getAuthHeaders() });
       setLinks(r.data?.source_links || []);
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to load');
@@ -4425,7 +4425,7 @@ const SourceLinksPanel = ({ getAuthHeaders }) => {
     if (!name.trim()) { toast.error('Source name is required'); return; }
     setSaving(true);
     try {
-      await axios.post(`${API}/admin/future-skills/source-links`,
+      await fetchClient.post(`${API}/admin/future-skills/source-links`,
         { name: name.trim(), slug: slug.trim(), notes: notes.trim() },
         { headers: getAuthHeaders() });
       toast.success('Source link created');
@@ -4438,7 +4438,7 @@ const SourceLinksPanel = ({ getAuthHeaders }) => {
 
   const remove = async (link) => {
     try {
-      await axios.delete(`${API}/admin/future-skills/source-links/${link.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/future-skills/source-links/${link.id}`, { headers: getAuthHeaders() });
       toast.success('Source link deleted');
       setConfirmDelete(null);
       load();
@@ -4594,9 +4594,9 @@ const ImportCustomersModal = ({ onClose, onImported, getAuthHeaders }) => {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    axios.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/centers`, { headers: getAuthHeaders() })
       .then(r => setCenters(r.data?.centers || []));
-    axios.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/future-skills/batches`, { headers: getAuthHeaders() })
       .then(r => setBatches(r.data?.batches || []));
   }, [getAuthHeaders]);
 
@@ -4621,7 +4621,7 @@ const ImportCustomersModal = ({ onClose, onImported, getAuthHeaders }) => {
     if (f.batch_id) fd.append('batch_id', f.batch_id);
     fd.append('plan', f.plan);
     try {
-      const r = await axios.post(`${API}/admin/future-skills/customers/import`, fd, {
+      const r = await fetchClient.post(`${API}/admin/future-skills/customers/import`, fd, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       toast.success(`Imported ${r.data.inserted} customers, skipped ${r.data.skipped}`);
@@ -4716,7 +4716,7 @@ const PaymentLinkModal = ({ trial, customer, onClose, getAuthHeaders }) => {
       };
       if (trial)    body.trial_id        = trial.id;
       if (customer) body.subscription_id = customer.id;
-      const r = await axios.post(`${API}/admin/future-skills/payment-link`, body, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/future-skills/payment-link`, body, { headers: getAuthHeaders() });
       setResult(r.data);
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to generate link');

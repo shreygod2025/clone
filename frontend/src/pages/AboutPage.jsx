@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Button } from '../components/ui/button';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 
 function AdvisorPhoto({ name, src }) {
@@ -130,7 +130,7 @@ const AboutPage = () => {
   useEffect(() => {
     const fetchPartnerSchools = async () => {
       try {
-        const response = await axios.get(`${API}/partner-schools`);
+        const response = await fetchClient.get(`${API}/partner-schools`);
         setPartnerSchools(response.data || []);
       } catch (error) {
         // Fallback
@@ -162,7 +162,7 @@ const AboutPage = () => {
     setSubmitting(true);
     try {
       // Submit to growth partners CRM
-      await axios.post(`${API}/growth-partners`, {
+      await fetchClient.post(`${API}/growth-partners`, {
         name: partnerForm.name,
         email: partnerForm.email,
         phone: partnerForm.phone || '',

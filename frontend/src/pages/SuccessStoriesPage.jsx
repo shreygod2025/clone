@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { Trophy, Star, Award, Sparkles, ArrowRight, ExternalLink } from 'lucide-react';
@@ -30,8 +30,8 @@ const SuccessStoriesPage = () => {
     const params = new URLSearchParams();
     if (filterLevel !== 'all') params.append('level', filterLevel);
     Promise.all([
-      axios.get(`${API}/public/success-stories?${params.toString()}`),
-      axios.get(`${API}/public/success-stories/stats/summary`).catch(() => ({ data: null })),
+      fetchClient.get(`${API}/public/success-stories?${params.toString()}`),
+      fetchClient.get(`${API}/public/success-stories/stats/summary`).catch(() => ({ data: null })),
     ]).then(([sRes, statsRes]) => {
       setStories(sRes.data || []);
       setStats(statsRes.data);

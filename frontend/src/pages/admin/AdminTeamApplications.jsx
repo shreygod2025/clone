@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from '../../components/ui/switch';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import CitySearch from '../../components/CitySearch';
 import PhoneInput from '../../components/PhoneInput';
 
@@ -144,7 +144,7 @@ const AdminTeamApplications = () => {
 
   const fetchRoles = async () => {
     try {
-      const res = await axios.get(`${API}/roles`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/roles`, { headers: getAuthHeaders() });
       setRoles(res.data || []);
     } catch (error) {
       console.error('Failed to fetch roles:', error);
@@ -153,7 +153,7 @@ const AdminTeamApplications = () => {
 
   const fetchTeamOnboardings = async () => {
     try {
-      const res = await axios.get(`${API}/team-onboarding`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/team-onboarding`, { headers: getAuthHeaders() });
       setTeamOnboardings(res.data || []);
     } catch (error) {
       console.error('Failed to fetch team onboardings:', error);
@@ -162,7 +162,7 @@ const AdminTeamApplications = () => {
 
   const fetchTeamRequirements = async () => {
     try {
-      const response = await axios.get(`${API}/team-requirements`, {
+      const response = await fetchClient.get(`${API}/team-requirements`, {
         headers: getAuthHeaders()
       });
       setTeamRequirements(response.data || []);
@@ -173,7 +173,7 @@ const AdminTeamApplications = () => {
 
   const fetchTeamUsers = async () => {
     try {
-      const response = await axios.get(`${API}/team-users`, {
+      const response = await fetchClient.get(`${API}/team-users`, {
         headers: getAuthHeaders()
       });
       setTeamUsers(response.data || []);
@@ -185,7 +185,7 @@ const AdminTeamApplications = () => {
   const fetchApplications = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/team-applications`, {
+      const response = await fetchClient.get(`${API}/team-applications`, {
         headers: getAuthHeaders()
       });
       setApplications(response.data || []);
@@ -199,7 +199,7 @@ const AdminTeamApplications = () => {
 
   const handleStatusChange = async (application, newStatus) => {
     try {
-      await axios.patch(`${API}/team-applications/${application.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${application.id}`, {
         status: newStatus
       }, {
         headers: getAuthHeaders()
@@ -207,7 +207,7 @@ const AdminTeamApplications = () => {
       
       // If moving to active, update activation timestamp
       if (newStatus === 'active') {
-        await axios.patch(`${API}/team-applications/${application.id}`, {
+        await fetchClient.patch(`${API}/team-applications/${application.id}`, {
           activated_at: new Date().toISOString()
         }, {
           headers: getAuthHeaders()
@@ -252,7 +252,7 @@ const AdminTeamApplications = () => {
         updateData.status = 'rejected';
       }
       
-      await axios.patch(`${API}/team-applications/${showTelephonicModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/team-applications/${showTelephonicModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
@@ -287,14 +287,14 @@ const AdminTeamApplications = () => {
         }
       };
       
-      await axios.patch(`${API}/team-applications/${showHRInterviewModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/team-applications/${showHRInterviewModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
       // Send email notification (if email exists)
       if (showHRInterviewModal.email) {
         try {
-          await axios.post(`${API}/team-applications/${showHRInterviewModal.id}/send-hr-interview-email`, {
+          await fetchClient.post(`${API}/team-applications/${showHRInterviewModal.id}/send-hr-interview-email`, {
             scheduled_at: hrInterviewData.scheduled_at,
             notes: hrInterviewData.notes
           }, { headers: getAuthHeaders() });
@@ -335,14 +335,14 @@ const AdminTeamApplications = () => {
         }
       };
       
-      await axios.patch(`${API}/team-applications/${showDeptHeadModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/team-applications/${showDeptHeadModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
       // Send notification to dept head
       if (selectedDeptHead?.email) {
         try {
-          await axios.post(`${API}/team-applications/${showDeptHeadModal.id}/notify-dept-head`, {
+          await fetchClient.post(`${API}/team-applications/${showDeptHeadModal.id}/notify-dept-head`, {
             dept_head_email: selectedDeptHead.email,
             dept_head_name: selectedDeptHead.name,
             applicant_name: showDeptHeadModal.name,
@@ -386,7 +386,7 @@ const AdminTeamApplications = () => {
         updateData.status = 'rejected';
       }
       
-      await axios.patch(`${API}/team-applications/${showHROutcomeModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/team-applications/${showHROutcomeModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
@@ -425,7 +425,7 @@ const AdminTeamApplications = () => {
         updateData.status = 'rejected';
       }
       
-      await axios.patch(`${API}/team-applications/${showDeptHeadOutcomeModal.id}`, updateData, {
+      await fetchClient.patch(`${API}/team-applications/${showDeptHeadOutcomeModal.id}`, updateData, {
         headers: getAuthHeaders()
       });
       
@@ -446,11 +446,11 @@ const AdminTeamApplications = () => {
     if (!showWelcomeEmailModal) return;
     
     try {
-      await axios.post(`${API}/team-applications/${showWelcomeEmailModal.id}/send-welcome-email`, {}, {
+      await fetchClient.post(`${API}/team-applications/${showWelcomeEmailModal.id}/send-welcome-email`, {}, {
         headers: getAuthHeaders()
       });
       
-      await axios.patch(`${API}/team-applications/${showWelcomeEmailModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showWelcomeEmailModal.id}`, {
         welcome_email_sent: true,
         welcome_email_sent_at: new Date().toISOString()
       }, { headers: getAuthHeaders() });
@@ -474,11 +474,11 @@ const AdminTeamApplications = () => {
     const selectedRole = roles.find(r => r.id === selectedRoleId);
     
     try {
-      const response = await axios.post(`${API}/team-applications/${showCreateAccountModal.id}/create-account`, {
+      const response = await fetchClient.post(`${API}/team-applications/${showCreateAccountModal.id}/create-account`, {
         role_id: selectedRoleId
       }, { headers: getAuthHeaders() });
       
-      await axios.patch(`${API}/team-applications/${showCreateAccountModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showCreateAccountModal.id}`, {
         admin_account_created: true,
         admin_role_id: selectedRoleId,
         admin_role_name: selectedRole?.name || ''
@@ -503,11 +503,11 @@ const AdminTeamApplications = () => {
     if (!showOfferLetterModal) return;
     
     try {
-      const response = await axios.post(`${API}/team-applications/${showOfferLetterModal.id}/generate-offer-letter`, {}, {
+      const response = await fetchClient.post(`${API}/team-applications/${showOfferLetterModal.id}/generate-offer-letter`, {}, {
         headers: getAuthHeaders()
       });
       
-      await axios.patch(`${API}/team-applications/${showOfferLetterModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showOfferLetterModal.id}`, {
         offer_letter_generated: true,
         offer_letter_url: response.data.url || ''
       }, { headers: getAuthHeaders() });
@@ -528,7 +528,7 @@ const AdminTeamApplications = () => {
   const handleToggleOnboardingStep = async (application, field) => {
     try {
       const currentValue = application[field] || false;
-      await axios.patch(`${API}/team-applications/${application.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${application.id}`, {
         [field]: !currentValue
       }, { headers: getAuthHeaders() });
       
@@ -559,7 +559,7 @@ const AdminTeamApplications = () => {
     }
     
     try {
-      await axios.patch(`${API}/team-applications/${showTrialPeriodModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showTrialPeriodModal.id}`, {
         trial_period: {
           duration: trialPeriodData.duration,
           start_date: trialPeriodData.start_date,
@@ -587,7 +587,7 @@ const AdminTeamApplications = () => {
     }
     
     try {
-      await axios.patch(`${API}/team-applications/${showExtendTrialModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showExtendTrialModal.id}`, {
         trial_period: {
           ...showExtendTrialModal.trial_period,
           extended: true,
@@ -609,14 +609,14 @@ const AdminTeamApplications = () => {
   // ACTIVE STAGE: Add to WhatsApp Group
   const handleWhatsAppGroupAdd = async (application) => {
     try {
-      await axios.patch(`${API}/team-applications/${application.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${application.id}`, {
         whatsapp_group_added: true,
         whatsapp_group_added_at: new Date().toISOString()
       }, { headers: getAuthHeaders() });
       
       // Optionally trigger WhatsApp notification
       try {
-        await axios.post(`${API}/team-applications/${application.id}/whatsapp-group-notification`, {}, {
+        await fetchClient.post(`${API}/team-applications/${application.id}/whatsapp-group-notification`, {}, {
           headers: getAuthHeaders()
         });
       } catch (waErr) {
@@ -639,7 +639,7 @@ const AdminTeamApplications = () => {
     }
     
     try {
-      await axios.patch(`${API}/team-applications/${showDiscontinueModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showDiscontinueModal.id}`, {
         status: 'past_member',
         exit_date: new Date().toISOString(),
         exit_reason: discontinueReason,
@@ -649,7 +649,7 @@ const AdminTeamApplications = () => {
       // Deactivate team user if exists
       if (showDiscontinueModal.admin_account_created) {
         try {
-          await axios.post(`${API}/team-applications/${showDiscontinueModal.id}/deactivate-account`, {}, {
+          await fetchClient.post(`${API}/team-applications/${showDiscontinueModal.id}/deactivate-account`, {}, {
             headers: getAuthHeaders()
           });
         } catch (deactErr) {
@@ -719,7 +719,7 @@ const AdminTeamApplications = () => {
       const formData = new FormData();
       formData.append('file', bulkUploadFile);
       
-      const response = await axios.post(`${API}/team-applications/bulk-upload`, formData, {
+      const response = await fetchClient.post(`${API}/team-applications/bulk-upload`, formData, {
         headers: {
           ...getAuthHeaders(),
         }
@@ -745,7 +745,7 @@ const AdminTeamApplications = () => {
       return;
     }
     try {
-      await axios.post(`${API}/team_applications/comment/${showCommentModal.id}`, 
+      await fetchClient.post(`${API}/team_applications/comment/${showCommentModal.id}`, 
         { text: newComment },
         { headers: getAuthHeaders() }
       );
@@ -767,7 +767,7 @@ const AdminTeamApplications = () => {
   const handleAssignLead = async (userId) => {
     if (!showAssignModal) return;
     try {
-      await axios.patch(`${API}/team-applications/${showAssignModal.id}`, {
+      await fetchClient.patch(`${API}/team-applications/${showAssignModal.id}`, {
         assigned_to: userId
       }, {
         headers: getAuthHeaders()
@@ -798,7 +798,7 @@ const AdminTeamApplications = () => {
       };
       delete submitData.countryCode;
       
-      await axios.post(`${API}/team-applications`, submitData, {
+      await fetchClient.post(`${API}/team-applications`, submitData, {
         headers: getAuthHeaders()
       });
       toast.success('Application added successfully');
@@ -827,12 +827,12 @@ const AdminTeamApplications = () => {
     }
     try {
       if (editingRequirement) {
-        await axios.patch(`${API}/team-requirements/${editingRequirement.id}`, requirementForm, {
+        await fetchClient.patch(`${API}/team-requirements/${editingRequirement.id}`, requirementForm, {
           headers: getAuthHeaders()
         });
         toast.success('Requirement updated');
       } else {
-        await axios.post(`${API}/team-requirements`, requirementForm, {
+        await fetchClient.post(`${API}/team-requirements`, requirementForm, {
           headers: getAuthHeaders()
         });
         toast.success('Requirement created');
@@ -856,7 +856,7 @@ const AdminTeamApplications = () => {
   const handleDeleteRequirement = async (id) => {
     if (!window.confirm('Delete this requirement?')) return;
     try {
-      await axios.delete(`${API}/team-requirements/${id}`, {
+      await fetchClient.delete(`${API}/team-requirements/${id}`, {
         headers: getAuthHeaders()
       });
       toast.success('Requirement deleted');
@@ -935,7 +935,7 @@ const AdminTeamApplications = () => {
   const handleCompleteStep = async () => {
     if (!showStepModal) return;
     try {
-      await axios.post(`${API}/team-onboarding/${showStepModal.onboardingId}/complete-step`, {
+      await fetchClient.post(`${API}/team-onboarding/${showStepModal.onboardingId}/complete-step`, {
         step: showStepModal.step,
         data: stepData
       }, { headers: getAuthHeaders() });
@@ -954,7 +954,7 @@ const AdminTeamApplications = () => {
       return;
     }
     try {
-      const res = await axios.post(`${API}/team-onboarding/${showActivateModal.id}/activate`, {
+      const res = await fetchClient.post(`${API}/team-onboarding/${showActivateModal.id}/activate`, {
         role_id: selectedRoleId
       }, { headers: getAuthHeaders() });
       toast.success(`Team member activated! Username: ${res.data.username}`);
@@ -974,7 +974,7 @@ const AdminTeamApplications = () => {
       return;
     }
     try {
-      await axios.post(`${API}/team-onboarding/${showDiscontinueModal.id}/discontinue`, {
+      await fetchClient.post(`${API}/team-onboarding/${showDiscontinueModal.id}/discontinue`, {
         reason: discontinueReason,
         exit_formalities: exitFormalities
       }, { headers: getAuthHeaders() });
@@ -996,7 +996,7 @@ const AdminTeamApplications = () => {
     setShowReportsModal(member);
     setReportLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/reports/team-member/${member.team_user_id}`, {
+      const res = await fetchClient.get(`${API}/admin/reports/team-member/${member.team_user_id}`, {
         headers: getAuthHeaders()
       });
       setReportData(res.data);

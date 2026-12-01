@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -88,13 +88,13 @@ const SchoolReports = () => {
       setLoading(true);
       setError('');
       try {
-        const res = await axios.get(
+        const res = await fetchClient.get(
           `${API}/api/schools/${schoolId}/reports?${buildParams().toString()}`,
           { headers: getAuthHeaders(), signal: controller.signal }
         );
         if (!cancelled) setData(res.data);
       } catch (err) {
-        if (cancelled || axios.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
+        if (cancelled || fetchClient.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
         const msg = err?.response?.data?.detail || err?.message || 'Failed to load reports';
         setError(msg);
         toast.error(msg);
@@ -110,7 +110,7 @@ const SchoolReports = () => {
   const refreshManual = async () => {
     setRefreshing(true);
     try {
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/api/schools/${schoolId}/reports?${buildParams().toString()}`,
         { headers: getAuthHeaders() }
       );
@@ -132,7 +132,7 @@ const SchoolReports = () => {
     setExporting(true);
     try {
       // Pull the FULL filtered set (bypass pagination) for a complete CSV
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/api/schools/${schoolId}/reports?${buildParams({ page: 1, per_page: 5000 }).toString()}`,
         { headers: getAuthHeaders() }
       );

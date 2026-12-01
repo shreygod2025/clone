@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { CheckCircle2, XCircle, Loader2, Ban } from 'lucide-react';
@@ -117,14 +117,14 @@ export default function SubmissionReviewDialog({ target, onClose, onSaved, heade
     setSaving(true);
     try {
       if (bulkIds) {
-        const res = await axios.post(`${API}/admin/techfest/submissions/bulk-review`,
+        const res = await fetchClient.post(`${API}/admin/techfest/submissions/bulk-review`,
           { ids: bulkIds, decision: target.decision, remarks: remarks.trim() }, { headers });
         toast.success(`${res.data.updated} submission(s) marked ${statusLabel(target.decision)} · emails sending in background`);
         const { review_status, judge_remarks, reviewed_by, reviewed_at } = res.data;
         bulkIds.forEach((id) => onSaved(id, { review_status, judge_remarks, reviewed_by, reviewed_at }));
         target.onBulkDone?.();
       } else {
-        const res = await axios.patch(`${API}/admin/techfest/submissions/${target.sub._id}/review`,
+        const res = await fetchClient.patch(`${API}/admin/techfest/submissions/${target.sub._id}/review`,
           { decision: target.decision, remarks: remarks.trim() }, { headers });
         toast.success(`${copy.done}${target.decision === 'final_rejected' ? ' · use Send Mail to email rejected teams' : res.data?.email_sent ? ' · email sent to team lead' : ' · email could not be sent'}`);
         onSaved(target.sub._id, { ...res.data, ...(res.data?.email_sent ? { review_email_sent_at: res.data.reviewed_at } : {}) });

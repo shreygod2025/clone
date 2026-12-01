@@ -8,7 +8,7 @@
  * re-upload it.
  */
 import { useRef, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Upload, Image as ImageIcon, X, Link as LinkIcon } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -29,7 +29,7 @@ export default function ImageUploadField({ value, onChange, label, hint, testId,
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await axios.post(`${API}/upload/image`, fd, {
+      const res = await fetchClient.post(`${API}/upload/image`, fd, {
         headers: { ...(getAuthHeaders ? getAuthHeaders() : {}), 'Content-Type': 'multipart/form-data' },
       });
       if (res.data?.url) {

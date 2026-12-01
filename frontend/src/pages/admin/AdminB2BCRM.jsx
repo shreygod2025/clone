@@ -17,7 +17,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -172,7 +172,7 @@ export default function AdminB2BCRM() {
   const fetchLeads = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/b2b-crm/leads`, {
+      const res = await fetchClient.get(`${API}/b2b-crm/leads`, {
         headers: getAuthHeaders(),
         params: {
           search: search || undefined,
@@ -196,7 +196,7 @@ export default function AdminB2BCRM() {
   const fetchAssignees = useCallback(async () => {
     setLoadingAssignees(true);
     try {
-      const res = await axios.get(`${API}/b2b-crm/assignees`, {
+      const res = await fetchClient.get(`${API}/b2b-crm/assignees`, {
         headers: getAuthHeaders(),
       });
       setAssignees(res.data?.assignees || []);
@@ -211,7 +211,7 @@ export default function AdminB2BCRM() {
   const fetchTracksheet = useCallback(async () => {
     setTracksheetLoading(true);
     try {
-      const res = await axios.get(`${API}/b2b-crm/tracksheet`, {
+      const res = await fetchClient.get(`${API}/b2b-crm/tracksheet`, {
         headers: getAuthHeaders(),
         params: {
           range: trackDateFilter,
@@ -400,7 +400,7 @@ export default function AdminB2BCRM() {
         demo_type: editLeadForm.demo_type || 'offline',
         demo_link: editLeadForm.demo_link || '',
       };
-      await axios.put(`${API}/b2b-crm/leads/${showEditLeadModal.id}`, payload, {
+      await fetchClient.put(`${API}/b2b-crm/leads/${showEditLeadModal.id}`, payload, {
         headers: getAuthHeaders(),
       });
       toast.success('B2B lead updated successfully');
@@ -426,7 +426,7 @@ export default function AdminB2BCRM() {
     if (!showMeetingDoneModal) return;
     setSavingMeetingDone(true);
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/b2b-crm/leads/${showMeetingDoneModal.id}/log-demo`,
         {
           demo_status: meetingDoneData.outcome,
@@ -466,7 +466,7 @@ export default function AdminB2BCRM() {
     setSavingScheduleMeeting(true);
     try {
       const isoTime = `${scheduleMeetingData.date}T${scheduleMeetingData.time || '10:00'}:00`;
-      await axios.post(
+      await fetchClient.post(
         `${API}/b2b-crm/leads/${showScheduleMeetingModal.id}/schedule-demo`,
         {
           scheduled_demo_at: isoTime,
@@ -503,7 +503,7 @@ export default function AdminB2BCRM() {
     }
     setSavingTicket(true);
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/b2b-crm/leads/${showTicketModal.id}/ticket`,
         ticketData,
         { headers: getAuthHeaders() }
@@ -531,7 +531,7 @@ export default function AdminB2BCRM() {
     }
     setSavingFollowup(true);
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/b2b-crm/leads/${showFollowupModal.id}/schedule-followup`,
         {
           next_followup_at: followupTime,
@@ -567,7 +567,7 @@ export default function AdminB2BCRM() {
     }
     setSendingMail(true);
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/b2b-crm/leads/${showMailModal.id}/comments`,
         { text: `✉️ Email sent to ${mailData.to}: "${mailData.subject}"` },
         { headers: getAuthHeaders() }
@@ -595,7 +595,7 @@ export default function AdminB2BCRM() {
     }
     setSavingComment(true);
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/b2b-crm/leads/${showNoteModal.id}/comments`,
         { text: newComment.trim() },
         { headers: getAuthHeaders() }
@@ -627,7 +627,7 @@ export default function AdminB2BCRM() {
     if (!showLostModal) return;
     setSavingLost(true);
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/b2b-crm/leads/${showLostModal.id}/status`,
         { status: 'lost', notes: lostNotes.trim(), lost_reason: lostReason },
         { headers: getAuthHeaders() }
@@ -646,7 +646,7 @@ export default function AdminB2BCRM() {
   const handleArchiveLead = async (lead) => {
     if (!window.confirm(`Archive B2B lead "${lead.school_name || lead.name}"?`)) return;
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/b2b-crm/leads/${lead.id}/status`,
         { status: 'archived', notes: 'Lead archived' },
         { headers: getAuthHeaders() }
@@ -667,7 +667,7 @@ export default function AdminB2BCRM() {
     if (!showDeleteModal) return;
     setDeletingLead(true);
     try {
-      await axios.delete(`${API}/b2b-crm/leads/${showDeleteModal.id}`, {
+      await fetchClient.delete(`${API}/b2b-crm/leads/${showDeleteModal.id}`, {
         headers: getAuthHeaders(),
       });
       toast.success('Lead permanently deleted');
@@ -695,7 +695,7 @@ export default function AdminB2BCRM() {
     setSavingAssign(true);
     try {
       if (showAssignModal === 'bulk') {
-        await axios.post(
+        await fetchClient.post(
           `${API}/b2b-crm/leads/bulk-assign`,
           { lead_ids: selectedLeadIds, assigned_to: selectedAssigneeId, notes: assignmentNote },
           { headers: getAuthHeaders() }
@@ -703,7 +703,7 @@ export default function AdminB2BCRM() {
         toast.success(`Assigned ${selectedLeadIds.length} leads`);
         setSelectedLeadIds([]);
       } else {
-        await axios.post(
+        await fetchClient.post(
           `${API}/b2b-crm/leads/${showAssignModal.id}/assign`,
           { assigned_to: selectedAssigneeId, notes: assignmentNote },
           { headers: getAuthHeaders() }
@@ -741,7 +741,7 @@ export default function AdminB2BCRM() {
         demo_link: newLeadForm.demo_link || '',
         next_followup_at: newLeadForm.followup_scheduled && newLeadForm.next_followup_at ? newLeadForm.next_followup_at : null,
       };
-      await axios.post(`${API}/b2b-crm/leads`, payload, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/b2b-crm/leads`, payload, { headers: getAuthHeaders() });
       toast.success('B2B lead added successfully');
       setShowAddLeadModal(false);
       setNewLeadForm({
@@ -774,7 +774,7 @@ export default function AdminB2BCRM() {
       if (importAssignMode === 'auto') fd.append('auto_pool', importAutoPool.join(','));
       if (importBatchName.trim()) fd.append('batch_name', importBatchName.trim());
 
-      const res = await axios.post(`${API}/b2b-crm/import-excel`, fd, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/b2b-crm/import-excel`, fd, { headers: getAuthHeaders() });
       const dup = res.data?.duplicates ? `, ${res.data.duplicates} duplicates skipped` : '';
       toast.success(`Imported ${res.data?.inserted || 0} B2B leads into "${res.data?.batch_name}"${dup}`);
       setShowImportModal(false);
@@ -793,7 +793,7 @@ export default function AdminB2BCRM() {
 
   const downloadSampleTemplate = async () => {
     try {
-      const r = await axios.get(`${API}/b2b-crm/sample-template.xlsx`, {
+      const r = await fetchClient.get(`${API}/b2b-crm/sample-template.xlsx`, {
         headers: getAuthHeaders(),
         responseType: 'blob',
       });

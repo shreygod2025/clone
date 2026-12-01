@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Card } from '../../components/ui/card';
 import {
@@ -37,7 +37,7 @@ const AdminProjects = ({ embedded = false }) => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/projects`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/projects`, { headers: getAuthHeaders() });
       setProjects(res.data || []);
     } catch {
       toast.error('Failed to load projects');
@@ -46,7 +46,7 @@ const AdminProjects = ({ embedded = false }) => {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    axios.get(`${API}/team-users`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
       .then(r => setUsers(r.data || []))
       .catch(() => {});
   }, [getAuthHeaders]);
@@ -56,7 +56,7 @@ const AdminProjects = ({ embedded = false }) => {
   const handleCreate = async () => {
     if (!form.name.trim()) { toast.error('Name is required'); return; }
     try {
-      await axios.post(`${API}/projects`, {
+      await fetchClient.post(`${API}/projects`, {
         ...form,
         start_date: form.start_date || null,
         end_date: form.end_date || null,
@@ -73,7 +73,7 @@ const AdminProjects = ({ embedded = false }) => {
   const deleteProject = async (p) => {
     if (!window.confirm(`Delete project "${p.name}"? Tasks will be unlinked.`)) return;
     try {
-      await axios.delete(`${API}/projects/${p.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/projects/${p.id}`, { headers: getAuthHeaders() });
       toast.success('Project deleted');
       load();
     } catch (e) {

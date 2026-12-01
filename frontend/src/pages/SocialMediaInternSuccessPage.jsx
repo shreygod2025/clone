@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { Check, Loader2, Instagram, Youtube, ArrowRight, Home, Calendar, Phone, Shield } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -38,7 +38,7 @@ export default function SocialMediaInternSuccessPage() {
 
     const verify = async () => {
       try {
-        const res = await axios.get(`${API}/social-media-intern/verify/${leadId}`);
+        const res = await fetchClient.get(`${API}/social-media-intern/verify/${leadId}`);
         setLead(res.data.lead);
         setStatus(res.data.status);
         if (res.data.status === 'PAID' || res.data.lead?.crm_status === 'converted' || res.data.lead?.crm_status === 'seat_reserved') {

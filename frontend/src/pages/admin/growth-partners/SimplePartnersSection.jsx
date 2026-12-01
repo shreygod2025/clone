@@ -11,7 +11,7 @@
  * - Expand a partner row to see each assigned school with quick contact info
  */
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Plus, RefreshCw, Search, ChevronDown, ChevronRight, Building2, Trash2,
@@ -55,10 +55,10 @@ const PartnerModal = ({ open, partner, type, onClose, onSaved }) => {
     setSaving(true);
     try {
       if (partner?.id) {
-        await axios.patch(`${API}/simple-partners/${partner.id}`, form, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/simple-partners/${partner.id}`, form, { headers: getAuthHeaders() });
         toast.success('Partner updated');
       } else {
-        await axios.post(`${API}/simple-partners`, { ...form, type }, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/simple-partners`, { ...form, type }, { headers: getAuthHeaders() });
         toast.success('Partner added');
       }
       onSaved();
@@ -160,7 +160,7 @@ const AssignSchoolsModal = ({ open, partner, allSchools, onClose, onSaved }) => 
   const submit = async () => {
     setSaving(true);
     try {
-      await axios.post(
+      await fetchClient.post(
         `${API}/simple-partners/${partner.id}/schools`,
         { school_ids: Array.from(selected) },
         { headers: getAuthHeaders() },
@@ -233,7 +233,7 @@ const PartnerRow = ({ partner, onEdit, onDelete, onAssignSchools, onKpisChanged 
   const loadKpis = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/simple-partners/${partner.id}/kpis`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/simple-partners/${partner.id}/kpis`, { headers: getAuthHeaders() });
       setKpis(res.data);
       onKpisChanged?.(partner.id, res.data);
     } catch (e) {
@@ -361,8 +361,8 @@ export default function SimplePartnersSection({ type }) {
     setLoading(true);
     try {
       const [pRes, sRes] = await Promise.all([
-        axios.get(`${API}/simple-partners?type=${type}`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/schools/inquiries?limit=1000`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/simple-partners?type=${type}`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/schools/inquiries?limit=1000`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
       ]);
       setPartners(pRes.data || []);
       const sData = Array.isArray(sRes.data) ? sRes.data : (sRes.data?.inquiries || sRes.data?.schools || sRes.data?.items || []);
@@ -379,7 +379,7 @@ export default function SimplePartnersSection({ type }) {
   const handleDelete = async (p) => {
     if (!window.confirm(`Delete ${p.name}? This does not delete their assigned schools.`)) return;
     try {
-      await axios.delete(`${API}/simple-partners/${p.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/simple-partners/${p.id}`, { headers: getAuthHeaders() });
       toast.success('Partner deleted');
       fetchAll();
     } catch (e) {

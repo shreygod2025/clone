@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -48,7 +48,7 @@ const AdminInquiryLeads = () => {
       if (statusFilter) params.append('status', statusFilter);
       if (params.toString()) url += `?${params.toString()}`;
       
-      const response = await axios.get(url, {
+      const response = await fetchClient.get(url, {
         headers: getAuthHeaders()
       });
       setLeads(response.data);
@@ -61,7 +61,7 @@ const AdminInquiryLeads = () => {
 
   const updateStatus = async (leadId, newStatus) => {
     try {
-      await axios.patch(`${API}/inquiry/leads/${leadId}`, { status: newStatus }, {
+      await fetchClient.patch(`${API}/inquiry/leads/${leadId}`, { status: newStatus }, {
         headers: getAuthHeaders()
       });
       toast.success('Status updated');

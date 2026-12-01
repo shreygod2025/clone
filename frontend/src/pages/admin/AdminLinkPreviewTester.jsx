@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Link2, Search, AlertTriangle, CheckCircle2, ExternalLink,
@@ -39,7 +39,7 @@ const AdminLinkPreviewTester = () => {
     }
     setLoading(true); setError(''); setData(null);
     try {
-      const res = await axios.get(`${API}/admin/link-preview`, {
+      const res = await fetchClient.get(`${API}/admin/link-preview`, {
         params: { url: target },
         headers: getAuthHeaders(),
       });

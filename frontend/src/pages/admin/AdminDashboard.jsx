@@ -11,7 +11,7 @@ import {
   CheckSquare, FolderKanban, Bell, Trophy
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import WhatsAppLinkDialog from '../../components/admin/WhatsAppLinkDialog';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
@@ -279,8 +279,8 @@ const NotificationBell = () => {
   const load = useCallback(async () => {
     try {
       const [l, c] = await Promise.all([
-        axios.get(`${API}/notifications?limit=20`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/notifications/unread-count`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/notifications?limit=20`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/notifications/unread-count`, { headers: getAuthHeaders() }),
       ]);
       setItems(l.data || []);
       setUnread(c.data?.count || 0);
@@ -295,14 +295,14 @@ const NotificationBell = () => {
 
   const markRead = async (id) => {
     try {
-      await axios.patch(`${API}/notifications/${id}/read`, {}, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/notifications/${id}/read`, {}, { headers: getAuthHeaders() });
       load();
     } catch { /* noop */ }
   };
 
   const markAll = async () => {
     try {
-      await axios.post(`${API}/notifications/read-all`, {}, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/notifications/read-all`, {}, { headers: getAuthHeaders() });
       load();
     } catch { /* noop */ }
   };
@@ -374,7 +374,7 @@ const SuccessStoriesWidget = ({ totalCount }) => {
   const [stats, setStats] = useState(null);
 
   useEffect(() => {
-    axios.get(`${API}/success-stories/stats`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/success-stories/stats`, { headers: getAuthHeaders() })
       .then(r => setStats(r.data))
       .catch(() => setStats(null));
   }, [getAuthHeaders]);
@@ -444,7 +444,7 @@ const MyKpisWidget = () => {
 
   useEffect(() => {
     setLoading(true);
-    axios.get(`${API}/me/performance?scope=${scope}`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/me/performance?scope=${scope}`, { headers: getAuthHeaders() })
       .then(r => setData(r.data))
       .catch(() => setData(null))
       .finally(() => setLoading(false));
@@ -513,7 +513,7 @@ const TodaysTasksWidget = () => {
   const [editingTask, setEditingTask] = useState(null);
 
   const reload = () => {
-    axios.get(`${API}/tasks/today`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/tasks/today`, { headers: getAuthHeaders() })
       .then(r => {
         setToday(r.data?.today || []);
         setThisWeek(r.data?.this_week || []);
@@ -531,7 +531,7 @@ const TodaysTasksWidget = () => {
   const deleteTask = async (t) => {
     if (!window.confirm(`Delete task "${t.title}"?`)) return;
     try {
-      await axios.delete(`${API}/tasks/${t.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/tasks/${t.id}`, { headers: getAuthHeaders() });
       reload();
     } catch { /* noop */ }
   };
@@ -649,7 +649,7 @@ const AdminDashboard = () => {
 
   const fetchStats = async (options = {}) => {
     try {
-      const response = await axios.get(`${API}/dashboard/stats`, {
+      const response = await fetchClient.get(`${API}/dashboard/stats`, {
         headers: getAuthHeaders()
       });
       setStats(response.data);

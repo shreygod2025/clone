@@ -11,7 +11,7 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -217,7 +217,7 @@ const EducatorProfile = () => {
   const fetchProfile = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/educator/profile`, {
+      const res = await fetchClient.get(`${API}/educator/profile`, {
         headers: getAuthHeaders()
       });
       setProfile(res.data);
@@ -266,7 +266,7 @@ const EducatorProfile = () => {
         ...formData,
         skills: formData.skills.split(',').map(s => s.trim()).filter(Boolean)
       };
-      await axios.patch(`${API}/educator/profile`, updateData, {
+      await fetchClient.patch(`${API}/educator/profile`, updateData, {
         headers: getAuthHeaders()
       });
       toast.success('Profile updated successfully');
@@ -282,7 +282,7 @@ const EducatorProfile = () => {
   const handleSaveBankDetails = async () => {
     setSaving(true);
     try {
-      await axios.patch(`${API}/educator/profile/bank-details`, bankData, {
+      await fetchClient.patch(`${API}/educator/profile/bank-details`, bankData, {
         headers: getAuthHeaders()
       });
       toast.success('Bank details updated. They will be verified soon.');
@@ -297,7 +297,7 @@ const EducatorProfile = () => {
   const handleSaveDocuments = async () => {
     setSaving(true);
     try {
-      await axios.patch(`${API}/educator/profile/documents`, docData, {
+      await fetchClient.patch(`${API}/educator/profile/documents`, docData, {
         headers: getAuthHeaders()
       });
       toast.success('Documents updated. They will be verified soon.');
@@ -347,7 +347,7 @@ const EducatorProfile = () => {
       const fd = new FormData();
       fd.append('doc_type', docType);
       fd.append('file', file);
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/educator/profile/documents/upload`,
         fd,
         { headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' } },
@@ -376,7 +376,7 @@ const EducatorProfile = () => {
   const deleteDocument = async (docType) => {
     if (!window.confirm(`Delete ${DOC_LABELS[docType] || 'this document'}?`)) return;
     try {
-      await axios.delete(
+      await fetchClient.delete(
         `${API}/educator/profile/documents/${docType}`,
         { headers: getAuthHeaders() },
       );

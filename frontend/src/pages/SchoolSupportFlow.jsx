@@ -5,7 +5,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -97,7 +97,7 @@ const SchoolSupportFlow = ({ onBack }) => {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/support/school-query`, {
+      await fetchClient.post(`${API}/support/school-query`, {
         category,
         sub_category: subCategory,
         sub_sub_category: subSubCategory,

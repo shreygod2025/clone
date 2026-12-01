@@ -16,7 +16,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { ArrowLeft, Calendar, School, Award, ExternalLink, Play, Share2 } from 'lucide-react';
 
@@ -118,7 +118,7 @@ export default function SuccessStoryDetailPage() {
     const load = async () => {
       setLoading(true); setNotFound(false);
       try {
-        const { data } = await axios.get(`${API}/public/success-stories/by-slug/${encodeURIComponent(slug)}`);
+        const { data } = await fetchClient.get(`${API}/public/success-stories/by-slug/${encodeURIComponent(slug)}`);
         if (!cancelled) setStory(data);
       } catch (err) {
         if (!cancelled) setNotFound(true);

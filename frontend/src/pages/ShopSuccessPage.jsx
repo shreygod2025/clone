@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle2, Loader2, Truck, ExternalLink, ArrowRight, AlertTriangle } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 
@@ -25,7 +25,7 @@ const ShopSuccessPage = () => {
     const poll = async () => {
       attempts += 1;
       try {
-        const res = await axios.get(`${API}/shop/verify/${orderId}`);
+        const res = await fetchClient.get(`${API}/shop/verify/${orderId}`);
         const o = res.data?.order;
         if (cancelled) return;
         if (res.data?.status === 'PAID') {
@@ -35,7 +35,7 @@ const ShopSuccessPage = () => {
           sessionStorage.removeItem('oll_shop_pending_order');
           // Fetch POs
           try {
-            const det = await axios.get(`${API}/shop/order/${orderId}`);
+            const det = await fetchClient.get(`${API}/shop/order/${orderId}`);
             setPos(det.data?.purchase_orders || []);
           } catch {
             /* ignore */

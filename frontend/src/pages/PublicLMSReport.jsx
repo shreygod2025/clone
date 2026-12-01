@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { GraduationCap, ShieldCheck } from 'lucide-react';
 import { LMSReportBody } from '../components/LMSReportBody';
 
@@ -28,7 +28,7 @@ const PublicLMSReport = () => {
       const params = new URLSearchParams();
       if (month && month !== 'all') params.append('month', month);
       if (selectedClass && selectedClass !== 'all') params.append('class_id', selectedClass);
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/api/public/lms-report/${token}?${params.toString()}`
       );
       setData(res.data);

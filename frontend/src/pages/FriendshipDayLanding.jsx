@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Check, ArrowRight, Loader2, ShieldCheck, MapPin, Calendar, Sparkles,
@@ -60,7 +60,7 @@ const FriendshipDayLanding = () => {
 
   // Fetch workshops + centers
   useEffect(() => {
-    axios.get(`${API}/friendship-day/catalog`)
+    fetchClient.get(`${API}/friendship-day/catalog`)
       .then(r => setCatalog(r.data || { workshops: [], centers: [] }))
       .catch(() => toast.error('Could not load workshop details'));
   }, []);
@@ -99,14 +99,14 @@ const FriendshipDayLanding = () => {
     }
     setBusy(true);
     try {
-      const reg = await axios.post(`${API}/friendship-day/register`, {
+      const reg = await fetchClient.post(`${API}/friendship-day/register`, {
         ...form,
         phone: form.phone.replace(/\D/g, ''),
         age: parseInt(form.age, 10),
       });
       const registrationId = reg.data.registration_id;
 
-      const init = await axios.post(`${API}/friendship-day/initiate-payment`, {
+      const init = await fetchClient.post(`${API}/friendship-day/initiate-payment`, {
         registration_id: registrationId,
         frontend_url: window.location.origin,
       });

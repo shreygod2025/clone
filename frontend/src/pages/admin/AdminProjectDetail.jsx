@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -55,12 +55,12 @@ const AdminProjectDetail = () => {
     setLoading(true);
     try {
       const [p, t, ms, k, ex] = await Promise.all([
-        axios.get(`${API}/projects/${id}`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/tasks?filter=all&project_id=${id}`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/projects/${id}/milestones`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/projects/${id}/kb`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/projects/${id}`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/tasks?filter=all&project_id=${id}`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/projects/${id}/milestones`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/projects/${id}/kb`, { headers: getAuthHeaders() }),
         // Best-effort — projects without any expenses just return count/total=0.
-        axios.get(`${API}/school-expenses/project/${id}`, { headers: getAuthHeaders() })
+        fetchClient.get(`${API}/school-expenses/project/${id}`, { headers: getAuthHeaders() })
           .catch(() => ({ data: { count: 0, total: 0, expenses: [] } })),
       ]);
       setProject(p.data);
@@ -78,7 +78,7 @@ const AdminProjectDetail = () => {
   const deleteTaskFn = async (task) => {
     if (!window.confirm(`Delete task "${task.title}"?`)) return;
     try {
-      await axios.delete(`${API}/tasks/${task.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/tasks/${task.id}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
       load();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -450,7 +450,7 @@ const MilestonesTab = ({ milestones, projectId, onRefresh, getAuthHeaders }) => 
   const create = async () => {
     if (!form.title.trim()) return toast.error('Title required');
     try {
-      await axios.post(`${API}/projects/${projectId}/milestones`, form, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/projects/${projectId}/milestones`, form, { headers: getAuthHeaders() });
       toast.success('Milestone added');
       setCreating(false);
       setForm({ title: '', description: '', due_date: '', status: 'pending' });
@@ -460,7 +460,7 @@ const MilestonesTab = ({ milestones, projectId, onRefresh, getAuthHeaders }) => 
 
   const updateStatus = async (ms, status) => {
     try {
-      await axios.patch(`${API}/projects/milestones/${ms.id}`, { status }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/projects/milestones/${ms.id}`, { status }, { headers: getAuthHeaders() });
       onRefresh();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
   };
@@ -468,7 +468,7 @@ const MilestonesTab = ({ milestones, projectId, onRefresh, getAuthHeaders }) => 
   const remove = async (ms) => {
     if (!window.confirm('Delete milestone?')) return;
     try {
-      await axios.delete(`${API}/projects/milestones/${ms.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/projects/milestones/${ms.id}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
       onRefresh();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -543,7 +543,7 @@ const KbTab = ({ entries, projectId, onRefresh, getAuthHeaders }) => {
   const create = async () => {
     if (!form.title.trim()) return toast.error('Title required');
     try {
-      await axios.post(`${API}/projects/${projectId}/kb`, form, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/projects/${projectId}/kb`, form, { headers: getAuthHeaders() });
       toast.success('Added');
       setCreating(false);
       setForm({ type: 'note', title: '', content: '', url: '', is_pinned: false });
@@ -553,7 +553,7 @@ const KbTab = ({ entries, projectId, onRefresh, getAuthHeaders }) => {
 
   const togglePin = async (entry) => {
     try {
-      await axios.patch(`${API}/projects/kb/${entry.id}`, { is_pinned: !entry.is_pinned }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/projects/kb/${entry.id}`, { is_pinned: !entry.is_pinned }, { headers: getAuthHeaders() });
       onRefresh();
     } catch { /* noop */ }
   };
@@ -561,7 +561,7 @@ const KbTab = ({ entries, projectId, onRefresh, getAuthHeaders }) => {
   const remove = async (entry) => {
     if (!window.confirm('Delete this entry?')) return;
     try {
-      await axios.delete(`${API}/projects/kb/${entry.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/projects/kb/${entry.id}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
       onRefresh();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
@@ -679,7 +679,7 @@ const EditProjectModal = ({ project, onClose, onSaved, getAuthHeaders, currentUs
   const [memberSearch, setMemberSearch] = useState('');
 
   useEffect(() => {
-    axios.get(`${API}/team-users`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
       .then(r => setUsers(r.data || []))
       .catch(() => setUsers([]));
   }, [getAuthHeaders]);
@@ -697,7 +697,7 @@ const EditProjectModal = ({ project, onClose, onSaved, getAuthHeaders, currentUs
     if (!form.name.trim()) { toast.error('Project name is required'); return; }
     setSaving(true);
     try {
-      await axios.patch(`${API}/projects/${project.id}`, {
+      await fetchClient.patch(`${API}/projects/${project.id}`, {
         name: form.name.trim(),
         description: form.description,
         color: form.color,
@@ -718,7 +718,7 @@ const EditProjectModal = ({ project, onClose, onSaved, getAuthHeaders, currentUs
     if (!window.confirm(`Delete "${project.name}"? All tasks under this project keep their data but lose the project link.`)) return;
     setSaving(true);
     try {
-      await axios.delete(`${API}/projects/${project.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/projects/${project.id}`, { headers: getAuthHeaders() });
       toast.success('Project deleted');
       window.location.href = '/admin/projects';
     } catch (e) {

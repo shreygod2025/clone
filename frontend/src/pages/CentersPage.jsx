@@ -4,7 +4,7 @@ import { Helmet } from 'react-helmet-async';
 import { Building2, MapPin, Phone, Mail, ExternalLink, Calendar, ArrowRight } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 
@@ -25,8 +25,8 @@ const CentersPage = () => {
     setLoading(true);
     try {
       const [centersRes, citiesRes] = await Promise.all([
-        axios.get(`${API}/centers`),
-        axios.get(`${API}/cities`)
+        fetchClient.get(`${API}/centers`),
+        fetchClient.get(`${API}/cities`)
       ]);
       setCenters(centersRes.data.filter(c => c.is_active));
       setCities(citiesRes.data.filter(c => c.is_active && c.has_center));

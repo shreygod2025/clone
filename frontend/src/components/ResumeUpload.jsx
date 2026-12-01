@@ -7,7 +7,7 @@
  * input alongside so applicants can paste a hosted link if uploading fails.
  */
 import { useRef, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Upload, Loader2, CheckCircle2, X } from 'lucide-react';
 
 const API = process.env.REACT_APP_BACKEND_URL;
@@ -32,7 +32,7 @@ export default function ResumeUpload({ value, onChange, testId = 'resume-upload'
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await axios.post(`${API}/api/educators/apply/upload-resume`, fd, {
+      const res = await fetchClient.post(`${API}/api/educators/apply/upload-resume`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       onChange && onChange(res.data?.url || '');

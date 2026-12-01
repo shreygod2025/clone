@@ -8,7 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Switch } from '../../components/ui/switch';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -40,7 +40,7 @@ const AdminFAQs = () => {
   const fetchFaqs = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/faqs`, {
+      const response = await fetchClient.get(`${API}/faqs`, {
         headers: getAuthHeaders()
       });
       setFaqs(response.data);
@@ -60,12 +60,12 @@ const AdminFAQs = () => {
 
     try {
       if (editingFaq) {
-        await axios.patch(`${API}/faqs/${editingFaq.id}`, formData, {
+        await fetchClient.patch(`${API}/faqs/${editingFaq.id}`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('FAQ updated successfully');
       } else {
-        await axios.post(`${API}/faqs`, formData, {
+        await fetchClient.post(`${API}/faqs`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('FAQ created successfully');
@@ -84,7 +84,7 @@ const AdminFAQs = () => {
     if (!window.confirm('Are you sure you want to delete this FAQ?')) return;
 
     try {
-      await axios.delete(`${API}/faqs/${id}`, {
+      await fetchClient.delete(`${API}/faqs/${id}`, {
         headers: getAuthHeaders()
       });
       toast.success('FAQ deleted');

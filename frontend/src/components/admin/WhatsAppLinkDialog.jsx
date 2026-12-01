@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
@@ -30,7 +30,7 @@ export default function WhatsAppLinkDialog({ open, onClose, getAuthHeaders }) {
   const start = async () => {
     setLoading(true);
     try {
-      const { data } = await axios.post(`${API}/admin/whatsapp-link/start`, {}, { headers: getAuthHeaders() });
+      const { data } = await fetchClient.post(`${API}/admin/whatsapp-link/start`, {}, { headers: getAuthHeaders() });
       setCode(data.code);
       setWaNumber(data.whatsapp_number);
       setExpiresAt(new Date(data.expires_at));
@@ -51,7 +51,7 @@ export default function WhatsAppLinkDialog({ open, onClose, getAuthHeaders }) {
     }
     setDirectLoading(true);
     try {
-      const { data } = await axios.post(
+      const { data } = await fetchClient.post(
         `${API}/admin/whatsapp-link/direct`,
         { phone: digits },
         { headers: getAuthHeaders() }
@@ -72,7 +72,7 @@ export default function WhatsAppLinkDialog({ open, onClose, getAuthHeaders }) {
   const unlink = async () => {
     if (!window.confirm('Unlink your WhatsApp from this account?')) return;
     try {
-      await axios.post(`${API}/admin/whatsapp-link/unlink`, {}, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/admin/whatsapp-link/unlink`, {}, { headers: getAuthHeaders() });
       setLinked(false);
       setLinkedPhone('');
       setDirectPhone('');
@@ -86,7 +86,7 @@ export default function WhatsAppLinkDialog({ open, onClose, getAuthHeaders }) {
 
   const checkStatus = async () => {
     try {
-      const { data } = await axios.get(`${API}/admin/whatsapp-link/status`, { headers: getAuthHeaders() });
+      const { data } = await fetchClient.get(`${API}/admin/whatsapp-link/status`, { headers: getAuthHeaders() });
       if (data.linked) {
         setLinked(true);
         setLinkedPhone(data.whatsapp_phone || '');
@@ -108,7 +108,7 @@ export default function WhatsAppLinkDialog({ open, onClose, getAuthHeaders }) {
       const already = await checkStatus();
       if (!already) {
         // Status also returns pending_code if one exists — only create new when none present
-        const { data } = await axios.get(`${API}/admin/whatsapp-link/status`, { headers: getAuthHeaders() });
+        const { data } = await fetchClient.get(`${API}/admin/whatsapp-link/status`, { headers: getAuthHeaders() });
         if (!data.pending_code) await start();
       }
     })();

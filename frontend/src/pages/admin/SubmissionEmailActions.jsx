@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Mail, Send, Loader2, CheckCircle2, RotateCcw, X } from 'lucide-react';
 import {
@@ -11,7 +11,7 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const fmtD = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
 
 const sendEmails = async (ids, kind, headers) => {
-  const res = await axios.post(`${API}/admin/techfest/submissions/send-emails`, { ids, kind }, { headers });
+  const res = await fetchClient.post(`${API}/admin/techfest/submissions/send-emails`, { ids, kind }, { headers });
   return res.data;
 };
 

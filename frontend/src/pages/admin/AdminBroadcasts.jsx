@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   Mail, Send, Users, Trash2, Eye, RefreshCw, X, Plus,
   Calendar, CheckCircle, AlertCircle, Loader2,
@@ -73,7 +73,7 @@ export default function AdminBroadcasts() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/admin/broadcasts`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/broadcasts`, { headers: getAuthHeaders() });
       setCampaigns(r.data.campaigns || []);
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to load');
@@ -375,7 +375,7 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
     }
     setPreview(p => ({ ...p, loading: true }));
     try {
-      const r = await axios.post(`${API}/admin/broadcasts/audience/preview`, { groups }, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/broadcasts/audience/preview`, { groups }, { headers: getAuthHeaders() });
       setPreview({ ...r.data, loading: false });
     } catch (e) {
       toast.error('Preview failed: ' + (e.response?.data?.detail || e.message));
@@ -388,7 +388,7 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
     setRecipients(r => ({ ...r, loading: true }));
     setShowRecipients(true);
     try {
-      const r = await axios.post(`${API}/admin/broadcasts/audience/recipients?page=1&page_size=500`, { groups }, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/broadcasts/audience/recipients?page=1&page_size=500`, { groups }, { headers: getAuthHeaders() });
       setRecipients({ items: r.data.recipients || [], total: r.data.count || 0, loading: false });
     } catch (e) {
       toast.error('Failed to load recipients');
@@ -399,7 +399,7 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
   const verifyAudience = async () => {
     setVerification({ loading: true, result: null });
     try {
-      const r = await axios.post(`${API}/admin/broadcasts/audience/verify`, { groups: buildGroups() }, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/broadcasts/audience/verify`, { groups: buildGroups() }, { headers: getAuthHeaders() });
       setVerification({ loading: false, result: r.data });
     } catch (e) {
       toast.error('Verify failed: ' + (e.response?.data?.detail || e.message));
@@ -409,10 +409,10 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
 
   // Load school list + senders once
   useEffect(() => {
-    axios.get(`${API}/admin/broadcasts/schools-list`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/broadcasts/schools-list`, { headers: getAuthHeaders() })
       .then(r => setSchoolList(r.data.schools || []))
       .catch(() => { /* ignore */ });
-    axios.get(`${API}/admin/broadcasts/senders`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/admin/broadcasts/senders`, { headers: getAuthHeaders() })
       .then(r => {
         // Senders come as "Name <email>" — split into name and email parts so the
         // composer can use them as the email-address dropdown options.
@@ -448,7 +448,7 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
     if (!form.subject || !form.html) { toast.error('Add subject and body first'); return; }
     if (!isValidOllEmail(form.from_email)) { toast.error('From email must end with @oll.co'); return; }
     try {
-      await axios.post(`${API}/admin/broadcasts/send-sample`, {
+      await fetchClient.post(`${API}/admin/broadcasts/send-sample`, {
         recipient: form.sample_email.trim(),
         subject: form.subject,
         html: form.html,
@@ -466,7 +466,7 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
     if (!isValidOllEmail(form.from_email)) { toast.error('From email must end with @oll.co'); return; }
     setSending(true);
     try {
-      const created = await axios.post(`${API}/admin/broadcasts`, {
+      const created = await fetchClient.post(`${API}/admin/broadcasts`, {
         name: form.name, subject: form.subject, html: form.html,
         from_address: buildFromHeader() || undefined,
         reply_to: form.reply_to || undefined,
@@ -474,7 +474,7 @@ const CampaignComposer = ({ onClose, onSent, getAuthHeaders }) => {
       }, { headers: getAuthHeaders() });
       const id = created.data.id;
       const payload = form.schedule_type === 'now' ? {} : { scheduled_at: form.schedule_dt };
-      const r = await axios.post(`${API}/admin/broadcasts/${id}/send`, payload, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/broadcasts/${id}/send`, payload, { headers: getAuthHeaders() });
       toast.success(r.data.status === 'scheduled' ? `Scheduled for ${form.schedule_dt}` : `Sending to ${preview.count} contacts…`);
       onSent();
     } catch (e) {
@@ -791,7 +791,7 @@ const CampaignDetail = ({ campaignId, onClose, onChanged, getAuthHeaders }) => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/admin/broadcasts/${campaignId}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/admin/broadcasts/${campaignId}`, { headers: getAuthHeaders() });
       setCamp(r.data);
     } catch (e) {
       toast.error('Load failed');
@@ -803,7 +803,7 @@ const CampaignDetail = ({ campaignId, onClose, onChanged, getAuthHeaders }) => {
   const remove = async () => {
     if (!window.confirm('Delete this campaign?')) return;
     try {
-      await axios.delete(`${API}/admin/broadcasts/${campaignId}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/broadcasts/${campaignId}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
       onChanged();
       onClose();

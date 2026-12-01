@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { format, addDays } from 'date-fns';
 import Navbar from '../components/Navbar';
 import CitySearch from '../components/CitySearch';
@@ -120,7 +120,7 @@ const EducatorFunnel = () => {
 
   const fetchCenters = async () => {
     try {
-      const response = await axios.get(`${API}/centers`);
+      const response = await fetchClient.get(`${API}/centers`);
       setCenters(response.data || []);
     } catch (error) {
       console.error('Failed to fetch centers');
@@ -129,7 +129,7 @@ const EducatorFunnel = () => {
 
   const fetchFormConfig = async () => {
     try {
-      const response = await axios.get(`${API}/educator-config`);
+      const response = await fetchClient.get(`${API}/educator-config`);
       if (response.data) {
         setFormConfig(prev => ({
           ...prev,
@@ -144,7 +144,7 @@ const EducatorFunnel = () => {
   const fetchRequirements = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/requirements`);
+      const response = await fetchClient.get(`${API}/requirements`);
       // Only show active requirements
       setRequirements(response.data.filter(r => r.is_active));
     } catch (error) {
@@ -281,7 +281,7 @@ const EducatorFunnel = () => {
     
     setSubmitting(true);
     try {
-      const response = await axios.post(`${API}/educators/apply-verified`, {
+      const response = await fetchClient.post(`${API}/educators/apply-verified`, {
         phone: fullPhone,
         otp: otp,
         application_data: {
@@ -385,7 +385,7 @@ const EducatorFunnel = () => {
       setSubmitting(true);
       try {
         // Verify OTP — axios throws on 4xx, so success means verified.
-        await axios.post(`${API}/auth/verify-otp`, {
+        await fetchClient.post(`${API}/auth/verify-otp`, {
           phone: fullPhone,
           otp: reqOtp
         });
@@ -396,7 +396,7 @@ const EducatorFunnel = () => {
         // the token). If verify-otp had failed, axios would have thrown.
 
         // Submit application (OTP already verified)
-        await axios.post(`${API}/educators/apply`, {
+        await fetchClient.post(`${API}/educators/apply`, {
           name: reqFormData.name,
           email: reqFormData.email,
           phone: fullPhone,

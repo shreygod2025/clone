@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { MapPin, ChevronDown, X } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
@@ -11,7 +11,7 @@ let fetchPromise = null;
 async function loadAllCities() {
   if (cachedCities) return cachedCities;
   if (fetchPromise) return fetchPromise;
-  fetchPromise = axios.get(`${API}/api/cities`)
+  fetchPromise = fetchClient.get(`${API}/api/cities`)
     .then(res => {
       cachedCities = res.data || [];
       fetchPromise = null;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { CheckCircle2, Loader2, Sparkles, ArrowRight, Home, AlertCircle } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
@@ -27,7 +27,7 @@ const AiFoundationsSuccessPage = () => {
     if (isTrial) {
       (async () => {
         try {
-          const r = await axios.get(`${API}/ai-foundations/verify/${bid}`);
+          const r = await fetchClient.get(`${API}/ai-foundations/verify/${bid}`);
           setBooking(r.data?.booking || null);
           setStatus('trial');
         } catch (e) {
@@ -41,7 +41,7 @@ const AiFoundationsSuccessPage = () => {
     const tick = async () => {
       attempts += 1;
       try {
-        const r = await axios.get(`${API}/ai-foundations/verify/${bid}`);
+        const r = await fetchClient.get(`${API}/ai-foundations/verify/${bid}`);
         setBooking(r.data?.booking || null);
         if (r.data?.status === 'PAID') { setStatus('paid'); return; }
         if (attempts >= 8) { setStatus('pending'); return; }

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -108,7 +108,7 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
     if (!userId) return;
     setDownloading(true);
     try {
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/team/member-report/${userId}?period=${scopeToPeriod(scope)}&ref=${buildRef()}`,
         { headers: getAuthHeaders() },
       );
@@ -132,10 +132,10 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
         const url = selfMode
           ? `${API}/me/performance/timeseries?scope=${scope}&ref=${ref}`
           : `${API}/users/${userId}/performance/timeseries?scope=${scope}&ref=${ref}`;
-        const res = await axios.get(url, { headers: getAuthHeaders(), signal: controller.signal });
+        const res = await fetchClient.get(url, { headers: getAuthHeaders(), signal: controller.signal });
         if (!cancelled) setData(res.data);
       } catch (err) {
-        if (cancelled || axios.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
+        if (cancelled || fetchClient.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
         toast.error(err?.response?.data?.detail || 'Failed to load performance');
         setData(null);
       } finally {
@@ -150,7 +150,7 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
   // Load user switcher list only for admin/manager mode
   useEffect(() => {
     if (selfMode) return;
-    axios.get(`${API}/team-users`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
       .then(res => setAllUsers(res.data || []))
       .catch(() => setAllUsers([]));
   }, [selfMode, getAuthHeaders]);
@@ -516,10 +516,10 @@ const FinancialGrowthSection = ({ userId, selfMode }) => {
         const url = selfMode
           ? `${API}/me/salaries/timeseries?months=12`
           : `${API}/users/${userId}/salaries/timeseries?months=12`;
-        const res = await axios.get(url, { headers: getAuthHeaders(), signal: controller.signal });
+        const res = await fetchClient.get(url, { headers: getAuthHeaders(), signal: controller.signal });
         if (!cancelled) setData(res.data);
       } catch (err) {
-        if (cancelled || axios.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
+        if (cancelled || fetchClient.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
         if (err?.response?.status === 403) {
           setForbidden(true);
         } else {

@@ -4,7 +4,7 @@
  * lets admins update payment_status and export CSV.
  */
 import { useState, useEffect, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Search, Download, RefreshCw, Phone, Mail, MapPin, Users, IndianRupee,
@@ -57,8 +57,8 @@ const FriendshipDayCRMTab = ({ getAuthHeaders }) => {
       if (center)         params.set('center', center);
       if (search.trim())  params.set('q', search.trim());
       const [regRes, sumRes] = await Promise.all([
-        axios.get(`${API}/admin/friendship-day/registrations?${params}`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/admin/friendship-day/summary`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/admin/friendship-day/registrations?${params}`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/admin/friendship-day/summary`, { headers: getAuthHeaders() }),
       ]);
       setRows(regRes.data.registrations || []);
       setSummary(sumRes.data || summary);
@@ -73,7 +73,7 @@ const FriendshipDayCRMTab = ({ getAuthHeaders }) => {
 
   const updateStatus = async (id, newStatus) => {
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/admin/friendship-day/registrations/${id}`,
         { payment_status: newStatus },
         { headers: getAuthHeaders() },
@@ -93,7 +93,7 @@ const FriendshipDayCRMTab = ({ getAuthHeaders }) => {
       if (workshop)       params.set('workshop', workshop);
       if (center)         params.set('center', center);
       if (search.trim())  params.set('q', search.trim());
-      const res = await axios.get(`${API}/admin/friendship-day/registrations.csv?${params}`, {
+      const res = await fetchClient.get(`${API}/admin/friendship-day/registrations.csv?${params}`, {
         headers: getAuthHeaders(), responseType: 'blob',
       });
       const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }));

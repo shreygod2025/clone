@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -45,7 +45,7 @@ const AdminMyTeam = () => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/team/my-team`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/team/my-team`, { headers: getAuthHeaders() });
       setData(res.data);
     } catch (e) {
       toast.error(e?.response?.data?.detail || 'Failed to load team');
@@ -60,7 +60,7 @@ const AdminMyTeam = () => {
     try {
       const params = new URLSearchParams({ period });
       if (period === 'weekly') params.set('ref', weekRef);
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/team/member-report/${member.id}?${params.toString()}`,
         { headers: getAuthHeaders() },
       );
@@ -76,7 +76,7 @@ const AdminMyTeam = () => {
   const handleNudgeOverdue = async (member) => {
     setNudgingId(member.id);
     try {
-      const { data: res } = await axios.post(
+      const { data: res } = await fetchClient.post(
         `${API}/admin/tasks/send-reminders-overdue?assignee_id=${encodeURIComponent(member.id)}`,
         {},
         { headers: getAuthHeaders() },
@@ -98,7 +98,7 @@ const AdminMyTeam = () => {
   const handleNudgeAll = async () => {
     if (!window.confirm('Send an overdue-task reminder email to every team member with overdue tasks?')) return;
     try {
-      const { data: res } = await axios.post(
+      const { data: res } = await fetchClient.post(
         `${API}/admin/tasks/send-reminders-overdue`,
         {},
         { headers: getAuthHeaders() },

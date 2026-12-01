@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { Mail, Plus, RefreshCw, Trash2, Loader2, CheckCircle2, AlertTriangle, ExternalLink, Inbox } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -29,7 +29,7 @@ const GmailBotPanel = ({ getAuthHeaders }) => {
   const loadAccounts = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/gmail/accounts`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/gmail/accounts`, { headers: getAuthHeaders() });
       setAccounts(res.data || []);
     } catch (e) {
       toast.error('Could not load Gmail accounts');
@@ -54,7 +54,7 @@ const GmailBotPanel = ({ getAuthHeaders }) => {
   const handleConnect = async () => {
     try {
       setConnecting(true);
-      const res = await axios.get(`${API}/gmail/auth-url`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/gmail/auth-url`, { headers: getAuthHeaders() });
       window.location.href = res.data.url;
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Could not start Google OAuth');
@@ -65,7 +65,7 @@ const GmailBotPanel = ({ getAuthHeaders }) => {
   const handleSync = async (acc) => {
     try {
       setSyncing(s => ({ ...s, [acc.id]: true }));
-      const res = await axios.post(`${API}/gmail/sync-now/${acc.id}`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/gmail/sync-now/${acc.id}`, {}, { headers: getAuthHeaders() });
       const data = res.data || {};
       if (data.error) {
         toast.error(`Sync error: ${data.error}`);
@@ -83,7 +83,7 @@ const GmailBotPanel = ({ getAuthHeaders }) => {
   const handleSyncAll = async () => {
     try {
       setSyncingAll(true);
-      const res = await axios.post(`${API}/gmail/sync-now`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/gmail/sync-now`, {}, { headers: getAuthHeaders() });
       const total = (res.data?.results || []).reduce((sum, r) => sum + (r.created || 0), 0);
       toast.success(`Sync complete · ${total} new tickets across ${res.data?.accounts || 0} accounts`);
       await loadAccounts();
@@ -97,7 +97,7 @@ const GmailBotPanel = ({ getAuthHeaders }) => {
   const handleDisconnect = async (acc) => {
     if (!window.confirm(`Disconnect ${acc.email}? Tickets already created will be kept.`)) return;
     try {
-      await axios.delete(`${API}/gmail/accounts/${acc.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/gmail/accounts/${acc.id}`, { headers: getAuthHeaders() });
       toast.success('Disconnected');
       loadAccounts();
     } catch (e) {

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -25,7 +25,7 @@ export const UserAuthProvider = ({ children }) => {
 
   const sendOTP = async (phone, userType = 'student', email = null) => {
     try {
-      const response = await axios.post(`${API}/auth/send-otp`, { phone, user_type: userType, email });
+      const response = await fetchClient.post(`${API}/auth/send-otp`, { phone, user_type: userType, email });
       return { success: true, message: response.data.message, sent: response.data.sent, channel: response.data.channel };
     } catch (error) {
       return { success: false, message: error.response?.data?.detail || 'Failed to send OTP' };
@@ -34,7 +34,7 @@ export const UserAuthProvider = ({ children }) => {
 
   const verifyOTP = async (phone, otp, userType = 'student') => {
     try {
-      const response = await axios.post(`${API}/auth/verify-otp`, { phone, otp, user_type: userType });
+      const response = await fetchClient.post(`${API}/auth/verify-otp`, { phone, otp, user_type: userType });
       const userData = {
         ...response.data,
         user_type: userType, // Ensure user_type is always set
@@ -55,7 +55,7 @@ export const UserAuthProvider = ({ children }) => {
   // Educator-specific login (returns JWT token)
   const educatorLogin = async (phone, otp) => {
     try {
-      const response = await axios.post(`${API}/educator/login`, { 
+      const response = await fetchClient.post(`${API}/educator/login`, { 
         phone, 
         otp, 
         user_type: 'educator' 

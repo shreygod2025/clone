@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   ShoppingCart, ChevronRight, Truck, Shield, Sparkles,
   ArrowLeft, Package, BadgeCheck, Star, Trophy, Flag, Zap, ArrowRight,
@@ -85,7 +85,7 @@ const ProductDetailPage = () => {
     let mounted = true;
     setLoading(true);
     setNotFound(false);
-    axios.get(`${API}/shop/products/${encodeURIComponent(slug)}`)
+    fetchClient.get(`${API}/shop/products/${encodeURIComponent(slug)}`)
       .then((r) => {
         if (!mounted) return;
         setProduct(r.data?.product || null);
@@ -105,7 +105,7 @@ const ProductDetailPage = () => {
   // endpoint picked.
   useEffect(() => {
     let mounted = true;
-    axios
+    fetchClient
       .get(`${API}/shop/products`)
       .then((r) => mounted && setAllShopProducts(r.data?.products || []))
       .catch(() => { /* graceful degrade — fall back to server related */ });

@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import {
   ShoppingCart, ShoppingBag, Check, Truck, Shield, Sparkles, Search, X,
   BookOpen, Package, Trophy, Cpu, ArrowRight, ChevronRight,
@@ -48,7 +48,7 @@ const ShopPage = () => {
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    axios
+    fetchClient
       .get(`${API}/shop/products`)
       .then((r) => {
         if (!mounted) return;

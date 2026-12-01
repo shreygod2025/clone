@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
 import { format, addDays, isBefore, startOfDay } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import SupportFlow from './SupportFlow';
 import { useUserAuth } from '../context/UserAuthContext';
 import PhoneInput from '../components/PhoneInput';
@@ -200,7 +200,7 @@ const StudentFunnel = () => {
   useEffect(() => {
     const fetchCities = async () => {
       try {
-        const response = await axios.get(`${API}/cities`);
+        const response = await fetchClient.get(`${API}/cities`);
         setCities(response.data.filter(c => c.is_active));
       } catch (error) {
         console.error('Failed to fetch cities');
@@ -214,7 +214,7 @@ const StudentFunnel = () => {
     const fetchCenters = async () => {
       if (formData.city && formData.offline_type === 'center') {
         try {
-          const response = await axios.get(`${API}/centers/by-city/${formData.city}`);
+          const response = await fetchClient.get(`${API}/centers/by-city/${formData.city}`);
           setCenters(response.data);
         } catch (error) {
           console.error('Failed to fetch centers');
@@ -296,7 +296,7 @@ const StudentFunnel = () => {
     try {
       // Send phone with country code
       const fullPhone = formData.countryCode === '+91' ? formData.phone : `${formData.countryCode}${formData.phone}`;
-      const response = await axios.post(`${API}/auth/send-otp`, {
+      const response = await fetchClient.post(`${API}/auth/send-otp`, {
         phone: fullPhone,
         user_type: 'student'
       });
@@ -372,7 +372,7 @@ const StudentFunnel = () => {
         source: 'website'
       };
       
-      const response = await axios.post(`${API}/students/inquiry`, payload);
+      const response = await fetchClient.post(`${API}/students/inquiry`, payload);
       
       // Store booking data for success screen
       setBookingData({
@@ -448,7 +448,7 @@ const StudentFunnel = () => {
         source: 'website'
       };
       
-      const response = await axios.post(`${API}/students/inquiry`, payload);
+      const response = await fetchClient.post(`${API}/students/inquiry`, payload);
       
       setBookingData({
         ...response.data,
@@ -617,7 +617,7 @@ const StudentFunnel = () => {
         source: 'website'
       };
       
-      const response = await axios.post(`${API}/students/inquiry`, payload);
+      const response = await fetchClient.post(`${API}/students/inquiry`, payload);
       
       // Store booking data for success screen
       setBookingData({
@@ -676,7 +676,7 @@ const StudentFunnel = () => {
         source: 'website'
       };
       
-      const response = await axios.post(`${API}/students/inquiry`, payload);
+      const response = await fetchClient.post(`${API}/students/inquiry`, payload);
       
       // Store booking data for success screen
       setBookingData({

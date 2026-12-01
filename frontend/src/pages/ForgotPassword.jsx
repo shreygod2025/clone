@@ -16,7 +16,7 @@ import {
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = process.env.REACT_APP_BACKEND_URL
   ? `${process.env.REACT_APP_BACKEND_URL}/api`
@@ -78,7 +78,7 @@ export default function ForgotPassword() {
 
     setSendingOtp(true);
     try {
-      const res = await axios.post(`${API}/auth/forgot-password`, { email: trimmedEmail });
+      const res = await fetchClient.post(`${API}/auth/forgot-password`, { email: trimmedEmail });
       toast.success(res.data?.message || '6-digit OTP sent to your email!');
       setStep('otp');
       setResendCooldown(60);
@@ -102,7 +102,7 @@ export default function ForgotPassword() {
 
     setVerifyingOtp(true);
     try {
-      const res = await axios.post(`${API}/auth/verify-reset-otp`, {
+      const res = await fetchClient.post(`${API}/auth/verify-reset-otp`, {
         email: email.trim().toLowerCase(),
         otp: cleanOtp,
       });
@@ -138,7 +138,7 @@ export default function ForgotPassword() {
 
     setResettingPassword(true);
     try {
-      const res = await axios.post(`${API}/auth/reset-password`, {
+      const res = await fetchClient.post(`${API}/auth/reset-password`, {
         email: email.trim().toLowerCase(),
         otp: otp.trim(),
         reset_token: resetToken || null,

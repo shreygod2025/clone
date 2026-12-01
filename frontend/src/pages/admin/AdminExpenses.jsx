@@ -14,7 +14,7 @@ import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { format } from 'date-fns';
 import MonthlyFixedExpensesTab from './expenses/MonthlyFixedExpensesTab';
 import B2CPnLTab from './expenses/B2CPnLTab';
@@ -114,7 +114,7 @@ const AdminExpenses = () => {
   const [fsBatchesForAlloc, setFsBatchesForAlloc] = useState([]);
   useEffect(() => {
     if (expenseForm.allocation_type === 'b2c' && expenseForm.allocation_program === 'future_skills' && fsBatchesForAlloc.length === 0) {
-      axios.get(`${API}/future-skills/batches`)
+      fetchClient.get(`${API}/future-skills/batches`)
         .then(r => setFsBatchesForAlloc(r.data?.batches || []))
         .catch(() => {});
     }
@@ -160,23 +160,23 @@ const AdminExpenses = () => {
 
       // Run all API calls in parallel for faster load with defense-in-depth fallbacks
       const [catRes, schoolsRes, expRes, summaryRes, projectsRes] = await Promise.all([
-        axios.get(`${API}/school-expenses/categories`, { headers }).catch(err => {
+        fetchClient.get(`${API}/school-expenses/categories`, { headers }).catch(err => {
           console.warn('Failed to fetch categories:', err);
           return { data: [] };
         }),
-        axios.get(`${API}/schools/names`, { headers }).catch(err => {
+        fetchClient.get(`${API}/schools/names`, { headers }).catch(err => {
           console.warn('Failed to fetch schools list:', err);
           return { data: [] };
         }),
-        axios.get(`${API}/school-expenses?${params.toString()}`, { headers }),
-        axios.get(`${API}/school-expenses/summary${summaryQuery}`, { headers }).catch(err => {
+        fetchClient.get(`${API}/school-expenses?${params.toString()}`, { headers }),
+        fetchClient.get(`${API}/school-expenses/summary${summaryQuery}`, { headers }).catch(err => {
           console.warn('Failed to fetch summary:', err);
           return { data: { grand_total: 0, schools: [] } };
         }),
         // Active projects for the mapping dropdown. Silent-swallow errors so
         // the expenses page still renders if projects service is temporarily
         // unavailable (defence in depth).
-        axios.get(`${API}/projects?status=active`, { headers }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/projects?status=active`, { headers }).catch(() => ({ data: [] })),
       ]);
 
       setCategories(Array.isArray(catRes.data) ? catRes.data : []);
@@ -205,7 +205,7 @@ const AdminExpenses = () => {
   const fetchPnl = useCallback(async () => {
     setPnlLoading(true);
     try {
-      const res = await axios.get(`${API}/school-expenses/pnl-summary`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/school-expenses/pnl-summary`, { headers: getAuthHeaders() });
       setPnlData(res.data);
     } catch (e) {
       toast.error('Failed to load P&L data');
@@ -228,10 +228,10 @@ const AdminExpenses = () => {
       const headers = getAuthHeaders();
       
       if (editingExpense) {
-        await axios.patch(`${API}/school-expenses/${editingExpense.id}`, expenseForm, { headers });
+        await fetchClient.patch(`${API}/school-expenses/${editingExpense.id}`, expenseForm, { headers });
         toast.success('Expense updated successfully');
       } else {
-        await axios.post(`${API}/school-expenses`, expenseForm, { headers });
+        await fetchClient.post(`${API}/school-expenses`, expenseForm, { headers });
         toast.success('Expense added successfully');
       }
       
@@ -247,7 +247,7 @@ const AdminExpenses = () => {
   const handleDelete = async (expenseId) => {
     if (!confirm('Are you sure you want to delete this expense? This cannot be undone.')) return;
     try {
-      await axios.delete(`${API}/school-expenses/${expenseId}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/school-expenses/${expenseId}`, { headers: getAuthHeaders() });
       toast.success('Expense deleted');
       fetchData();
     } catch (error) {
@@ -259,7 +259,7 @@ const AdminExpenses = () => {
     if (selectedIds.length === 0) return;
     if (!confirm(`Delete ${selectedIds.length} selected expense(s)? This cannot be undone.`)) return;
     try {
-      await axios.post(`${API}/school-expenses/bulk-delete`, { ids: selectedIds }, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/school-expenses/bulk-delete`, { ids: selectedIds }, { headers: getAuthHeaders() });
       toast.success(`Deleted ${selectedIds.length} expense(s)`);
       setSelectedIds([]);
       fetchData();
@@ -274,7 +274,7 @@ const AdminExpenses = () => {
   const handleCleanDuplicates = async () => {
     if (!confirm('This will remove duplicate auto-synced expenses (keeping one per school/PO/category). Manually added expenses will not be affected. Continue?')) return;
     try {
-      const res = await axios.post(`${API}/expenses/cleanup-duplicates`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/expenses/cleanup-duplicates`, {}, { headers: getAuthHeaders() });
       toast.success(res.data.message);
       fetchData();
     } catch (error) {
@@ -289,7 +289,7 @@ const AdminExpenses = () => {
     setSyncingPos(true);
     const t = toast.loading('Syncing costs from POs…');
     try {
-      const res = await axios.post(`${API}/admin/sync-po-costs`, {}, { headers: getAuthHeaders(), timeout: 180_000 });
+      const res = await fetchClient.post(`${API}/admin/sync-po-costs`, {}, { headers: getAuthHeaders(), timeout: 180_000 });
       const r = res.data?.results || {};
       const skipped = (r.skipped_pos || []).length;
       toast.success(
@@ -363,7 +363,7 @@ const AdminExpenses = () => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await axios.post(`${API}/upload?type=invoice`, formData, {
+      const res = await fetchClient.post(`${API}/upload?type=invoice`, formData, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       setExpenseForm(prev => ({ ...prev, invoice_file_url: res.data.url }));
@@ -1390,7 +1390,7 @@ const PnLSheet = ({ data, loading, getAuthHeaders, onRefresh }) => {
               onClick={async () => {
                 if (!window.confirm('Materialize every educator\'s monthly salary from CheckIn into the Expenses ledger?\n\n• One line item per (educator × school × month)\n• Dated the 7th of the following month\n• Backfill from April 2026\n• Safe to re-run — existing rows are updated, not duplicated')) return;
                 try {
-                  const r = await axios.post(`${API}/school-expenses/import-educator-salaries?since_month=2026-04`, {}, { headers: getAuthHeaders() });
+                  const r = await fetchClient.post(`${API}/school-expenses/import-educator-salaries?since_month=2026-04`, {}, { headers: getAuthHeaders() });
                   toast.success(`Materialized ${r.data.inserted} new + updated ${r.data.updated} (₹${(r.data.total_amount).toLocaleString('en-IN')}) — expense_date set to 7th of each following month.`);
                   onRefresh();
                 } catch (e) {

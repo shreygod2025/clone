@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -61,7 +61,7 @@ const AdminTeamOnboarding = () => {
   const fetchOnboardings = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/team-onboarding`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/team-onboarding`, { headers: getAuthHeaders() });
       setOnboardings(res.data || []);
     } catch (error) {
       console.error('Failed to fetch onboardings:', error);
@@ -72,7 +72,7 @@ const AdminTeamOnboarding = () => {
 
   const fetchRoles = async () => {
     try {
-      const res = await axios.get(`${API}/roles`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/roles`, { headers: getAuthHeaders() });
       setRoles(res.data || []);
     } catch (error) {
       console.error('Failed to fetch roles:', error);
@@ -87,7 +87,7 @@ const AdminTeamOnboarding = () => {
     setShowReportsModal(member);
     setReportLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/reports/team-member/${member.team_user_id}`, {
+      const res = await fetchClient.get(`${API}/admin/reports/team-member/${member.team_user_id}`, {
         headers: getAuthHeaders()
       });
       setReportData(res.data);
@@ -102,7 +102,7 @@ const AdminTeamOnboarding = () => {
   const handleCompleteStep = async () => {
     if (!showStepModal) return;
     try {
-      await axios.post(`${API}/team-onboarding/${showStepModal.onboardingId}/complete-step`, {
+      await fetchClient.post(`${API}/team-onboarding/${showStepModal.onboardingId}/complete-step`, {
         step: showStepModal.step,
         data: stepData
       }, { headers: getAuthHeaders() });
@@ -121,7 +121,7 @@ const AdminTeamOnboarding = () => {
       return;
     }
     try {
-      const res = await axios.post(`${API}/team-onboarding/${showActivateModal.id}/activate`, {
+      const res = await fetchClient.post(`${API}/team-onboarding/${showActivateModal.id}/activate`, {
         role_id: selectedRoleId
       }, { headers: getAuthHeaders() });
       toast.success(`Team member activated! Username: ${res.data.username}`);
@@ -141,7 +141,7 @@ const AdminTeamOnboarding = () => {
       return;
     }
     try {
-      await axios.post(`${API}/team-onboarding/${showDiscontinueModal.id}/discontinue`, {
+      await fetchClient.post(`${API}/team-onboarding/${showDiscontinueModal.id}/discontinue`, {
         reason: discontinueReason,
         exit_formalities: exitFormalities
       }, { headers: getAuthHeaders() });

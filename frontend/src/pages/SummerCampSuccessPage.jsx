@@ -5,7 +5,7 @@ import {
   CheckCircle, Calendar, MapPin, Clock, Download,
   Phone, ArrowLeft, Home, MessageCircle, Wifi,
 } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import jsPDF from 'jspdf';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -331,7 +331,7 @@ export default function SummerCampSuccessPage() {
 
     const verify = async () => {
       try {
-        const res = await axios.get(`${API}/summer-camp/verify/${bookingId}`);
+        const res = await fetchClient.get(`${API}/summer-camp/verify/${bookingId}`);
         const b = res.data.booking;
         setBooking(b);
         if (res.data.status === 'PAID' || b?.payment_status === 'paid' || b?.payment_status === 'partial' || isCash) {

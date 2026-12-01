@@ -204,19 +204,17 @@ export function getCacheSize() {
 }
 
 /**
- * Wire transparent caching into an Axios instance.
+ * Wire transparent caching into a fetchClient instance.
  * - Caches successful GET requests in-memory.
  * - Resolves GET requests directly from cache if fresh (zero network latency).
  * - Automatically invalidates related cache entries on POST, PUT, DELETE, PATCH.
  * - Bypasses cache when skipCache / no-cache / blob responseType is requested.
- *
- * @param {import('axios').AxiosInstance} axiosInstance
  */
-export function setupAxiosCache(axiosInstance) {
-  if (!axiosInstance || !axiosInstance.interceptors) return;
+export function setupFetchCache(httpClient) {
+  if (!httpClient || !httpClient.interceptors) return;
 
   // Request interceptor: Serve fresh cached responses immediately
-  axiosInstance.interceptors.request.use((config) => {
+  httpClient.interceptors.request.use((config) => {
     const method = (config.method || 'get').toLowerCase();
 
     // Only GET requests participate in reading from cache
@@ -250,7 +248,7 @@ export function setupAxiosCache(axiosInstance) {
   }, (error) => Promise.reject(error));
 
   // Response interceptor: Cache GET results & auto-invalidate on mutations
-  axiosInstance.interceptors.response.use(
+  httpClient.interceptors.response.use(
     (response) => {
       const config = response.config || {};
       const method = (config.method || 'get').toLowerCase();
@@ -281,6 +279,8 @@ export function setupAxiosCache(axiosInstance) {
   );
 }
 
+export const setupAxiosCache = setupFetchCache;
+
 export default {
   DEFAULT_CACHE_TTL,
   normalizeCacheKey,
@@ -290,5 +290,6 @@ export default {
   invalidateCache,
   clearCache,
   getCacheSize,
+  setupFetchCache,
   setupAxiosCache,
 };

@@ -10,7 +10,7 @@
  *   • Calendar     → month calendar of team visits (dot-per-visit)
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   MapPin, Camera, LogOut, LogIn, Building2, Users, Plus, FileText, Calendar,
@@ -133,7 +133,7 @@ const uploadImage = async (file, getAuthHeaders) => {
   const fd = new FormData();
   fd.append('file', file);
   fd.append('type', 'images');
-  const res = await axios.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
+  const res = await fetchClient.post(`${API}/upload`, fd, { headers: getAuthHeaders() });
   return res.data.url;
 };
 
@@ -419,12 +419,12 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
       };
       let saved;
       if (editMode && initialVisit?.id) {
-        const res = await axios.patch(
+        const res = await fetchClient.patch(
           `${API}/field-reports/${reportId}/school-visits/${initialVisit.id}`,
           payload, { headers: getAuthHeaders() });
         saved = res.data;
       } else {
-        const res = await axios.post(
+        const res = await fetchClient.post(
           `${API}/field-reports/${reportId}/school-visits`,
           payload, { headers: getAuthHeaders() });
         saved = res.data;
@@ -434,7 +434,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
       // ── Post-save side effects (executed only when data is filled) ─────
       const jobs = [];
       if (followupDate && saved.school_inquiry_id) {
-        jobs.push(axios.patch(`${API}/schools/${saved.school_inquiry_id}`, {
+        jobs.push(fetchClient.patch(`${API}/schools/${saved.school_inquiry_id}`, {
           followup_date: followupDate, followup_note: followupNote || '',
         }, { headers: getAuthHeaders() })
           .then(() => toast.success('Follow-up added'))
@@ -451,7 +451,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
           .replaceAll('{name}', firstContact.name || 'there')
           .replaceAll('{school}', saved.school_name || '')
           .replaceAll('{sender}', 'OLL Team');
-        jobs.push(axios.post(`${API}/emails/send`, {
+        jobs.push(fetchClient.post(`${API}/emails/send`, {
           to: emailTo, subject, body_html: body.replace(/\n/g, '<br>'), body_text: body,
         }, { headers: getAuthHeaders() })
           .then(() => toast.success('Email sent'))
@@ -680,7 +680,7 @@ const MeetingModal = ({ open, onClose, onSaved, reportId, visitId, getAuthHeader
     if (!form.report.trim()) { toast.error('Please write the meeting notes'); return; }
     setSaving(true);
     try {
-      await axios.post(`${API}/field-reports/${reportId}/school-visits/${visitId}/meeting`, form, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/field-reports/${reportId}/school-visits/${visitId}/meeting`, form, { headers: getAuthHeaders() });
       toast.success('Meeting saved');
       onSaved();
       onClose();
@@ -955,7 +955,7 @@ export default function AdminFieldReports() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/field-reports`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/field-reports`, { headers: getAuthHeaders() });
       setReports(res.data || []);
       const uid = user?.id;
       const mine = (res.data || []).filter((r) => r.user_id === uid);
@@ -978,7 +978,7 @@ export default function AdminFieldReports() {
     const label = r.user_name ? ` by ${r.user_name}` : '';
     if (!window.confirm(`Delete the entire check-in session${label} on ${new Date(r.check_in?.at).toLocaleString()}? All ${(r.school_visits || []).length} school visit(s) will be removed. This cannot be undone.`)) return;
     try {
-      await axios.delete(`${API}/field-reports/${r.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/field-reports/${r.id}`, { headers: getAuthHeaders() });
       toast.success('Check-in deleted');
       if (current?.id === r.id) setCurrent(null);
       await load();
@@ -994,7 +994,7 @@ export default function AdminFieldReports() {
     }
     if (!window.confirm(`Delete the school visit at "${v.school_name}"? This cannot be undone.`)) return;
     try {
-      await axios.delete(`${API}/field-reports/${r.id}/school-visits/${v.id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/field-reports/${r.id}/school-visits/${v.id}`, { headers: getAuthHeaders() });
       toast.success('School visit deleted');
       await load();
     } catch (err) {
@@ -1017,7 +1017,7 @@ export default function AdminFieldReports() {
       try { const c = await getCoords(); lat = c.lat; lon = c.lon; } catch {/* optional */}
       try { photo_url = await uploadImage(file, getAuthHeaders); }
       catch { toast.error('Photo upload failed'); setBusy(false); return; }
-      const res = await axios.post(`${API}/field-reports/checkin`,
+      const res = await fetchClient.post(`${API}/field-reports/checkin`,
         { latitude: lat, longitude: lon, photo_url }, { headers: getAuthHeaders() });
       setCurrent(res.data);
       toast.success('Checked in!');
@@ -1033,7 +1033,7 @@ export default function AdminFieldReports() {
     let lat = null, lon = null;
     try { const c = await getCoords(); lat = c.lat; lon = c.lon; } catch {/* optional */}
     try {
-      await axios.patch(`${API}/field-reports/${current.id}/checkout`,
+      await fetchClient.patch(`${API}/field-reports/${current.id}/checkout`,
         { latitude: lat, longitude: lon }, { headers: getAuthHeaders() });
       toast.success('Checked out');
       setCurrent(null);

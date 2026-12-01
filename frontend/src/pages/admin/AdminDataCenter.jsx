@@ -11,7 +11,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { format } from 'date-fns';
 import CitySearch from '../../components/CitySearch';
 
@@ -102,7 +102,7 @@ const AdminDataCenter = () => {
       return;
     }
     try {
-      await axios.delete(`${API}/data-center/${type}/${item.id}`, {
+      await fetchClient.delete(`${API}/data-center/${type}/${item.id}`, {
         headers: getAuthHeaders()
       });
       toast.success('Record deleted successfully');
@@ -117,7 +117,7 @@ const AdminDataCenter = () => {
   const handleEdit = async () => {
     if (!editItem) return;
     try {
-      await axios.put(`${API}/data-center/${editItem._type}/${editItem.id}`, editForm, {
+      await fetchClient.put(`${API}/data-center/${editItem._type}/${editItem.id}`, editForm, {
         headers: getAuthHeaders()
       });
       toast.success('Record updated successfully');
@@ -149,7 +149,7 @@ const AdminDataCenter = () => {
       if (studentCountFilter && dataType === 'schools') params.append('student_count', studentCountFilter);
       if (availabilityFilter && dataType === 'educators') params.append('availability', availabilityFilter);
       
-      const response = await axios.get(`${API}/data-center/search?${params.toString()}`, {
+      const response = await fetchClient.get(`${API}/data-center/search?${params.toString()}`, {
         headers: getAuthHeaders()
       });
       setResults(response.data);
@@ -162,7 +162,7 @@ const AdminDataCenter = () => {
 
   const fetchStats = async () => {
     try {
-      const response = await axios.get(`${API}/data-center/stats`, {
+      const response = await fetchClient.get(`${API}/data-center/stats`, {
         headers: getAuthHeaders()
       });
       setStats(response.data);

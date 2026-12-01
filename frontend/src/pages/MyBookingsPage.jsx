@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import { toast } from 'sonner';
 import { useUserAuth } from '../context/UserAuthContext';
 import { format, addDays, parseISO, isAfter, isBefore, addHours, compareAsc, isToday, isTomorrow } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 import { downloadReceiptPDF } from '../utils/receiptPdfGenerator';
 
@@ -123,7 +123,7 @@ const MyBookingsPage = () => {
   const fetchPaymentInfo = async () => {
     if (!user?.phone) return;
     try {
-      const response = await axios.get(`${API}/payments/by-phone/${user.phone}`);
+      const response = await fetchClient.get(`${API}/payments/by-phone/${user.phone}`);
       setPaymentInfo(response.data);
     } catch (error) {
       console.error('Failed to fetch payment info:', error);
@@ -133,7 +133,7 @@ const MyBookingsPage = () => {
   const fetchSchoolReceipts = async () => {
     if (!user?.phone) return;
     try {
-      const response = await axios.get(`${API}/school-student/profile/${user.phone}`, withPortalAuth());
+      const response = await fetchClient.get(`${API}/school-student/profile/${user.phone}`, withPortalAuth());
       setSchoolReceipts(response.data);
       // Auto-switch to school receipts tab if they have completed payments
       const completedPayments = response.data?.payments?.filter(p => ['PAID', 'REFUNDED'].includes(p.status));
@@ -161,7 +161,7 @@ const MyBookingsPage = () => {
       const params = {};
       if (email) params.email = email;
       if (phone) params.phone = phone;
-      const response = await axios.get(`${API}/shop/my-orders`, { params });
+      const response = await fetchClient.get(`${API}/shop/my-orders`, { params });
       setShopOrders(response.data?.orders || []);
     } catch (err) {
       // 404s or empty responses are fine — just show nothing.
@@ -180,7 +180,7 @@ const MyBookingsPage = () => {
     }
     setRefundSubmitting(true);
     try {
-      await axios.post(`${API}/shop/refund-request`, {
+      await fetchClient.post(`${API}/shop/refund-request`, {
         order_id: refundOrder.id,
         reason,
         email: user?.email || '',
@@ -200,7 +200,7 @@ const MyBookingsPage = () => {
   const fetchSessions = async () => {
     if (!user?.phone) return;
     try {
-      const response = await axios.get(`${API}/user/my-sessions/${user.phone}`);
+      const response = await fetchClient.get(`${API}/user/my-sessions/${user.phone}`);
       setSessions(response.data.sessions || []);
       setStudentInfo(response.data.student);
       // If user has sessions, default to sessions tab
@@ -219,7 +219,7 @@ const MyBookingsPage = () => {
     }
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/user/bookings/${user.phone}?user_type=${user.user_type || 'student'}`, withPortalAuth());
+      const response = await fetchClient.get(`${API}/user/bookings/${user.phone}?user_type=${user.user_type || 'student'}`, withPortalAuth());
       // Sort bookings by date - earliest upcoming first
       const sortedBookings = (response.data || []).sort((a, b) => {
         const dateA = a.demo_date || a.meeting_date || '9999-12-31';
@@ -247,7 +247,7 @@ const MyBookingsPage = () => {
     }
     setRescheduling(true);
     try {
-      await axios.post(`${API}/user/reschedule`, {
+      await fetchClient.post(`${API}/user/reschedule`, {
         booking_id: selectedBooking.id,
         user_type: user.user_type,
         new_date: format(newDate, 'yyyy-MM-dd'),
@@ -273,7 +273,7 @@ const MyBookingsPage = () => {
     }
     setCancelling(true);
     try {
-      await axios.post(`${API}/user/cancel-booking`, {
+      await fetchClient.post(`${API}/user/cancel-booking`, {
         booking_id: selectedBooking.id,
         user_type: user.user_type,
         reason: cancelReason
@@ -417,7 +417,7 @@ const MyBookingsPage = () => {
 
     try {
       // Step 1: Create payment session on backend
-      const response = await axios.post(`${API}/payments/create-session/${paymentInfo.student_id}`);
+      const response = await fetchClient.post(`${API}/payments/create-session/${paymentInfo.student_id}`);
       
       if (!response.data.success || !response.data.payment_session_id) {
         throw new Error('Failed to create payment session');
@@ -455,7 +455,7 @@ const MyBookingsPage = () => {
         
         const verify = async () => {
           try {
-            const verifyResponse = await axios.get(`${API}/payments/verify/${orderId}`);
+            const verifyResponse = await fetchClient.get(`${API}/payments/verify/${orderId}`);
             const status = verifyResponse.data.status;
             
             console.log(`Payment verification attempt ${attempts + 1}: Status = ${status}`);

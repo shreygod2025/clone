@@ -9,7 +9,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select';
 import { toast } from 'sonner';
 import { format, differenceInHours } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import GmailReplyModal from './GmailReplyModal';
 import LmsCredentialsModal from './LmsCredentialsModal';
 
@@ -331,7 +331,7 @@ const AdminSupportUnified = () => {
     // Fetch vendor catalog (will be near-instant thanks to backend cache)
     if (vendorProducts.length === 0) {
       try {
-        const res = await axios.get(`${API}/support/vendor-products`, { headers: getAuthHeaders() });
+        const res = await fetchClient.get(`${API}/support/vendor-products`, { headers: getAuthHeaders() });
         setVendorProducts(res.data.products || []);
       } catch (err) {
         toast.error('Could not load vendor product catalog — you can still type a product name manually.');
@@ -376,7 +376,7 @@ const AdminSupportUnified = () => {
     if (!clean.length) return toast.error('Add at least one product');
     setRaisingPO(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/support/queries/${showPOModal.id}/raise-po`,
         { ...poForm, products: clean },
         { headers: getAuthHeaders() }
@@ -439,7 +439,7 @@ const AdminSupportUnified = () => {
 
   const fetchNotificationSettings = async () => {
     try {
-      const res = await axios.get(`${API}/support/notification-settings`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/support/notification-settings`, { headers: getAuthHeaders() });
       setNotificationPhones(res.data.phones || []);
     } catch {}
   };
@@ -448,7 +448,7 @@ const AdminSupportUnified = () => {
     setSavingNotif(true);
     try {
       const phones = notifPhoneInput.split(',').map(p => p.trim()).filter(Boolean);
-      await axios.post(`${API}/support/notification-settings`, { phones }, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/support/notification-settings`, { phones }, { headers: getAuthHeaders() });
       setNotificationPhones(phones);
       setNotifSaved(true);
       setTimeout(() => setNotifSaved(false), 3000);
@@ -459,7 +459,7 @@ const AdminSupportUnified = () => {
   const resetOverdueFlags = async () => {
     setResetingOverdue(true);
     try {
-      const res = await axios.post(`${API}/support/reset-overdue-flags`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/support/reset-overdue-flags`, {}, { headers: getAuthHeaders() });
       alert(`Reset ${res.data.count} tickets. Overdue notifications will re-trigger on next scheduler check.`);
     } catch {}
     setResetingOverdue(false);
@@ -469,7 +469,7 @@ const AdminSupportUnified = () => {
     setBackfillingTickets(true);
     setBackfillResult(null);
     try {
-      const res = await axios.post(`${API}/support/backfill-ticket-numbers`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/support/backfill-ticket-numbers`, {}, { headers: getAuthHeaders() });
       setBackfillResult(res.data);
       fetchAllQueries();
     } catch (err) {
@@ -487,7 +487,7 @@ const AdminSupportUnified = () => {
       // Use the unified /support/assignees endpoint so Future-Skills centre
       // owners (stored in a different collection from team_users) also
       // appear in the assignee dropdown.
-      const response = await axios.get(`${API}/support/assignees`, {
+      const response = await fetchClient.get(`${API}/support/assignees`, {
         headers: getAuthHeaders()
       });
       const users = (response.data || []).map(u => ({
@@ -502,7 +502,7 @@ const AdminSupportUnified = () => {
       // Fall back to the legacy team-users endpoint so the module still
       // functions if /support/assignees is unreachable for any reason.
       try {
-        const fallback = await axios.get(`${API}/team-users`, { headers: getAuthHeaders() });
+        const fallback = await fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() });
         setTeamUsers(fallback.data || []);
       } catch (fallbackErr) {
         console.error('Assignee fallback failed:', fallbackErr);
@@ -575,7 +575,7 @@ const AdminSupportUnified = () => {
         const formData = new FormData();
         formData.append('file', file);
         
-        const response = await axios.post(`${API}/upload`, formData, {
+        const response = await fetchClient.post(`${API}/upload`, formData, {
           headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
         });
         
@@ -607,7 +607,7 @@ const AdminSupportUnified = () => {
       return;
     }
     try {
-      const response = await axios.get(`${API}/data-center/autocomplete?q=${encodeURIComponent(query)}`, {
+      const response = await fetchClient.get(`${API}/data-center/autocomplete?q=${encodeURIComponent(query)}`, {
         headers: getAuthHeaders()
       });
       setAutocompleteSuggestions(response.data || []);
@@ -638,7 +638,7 @@ const AdminSupportUnified = () => {
       return;
     }
     try {
-      const response = await axios.get(`${API}/schools/inquiries`, {
+      const response = await fetchClient.get(`${API}/schools/inquiries`, {
         headers: getAuthHeaders()
       });
       const allSchools = response.data?.inquiries || response.data || [];
@@ -687,10 +687,10 @@ const AdminSupportUnified = () => {
     try {
       // Fetch all sources: inquiry queries, user support queries, legacy tickets, and tracking page tickets
       const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse] = await Promise.all([
-        axios.get(`${API}/inquiry/queries`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/support/queries`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/support/tickets`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/support/tracking-tickets`, { headers: getAuthHeaders() }).catch(() => ({ data: { tickets: [] } }))
+        fetchClient.get(`${API}/inquiry/queries`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/queries`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/tickets`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/tracking-tickets`, { headers: getAuthHeaders() }).catch(() => ({ data: { tickets: [] } }))
       ]);
       
       // Add source identifier
@@ -753,7 +753,7 @@ const AdminSupportUnified = () => {
       const payload = { status: newStatus };
       if (newStatus === 'on_hold') payload.hold_reason = holdReason;
       if (query._source === 'inquiry') {
-        await axios.patch(`${API}/inquiry/queries/${query.id}`, payload, {
+        await fetchClient.patch(`${API}/inquiry/queries/${query.id}`, payload, {
           headers: getAuthHeaders()
         });
       } else if (query._source === 'user_support' || query._source === 'educator') {
@@ -762,15 +762,15 @@ const AdminSupportUnified = () => {
         // Missing the `educator` branch was the cause of "Status updated"
         // toast succeeding while the row silently updated the wrong
         // collection — the ticket then stayed in the Overdue tab.
-        await axios.patch(`${API}/support/queries/${query.id}`, payload, {
+        await fetchClient.patch(`${API}/support/queries/${query.id}`, payload, {
           headers: getAuthHeaders()
         });
       } else if (query._source === 'tracking_page') {
-        await axios.patch(`${API}/support/tracking-tickets/${query.id}`, payload, {
+        await fetchClient.patch(`${API}/support/tracking-tickets/${query.id}`, payload, {
           headers: getAuthHeaders()
         });
       } else {
-        await axios.patch(`${API}/support/tickets/${query.id}`, payload, {
+        await fetchClient.patch(`${API}/support/tickets/${query.id}`, payload, {
           headers: getAuthHeaders()
         });
       }
@@ -790,7 +790,7 @@ const AdminSupportUnified = () => {
     try {
       // Add reply using the new replies endpoint (chat-style)
       if (showReplyModal._source === 'inquiry') {
-        await axios.patch(`${API}/inquiry/queries/${showReplyModal.id}`, { 
+        await fetchClient.patch(`${API}/inquiry/queries/${showReplyModal.id}`, { 
           status: 'in_progress',
           query_details: `${showReplyModal.query_details}\n\n--- Admin Reply (${format(new Date(), 'MMM d, yyyy h:mm a')}) ---\n${replyText}`
         }, {
@@ -802,7 +802,7 @@ const AdminSupportUnified = () => {
         setReplyAttachment(null);
       } else if (showReplyModal._source === 'user_support' || showReplyModal._source === 'educator') {
         // Use new replies endpoint for chat-style conversation
-        await axios.post(`${API}/support/queries/${showReplyModal.id}/replies`, { 
+        await fetchClient.post(`${API}/support/queries/${showReplyModal.id}/replies`, { 
           text: replyText,
           attachment: replyAttachment || null
         }, {
@@ -830,7 +830,7 @@ const AdminSupportUnified = () => {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('type', 'support_reply');
-      const res = await axios.post(`${API}/upload`, formData, {
+      const res = await fetchClient.post(`${API}/upload`, formData, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       setReplyAttachment({
@@ -852,7 +852,7 @@ const AdminSupportUnified = () => {
   const fetchQueryReplies = async (queryId) => {
     try {
       setLoadingHistory(true);
-      const response = await axios.get(`${API}/support/queries/${queryId}`, {
+      const response = await fetchClient.get(`${API}/support/queries/${queryId}`, {
         headers: getAuthHeaders()
       });
       const query = response.data;
@@ -906,7 +906,7 @@ const AdminSupportUnified = () => {
       if (audioBlob) {
         const formData = new FormData();
         formData.append('file', audioBlob, 'voice-note.webm');
-        const uploadResponse = await axios.post(`${API}/upload`, formData, {
+        const uploadResponse = await fetchClient.post(`${API}/upload`, formData, {
           headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
         });
         allAttachments.push({
@@ -923,7 +923,7 @@ const AdminSupportUnified = () => {
       
       for (const user of usersToCreate) {
         try {
-          await axios.post(`${API}/support/queries/create`, {
+          await fetchClient.post(`${API}/support/queries/create`, {
             ...newTicket,
             name: user.name,
             phone: user.phone,
@@ -987,7 +987,7 @@ const AdminSupportUnified = () => {
         endpoint = `${API}/support/queries/${showAssignModal.id}/assign`;
       }
       
-      const res = await axios.post(endpoint, {
+      const res = await fetchClient.post(endpoint, {
         assigned_to: userId,
         deadline: assignDeadline || null
       }, {
@@ -1082,7 +1082,7 @@ const AdminSupportUnified = () => {
       return;
     }
     try {
-      await axios.post(`${API}/support/queries/${showNotesModal.id}/notes`, {
+      await fetchClient.post(`${API}/support/queries/${showNotesModal.id}/notes`, {
         text: noteText
       }, { headers: getAuthHeaders() });
       toast.success('Note added successfully');
@@ -1104,7 +1104,7 @@ const AdminSupportUnified = () => {
     if (!window.confirm('Are you sure you want to delete this note?')) return;
     
     try {
-      await axios.delete(`${API}/support/queries/${showNotesModal.id}/notes/${noteId}`, {
+      await fetchClient.delete(`${API}/support/queries/${showNotesModal.id}/notes/${noteId}`, {
         headers: getAuthHeaders()
       });
       toast.success('Note deleted');
@@ -1120,7 +1120,7 @@ const AdminSupportUnified = () => {
   const fetchQueryHistory = async (queryId) => {
     setLoadingHistory(true);
     try {
-      const response = await axios.get(`${API}/support/queries/${queryId}/history`, {
+      const response = await fetchClient.get(`${API}/support/queries/${queryId}/history`, {
         headers: getAuthHeaders()
       });
       setQueryHistory(response.data.history || []);
@@ -1143,7 +1143,7 @@ const AdminSupportUnified = () => {
         // For inquiry queries, viewers are stored in the query itself
         setQueryViewers(query.viewers || []);
       } else {
-        const response = await axios.get(`${API}/support/queries/${query.id}/viewers`, {
+        const response = await fetchClient.get(`${API}/support/queries/${query.id}/viewers`, {
           headers: getAuthHeaders()
         });
         setQueryViewers(response.data.viewers || []);
@@ -1170,7 +1170,7 @@ const AdminSupportUnified = () => {
         endpoint = `${API}/support/queries/${showViewersModal.id}/viewers`;
       }
       
-      await axios.post(endpoint, {
+      await fetchClient.post(endpoint, {
         action: 'add',
         viewer_id: selectedViewerToAdd
       }, { headers: getAuthHeaders() });
@@ -1195,7 +1195,7 @@ const AdminSupportUnified = () => {
         endpoint = `${API}/support/queries/${showViewersModal.id}/viewers`;
       }
       
-      await axios.post(endpoint, {
+      await fetchClient.post(endpoint, {
         action: 'remove',
         viewer_id: viewerId
       }, { headers: getAuthHeaders() });
@@ -1212,7 +1212,7 @@ const AdminSupportUnified = () => {
   const handleEditQuery = async () => {
     if (!showEditModal) return;
     try {
-      await axios.put(`${API}/support/queries/${showEditModal.id}`, editForm, {
+      await fetchClient.put(`${API}/support/queries/${showEditModal.id}`, editForm, {
         headers: getAuthHeaders()
       });
       toast.success('Query updated successfully');
@@ -1240,7 +1240,7 @@ const AdminSupportUnified = () => {
         endpoint = `${API}/support/queries/${query.id}`;
       }
       
-      await axios.delete(endpoint, {
+      await fetchClient.delete(endpoint, {
         headers: getAuthHeaders()
       });
       toast.success('Query deleted successfully');

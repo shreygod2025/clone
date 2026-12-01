@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Database, Download, FileJson, FileText, Loader2, RefreshCw, Search, Eye, X, ServerCog, Globe, ShieldAlert, Copy, CheckCircle2 } from 'lucide-react';
 import { AdminLayout } from './AdminDashboard';
 import { toast } from 'sonner';
@@ -31,7 +31,7 @@ const AdminDataExport = () => {
   const fetchDatabases = async () => {
     setLoadingDbs(true);
     try {
-      const res = await axios.get(`${API}/api/admin/data-export/databases`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/api/admin/data-export/databases`, { headers: getAuthHeaders() });
       const dbs = res.data?.databases || [];
       setDatabases(dbs);
       const primary = dbs.find(d => d.is_primary) || dbs[0];
@@ -50,7 +50,7 @@ const AdminDataExport = () => {
     setLoadingColls(true);
     setCollections([]);
     try {
-      const res = await axios.get(`${API}/api/admin/data-export/${dbName}/collections`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/api/admin/data-export/${dbName}/collections`, { headers: getAuthHeaders() });
       setCollections(res.data?.collections || []);
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to load collections');
@@ -71,7 +71,7 @@ const AdminDataExport = () => {
     try {
       const url = `${API}/api/admin/data-export/${selectedDb}/${coll}/${format}`;
       const headers = getAuthHeaders();
-      const res = await axios.get(url, { headers, responseType: 'blob' });
+      const res = await fetchClient.get(url, { headers, responseType: 'blob' });
       const blob = new Blob([res.data], { type: format === 'csv' ? 'text/csv' : 'application/x-ndjson' });
       const link = document.createElement('a');
       link.href = window.URL.createObjectURL(blob);
@@ -91,7 +91,7 @@ const AdminDataExport = () => {
     setPreviewing(coll);
     setPreviewData(null);
     try {
-      const res = await axios.get(
+      const res = await fetchClient.get(
         `${API}/api/admin/data-export/${selectedDb}/${coll}/preview?limit=10`,
         { headers: getAuthHeaders() }
       );
@@ -121,7 +121,7 @@ const AdminDataExport = () => {
 
   const fetchOutboundIp = async () => {
     try {
-      const r = await axios.get(`${API}/api/admin/external-mongo/outbound-ip`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/api/admin/external-mongo/outbound-ip`, { headers: getAuthHeaders() });
       setOutboundIp(r.data?.ip || '');
     } catch {
       setOutboundIp('');
@@ -135,7 +135,7 @@ const AdminDataExport = () => {
     setExtInspecting(true);
     setExtInspectResult(null);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/api/admin/external-mongo/inspect`,
         { uri: extUri.trim(), db_name: extDbName.trim() || null, timeout_ms: 20000 },
         { headers: getAuthHeaders(), timeout: 30000 },
@@ -155,7 +155,7 @@ const AdminDataExport = () => {
     if (!extUri.trim()) { toast.error('Paste a MongoDB URI first'); return; }
     setExtDumping(true);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/api/admin/external-mongo/dump`,
         { uri: extUri.trim(), db_name: extDbName.trim() || null, timeout_ms: 20000 },
         { headers: getAuthHeaders(), responseType: 'blob', timeout: 600000 },
@@ -191,7 +191,7 @@ const AdminDataExport = () => {
     if (!extUri.trim()) { toast.error('Paste a MongoDB URI first'); return; }
     setExtZipping(true);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/api/admin/external-mongo/jsonl-zip`,
         { uri: extUri.trim(), db_name: extDbName.trim() || null, timeout_ms: 20000 },
         { headers: getAuthHeaders(), responseType: 'blob', timeout: 600000 },
@@ -233,7 +233,7 @@ const AdminDataExport = () => {
     const key = `${dbName}.${coll}`;
     setBsonDownloading(key);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/api/admin/external-mongo/collection-bson`,
         { uri: extUri.trim(), db_name: dbName, collection: coll, timeout_ms: 20000 },
         { headers: getAuthHeaders(), responseType: 'blob', timeout: 600000 },
@@ -266,7 +266,7 @@ const AdminDataExport = () => {
     if (!extUri.trim()) { toast.error('Paste a MongoDB URI first'); return; }
     setProgressJob({ status: 'starting', total: 0, completed: 0, message: 'Starting…' });
     try {
-      const start = await axios.post(
+      const start = await fetchClient.post(
         `${API}/api/admin/external-mongo/start-zip-job`,
         { uri: extUri.trim(), db_name: extDbName.trim() || null, timeout_ms: 20000 },
         { headers: getAuthHeaders() },
@@ -280,7 +280,7 @@ const AdminDataExport = () => {
       const poll = async () => {
         if (stop) return;
         try {
-          const r = await axios.get(`${API}/api/admin/external-mongo/job/${jobId}`, { headers: getAuthHeaders() });
+          const r = await fetchClient.get(`${API}/api/admin/external-mongo/job/${jobId}`, { headers: getAuthHeaders() });
           setProgressJob(prev => prev?.job_id === jobId ? { ...prev, ...r.data } : prev);
           if (r.data.status === 'ready' || r.data.status === 'error') {
             stop = true;
@@ -308,7 +308,7 @@ const AdminDataExport = () => {
   const handleDownloadProgressJob = async () => {
     if (!progressJob?.job_id) return;
     try {
-      const r = await axios.get(
+      const r = await fetchClient.get(
         `${API}/api/admin/external-mongo/job/${progressJob.job_id}/download`,
         { headers: getAuthHeaders(), responseType: 'blob', timeout: 600000 },
       );
@@ -342,7 +342,7 @@ const AdminDataExport = () => {
                 setDownloading('all-jsonl');
                 try {
                   const url = `${API}/api/admin/data-export/all-databases.zip?fmt=both`;
-                  const res = await axios.get(url, { headers: getAuthHeaders(), responseType: 'blob', timeout: 600000 });
+                  const res = await fetchClient.get(url, { headers: getAuthHeaders(), responseType: 'blob', timeout: 600000 });
                   const blob = new Blob([res.data], { type: 'application/zip' });
                   const link = document.createElement('a');
                   link.href = window.URL.createObjectURL(blob);

@@ -11,7 +11,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -156,7 +156,7 @@ const EducatorOnboarding = () => {
   const fetchOnboardingData = async () => {
     try {
       const educatorId = user?.educator_id || user?.id;
-      const response = await axios.get(`${API}/educator/onboarding/${educatorId}`, {
+      const response = await fetchClient.get(`${API}/educator/onboarding/${educatorId}`, {
         headers: getAuthHeaders()
       });
       setOnboarding(response.data.onboarding);
@@ -204,7 +204,7 @@ const EducatorOnboarding = () => {
 
   const fetchContent = async () => {
     try {
-      const response = await axios.get(`${API}/educator/onboarding/content`);
+      const response = await fetchClient.get(`${API}/educator/onboarding/content`);
       setContent(response.data);
     } catch (error) {
       console.error('Failed to fetch content:', error);
@@ -226,7 +226,7 @@ const EducatorOnboarding = () => {
     setSaving(true);
     try {
       const educatorId = user?.educator_id || user?.id;
-      await axios.patch(`${API}/educator/onboarding/${educatorId}`, {
+      await fetchClient.patch(`${API}/educator/onboarding/${educatorId}`, {
         ...formData,
         ...data,
         video_progress: videoProgress,
@@ -275,7 +275,7 @@ const EducatorOnboarding = () => {
       // 2. Mark step complete on backend (with a sane timeout so slow
       //    mobile networks fail loudly instead of hanging silently).
       const educatorId = user?.educator_id || user?.id;
-      const response = await axios.post(
+      const response = await fetchClient.post(
         `${API}/educator/onboarding/${educatorId}/complete-step`,
         { step },
         { headers: getAuthHeaders(), timeout: 30000 }
@@ -311,7 +311,7 @@ const EducatorOnboarding = () => {
     formDataUpload.append('file', file);
     
     try {
-      const response = await axios.post(`${API}/upload`, formDataUpload, {
+      const response = await fetchClient.post(`${API}/upload`, formDataUpload, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       

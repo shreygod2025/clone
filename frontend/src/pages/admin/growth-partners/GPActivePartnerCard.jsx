@@ -8,7 +8,7 @@
  * modal.
  */
 import { useCallback, useEffect, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   ChevronDown, ChevronRight, BarChart3, Eye, UserMinus, Users, GraduationCap,
@@ -116,7 +116,7 @@ export default function GPActivePartnerCard({ user, role, onMarkInactive }) {
     if (kpis) return;
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/growth-partners/${user.id}/kpis`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/growth-partners/${user.id}/kpis`, { headers: getAuthHeaders() });
       setKpis(res.data);
     } catch (e) {
       toast.error('Failed to load partner KPIs');

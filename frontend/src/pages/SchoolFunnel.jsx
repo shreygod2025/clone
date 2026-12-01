@@ -7,7 +7,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { format, addDays } from 'date-fns';
 import Navbar from '../components/Navbar';
 import PhoneInput from '../components/PhoneInput';
@@ -236,7 +236,7 @@ const SchoolFunnel = () => {
     setSubmitting(true);
     const fullPhone = formData.countryCode === '+91' ? formData.phone : `${formData.countryCode}${formData.phone}`;
     try {
-      await axios.post(`${API}/schools/inquiry`, {
+      await fetchClient.post(`${API}/schools/inquiry`, {
         school_name: formData.school_name,
         contact_name: formData.contact_name,
         email: `${formData.phone}@school.oll`,

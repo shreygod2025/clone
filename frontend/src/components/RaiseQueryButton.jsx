@@ -8,7 +8,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 
 const API = process.env.REACT_APP_BACKEND_URL + '/api';
@@ -987,7 +987,7 @@ const RaiseQueryButton = () => {
       const fd = new FormData();
       fd.append('file', file);
       try {
-        const res = await axios.post(`${API}/upload`, fd, {
+        const res = await fetchClient.post(`${API}/upload`, fd, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
         setAttachments(prev => [...prev, { name: file.name, url: res.data.url, type: file.type }]);
@@ -1010,7 +1010,7 @@ const RaiseQueryButton = () => {
       if (audioBlob) {
         const fd = new FormData();
         fd.append('file', audioBlob, 'voice-note.webm');
-        const uploadRes = await axios.post(`${API}/upload`, fd, {
+        const uploadRes = await fetchClient.post(`${API}/upload`, fd, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
         allAttachments.push({ name: 'Voice Note', url: uploadRes.data.url, type: 'audio/webm', isVoiceNote: true });
@@ -1053,7 +1053,7 @@ const RaiseQueryButton = () => {
         messageBody = `[${queryTypeLabel}${subCategoryLabel ? ' → ' + subCategoryLabel : ''}]\n${formData.message}`;
       }
 
-      await axios.post(`${API}/inquiry/query`, {
+      await fetchClient.post(`${API}/inquiry/query`, {
         inquiry_type: getInquiryTypeForPage(currentPath),
         action_type: 'query',
         name: formData.name || userData?.name || 'Anonymous',

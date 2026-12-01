@@ -4,7 +4,7 @@ import { Phone, ArrowRight, Loader2, KeyRound, School } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -26,7 +26,7 @@ const SchoolStudentLogin = () => {
     
     setLoading(true);
     try {
-      await axios.post(`${API}/auth/send-otp`, {
+      await fetchClient.post(`${API}/auth/send-otp`, {
         phone: phone,
         user_type: 'school_student'
       });
@@ -49,7 +49,7 @@ const SchoolStudentLogin = () => {
     
     setLoading(true);
     try {
-      const res = await axios.post(`${API}/auth/verify-otp`, {
+      const res = await fetchClient.post(`${API}/auth/verify-otp`, {
         phone: phone,
         otp: otp,
         user_type: 'school_student'

@@ -10,7 +10,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { toast } from 'sonner';
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, subMonths } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -221,7 +221,7 @@ const PasswordGate = ({ token, onSuccess }) => {
     setError('');
 
     try {
-      const res = await axios.post(`${API}/public/reports/${token}/verify`, { password });
+      const res = await fetchClient.post(`${API}/public/reports/${token}/verify`, { password });
       localStorage.setItem(`public_report_${token}`, res.data.access_token);
       onSuccess(res.data.access_token);
     } catch (err) {
@@ -345,7 +345,7 @@ const PublicReports = () => {
     const params = getDateParams();
 
     try {
-      const res = await axios.get(`${API}/public/reports/${token}/data`, {
+      const res = await fetchClient.get(`${API}/public/reports/${token}/data`, {
         params: { ...params, auth: accessToken }
       });
       setData(res.data);

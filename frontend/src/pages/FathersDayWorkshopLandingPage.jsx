@@ -5,7 +5,7 @@
  */
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Helmet } from 'react-helmet-async';
 import {
@@ -167,14 +167,14 @@ export default function FathersDayWorkshopLandingPage() {
     if (phone.length < 10) return toast.error('Enter a valid 10-digit phone');
     setSubmitting(true);
     try {
-      const reg = await axios.post(`${API}/workshops/register`, {
+      const reg = await fetchClient.post(`${API}/workshops/register`, {
         workshop_key: WORKSHOP_KEY, parent_phone: phone,
         age_group: form.age_group, center: form.center,
         additional_children: Number(form.additional_children) || 0,
       });
       const bookingId = reg.data?.booking_id;
       if (!bookingId) throw new Error('Could not create booking');
-      const pay = await axios.post(`${API}/workshops/initiate-payment`, {
+      const pay = await fetchClient.post(`${API}/workshops/initiate-payment`, {
         booking_id: bookingId, frontend_url: window.location.origin,
       });
       const sessionId = pay.data?.payment_session_id;

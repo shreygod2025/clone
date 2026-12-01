@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Loader2, Search, Package, Truck, CheckCircle2, ExternalLink, Eye, RefreshCw, Copy, ShieldCheck, RotateCcw, X, Download, ArrowUpDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
@@ -63,7 +63,7 @@ const OrdersTab = ({ embedded = false }) => {
     if (!newStatus || newStatus === order.fulfillment_status) return;
     setUpdatingDelivery((m) => ({ ...m, [order.id]: true }));
     try {
-      const { data } = await axios.patch(
+      const { data } = await fetchClient.patch(
         `${API}/admin/shop/orders/${order.id}`,
         { fulfillment_status: newStatus },
         { headers: getAuthHeaders() },
@@ -81,20 +81,20 @@ const OrdersTab = ({ embedded = false }) => {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/shop/orders`, {
+      const res = await fetchClient.get(`${API}/admin/shop/orders`, {
         headers: getAuthHeaders(),
         params: { status: statusFilter || undefined, limit: 2000 },
       });
       const list = res.data?.orders || [];
       setOrders(list);
-      axios.get(`${API}/admin/shop/orders/stats`, { headers: getAuthHeaders() })
+      fetchClient.get(`${API}/admin/shop/orders/stats`, { headers: getAuthHeaders() })
         .then((r) => setServerStats(r.data)).catch(() => setServerStats(null));
       // Bulk-fetch POs for paid orders so the table can show tracking inline.
       const paid = list.filter((o) => o.payment_status === 'paid' && (o.purchase_orders?.length || 0) > 0);
       if (paid.length) {
         const all = await Promise.all(
           paid.map((o) =>
-            axios
+            fetchClient
               .get(`${API}/shop/order/${o.id}`, { headers: getAuthHeaders() })
               .then((r) => [o.id, r.data?.purchase_orders || []])
               .catch(() => [o.id, []])
@@ -114,7 +114,7 @@ const OrdersTab = ({ embedded = false }) => {
   const sync = async () => {
     setSyncing(true);
     try {
-      const r = await axios.post(`${API}/admin/shop/sync`, {}, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/shop/sync`, {}, { headers: getAuthHeaders() });
       toast.success(`Synced ${r.data.total_products} products · ${r.data.visible_products} visible on shop`);
       await load();
     } catch (e) {
@@ -127,7 +127,7 @@ const OrdersTab = ({ embedded = false }) => {
   const fetchAllOrders = async () => {
     const all = [];
     for (let offset = 0; ; offset += 1000) {
-      const r = await axios.get(`${API}/admin/shop/orders`, {
+      const r = await fetchClient.get(`${API}/admin/shop/orders`, {
         headers: getAuthHeaders(),
         params: { status: statusFilter || undefined, limit: 1000, offset },
       });
@@ -261,7 +261,7 @@ const OrdersTab = ({ embedded = false }) => {
   const verifyWithCashfree = async (order) => {
     setVerifyingId(order.id);
     try {
-      const r = await axios.post(`${API}/admin/shop/orders/${order.id}/verify`, {}, { headers: getAuthHeaders() });
+      const r = await fetchClient.post(`${API}/admin/shop/orders/${order.id}/verify`, {}, { headers: getAuthHeaders() });
       const { old_status, new_status, cashfree_status, status_changed, message } = r.data || {};
       if (status_changed) {
         toast.success(`Status updated: ${old_status} → ${new_status}`);
@@ -577,7 +577,7 @@ const RefundModal = ({ order, onClose, onDone, getAuthHeaders }) => {
     }
     setSubmitting(true);
     try {
-      const r = await axios.post(
+      const r = await fetchClient.post(
         `${API}/admin/shop/orders/${order.id}/refund`,
         { refund_amount: value, refund_note: note || 'Admin initiated refund' },
         { headers: getAuthHeaders() }
@@ -680,7 +680,7 @@ const OrderDetailModal = ({ order, onClose }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    axios
+    fetchClient
       .get(`${API}/shop/order/${order.id}`, { headers: getAuthHeaders() })
       .then((r) => setPos(r.data?.purchase_orders || []))
       .catch(() => {})

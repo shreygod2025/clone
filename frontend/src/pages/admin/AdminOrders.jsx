@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import { format, isPast, parseISO, differenceInDays } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { generateInvoicePDF } from '../../utils/invoicePdfGenerator';
 import SortFilterBar, { applySortFilter } from '../../components/SortFilterBar';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -271,7 +271,7 @@ const AdminOrders = () => {
       setLoading(true);
     }
     try {
-      const r = await axios.get(`${API}/orders/summer-camp-payments`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/orders/summer-camp-payments`, { headers: getAuthHeaders() });
       setSummerCampPayments(r.data?.payments || []);
     } catch (e) {
       setSummerCampPayments([]);
@@ -286,7 +286,7 @@ const AdminOrders = () => {
       setLoading(true);
     }
     try {
-      const r = await axios.get(`${API}/orders/future-skills-payments`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/orders/future-skills-payments`, { headers: getAuthHeaders() });
       setFutureSkillsPayments(r.data?.payments || []);
     } catch (e) {
       setFutureSkillsPayments([]);
@@ -302,7 +302,7 @@ const AdminOrders = () => {
       setLoading(true);
     }
     try {
-      const response = await axios.get(`${API}/orders/${activeTab}-payments`, {
+      const response = await fetchClient.get(`${API}/orders/${activeTab}-payments`, {
         headers: getAuthHeaders()
       });
       const data = response.data;
@@ -312,7 +312,7 @@ const AdminOrders = () => {
         const statusMap = {};
         await Promise.all(data.map(async (p) => {
           try {
-            const r = await axios.get(`${API}/orders/${p.id}/invoice-status`, { headers: getAuthHeaders() });
+            const r = await fetchClient.get(`${API}/orders/${p.id}/invoice-status`, { headers: getAuthHeaders() });
             if (r.data.exists) {
               statusMap[p.id] = {
                 saved: true,
@@ -342,7 +342,7 @@ const AdminOrders = () => {
     }
     try {
       // Use new aggregated endpoint
-      const response = await axios.get(`${API}/orders/school-student-payments`, {
+      const response = await fetchClient.get(`${API}/orders/school-student-payments`, {
         headers: getAuthHeaders()
       });
       
@@ -373,7 +373,7 @@ const AdminOrders = () => {
     try {
       toast.loading(`Exporting ${schoolName}...`, { id: 'export' });
       
-      const response = await axios.get(`${API}/orders/school-student-payments/${schoolId}/export`, {
+      const response = await fetchClient.get(`${API}/orders/school-student-payments/${schoolId}/export`, {
         headers: getAuthHeaders()
       });
       
@@ -422,7 +422,7 @@ const AdminOrders = () => {
       const formData = new FormData();
       formData.append('file', file);
       
-      const response = await axios.post(`${API}/upload`, formData, {
+      const response = await fetchClient.post(`${API}/upload`, formData, {
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       
@@ -442,7 +442,7 @@ const AdminOrders = () => {
     if (!showPaymentModal) return;
     const isPaymentConfirm = ['paid', 'partial'].includes(paymentUpdate.status) && activeTab === 'school';
     try {
-      await axios.patch(`${API}/orders/${showPaymentModal.id}`, {
+      await fetchClient.patch(`${API}/orders/${showPaymentModal.id}`, {
         ...paymentUpdate,
         type: activeTab
       }, { headers: getAuthHeaders() });
@@ -450,7 +450,7 @@ const AdminOrders = () => {
       // Persist the per-school invoice overrides (if changed) before regenerating
       if (showPaymentModal.school_id) {
         try {
-          await axios.patch(
+          await fetchClient.patch(
             `${API}/schools/${showPaymentModal.school_id}/invoice-name-override`,
             {
               invoice_name_override: invoiceOverrides.invoice_name_override.trim(),
@@ -476,7 +476,7 @@ const AdminOrders = () => {
           if (true) {
             let schoolData = schoolDataCache.current[showPaymentModal.school_id];
             if (!schoolData) {
-              const r = await axios.get(`${API}/orders/school-details/${showPaymentModal.school_id}`, { headers: getAuthHeaders() });
+              const r = await fetchClient.get(`${API}/orders/school-details/${showPaymentModal.school_id}`, { headers: getAuthHeaders() });
               schoolData = r.data;
               schoolDataCache.current[showPaymentModal.school_id] = schoolData;
             }
@@ -491,7 +491,7 @@ const AdminOrders = () => {
                 placeOfSupply: schoolData?.invoice_place_of_supply || null,
               },
             );
-            await axios.post(`${API}/orders/save-invoice-pdf`, {
+            await fetchClient.post(`${API}/orders/save-invoice-pdf`, {
               payment_id: showPaymentModal.id,
               school_id: showPaymentModal.school_id,
               tranche_index: showPaymentModal.tranche_index ?? 0,
@@ -508,7 +508,7 @@ const AdminOrders = () => {
           const sentAmount = paymentUpdate.status === 'partial'
             ? (paymentUpdate.paid_amount || showPaymentModal.amount)
             : showPaymentModal.amount;
-          const res = await axios.post(`${API}/orders/send-invoice-email`, {
+          const res = await fetchClient.post(`${API}/orders/send-invoice-email`, {
             school_id: showPaymentModal.school_id,
             payment_id: showPaymentModal.id,
             tranche_index: showPaymentModal.tranche_index,
@@ -554,7 +554,7 @@ const AdminOrders = () => {
       invoice_place_of_supply: '',
     });
     if (payment.school_id) {
-      axios.get(`${API}/orders/school-details/${payment.school_id}`, { headers: getAuthHeaders() })
+      fetchClient.get(`${API}/orders/school-details/${payment.school_id}`, { headers: getAuthHeaders() })
         .then(res => {
           const d = res.data || {};
           setInvoiceOverrides({
@@ -579,7 +579,7 @@ const AdminOrders = () => {
     setLoadingSchoolDetails(true);
     try {
       // Use dedicated endpoint that doesn't have role-based filtering
-      const response = await axios.get(`${API}/orders/school-details/${schoolId}`, {
+      const response = await fetchClient.get(`${API}/orders/school-details/${schoolId}`, {
         headers: getAuthHeaders()
       });
       setShowSchoolDetails(response.data);
@@ -762,7 +762,7 @@ const AdminOrders = () => {
       p.school_id === schoolId ? { ...p, accounts_reminders_enabled: next } : p
     )));
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/schools/${schoolId}/accounts-reminders`,
         { enabled: next },
         { headers: getAuthHeaders() },
@@ -794,7 +794,7 @@ const AdminOrders = () => {
     try {
       let schoolData = schoolDataCache.current[payment.school_id];
       if (!schoolData) {
-        const res = await axios.get(`${API}/orders/school-details/${payment.school_id}`, {
+        const res = await fetchClient.get(`${API}/orders/school-details/${payment.school_id}`, {
           headers: getAuthHeaders()
         });
         schoolData = res.data;
@@ -810,7 +810,7 @@ const AdminOrders = () => {
 
       // Save to invoices collection so Send Email uses the same PDF
       try {
-        await axios.post(`${API}/orders/save-invoice-pdf`, {
+        await fetchClient.post(`${API}/orders/save-invoice-pdf`, {
           payment_id: payment.id,
           school_id: payment.school_id,
           tranche_index: payment.tranche_index ?? 0,
@@ -857,7 +857,7 @@ const AdminOrders = () => {
         schoolData = schoolDataCache.current[payment.school_id];
         if (!schoolData) {
           try {
-            const r = await axios.get(`${API}/orders/school-details/${payment.school_id}`, { headers: getAuthHeaders() });
+            const r = await fetchClient.get(`${API}/orders/school-details/${payment.school_id}`, { headers: getAuthHeaders() });
             schoolData = r.data;
             schoolDataCache.current[payment.school_id] = schoolData;
           } catch { /* fall through to individual */ }
@@ -905,7 +905,7 @@ const AdminOrders = () => {
       if (!invoiceSentMap[payment.id]?.saved) {
         let schoolData = schoolDataCache.current[payment.school_id];
         if (!schoolData) {
-          const r = await axios.get(`${API}/orders/school-details/${payment.school_id}`, { headers: getAuthHeaders() });
+          const r = await fetchClient.get(`${API}/orders/school-details/${payment.school_id}`, { headers: getAuthHeaders() });
           schoolData = r.data;
           schoolDataCache.current[payment.school_id] = schoolData;
         }
@@ -916,7 +916,7 @@ const AdminOrders = () => {
           shipTo: schoolData?.invoice_ship_to?.name || schoolData?.invoice_ship_to?.address ? schoolData.invoice_ship_to : null,
           placeOfSupply: schoolData?.invoice_place_of_supply || null,
         });
-        await axios.post(`${API}/orders/save-invoice-pdf`, {
+        await fetchClient.post(`${API}/orders/save-invoice-pdf`, {
           payment_id: payment.id,
           school_id: payment.school_id,
           tranche_index: payment.tranche_index ?? 0,
@@ -931,7 +931,7 @@ const AdminOrders = () => {
       }
 
       // Now send email — backend will use the saved jsPDF PDF from invoices collection
-      const res = await axios.post(`${API}/orders/send-invoice-email`, {
+      const res = await fetchClient.post(`${API}/orders/send-invoice-email`, {
         school_id: payment.school_id,
         payment_id: payment.id,
         tranche_index: payment.tranche_index,
@@ -958,7 +958,7 @@ const AdminOrders = () => {
         ? `${API}/orders/school-payments/${payment.id}`
         : `${API}/orders/student-payments/${payment.id}`;
       
-      await axios.delete(endpoint, { headers: getAuthHeaders() });
+      await fetchClient.delete(endpoint, { headers: getAuthHeaders() });
       toast.success('Payment record deleted');
       setDeleteConfirm(null);
       fetchPayments();
@@ -978,7 +978,7 @@ const AdminOrders = () => {
     if (!commentModal?.payment) return;
     setSavingComment(true);
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/orders/school-payments/${commentModal.payment.id}/comment`,
         { comment: commentDraft },
         { headers: getAuthHeaders() }
@@ -1006,7 +1006,7 @@ const AdminOrders = () => {
   useEffect(() => {
     const fetchSchedulerStatus = async () => {
       try {
-        const response = await axios.get(`${API}/payments/scheduler-status`, {
+        const response = await fetchClient.get(`${API}/payments/scheduler-status`, {
           headers: getAuthHeaders()
         });
         setSchedulerStatus(response.data);
@@ -1022,7 +1022,7 @@ const AdminOrders = () => {
   const handleSyncPayment = async (orderId) => {
     setSyncingPayment(orderId);
     try {
-      const response = await axios.post(`${API}/payments/sync-single/${orderId}`, {}, {
+      const response = await fetchClient.post(`${API}/payments/sync-single/${orderId}`, {}, {
         headers: getAuthHeaders()
       });
       
@@ -1055,7 +1055,7 @@ const AdminOrders = () => {
     const loadingToast = toast.loading('Syncing all pending payments with Cashfree...', { duration: 60000 });
     
     try {
-      const response = await axios.post(`${API}/payments/sync-all?payment_type=${paymentType}`, {}, {
+      const response = await fetchClient.post(`${API}/payments/sync-all?payment_type=${paymentType}`, {}, {
         headers: getAuthHeaders()
       });
       
@@ -1093,7 +1093,7 @@ const AdminOrders = () => {
   // Get payment status report
   const handleGetStatusReport = async () => {
     try {
-      const response = await axios.get(`${API}/payments/status-report`, {
+      const response = await fetchClient.get(`${API}/payments/status-report`, {
         headers: getAuthHeaders()
       });
       setSyncReport(response.data);
@@ -3828,7 +3828,7 @@ const AdminOrders = () => {
                     onClick={async () => {
                       setSavingTranches(true);
                       try {
-                        await axios.patch(
+                        await fetchClient.patch(
                           `${API}/schools/${manageTranchesModal.school_id}/manage-tranches`,
                           {
                             payment_mode: manageTranchesModal.payment_mode,
@@ -3840,7 +3840,7 @@ const AdminOrders = () => {
                         toast.success('Tranches updated');
                         // Refresh school details and payments list
                         try {
-                          const res = await axios.get(`${API}/orders/school-details/${manageTranchesModal.school_id}`, { headers: getAuthHeaders() });
+                          const res = await fetchClient.get(`${API}/orders/school-details/${manageTranchesModal.school_id}`, { headers: getAuthHeaders() });
                           setShowSchoolDetails(res.data);
                         } catch (e) { /* non-fatal */ }
                         fetchPayments();

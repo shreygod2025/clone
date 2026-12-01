@@ -5,7 +5,7 @@
  * doubles as the account manager for them.
  */
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Plus, RefreshCw, Search, Users, MapPin, Phone, Mail, Building2, UserPlus,
@@ -45,7 +45,7 @@ const AddLeadModal = ({ open, onClose, onSaved }) => {
       // Reuse the growth_partners collection so leads sit in one funnel; the
       // interest_type "center" distinguishes centre applicants from franchise
       // / distributor applicants.
-      await axios.post(`${API}/growth-partners`, { ...form, source: 'admin_direct' }, { headers: getAuthHeaders() });
+      await fetchClient.post(`${API}/growth-partners`, { ...form, source: 'admin_direct' }, { headers: getAuthHeaders() });
       toast.success('Center partner lead added');
       onSaved();
       onClose();
@@ -114,9 +114,9 @@ export default function CenterPartnersSection() {
     setLoading(true);
     try {
       const [uRes, rRes, gRes] = await Promise.all([
-        axios.get(`${API}/team-users`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/roles`,      { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/growth-partners`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/roles`,      { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/growth-partners`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
       ]);
       setTeamUsers(uRes.data || []);
       setRoles(rRes.data || []);
@@ -149,7 +149,7 @@ export default function CenterPartnersSection() {
   const toggleActive = async (u, active) => {
     if (!window.confirm(`${active ? 'Re-enable' : 'Disable login for'} ${u.name}?`)) return;
     try {
-      await axios.patch(`${API}/team-users/${u.id}`, { is_active: active }, { headers: getAuthHeaders() });
+      await fetchClient.patch(`${API}/team-users/${u.id}`, { is_active: active }, { headers: getAuthHeaders() });
       toast.success(active ? `${u.name} reactivated` : `${u.name} marked inactive — login blocked`);
       fetchAll();
     } catch (e) {

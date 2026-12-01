@@ -8,7 +8,7 @@
  * Renewals stages.
  */
 import { useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { Link } from 'react-router-dom';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -34,7 +34,7 @@ const AdminOnboardingTracker = () => {
     setLoading(true);
     try {
       const params = stage !== 'all' ? { stage } : {};
-      const r = await axios.get(`${API}/schools/onboarding-tracker`, {
+      const r = await fetchClient.get(`${API}/schools/onboarding-tracker`, {
         headers: getAuthHeaders(),
         params,
       });

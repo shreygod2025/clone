@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './AuthContext';
 import { UserAuthProvider, useUserAuth } from './UserAuthContext';
 import { CartProvider, useCart } from './CartContext';
 import { SchoolProvider, useSchool } from './SchoolContext';
+import { FranchiseCRMProvider, useFranchiseCRM } from './FranchiseCRMContext';
 
 export const AppContext = createContext(null);
 
@@ -28,15 +29,17 @@ export const AppProvider = ({ children }) => {
       <UserAuthProvider>
         <CartProvider>
           <SchoolProvider>
-            <AppContext.Provider
-              value={{
-                isOnline,
-                globalBanner,
-                setGlobalBanner
-              }}
-            >
-              {children}
-            </AppContext.Provider>
+            <FranchiseCRMProvider>
+              <AppContext.Provider
+                value={{
+                  isOnline,
+                  globalBanner,
+                  setGlobalBanner
+                }}
+              >
+                {children}
+              </AppContext.Provider>
+            </FranchiseCRMProvider>
           </SchoolProvider>
         </CartProvider>
       </UserAuthProvider>
@@ -53,5 +56,5 @@ export const useAppContext = () => {
 };
 
 // Re-export all sub-context hooks for unified imports
-export { useAuth, useUserAuth, useCart, useSchool };
+export { useAuth, useUserAuth, useCart, useSchool, useFranchiseCRM };
 export default AppContext;

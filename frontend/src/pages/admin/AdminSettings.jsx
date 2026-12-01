@@ -15,7 +15,7 @@ import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import GmailBotPanel from './GmailBotPanel';
 import CouponsSection from './CouponsSection';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -77,7 +77,7 @@ const AdminSettings = () => {
   const loadServiceApiKeys = async () => {
     setLoadingServiceKeys(true);
     try {
-      const res = await axios.get(`${API}/admin/service-api-keys`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/service-api-keys`, { headers: getAuthHeaders() });
       if (res.data.resend_api_key) {
         setResendApiKeyMasked(res.data.resend_api_key_masked || '****');
         setResendApiKey(''); // Don't show actual key for security
@@ -101,7 +101,7 @@ const AdminSettings = () => {
     }
     setSavingResendKey(true);
     try {
-      await axios.post(`${API}/admin/service-api-keys/resend`, 
+      await fetchClient.post(`${API}/admin/service-api-keys/resend`, 
         { api_key: resendApiKey }, 
         { headers: getAuthHeaders() }
       );
@@ -120,7 +120,7 @@ const AdminSettings = () => {
     setTestingEmail(true);
     setTestEmailResult(null);
     try {
-      const res = await axios.post(`${API}/admin/service-api-keys/resend/test`,
+      const res = await fetchClient.post(`${API}/admin/service-api-keys/resend/test`,
         { to_email: user?.email || 'admin@oll.co' },
         { headers: getAuthHeaders() }
       );
@@ -143,7 +143,7 @@ const AdminSettings = () => {
   const handleGetMongoInfo = async () => {
     setLoadingMongoInfo(true);
     try {
-      const res = await axios.get(`${API}/admin/mongodb-info`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/mongodb-info`, { headers: getAuthHeaders() });
       setMongoInfo(res.data);
       setCurrentIP(res.data.your_ip);
       toast.success('MongoDB connection info retrieved');
@@ -162,7 +162,7 @@ const AdminSettings = () => {
     }
     setWhitelistingIP(true);
     try {
-      const res = await axios.post(`${API}/admin/mongodb-whitelist-ip`, 
+      const res = await fetchClient.post(`${API}/admin/mongodb-whitelist-ip`, 
         { ip_address: ipToWhitelist, description: 'Added from Admin Panel' }, 
         { headers: getAuthHeaders() }
       );
@@ -180,7 +180,7 @@ const AdminSettings = () => {
   const handleRemoveWhitelistedIP = async (ip) => {
     if (!confirm(`Remove ${ip} from whitelist?`)) return;
     try {
-      await axios.delete(`${API}/admin/mongodb-whitelist-ip/${encodeURIComponent(ip)}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/mongodb-whitelist-ip/${encodeURIComponent(ip)}`, { headers: getAuthHeaders() });
       toast.success('IP removed from whitelist');
       handleGetMongoInfo();
     } catch (error) {
@@ -193,7 +193,7 @@ const AdminSettings = () => {
   // Backup functions
   const fetchBackupStatus = async () => {
     try {
-      const res = await axios.get(`${API}/admin/db-backup/status`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/db-backup/status`, { headers: getAuthHeaders() });
       setBackupStatus(res.data);
     } catch { /* silent */ }
   };
@@ -201,7 +201,7 @@ const AdminSettings = () => {
   const fetchBackupLogs = async () => {
     setBackupLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/db-backup/logs?lines=200`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/db-backup/logs?lines=200`, { headers: getAuthHeaders() });
       setBackupLogs(res.data.logs || 'No logs yet. Backup runs daily at 10:00 PM.');
     } catch {
       setBackupLogs('Could not load logs.');
@@ -213,7 +213,7 @@ const AdminSettings = () => {
   const handleCreateBackup = async () => {
     setBackupCreating(true);
     try {
-      const res = await axios.post(`${API}/admin/db-backup/create`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/admin/db-backup/create`, {}, { headers: getAuthHeaders() });
       toast.success(`Backup created: ${res.data.filename} (${res.data.size_mb} MB)`);
       await fetchBackupStatus();
       await fetchBackupLogs();
@@ -251,7 +251,7 @@ const AdminSettings = () => {
     setOptimizing(true);
     setOptimizeResult(null);
     try {
-      const res = await axios.post(`${API}/admin/optimize-db`, {}, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/admin/optimize-db`, {}, { headers: getAuthHeaders() });
       setOptimizeResult(res.data);
       toast.success('Database optimized successfully!');
     } catch (error) {
@@ -274,7 +274,7 @@ const AdminSettings = () => {
     }
     setGeneratingKey(true);
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/admin/api-keys/generate`,
         { name: newApiKeyName, permissions: newApiKeyPermissions },
         { headers: getAuthHeaders() }
@@ -293,7 +293,7 @@ const AdminSettings = () => {
     if (!confirm('Are you sure you want to revoke this API key? This action cannot be undone.')) return;
     setRevokingKey(keyId);
     try {
-      await axios.delete(`${API}/admin/api-keys/${keyId}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/admin/api-keys/${keyId}`, { headers: getAuthHeaders() });
       toast.success('API Key revoked successfully');
       fetchData();
     } catch (error) {
@@ -307,7 +307,7 @@ const AdminSettings = () => {
     setTestingApiKey(true);
     setApiTestResult(null);
     try {
-      const res = await axios.get(`${API}/admin/api-keys/${keyId}/test`, {
+      const res = await fetchClient.get(`${API}/admin/api-keys/${keyId}/test`, {
         headers: getAuthHeaders()
       });
       setApiTestResult({ success: true, count: res.data.count_active_schools, sample: res.data.sample, key_name: res.data.key_name });
@@ -366,12 +366,12 @@ const AdminSettings = () => {
     setLoading(true);
     try {
       const [citiesRes, centersRes, blogsRes, teamReqRes, caseStudiesRes, apiKeysRes] = await Promise.all([
-        axios.get(`${API}/cities`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/centers`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/blogs`, { headers: getAuthHeaders() }),
-        axios.get(`${API}/team-requirements?all=true`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/case-studies?all=true`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        axios.get(`${API}/admin/api-keys`, { headers: getAuthHeaders() }).catch(() => ({ data: [] }))
+        fetchClient.get(`${API}/cities`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/centers`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/blogs`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/team-requirements?all=true`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/case-studies?all=true`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/admin/api-keys`, { headers: getAuthHeaders() }).catch(() => ({ data: [] }))
       ]);
       setCities(citiesRes.data);
       setCenters(centersRes.data);
@@ -392,10 +392,10 @@ const AdminSettings = () => {
   const handleSaveCity = async () => {
     try {
       if (editingItem) {
-        await axios.patch(`${API}/cities/${editingItem.id}`, cityForm, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/cities/${editingItem.id}`, cityForm, { headers: getAuthHeaders() });
         toast.success('City updated successfully');
       } else {
-        await axios.post(`${API}/cities`, cityForm, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/cities`, cityForm, { headers: getAuthHeaders() });
         toast.success('City added successfully');
       }
       setShowCityModal(false);
@@ -410,7 +410,7 @@ const AdminSettings = () => {
   const handleDeleteCity = async (id) => {
     if (!confirm('Are you sure you want to delete this city?')) return;
     try {
-      await axios.delete(`${API}/cities/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/cities/${id}`, { headers: getAuthHeaders() });
       toast.success('City deleted');
       fetchData();
     } catch (error) {
@@ -422,10 +422,10 @@ const AdminSettings = () => {
   const handleSaveCenter = async () => {
     try {
       if (editingItem) {
-        await axios.patch(`${API}/centers/${editingItem.id}`, centerForm, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/centers/${editingItem.id}`, centerForm, { headers: getAuthHeaders() });
         toast.success('Center updated successfully');
       } else {
-        await axios.post(`${API}/centers`, centerForm, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/centers`, centerForm, { headers: getAuthHeaders() });
         toast.success('Center added successfully');
       }
       setShowCenterModal(false);
@@ -440,7 +440,7 @@ const AdminSettings = () => {
   const handleDeleteCenter = async (id) => {
     if (!confirm('Are you sure you want to delete this center?')) return;
     try {
-      await axios.delete(`${API}/centers/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/centers/${id}`, { headers: getAuthHeaders() });
       toast.success('Center deleted');
       fetchData();
     } catch (error) {
@@ -464,10 +464,10 @@ const AdminSettings = () => {
       };
       
       if (editingItem) {
-        await axios.patch(`${API}/blogs/${editingItem.id}`, blogData, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/blogs/${editingItem.id}`, blogData, { headers: getAuthHeaders() });
         toast.success('Blog updated successfully');
       } else {
-        await axios.post(`${API}/blogs`, blogData, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/blogs`, blogData, { headers: getAuthHeaders() });
         toast.success('Blog created successfully');
       }
       setShowBlogModal(false);
@@ -486,7 +486,7 @@ const AdminSettings = () => {
   const handleDeleteBlog = async (id) => {
     if (!confirm('Are you sure you want to delete this blog?')) return;
     try {
-      await axios.delete(`${API}/blogs/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/blogs/${id}`, { headers: getAuthHeaders() });
       toast.success('Blog deleted');
       fetchData();
     } catch (error) {
@@ -496,7 +496,7 @@ const AdminSettings = () => {
 
   const toggleBlogPublish = async (blog) => {
     try {
-      await axios.patch(`${API}/blogs/${blog.id}`, { 
+      await fetchClient.patch(`${API}/blogs/${blog.id}`, { 
         is_published: !blog.is_published 
       }, { headers: getAuthHeaders() });
       toast.success(blog.is_published ? 'Blog unpublished' : 'Blog published');
@@ -521,10 +521,10 @@ const AdminSettings = () => {
       };
       
       if (editingItem) {
-        await axios.patch(`${API}/team-requirements/${editingItem.id}`, reqData, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/team-requirements/${editingItem.id}`, reqData, { headers: getAuthHeaders() });
         toast.success('Requirement updated successfully');
       } else {
-        await axios.post(`${API}/team-requirements`, reqData, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/team-requirements`, reqData, { headers: getAuthHeaders() });
         toast.success('Requirement added successfully');
       }
       setShowTeamReqModal(false);
@@ -542,7 +542,7 @@ const AdminSettings = () => {
   const handleDeleteTeamReq = async (id) => {
     if (!confirm('Are you sure you want to delete this requirement?')) return;
     try {
-      await axios.delete(`${API}/team-requirements/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/team-requirements/${id}`, { headers: getAuthHeaders() });
       toast.success('Requirement deleted');
       fetchData();
     } catch (error) {
@@ -552,7 +552,7 @@ const AdminSettings = () => {
 
   const toggleTeamReqActive = async (req) => {
     try {
-      await axios.patch(`${API}/team-requirements/${req.id}`, { 
+      await fetchClient.patch(`${API}/team-requirements/${req.id}`, { 
         is_active: !req.is_active 
       }, { headers: getAuthHeaders() });
       toast.success(req.is_active ? 'Requirement deactivated' : 'Requirement activated');
@@ -570,10 +570,10 @@ const AdminSettings = () => {
     }
     try {
       if (editingItem) {
-        await axios.patch(`${API}/case-studies/${editingItem.id}`, caseStudyForm, { headers: getAuthHeaders() });
+        await fetchClient.patch(`${API}/case-studies/${editingItem.id}`, caseStudyForm, { headers: getAuthHeaders() });
         toast.success('Case study updated successfully');
       } else {
-        await axios.post(`${API}/case-studies`, caseStudyForm, { headers: getAuthHeaders() });
+        await fetchClient.post(`${API}/case-studies`, caseStudyForm, { headers: getAuthHeaders() });
         toast.success('Case study added successfully');
       }
       setShowCaseStudyModal(false);
@@ -588,7 +588,7 @@ const AdminSettings = () => {
   const handleDeleteCaseStudy = async (id) => {
     if (!confirm('Are you sure you want to delete this case study?')) return;
     try {
-      await axios.delete(`${API}/case-studies/${id}`, { headers: getAuthHeaders() });
+      await fetchClient.delete(`${API}/case-studies/${id}`, { headers: getAuthHeaders() });
       toast.success('Case study deleted');
       fetchData();
     } catch (error) {
@@ -598,7 +598,7 @@ const AdminSettings = () => {
 
   const toggleCaseStudyActive = async (study) => {
     try {
-      await axios.patch(`${API}/case-studies/${study.id}`, { 
+      await fetchClient.patch(`${API}/case-studies/${study.id}`, { 
         is_active: !study.is_active 
       }, { headers: getAuthHeaders() });
       toast.success(study.is_active ? 'Case study hidden' : 'Case study visible');
@@ -1176,7 +1176,7 @@ const AdminSettings = () => {
                             <button
                               onClick={async () => {
                                 try {
-                                  const res = await axios.get(`${API}/admin/api-keys/${apiKey.id}/reveal`, { headers: getAuthHeaders() });
+                                  const res = await fetchClient.get(`${API}/admin/api-keys/${apiKey.id}/reveal`, { headers: getAuthHeaders() });
                                   copyToClipboard(res.data.key);
                                 } catch (e) {
                                   toast.error('Failed to reveal key');
@@ -1263,7 +1263,7 @@ const AdminSettings = () => {
                       onClick={() => {
                         if (apiKeys.length > 0) {
                           // Reveal and copy the first active key
-                          axios.get(`${API}/admin/api-keys/${apiKeys[0].id}/reveal`, { headers: getAuthHeaders() })
+                          fetchClient.get(`${API}/admin/api-keys/${apiKeys[0].id}/reveal`, { headers: getAuthHeaders() })
                             .then(r => copyToClipboard(`X-API-Key: ${r.data.key}`))
                             .catch(() => toast.error('Could not reveal key'));
                         }
@@ -1629,9 +1629,9 @@ const AdminSettings = () => {
                 onClick={async () => {
                   if (!window.confirm('Seed all India cities and states into the database? Existing cities won\'t be duplicated.')) return;
                   try {
-                    const res = await axios.post(`${API}/cities/seed-india`, {}, { headers: getAuthHeaders() });
+                    const res = await fetchClient.post(`${API}/cities/seed-india`, {}, { headers: getAuthHeaders() });
                     toast.success(res.data.message);
-                    const citiesRes = await axios.get(`${API}/cities`, { headers: getAuthHeaders() });
+                    const citiesRes = await fetchClient.get(`${API}/cities`, { headers: getAuthHeaders() });
                     setCities(citiesRes.data);
                   } catch (e) { toast.error('Failed to seed cities'); }
                 }}
@@ -2408,7 +2408,7 @@ const DailyReportPanel = ({ getAuthHeaders }) => {
   const loadStatus = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API}/admin/daily-report/status`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/admin/daily-report/status`, { headers: getAuthHeaders() });
       setStatus(res.data);
     } catch (e) {
       toast.error('Failed to load status: ' + (e.response?.data?.detail || e.message));
@@ -2424,7 +2424,7 @@ const DailyReportPanel = ({ getAuthHeaders }) => {
     try {
       const body = { force: true };
       if (recipients) body.recipients = recipients;
-      const res = await axios.post(`${API}/admin/daily-report/send-now`, body, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/admin/daily-report/send-now`, body, { headers: getAuthHeaders() });
       toast.success(res.data.message || 'Queued.');
       // Wait a beat for the async send + DB write, then refresh
       setTimeout(loadStatus, 4000);

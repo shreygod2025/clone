@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AdminLayout } from './AdminDashboard';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { generateProposalDocument } from '../../utils/proposalPdfGenerator';
 import { generateMOUDocument } from '../../utils/mouPdfGenerator';
@@ -205,13 +205,13 @@ export default function AdminAIChat() {
       setHistoryLoading(true);
       try {
         // Try to get the most recent session for this user
-        const res = await axios.get(`${API}/ai-chat/sessions`, { headers: getAuthHeaders() });
+        const res = await fetchClient.get(`${API}/ai-chat/sessions`, { headers: getAuthHeaders() });
         const sessions = res.data.sessions || [];
         if (sessions.length > 0) {
           const latest = sessions[0]; // already sorted by updated_at desc
           setSessionId(latest.session_id);
           // Load its messages
-          const histRes = await axios.get(`${API}/ai-chat/history/${latest.session_id}`, { headers: getAuthHeaders() });
+          const histRes = await fetchClient.get(`${API}/ai-chat/history/${latest.session_id}`, { headers: getAuthHeaders() });
           setMessages(histRes.data.messages || []);
         } else {
           // No previous sessions — start fresh
@@ -265,7 +265,7 @@ export default function AdminAIChat() {
     setLoading(true);
 
     try {
-      const res = await axios.post(
+      const res = await fetchClient.post(
         `${API}/ai-chat/message`,
         {
           session_id: sessionId,
@@ -297,7 +297,7 @@ export default function AdminAIChat() {
         if (!to_email || !school_id) continue;
         try {
           // Fetch full school data for PDF generation
-          const schoolRes = await axios.get(`${API}/schools/inquiry/${school_id}`, { headers: getAuthHeaders() });
+          const schoolRes = await fetchClient.get(`${API}/schools/inquiry/${school_id}`, { headers: getAuthHeaders() });
           const school = schoolRes.data;
           const proposalData = school.proposal_data || school.onboarding_data || {};
           const pdfCtx = { API, getAuthHeaders, user: userInfo, toast: () => {}, noDownload: true };
@@ -308,7 +308,7 @@ export default function AdminAIChat() {
             pdfResult = await generateMOUDocument(school, proposalData, pdfCtx);
           }
           if (pdfResult?.base64) {
-            await axios.post(`${API}/schools/${school_id}/send-crm-email`, {
+            await fetchClient.post(`${API}/schools/${school_id}/send-crm-email`, {
               email_type,
               to_email,
               pdf_base64: pdfResult.base64,
@@ -341,11 +341,11 @@ export default function AdminAIChat() {
         try {
           let schoolData;
           try {
-            const r = await axios.get(`${API}/orders/school-details/${school_id}`, { headers: getAuthHeaders() });
+            const r = await fetchClient.get(`${API}/orders/school-details/${school_id}`, { headers: getAuthHeaders() });
             schoolData = r.data;
           } catch { schoolData = { id: school_id, school_name }; }
           const { invoiceNo, base64 } = await generateInvoicePDF(payment, schoolData, { skipDownload: true });
-          await axios.post(`${API}/orders/save-invoice-pdf`, {
+          await fetchClient.post(`${API}/orders/save-invoice-pdf`, {
             payment_id: payment.id,
             school_id: payment.school_id,
             tranche_index: payment.tranche_index ?? 0,
@@ -356,7 +356,7 @@ export default function AdminAIChat() {
             status: payment.status || 'pending',
             tranche_info: payment.tranche_info || `Tranche ${(payment.tranche_index ?? 0) + 1}`,
           }, { headers: getAuthHeaders() });
-          await axios.post(`${API}/orders/send-invoice-email`, {
+          await fetchClient.post(`${API}/orders/send-invoice-email`, {
             payment_id: payment.id,
             email_type: 'invoice',
           }, { headers: getAuthHeaders() });
@@ -486,7 +486,7 @@ export default function AdminAIChat() {
         // Fetch full school data — same as Orders page
         let schoolData;
         try {
-          const res = await axios.get(`${API}/orders/school-details/${schoolId}`, { headers: getAuthHeaders() });
+          const res = await fetchClient.get(`${API}/orders/school-details/${schoolId}`, { headers: getAuthHeaders() });
           schoolData = res.data;
         } catch {
           schoolData = { id: schoolId, school_name: exec.school_name };
@@ -499,7 +499,7 @@ export default function AdminAIChat() {
           toast.info('Generating invoice and sending email…');
           const { invoiceNo, base64 } = await generateInvoicePDF(payment, schoolData, { skipDownload: true });
           // Save to invoices collection
-          await axios.post(`${API}/orders/save-invoice-pdf`, {
+          await fetchClient.post(`${API}/orders/save-invoice-pdf`, {
             payment_id: payment.id,
             school_id: payment.school_id,
             tranche_index: payment.tranche_index ?? 0,
@@ -511,7 +511,7 @@ export default function AdminAIChat() {
             tranche_info: payment.tranche_info || `Tranche ${(payment.tranche_index ?? 0) + 1}`,
           }, { headers: getAuthHeaders() });
           // Send invoice email
-          await axios.post(`${API}/orders/send-invoice-email`, {
+          await fetchClient.post(`${API}/orders/send-invoice-email`, {
             payment_id: payment.id,
             email_type: 'invoice',
           }, { headers: getAuthHeaders() });
@@ -521,7 +521,7 @@ export default function AdminAIChat() {
           const { invoiceNo, base64 } = await generateInvoicePDF(payment, schoolData);
           // Save a copy too
           try {
-            await axios.post(`${API}/orders/save-invoice-pdf`, {
+            await fetchClient.post(`${API}/orders/save-invoice-pdf`, {
               payment_id: payment.id,
               school_id: payment.school_id,
               tranche_index: payment.tranche_index ?? 0,

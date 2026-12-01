@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
+import { useFranchiseCRM } from '../../context/FranchiseCRMContext';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2, Users, Phone, Video, Calendar, Clock, CheckCircle2,
@@ -17,9 +18,6 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
-import axios from 'axios';
-
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const STAGES = [
   { value: 'all', label: 'All Leads', dotColor: 'bg-slate-400' },
@@ -33,7 +31,33 @@ const STAGES = [
 ];
 
 export default function AdminFranchiseCRM() {
-  const { user, getAuthHeaders } = useAuth();
+  const { user } = useAuth();
+  const {
+    leads,
+    loading,
+    totalLeads,
+    statusCounts,
+    assignees,
+    loadingAssignees,
+    tracksheetData,
+    tracksheetLoading,
+    fetchLeads: fetchLeadsFromContext,
+    fetchAssignees: fetchAssigneesFromContext,
+    fetchTracksheet: fetchTracksheetFromContext,
+    downloadSampleTemplate: downloadSampleTemplateBlob,
+    createLead,
+    updateLead,
+    deleteLead,
+    assignLead,
+    bulkAssignLeads,
+    logDemo,
+    scheduleDemo,
+    scheduleFollowup,
+    createTicket,
+    addComment,
+    updateLeadStatus,
+    importExcelLeads,
+  } = useFranchiseCRM();
   const navigate = useNavigate();
 
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
@@ -58,12 +82,8 @@ export default function AdminFranchiseCRM() {
   // View mode: 'grid' | 'list'
   const [viewMode, setViewMode] = useState('grid');
 
-  // Leads list state
-  const [leads, setLeads] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // Syncing state
   const [syncingTelecalling, setSyncingTelecalling] = useState(false);
-  const [totalLeads, setTotalLeads] = useState(0);
-  const [statusCounts, setStatusCounts] = useState({});
 
   // Filter & Search state
   const [search, setSearch] = useState('');
@@ -77,13 +97,7 @@ export default function AdminFranchiseCRM() {
   // Multi-select for bulk assign
   const [selectedLeadIds, setSelectedLeadIds] = useState([]);
 
-  // Eligible assignees
-  const [assignees, setAssignees] = useState([]);
-  const [loadingAssignees, setLoadingAssignees] = useState(false);
-
-  // Tracksheet state
-  const [tracksheetData, setTracksheetData] = useState(null);
-  const [tracksheetLoading, setTracksheetLoading] = useState(false);
+  // Tracksheet filters
   const [trackDateFilter, setTrackDateFilter] = useState('month');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -180,65 +194,43 @@ export default function AdminFranchiseCRM() {
   });
   const [savingNewLead, setSavingNewLead] = useState(false);
 
-  // Fetch leads
+  // Fetch leads via FranchiseCRMContext
   const fetchLeads = useCallback(async () => {
-    setLoading(true);
     try {
-      const res = await axios.get(`${API}/franchise-crm/leads`, {
-        headers: getAuthHeaders(),
-        params: {
-          search: search || undefined,
-          stage: selectedStage === 'all' ? undefined : selectedStage,
-          assignee: selectedAssignee === 'all' ? undefined : selectedAssignee,
-          limit: 1000,
-        },
+      await fetchLeadsFromContext({
+        search: search || undefined,
+        stage: selectedStage,
+        assignee: selectedAssignee,
+        limit: 1000,
       });
-      setLeads(res.data?.leads || []);
-      setTotalLeads(res.data?.total || 0);
-      setStatusCounts(res.data?.status_counts || {});
     } catch (err) {
       console.error('Failed to load franchise leads:', err);
-      toast.error('Failed to load franchise leads');
-    } finally {
-      setLoading(false);
+      toast.error(err?.message || 'Failed to load franchise leads');
     }
-  }, [getAuthHeaders, search, selectedStage, selectedAssignee]);
+  }, [fetchLeadsFromContext, search, selectedStage, selectedAssignee]);
 
-  // Fetch assignees
+  // Fetch assignees via FranchiseCRMContext
   const fetchAssignees = useCallback(async () => {
-    setLoadingAssignees(true);
     try {
-      const res = await axios.get(`${API}/franchise-crm/assignees`, {
-        headers: getAuthHeaders(),
-      });
-      setAssignees(res.data?.assignees || []);
+      await fetchAssigneesFromContext();
     } catch (err) {
       console.error('Failed to load franchise assignees:', err);
-    } finally {
-      setLoadingAssignees(false);
     }
-  }, [getAuthHeaders]);
+  }, [fetchAssigneesFromContext]);
 
-  // Fetch tracksheet
+  // Fetch tracksheet via FranchiseCRMContext
   const fetchTracksheet = useCallback(async () => {
-    setTracksheetLoading(true);
     try {
-      const res = await axios.get(`${API}/franchise-crm/tracksheet`, {
-        headers: getAuthHeaders(),
-        params: {
-          range: trackDateFilter,
-          from_date: trackDateFilter === 'custom' ? customFrom : undefined,
-          to_date: trackDateFilter === 'custom' ? customTo : undefined,
-          user_id: trackUserFilter === 'all' ? undefined : trackUserFilter,
-        },
+      await fetchTracksheetFromContext({
+        range: trackDateFilter,
+        fromDate: customFrom,
+        toDate: customTo,
+        userId: trackUserFilter,
       });
-      setTracksheetData(res.data);
     } catch (err) {
       console.error('Failed to load tracksheet:', err);
-    } finally {
-      setTracksheetLoading(false);
     }
-  }, [getAuthHeaders, trackDateFilter, customFrom, customTo, trackUserFilter]);
+  }, [fetchTracksheetFromContext, trackDateFilter, customFrom, customTo, trackUserFilter]);
 
   useEffect(() => {
     fetchLeads();
@@ -407,9 +399,7 @@ export default function AdminFranchiseCRM() {
         demo_type: editLeadForm.demo_type || 'offline',
         demo_link: editLeadForm.demo_link || '',
       };
-      await axios.put(`${API}/franchise-crm/leads/${showEditLeadModal.id}`, payload, {
-        headers: getAuthHeaders(),
-      });
+      await updateLead(showEditLeadModal.id, payload);
       toast.success('Franchise lead updated successfully');
       setShowEditLeadModal(null);
       fetchLeads();
@@ -417,7 +407,7 @@ export default function AdminFranchiseCRM() {
         setActiveLeadDetails(prev => ({ ...prev, ...payload }));
       }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to update lead');
+      toast.error(err?.message || 'Failed to update lead');
     } finally {
       setSavingEditLead(false);
     }
@@ -433,20 +423,16 @@ export default function AdminFranchiseCRM() {
     if (!showMeetingDoneModal) return;
     setSavingMeetingDone(true);
     try {
-      await axios.post(
-        `${API}/franchise-crm/leads/${showMeetingDoneModal.id}/log-demo`,
-        {
-          demo_status: meetingDoneData.outcome,
-          demo_notes: meetingDoneData.notes,
-          interest_level: meetingDoneData.interest_level,
-        },
-        { headers: getAuthHeaders() }
-      );
+      await logDemo(showMeetingDoneModal.id, {
+        demo_status: meetingDoneData.outcome,
+        demo_notes: meetingDoneData.notes,
+        interest_level: meetingDoneData.interest_level,
+      });
       toast.success('Meeting / Demo logged as Done!');
       setShowMeetingDoneModal(null);
       fetchLeads();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to log meeting');
+      toast.error(err?.message || 'Failed to log meeting');
     } finally {
       setSavingMeetingDone(false);
     }
@@ -474,22 +460,18 @@ export default function AdminFranchiseCRM() {
     setSavingScheduleMeeting(true);
     try {
       const isoTime = `${scheduleMeetingData.date}T${scheduleMeetingData.time || '10:00'}:00`;
-      await axios.post(
-        `${API}/franchise-crm/leads/${showScheduleMeetingModal.id}/schedule-demo`,
-        {
-          scheduled_demo_at: isoTime,
-          demo_type: scheduleMeetingData.type,
-          demo_link: scheduleMeetingData.link,
-          demo_notes: scheduleMeetingData.agenda,
-          assigned_to: scheduleMeetingData.assigned_to || undefined,
-        },
-        { headers: getAuthHeaders() }
-      );
+      await scheduleDemo(showScheduleMeetingModal.id, {
+        scheduled_demo_at: isoTime,
+        demo_type: scheduleMeetingData.type,
+        demo_link: scheduleMeetingData.link,
+        demo_notes: scheduleMeetingData.agenda,
+        assigned_to: scheduleMeetingData.assigned_to || undefined,
+      });
       toast.success('Meeting scheduled & assigned executive notified in Support Center!');
       setShowScheduleMeetingModal(null);
       fetchLeads();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to schedule meeting');
+      toast.error(err?.message || 'Failed to schedule meeting');
     } finally {
       setSavingScheduleMeeting(false);
     }
@@ -500,11 +482,7 @@ export default function AdminFranchiseCRM() {
     const isCurrentlyOnline = lead.demo_type === 'online' || lead.demo_type === 'online_meet';
     const newDemoType = isCurrentlyOnline ? 'offline' : 'online';
     try {
-      await axios.put(
-        `${API}/franchise-crm/leads/${lead.id}`,
-        { demo_type: newDemoType },
-        { headers: getAuthHeaders() }
-      );
+      await updateLead(lead.id, { demo_type: newDemoType });
       toast.success(`Demo mode updated to ${newDemoType === 'online' ? 'Online Video Meet' : 'Offline Center Visit'}`);
       fetchLeads();
     } catch {
@@ -529,15 +507,11 @@ export default function AdminFranchiseCRM() {
     }
     setSavingTicket(true);
     try {
-      await axios.post(
-        `${API}/franchise-crm/leads/${showTicketModal.id}/ticket`,
-        ticketData,
-        { headers: getAuthHeaders() }
-      );
+      await createTicket(showTicketModal.id, ticketData);
       toast.success('Support ticket raised successfully!');
       setShowTicketModal(null);
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to raise ticket');
+      toast.error(err?.message || 'Failed to raise ticket');
     } finally {
       setSavingTicket(false);
     }
@@ -557,19 +531,15 @@ export default function AdminFranchiseCRM() {
     }
     setSavingFollowup(true);
     try {
-      await axios.post(
-        `${API}/franchise-crm/leads/${showFollowupModal.id}/schedule-followup`,
-        {
-          next_followup_at: followupTime,
-          followup_notes: followupNotes.trim() || 'Follow-up discussion',
-        },
-        { headers: getAuthHeaders() }
-      );
+      await scheduleFollowup(showFollowupModal.id, {
+        next_followup_at: followupTime,
+        followup_notes: followupNotes.trim() || 'Follow-up discussion',
+      });
       toast.success('Follow-up scheduled successfully');
       setShowFollowupModal(null);
       fetchLeads();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to schedule follow-up');
+      toast.error(err?.message || 'Failed to schedule follow-up');
     } finally {
       setSavingFollowup(false);
     }
@@ -594,11 +564,9 @@ export default function AdminFranchiseCRM() {
     setSendingMail(true);
     try {
       // Record email log as comment
-      await axios.post(
-        `${API}/franchise-crm/leads/${showMailModal.id}/comments`,
-        { text: `✉️ Email sent to ${mailData.to}: "${mailData.subject}"` },
-        { headers: getAuthHeaders() }
-      );
+      await addComment(showMailModal.id, {
+        text: `✉️ Email sent to ${mailData.to}: "${mailData.subject}"`,
+      });
       toast.success(`Email dispatched to ${mailData.to}`);
       setShowMailModal(null);
       fetchLeads();
@@ -622,11 +590,7 @@ export default function AdminFranchiseCRM() {
     }
     setSavingComment(true);
     try {
-      await axios.post(
-        `${API}/franchise-crm/leads/${showNoteModal.id}/comments`,
-        { text: newComment.trim() },
-        { headers: getAuthHeaders() }
-      );
+      await addComment(showNoteModal.id, { text: newComment.trim() });
       toast.success('Note added');
       setShowNoteModal(null);
       fetchLeads();
@@ -654,11 +618,11 @@ export default function AdminFranchiseCRM() {
     if (!showLostModal) return;
     setSavingLost(true);
     try {
-      await axios.patch(
-        `${API}/franchise-crm/leads/${showLostModal.id}/status`,
-        { status: 'lost', notes: lostNotes.trim(), lost_reason: lostReason },
-        { headers: getAuthHeaders() }
-      );
+      await updateLeadStatus(showLostModal.id, {
+        status: 'lost',
+        notes: lostNotes.trim(),
+        lost_reason: lostReason,
+      });
       toast.success('Lead marked as Lost');
       setShowLostModal(null);
       fetchLeads();
@@ -673,11 +637,7 @@ export default function AdminFranchiseCRM() {
   const handleArchiveLead = async (lead) => {
     if (!window.confirm(`Archive franchise lead "${lead.name}"?`)) return;
     try {
-      await axios.patch(
-        `${API}/franchise-crm/leads/${lead.id}/status`,
-        { status: 'archived', notes: 'Lead archived' },
-        { headers: getAuthHeaders() }
-      );
+      await updateLeadStatus(lead.id, { status: 'archived', notes: 'Lead archived' });
       toast.success('Lead archived');
       fetchLeads();
     } catch {
@@ -694,9 +654,7 @@ export default function AdminFranchiseCRM() {
     if (!showDeleteModal) return;
     setDeletingLead(true);
     try {
-      await axios.delete(`${API}/franchise-crm/leads/${showDeleteModal.id}`, {
-        headers: getAuthHeaders(),
-      });
+      await deleteLead(showDeleteModal.id);
       toast.success('Lead permanently deleted');
       setShowDeleteModal(null);
       fetchLeads();
@@ -722,19 +680,20 @@ export default function AdminFranchiseCRM() {
     setSavingAssign(true);
     try {
       if (showAssignModal === 'bulk') {
-        await axios.post(
-          `${API}/franchise-crm/leads/bulk-assign`,
-          { lead_ids: selectedLeadIds, assigned_to: selectedAssigneeId, notes: assignmentNote, assignment_note: assignmentNote },
-          { headers: getAuthHeaders() }
-        );
+        await bulkAssignLeads({
+          lead_ids: selectedLeadIds,
+          assigned_to: selectedAssigneeId,
+          notes: assignmentNote,
+          assignment_note: assignmentNote,
+        });
         toast.success(`Assigned ${selectedLeadIds.length} leads & added to Support Center queue`);
         setSelectedLeadIds([]);
       } else {
-        await axios.post(
-          `${API}/franchise-crm/leads/${showAssignModal.id}/assign`,
-          { assigned_to: selectedAssigneeId, notes: assignmentNote, assignment_note: assignmentNote },
-          { headers: getAuthHeaders() }
-        );
+        await assignLead(showAssignModal.id, {
+          assigned_to: selectedAssigneeId,
+          notes: assignmentNote,
+          assignment_note: assignmentNote,
+        });
         toast.success('Lead assigned & dispatched to Support Center queue');
       }
       setShowAssignModal(null);
@@ -767,7 +726,7 @@ export default function AdminFranchiseCRM() {
         demo_link: newLeadForm.demo_link || '',
         next_followup_at: newLeadForm.followup_scheduled && newLeadForm.next_followup_at ? newLeadForm.next_followup_at : null,
       };
-      await axios.post(`${API}/franchise-crm/leads`, payload, { headers: getAuthHeaders() });
+      await createLead(payload);
       toast.success('Franchise lead added successfully');
       setShowAddLeadModal(false);
       setNewLeadForm({
@@ -779,11 +738,7 @@ export default function AdminFranchiseCRM() {
       });
       fetchLeads();
     } catch (err) {
-      const detail = err?.response?.data?.detail;
-      const errorMsg = Array.isArray(detail)
-        ? detail.map(d => `${d.loc ? d.loc.slice(-1)[0] + ': ' : ''}${d.msg}`).join(', ')
-        : (typeof detail === 'string' ? detail : (err?.message || 'Failed to create lead'));
-      toast.error(errorMsg);
+      toast.error(err?.message || 'Failed to create lead');
     } finally {
       setSavingNewLead(false);
     }
@@ -804,9 +759,9 @@ export default function AdminFranchiseCRM() {
       if (importAssignMode === 'auto') fd.append('auto_pool', importAutoPool.join(','));
       if (importBatchName.trim()) fd.append('batch_name', importBatchName.trim());
 
-      const res = await axios.post(`${API}/franchise-crm/import-excel`, fd, { headers: getAuthHeaders() });
-      const dup = res.data?.duplicates ? `, ${res.data.duplicates} duplicates skipped` : '';
-      toast.success(`Imported ${res.data?.inserted || 0} Franchise leads into "${res.data?.batch_name}"${dup}`);
+      const data = await importExcelLeads(fd);
+      const dup = data?.duplicates ? `, ${data.duplicates} duplicates skipped` : '';
+      toast.success(`Imported ${data?.inserted || 0} Franchise leads into "${data?.batch_name}"${dup}`);
       setShowImportModal(false);
       setImportFile(null);
       setImportBatchName('');
@@ -815,7 +770,7 @@ export default function AdminFranchiseCRM() {
       fetchLeads();
       fetchAssignees();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Excel import failed');
+      toast.error(err?.message || 'Excel import failed');
     } finally {
       setUploadingImport(false);
     }
@@ -823,11 +778,8 @@ export default function AdminFranchiseCRM() {
 
   const downloadSampleTemplate = async () => {
     try {
-      const r = await axios.get(`${API}/franchise-crm/sample-template.xlsx`, {
-        headers: getAuthHeaders(),
-        responseType: 'blob',
-      });
-      const url = URL.createObjectURL(r.data);
+      const blob = await downloadSampleTemplateBlob();
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = 'franchise-leads-template.xlsx';

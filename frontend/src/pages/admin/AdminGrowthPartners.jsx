@@ -18,7 +18,7 @@ import GPActivePartnerCard from './growth-partners/GPActivePartnerCard';
 import SimplePartnersSection from './growth-partners/SimplePartnersSection';
 import CenterPartnersSection from './growth-partners/CenterPartnersSection';
 import { format } from 'date-fns';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -138,7 +138,7 @@ const AdminGrowthPartners = () => {
 
   const fetchTeamUsers = async () => {
     try {
-      const response = await axios.get(`${API}/team-users`, {
+      const response = await fetchClient.get(`${API}/team-users`, {
         headers: getAuthHeaders()
       });
       setTeamUsers(response.data || []);
@@ -149,7 +149,7 @@ const AdminGrowthPartners = () => {
 
   const fetchRoles = async () => {
     try {
-      const res = await axios.get(`${API}/roles`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/roles`, { headers: getAuthHeaders() });
       setRoles(res.data || []);
     } catch (error) {
       console.error('Failed to fetch roles:', error);
@@ -158,7 +158,7 @@ const AdminGrowthPartners = () => {
 
   const fetchGpOnboardings = async () => {
     try {
-      const res = await axios.get(`${API}/gp-onboarding`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(`${API}/gp-onboarding`, { headers: getAuthHeaders() });
       setGpOnboardings(res.data || []);
     } catch (error) {
       console.error('Failed to fetch GP onboardings:', error);
@@ -168,7 +168,7 @@ const AdminGrowthPartners = () => {
   const fetchPartners = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/growth-partners`, {
+      const response = await fetchClient.get(`${API}/growth-partners`, {
         headers: getAuthHeaders()
       });
       setPartners(response.data);
@@ -181,7 +181,7 @@ const AdminGrowthPartners = () => {
 
   const fetchCities = async () => {
     try {
-      const response = await axios.get(`${API}/cities`);
+      const response = await fetchClient.get(`${API}/cities`);
       setCities(response.data.filter(c => c.is_active));
     } catch (error) {
       console.error('Failed to fetch cities');
@@ -190,14 +190,14 @@ const AdminGrowthPartners = () => {
 
   const handleStatusChange = async (partner, newStatus) => {
     try {
-      await axios.patch(`${API}/growth-partners/${partner.id}`, { status: newStatus }, {
+      await fetchClient.patch(`${API}/growth-partners/${partner.id}`, { status: newStatus }, {
         headers: getAuthHeaders()
       });
       
       // If converting to onboarding/converted, initiate GP onboarding
       if (newStatus === 'converted') {
         try {
-          const res = await axios.post(`${API}/gp-onboarding/init/${partner.id}`, {}, {
+          const res = await fetchClient.post(`${API}/gp-onboarding/init/${partner.id}`, {}, {
             headers: getAuthHeaders()
           });
           // The backend automatically sets status to 'onboarding' and generates a new tracking token
@@ -225,7 +225,7 @@ const AdminGrowthPartners = () => {
   // Handle starting onboarding for converted partners
   const handleStartOnboarding = async (partner) => {
     try {
-      const res = await axios.post(`${API}/gp-onboarding/init/${partner.id}`, {}, {
+      const res = await fetchClient.post(`${API}/gp-onboarding/init/${partner.id}`, {}, {
         headers: getAuthHeaders()
       });
       toast.success('Onboarding started! Check the Onboarding tab.');
@@ -245,7 +245,7 @@ const AdminGrowthPartners = () => {
       return;
     }
     try {
-      await axios.post(`${API}/growth-partners`, {
+      await fetchClient.post(`${API}/growth-partners`, {
         ...newPartner,
         email: newPartner.email || `${newPartner.phone}@partner.oll`,
       }, {
@@ -275,7 +275,7 @@ const AdminGrowthPartners = () => {
     }
     setDirectAddLoading(true);
     try {
-      const res = await axios.post(`${API}/gp-onboarding/direct-add-active`, directAddForm, { headers: getAuthHeaders() });
+      const res = await fetchClient.post(`${API}/gp-onboarding/direct-add-active`, directAddForm, { headers: getAuthHeaders() });
       setShowDirectAddModal(false);
       setNewCredentials(res.data);
       fetchPartners();
@@ -292,7 +292,7 @@ const AdminGrowthPartners = () => {
       return;
     }
     try {
-      await axios.post(`${API}/growth_partners/comment/${showCommentModal.id}`, 
+      await fetchClient.post(`${API}/growth_partners/comment/${showCommentModal.id}`, 
         { text: newComment },
         { headers: getAuthHeaders() }
       );
@@ -315,7 +315,7 @@ const AdminGrowthPartners = () => {
   const handleSaveEdit = async () => {
     if (!viewPartner) return;
     try {
-      await axios.patch(`${API}/growth-partners/${viewPartner.id}`, {
+      await fetchClient.patch(`${API}/growth-partners/${viewPartner.id}`, {
         name: editData.name,
         phone: editData.phone,
         email: editData.email,
@@ -337,14 +337,14 @@ const AdminGrowthPartners = () => {
   const handleAddViewComment = async () => {
     if (!viewComment.trim() || !viewPartner) return;
     try {
-      await axios.post(`${API}/growth_partners/comment/${viewPartner.id}`, 
+      await fetchClient.post(`${API}/growth_partners/comment/${viewPartner.id}`, 
         { text: viewComment },
         { headers: getAuthHeaders() }
       );
       toast.success('Comment added');
       setViewComment('');
       // Refresh the viewPartner data
-      const response = await axios.get(`${API}/growth-partners`, { headers: getAuthHeaders() });
+      const response = await fetchClient.get(`${API}/growth-partners`, { headers: getAuthHeaders() });
       const updated = response.data.find(i => i.id === viewPartner.id);
       if (updated) setViewPartner(updated);
       fetchPartners();
@@ -356,7 +356,7 @@ const AdminGrowthPartners = () => {
   const handleAssignLead = async (userId) => {
     if (!showAssignModal) return;
     try {
-      await axios.patch(`${API}/growth-partners/${showAssignModal.id}`, {
+      await fetchClient.patch(`${API}/growth-partners/${showAssignModal.id}`, {
         assigned_to: userId
       }, {
         headers: getAuthHeaders()
@@ -400,7 +400,7 @@ const AdminGrowthPartners = () => {
     const action = active ? 'reactivate' : 'mark inactive';
     if (!window.confirm(`${active ? 'Re-enable' : 'Disable login for'} ${u.name}?`)) return;
     try {
-      await axios.patch(
+      await fetchClient.patch(
         `${API}/team-users/${u.id}`,
         { is_active: active },
         { headers: getAuthHeaders() },
@@ -435,7 +435,7 @@ const AdminGrowthPartners = () => {
       return;
     }
     try {
-      await axios.post(`${API}/gp-onboarding/${showStepModal.onboardingId}/complete-step`, {
+      await fetchClient.post(`${API}/gp-onboarding/${showStepModal.onboardingId}/complete-step`, {
         step: showStepModal.step,
         data: stepData
       }, { headers: getAuthHeaders() });
@@ -453,7 +453,7 @@ const AdminGrowthPartners = () => {
   const handleActivateGP = async () => {
     if (!showActivateModal) return;
     try {
-      const res = await axios.post(`${API}/gp-onboarding/${showActivateModal.id}/activate`, {
+      const res = await fetchClient.post(`${API}/gp-onboarding/${showActivateModal.id}/activate`, {
         role_id: selectedRoleId || undefined
       }, { headers: getAuthHeaders() });
       
@@ -480,7 +480,7 @@ const AdminGrowthPartners = () => {
       return;
     }
     try {
-      await axios.post(`${API}/gp-onboarding/${showDiscontinueModal.id}/discontinue`, {
+      await fetchClient.post(`${API}/gp-onboarding/${showDiscontinueModal.id}/discontinue`, {
         reason: discontinueReason
       }, { headers: getAuthHeaders() });
       toast.success('Growth Partner discontinued');
@@ -496,7 +496,7 @@ const AdminGrowthPartners = () => {
   const handleVerifyPayment = async () => {
     if (!showPaymentVerifyModal) return;
     try {
-      await axios.post(`${API}/gp-onboarding/${showPaymentVerifyModal.id}/verify-payment`, {}, {
+      await fetchClient.post(`${API}/gp-onboarding/${showPaymentVerifyModal.id}/verify-payment`, {}, {
         headers: getAuthHeaders()
       });
       toast.success('Payment verified successfully!');
@@ -514,7 +514,7 @@ const AdminGrowthPartners = () => {
         ...kitDeliveryData,
         status: status || kitDeliveryData.status
       };
-      await axios.post(`${API}/gp-onboarding/${showKitDeliveryModal.id}/kit-delivery`, dataToSend, {
+      await fetchClient.post(`${API}/gp-onboarding/${showKitDeliveryModal.id}/kit-delivery`, dataToSend, {
         headers: getAuthHeaders()
       });
       

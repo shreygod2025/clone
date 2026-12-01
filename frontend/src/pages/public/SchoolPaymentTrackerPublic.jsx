@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { Users, Building2, CheckCircle, Clock, Search, Download, Filter, X } from 'lucide-react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import * as XLSX from 'xlsx';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
@@ -26,7 +26,7 @@ const SchoolPaymentTrackerPublic = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const statsRes = await axios.get(`${API}/school-payment/tracker-public/${schoolId}`);
+        const statsRes = await fetchClient.get(`${API}/school-payment/tracker-public/${schoolId}`);
         setStats(statsRes.data);
         setSchool(statsRes.data);
         setStudentList(statsRes.data.student_list || []);

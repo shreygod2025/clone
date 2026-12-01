@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Calendar, User as UserIcon, Flag, X, Search, ChevronDown, Check,
@@ -188,7 +188,7 @@ export const AttachmentsPanel = ({ attachments = [], onChange, getAuthHeaders, c
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await axios.post(`${API}/upload?type=task`, fd, {
+      const res = await fetchClient.post(`${API}/upload?type=task`, fd, {
         headers: { ...getAuthHeaders() },
       });
       add({ name: file.name, url: res.data.url, kind: 'file', size: file.size });
@@ -379,7 +379,7 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
   // reset effect, and NOT wired to `currentUser` reference changes.
   useEffect(() => {
     if (!open) return;
-    axios.get(`${API}/team-users`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
       .then(r => {
         const list = r.data || [];
         if (currentUser?.id && !list.find(u => u.id === currentUser.id)) {
@@ -389,7 +389,7 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
         setUsers(list);
       })
       .catch(() => {});
-    axios.get(`${API}/projects`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/projects`, { headers: getAuthHeaders() })
       .then(r => setProjects(r.data || []))
       .catch(() => {});
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -441,7 +441,7 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
           gdrive_link: r.overrides.gdrive_link || form.gdrive_link || null,
           attachments: form.attachments || [],
         }));
-        const res = await axios.post(`${API}/tasks/bulk`, { tasks: payloadTasks }, { headers: getAuthHeaders() });
+        const res = await fetchClient.post(`${API}/tasks/bulk`, { tasks: payloadTasks }, { headers: getAuthHeaders() });
         const created = res.data?.count ?? 0;
         const errors = res.data?.errors || [];
         if (created > 0) {
@@ -483,14 +483,14 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
 
       let result;
       if (isEdit) {
-        result = await axios.patch(`${API}/tasks/${existingTask.id}`, body, { headers: getAuthHeaders() });
+        result = await fetchClient.patch(`${API}/tasks/${existingTask.id}`, body, { headers: getAuthHeaders() });
       } else {
         body.parent_task_id = form.parent_task_id || null;
-        result = await axios.post(`${API}/tasks`, body, { headers: getAuthHeaders() });
+        result = await fetchClient.post(`${API}/tasks`, body, { headers: getAuthHeaders() });
 
         if (form.repeat_freq && !form.parent_task_id) {
           try {
-            await axios.post(`${API}/scheduled-tasks`, {
+            await fetchClient.post(`${API}/scheduled-tasks`, {
               title: form.title.trim(),
               description: form.description,
               priority: form.priority,

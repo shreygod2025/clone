@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 export const SchoolContext = createContext(null);
 
@@ -29,7 +29,7 @@ export const SchoolProvider = ({ children }) => {
   const submitSchoolLead = useCallback(async (payload) => {
     setSubmittingLead(true);
     try {
-      const response = await axios.post(`${API}/api/schools/inquiry`, {
+      const response = await fetchClient.post(`${API}/api/schools/inquiry`, {
         school_name: payload.school_name?.trim(),
         contact_name: payload.contact_name?.trim() || 'Principal / Administrator',
         email: payload.email?.trim() || `lead_${payload.phone?.replace(/\D/g, '')}@pending.oll.co`,

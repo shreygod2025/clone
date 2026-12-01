@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
@@ -86,7 +86,7 @@ export default function LmsCredentialsModal({ open, ticket, preselectedSchoolLms
     (async () => {
       setLoadingSchools(true);
       try {
-        const res = await axios.get(`${API}/lms/schools-with-users`, { headers: getAuthHeaders() });
+        const res = await fetchClient.get(`${API}/lms/schools-with-users`, { headers: getAuthHeaders() });
         const rows = res.data?.schools || [];
         setSchools(rows);
         if (preselectedSchoolLmsId) {
@@ -108,7 +108,7 @@ export default function LmsCredentialsModal({ open, ticket, preselectedSchoolLms
       setLoadingUsers(true);
       setError('');
       try {
-        const res = await axios.get(`${API}/lms/schools/${schoolId}/users`, { headers: getAuthHeaders() });
+        const res = await fetchClient.get(`${API}/lms/schools/${schoolId}/users`, { headers: getAuthHeaders() });
         setUsers(res.data?.users || []);
         setSchoolName(res.data?.school_name || '');
       } catch (err) {

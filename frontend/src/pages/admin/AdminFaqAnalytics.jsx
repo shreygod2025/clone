@@ -17,7 +17,7 @@
  *              DELETE /api/admin/faq-chat/canonical-answer?question=…
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 import DOMPurify from 'dompurify';
 import { toast } from 'sonner';
 import {
@@ -46,7 +46,7 @@ const AdminFaqAnalytics = () => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await axios.get(`${API}/admin/faq-chat/analytics`, {
+      const r = await fetchClient.get(`${API}/admin/faq-chat/analytics`, {
         params: { days, sort },
         headers: getAuthHeaders(),
       });
@@ -78,7 +78,7 @@ const AdminFaqAnalytics = () => {
     const key = q.normalised || q.sample_question;
     setSavingKey(key);
     try {
-      await axios.post(`${API}/admin/faq-chat/canonical-answer`, {
+      await fetchClient.post(`${API}/admin/faq-chat/canonical-answer`, {
         question: q.sample_question,
         answer,
         verdict,
@@ -98,7 +98,7 @@ const AdminFaqAnalytics = () => {
   const revertCanonical = async (q) => {
     if (!window.confirm('Remove the trained override? Future visitors will get a freshly-generated AI answer.')) return;
     try {
-      await axios.delete(`${API}/admin/faq-chat/canonical-answer`, {
+      await fetchClient.delete(`${API}/admin/faq-chat/canonical-answer`, {
         params: { question: q.sample_question },
         headers: getAuthHeaders(),
       });

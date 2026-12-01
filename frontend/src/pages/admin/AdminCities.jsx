@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Switch } from '../../components/ui/switch';
 import { toast } from 'sonner';
-import axios from 'axios';
+import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -32,7 +32,7 @@ const AdminCities = () => {
   const fetchCities = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/cities`, {
+      const response = await fetchClient.get(`${API}/cities`, {
         headers: getAuthHeaders()
       });
       setCities(response.data);
@@ -52,12 +52,12 @@ const AdminCities = () => {
 
     try {
       if (editingCity) {
-        await axios.patch(`${API}/cities/${editingCity.id}`, formData, {
+        await fetchClient.patch(`${API}/cities/${editingCity.id}`, formData, {
           headers: getAuthHeaders()
         });
         toast.success('City updated successfully');
       } else {
-        await axios.post(`${API}/cities`, {
+        await fetchClient.post(`${API}/cities`, {
           ...formData,
           order: cities.length
         }, {
@@ -77,7 +77,7 @@ const AdminCities = () => {
   const handleDelete = async (id) => {
     if (!window.confirm('Are you sure you want to delete this city?')) return;
     try {
-      await axios.delete(`${API}/cities/${id}`, {
+      await fetchClient.delete(`${API}/cities/${id}`, {
         headers: getAuthHeaders()
       });
       toast.success('City deleted');
@@ -97,7 +97,7 @@ const AdminCities = () => {
     const reorderData = newCities.map((city, i) => ({ id: city.id, order: i }));
     
     try {
-      await axios.post(`${API}/cities/reorder`, reorderData, {
+      await fetchClient.post(`${API}/cities/reorder`, reorderData, {
         headers: getAuthHeaders()
       });
       setCities(newCities);
