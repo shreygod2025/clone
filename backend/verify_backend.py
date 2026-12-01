@@ -17,6 +17,11 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+# Provide safe CI fallback env vars so config.py / database.py can be imported without a .env file
+os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
+os.environ.setdefault("DB_NAME", "ci_verify_db")
+os.environ.setdefault("JWT_SECRET", "ci-preflight-secret-key")
+
 passed_checks = 0
 failed_checks = 0
 

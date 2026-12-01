@@ -48,6 +48,10 @@ jobs:
           flake8 backend/ --count --select=E9,F63,F7,F82 --show-source --statistics
 
       - name: Run Pre-Flight Verification Suite
+        env:
+          MONGO_URL: mongodb://localhost:27017
+          DB_NAME: ci_verify_db
+          JWT_SECRET: ci-preflight-secret-key
         run: |
           python backend/verify_backend.py
 
