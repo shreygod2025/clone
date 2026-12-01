@@ -18,6 +18,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
+import FranchiseNewLeadsTable from './FranchiseNewLeadsTable';
 
 const STAGES = [
   { value: 'all', label: 'All Leads', dotColor: 'bg-slate-400' },
@@ -28,6 +29,15 @@ const STAGES = [
   { value: 'converted', label: 'Converted', dotColor: 'bg-emerald-500' },
   { value: 'lost', label: 'Lost', dotColor: 'bg-rose-500' },
   { value: 'archived', label: 'Archived', dotColor: 'bg-slate-500' },
+];
+
+const INVESTMENT_BUDGET_OPTIONS = [
+  '₹50,000',
+  '₹1,00,000',
+  '₹1,50,000',
+  '₹2,00,000',
+  '₹2,50,000',
+  '₹3,00,000',
 ];
 
 export default function AdminFranchiseCRM() {
@@ -114,10 +124,11 @@ export default function AdminFranchiseCRM() {
   const [showEditLeadModal, setShowEditLeadModal] = useState(null);
   const [editLeadForm, setEditLeadForm] = useState({
     name: '', phone: '', email: '', city: '', state: '', occupation: '',
-    has_space: 'looking', investment_budget: '₹2.5 Lakhs', status: 'new',
+    has_space: 'looking', investment_budget: '₹2,50,000', status: 'new',
     proposal_amount: '', notes: '',
     demo_session_scheduled: false, scheduled_demo_at: '', demo_type: 'offline', demo_link: '',
   });
+  const [isCustomEditBudget, setIsCustomEditBudget] = useState(false);
   const [savingEditLead, setSavingEditLead] = useState(false);
 
   // Meeting Done Modal
@@ -187,11 +198,12 @@ export default function AdminFranchiseCRM() {
   // Add Lead Form
   const [newLeadForm, setNewLeadForm] = useState({
     name: '', phone: '', email: '', city: '', state: 'Maharashtra',
-    occupation: '', has_space: 'looking', investment_budget: '₹2.5 Lakhs',
+    occupation: '', has_space: 'looking', investment_budget: '₹2,50,000',
     source: 'manual', details: '', assigned_to: '',
     demo_session_scheduled: false, scheduled_demo_at: '', demo_type: 'offline', demo_link: '',
     followup_scheduled: false, next_followup_at: '', followup_notes: '',
   });
+  const [isCustomNewBudget, setIsCustomNewBudget] = useState(false);
   const [savingNewLead, setSavingNewLead] = useState(false);
 
   // Fetch leads via FranchiseCRMContext
@@ -273,6 +285,8 @@ export default function AdminFranchiseCRM() {
         result = result.filter(l => ['lost', 'lost_lead'].includes(l.status));
       } else if (selectedStage === 'archived') {
         result = result.filter(l => l.status === 'archived');
+      } else if (selectedStage === 'new') {
+        result = result.filter(l => ['new', 'interested', 'no_answer'].includes(l.status || 'new'));
       } else {
         result = result.filter(l => l.status === selectedStage);
       }
@@ -366,6 +380,8 @@ export default function AdminFranchiseCRM() {
   // Open Edit Modal
   const openEditModal = (lead) => {
     const isOnline = lead.demo_type === 'online' || lead.demo_type === 'online_meet';
+    const budget = lead.investment_budget || '₹2,50,000';
+    setIsCustomEditBudget(!INVESTMENT_BUDGET_OPTIONS.includes(budget));
     setEditLeadForm({
       id: lead.id,
       name: lead.name || '',
@@ -375,7 +391,7 @@ export default function AdminFranchiseCRM() {
       state: lead.state || '',
       occupation: lead.occupation || '',
       has_space: lead.has_space || 'looking',
-      investment_budget: lead.investment_budget || '₹2.5 Lakhs',
+      investment_budget: budget,
       status: lead.status || 'new',
       proposal_amount: lead.proposal_amount || '',
       notes: lead.notes || '',
@@ -489,6 +505,23 @@ export default function AdminFranchiseCRM() {
       toast.error('Failed to update demo mode');
     }
   };
+
+  // Inline patch handler for New Leads Telecalling-style table
+  const handleInlinePatchLead = useCallback(async (leadId, patch) => {
+    try {
+      await updateLead(leadId, patch);
+      if (patch.status) {
+        toast.success(`Status updated to "${patch.status.replace(/_/g, ' ')}"`);
+      } else if (patch.lead_interested !== undefined) {
+        toast.success(patch.lead_interested === 'yes' ? 'Marked as Interested' : 'Interest updated');
+      } else if (patch.next_followup_at) {
+        toast.success('Follow-up scheduled');
+      }
+      fetchLeads();
+    } catch (err) {
+      toast.error(err?.message || 'Failed to update lead');
+    }
+  }, [updateLead, fetchLeads]);
 
   // Raise Ticket
   const openTicketModal = (lead) => {
@@ -731,11 +764,12 @@ export default function AdminFranchiseCRM() {
       setShowAddLeadModal(false);
       setNewLeadForm({
         name: '', phone: '', email: '', city: '', state: 'Maharashtra',
-        occupation: '', has_space: 'looking', investment_budget: '₹2.5 Lakhs',
+        occupation: '', has_space: 'looking', investment_budget: '₹2,50,000',
         source: 'manual', details: '', assigned_to: '',
         demo_session_scheduled: false, scheduled_demo_at: '', demo_type: 'offline', demo_link: '',
         followup_scheduled: false, next_followup_at: '', followup_notes: '',
       });
+      setIsCustomNewBudget(false);
       fetchLeads();
     } catch (err) {
       toast.error(err?.message || 'Failed to create lead');
@@ -1117,7 +1151,7 @@ export default function AdminFranchiseCRM() {
                 const count = s.value === 'all'
                   ? totalLeads
                   : s.value === 'new'
-                  ? (statusCounts.new || 0)
+                  ? ((statusCounts.new || 0) + (statusCounts.interested || 0) + (statusCounts.no_answer || 0))
                   : s.value === 'demo_scheduled'
                   ? (statusCounts.demo_scheduled || statusCounts.call_scheduled || 0)
                   : s.value === 'demo_completed'
@@ -1153,7 +1187,7 @@ export default function AdminFranchiseCRM() {
               })}
             </div>
 
-            {/* 5. Main Content: Grid or List */}
+            {/* 5. Main Content: Telecalling-style Table for New Leads, Grid or List for other stages */}
             {loading ? (
               <div className="py-20 text-center text-slate-400 text-sm">
                 <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-500" />
@@ -1165,6 +1199,31 @@ export default function AdminFranchiseCRM() {
                 <p className="text-sm font-semibold text-slate-700">No leads found in this view</p>
                 <p className="text-xs text-slate-400 mt-1">Try clearing filters or search query</p>
               </div>
+            ) : selectedStage === 'new' ? (
+              <FranchiseNewLeadsTable
+                leads={filteredLeads}
+                isManager={isManager}
+                assignees={assignees}
+                selectedLeadIds={selectedLeadIds}
+                onToggleSelect={(id) =>
+                  setSelectedLeadIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                  )
+                }
+                onToggleSelectAll={() => {
+                  const allVisibleSelected = filteredLeads.every((l) =>
+                    selectedLeadIds.includes(l.id)
+                  );
+                  setSelectedLeadIds(
+                    allVisibleSelected ? [] : filteredLeads.map((l) => l.id)
+                  );
+                }}
+                onInlinePatch={handleInlinePatchLead}
+                onOpenDetails={setActiveLeadDetails}
+                onOpenScheduleDemo={openScheduleMeetingModal}
+                onOpenEdit={openEditModal}
+                onOpenDelete={openDeleteModal}
+              />
             ) : viewMode === 'grid' ? (
               /* ── Grid View Cards (3 Columns - Just Like School CRM Screenshot) ── */
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1643,14 +1702,33 @@ export default function AdminFranchiseCRM() {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Investment Budget</label>
                   <select
-                    value={editLeadForm.investment_budget}
-                    onChange={e => setEditLeadForm(f => ({ ...f, investment_budget: e.target.value }))}
-                    className="w-full h-8 text-xs border border-slate-200 rounded px-2"
+                    value={isCustomEditBudget ? '__custom__' : editLeadForm.investment_budget}
+                    onChange={e => {
+                      if (e.target.value === '__custom__') {
+                        setIsCustomEditBudget(true);
+                        if (INVESTMENT_BUDGET_OPTIONS.includes(editLeadForm.investment_budget)) {
+                          setEditLeadForm(f => ({ ...f, investment_budget: '' }));
+                        }
+                      } else {
+                        setIsCustomEditBudget(false);
+                        setEditLeadForm(f => ({ ...f, investment_budget: e.target.value }));
+                      }
+                    }}
+                    className="w-full h-8 text-xs border border-slate-200 rounded px-2 bg-white"
                   >
-                    <option value="₹2.5 Lakhs">₹2.5 Lakhs</option>
-                    <option value="₹5 Lakhs">₹5 Lakhs</option>
-                    <option value="₹10 Lakhs+">₹10 Lakhs+</option>
+                    {INVESTMENT_BUDGET_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                    <option value="__custom__">Custom (Write your own)</option>
                   </select>
+                  {isCustomEditBudget && (
+                    <Input
+                      value={editLeadForm.investment_budget}
+                      onChange={e => setEditLeadForm(f => ({ ...f, investment_budget: e.target.value }))}
+                      placeholder="Enter budget (e.g. ₹75,000 or ₹4 Lakhs)"
+                      className="h-8 text-xs mt-1.5"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Commercial Space</label>
@@ -2406,14 +2484,33 @@ export default function AdminFranchiseCRM() {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Investment Budget</label>
                   <select
-                    value={newLeadForm.investment_budget}
-                    onChange={e => setNewLeadForm(f => ({ ...f, investment_budget: e.target.value }))}
-                    className="w-full h-8 text-xs border border-slate-200 rounded px-2"
+                    value={isCustomNewBudget ? '__custom__' : newLeadForm.investment_budget}
+                    onChange={e => {
+                      if (e.target.value === '__custom__') {
+                        setIsCustomNewBudget(true);
+                        if (INVESTMENT_BUDGET_OPTIONS.includes(newLeadForm.investment_budget)) {
+                          setNewLeadForm(f => ({ ...f, investment_budget: '' }));
+                        }
+                      } else {
+                        setIsCustomNewBudget(false);
+                        setNewLeadForm(f => ({ ...f, investment_budget: e.target.value }));
+                      }
+                    }}
+                    className="w-full h-8 text-xs border border-slate-200 rounded px-2 bg-white"
                   >
-                    <option value="₹2.5 Lakhs">₹2.5 Lakhs</option>
-                    <option value="₹5 Lakhs">₹5 Lakhs</option>
-                    <option value="₹10 Lakhs+">₹10 Lakhs+</option>
+                    {INVESTMENT_BUDGET_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                    <option value="__custom__">Custom (Write your own)</option>
                   </select>
+                  {isCustomNewBudget && (
+                    <Input
+                      value={newLeadForm.investment_budget}
+                      onChange={e => setNewLeadForm(f => ({ ...f, investment_budget: e.target.value }))}
+                      placeholder="Enter budget (e.g. ₹75,000 or ₹4 Lakhs)"
+                      className="h-8 text-xs mt-1.5"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Commercial Space</label>

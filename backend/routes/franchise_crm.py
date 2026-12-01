@@ -560,6 +560,9 @@ class FranchiseLeadUpdate(BaseModel):
     next_followup_at: Optional[str] = None
     followup_notes: Optional[str] = None
     followup_status: Optional[str] = None
+    call_picked: Optional[str] = None
+    lead_interested: Optional[str] = None
+    assigned_to: Optional[str] = None
 
 
 class AssignLeadRequest(BaseModel):
@@ -989,7 +992,10 @@ async def list_franchise_leads(
             and_clauses.append({"assigned_to": effective_assigned_to})
 
     if effective_status and effective_status != "all":
-        query["status"] = effective_status
+        if effective_status == "new":
+            query["status"] = {"$in": ["new", "interested", "no_answer"]}
+        else:
+            query["status"] = effective_status
 
     if search:
         s = search.strip()
