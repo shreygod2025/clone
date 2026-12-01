@@ -726,6 +726,46 @@ const LMSSetupSection = ({ step, schoolId, onUpdate, authToken }) => {
   );
 };
 
+const SCHOOL_CRM_OFFERINGS = [
+  {
+    id: 'Robotics Foundations',
+    title: 'Robotics Foundations',
+    subOptions: [
+      { id: 'Robotics Foundations - Individual Kit+Book', title: 'Individual Kit+Book' },
+      { id: 'Robotics Foundations - Individual Kit with Teacher', title: 'Individual Kit with Teacher' },
+      { id: 'Robotics Foundations - Package Lab + Book', title: 'Package Lab + Book' },
+      { id: 'Robotics Foundations - Lab + Book with Teacher', title: 'Lab + Book with Teacher' },
+      { id: 'Robotics Foundations - Only Lab Kit', title: 'Only Lab Kit' },
+    ],
+  },
+  { id: 'Future Skills - ICT Books', title: 'Future Skills - ICT Books' },
+  { id: 'Entrepreneurship & Financial Literacy Bootcamp', title: 'Entrepreneurship & Financial Literacy Bootcamp' },
+  { id: 'Atal', title: 'Atal' },
+  { id: 'After school', title: 'After school' },
+  { id: 'Advance Robotics', title: 'Advance Robotics' },
+  { id: 'Grade 9&10 ICSE', title: 'Grade 9&10 ICSE' },
+  { id: 'Computational Thinking & AI', title: 'Computational Thinking & AI' },
+  { id: 'Composite', title: 'Composite' },
+];
+
+const renderOfferingSelectOptions = () =>
+  SCHOOL_CRM_OFFERINGS.map((offering) =>
+    offering.subOptions ? (
+      <optgroup key={offering.id} label={offering.title}>
+        <option value={offering.id}>{offering.title} (General)</option>
+        {offering.subOptions.map((sub) => (
+          <option key={sub.id} value={sub.id}>
+            {sub.title}
+          </option>
+        ))}
+      </optgroup>
+    ) : (
+      <option key={offering.id} value={offering.id}>
+        {offering.title}
+      </option>
+    )
+  );
+
 const AdminSchoolCRM = () => {
   const navigate = useNavigate();
   const { getAuthHeaders, user } = useAuth();
@@ -5639,9 +5679,7 @@ ${FOOTER}</div></body></html>`
                 data-testid="school-offering-filter"
               >
                 <option value="all">All Offerings</option>
-                {offerings.map(o => (
-                  <option key={o.id || o.name} value={o.id || o.name}>{o.name || o.title || o.id}</option>
-                ))}
+                {renderOfferingSelectOptions()}
               </select>
               <Button
                 onClick={() => setShowBulkImportModal(true)}
@@ -6968,9 +7006,7 @@ ${FOOTER}</div></body></html>`
                     className="w-full h-9 text-sm border border-slate-200 rounded-lg px-3"
                   >
                     <option value="">Select Offering</option>
-                    {offerings.map(o => (
-                      <option key={o.id} value={o.id}>{o.title}</option>
-                    ))}
+                    {renderOfferingSelectOptions()}
                   </select>
                 </div>
                 <div>
@@ -7688,9 +7724,7 @@ ${FOOTER}</div></body></html>`
                 data-testid="renewal-offering"
               >
                 <option value="">Select from offerings</option>
-                {offerings.map(o => (
-                  <option key={o.id} value={o.id}>{o.title || o.name}</option>
-                ))}
+                {renderOfferingSelectOptions()}
               </select>
             </div>
             
@@ -9290,43 +9324,99 @@ ${FOOTER}</div></body></html>`
             </div>
 
             {/* Offerings Selection */}
-            {offerings.length > 0 && (
-              <div className="border-t pt-4 mt-4">
-                <h4 className="font-medium text-slate-900 mb-3">Offerings Interested In</h4>
-                <div className="space-y-3 max-h-[200px] overflow-y-auto">
-                  {offerings.map(offering => (
-                    <label
+            <div className="border-t pt-4 mt-4">
+              <h4 className="font-medium text-slate-900 mb-3">Offerings Interested In</h4>
+              <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
+                {SCHOOL_CRM_OFFERINGS.map((offering) => {
+                  const isSelected = newLead.selected_offerings.includes(offering.id);
+                  const subIds = (offering.subOptions || []).map((s) => s.id);
+                  const hasSelectedSub = subIds.some((sid) => newLead.selected_offerings.includes(sid));
+                  const parentActive = isSelected || hasSelectedSub;
+
+                  return (
+                    <div
                       key={offering.id}
-                      className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
-                        newLead.selected_offerings.includes(offering.id)
-                          ? 'border-[#1E3A5F] bg-blue-50'
-                          : 'border-slate-200 hover:border-slate-300'
+                      className={`rounded-lg border transition-all ${
+                        parentActive
+                          ? 'border-[#1E3A5F] bg-blue-50/70'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={newLead.selected_offerings.includes(offering.id)}
-                        onChange={() => {
-                          const current = newLead.selected_offerings;
-                          if (current.includes(offering.id)) {
-                            setNewLead({...newLead, selected_offerings: current.filter(id => id !== offering.id)});
-                          } else {
-                            setNewLead({...newLead, selected_offerings: [...current, offering.id]});
-                          }
-                        }}
-                        className="mt-1 w-4 h-4 rounded border-slate-300"
-                      />
-                      <div>
-                        <p className="text-sm font-medium text-slate-700">{offering.title}</p>
-                        {offering.category && (
-                          <span className="text-xs text-slate-500 capitalize">{offering.category}</span>
-                        )}
-                      </div>
-                    </label>
-                  ))}
-                </div>
+                      <label className="flex items-start gap-3 p-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={parentActive}
+                          onChange={() => {
+                            const current = newLead.selected_offerings;
+                            if (parentActive) {
+                              setNewLead({
+                                ...newLead,
+                                selected_offerings: current.filter(
+                                  (id) => id !== offering.id && !subIds.includes(id)
+                                ),
+                              });
+                            } else {
+                              setNewLead({
+                                ...newLead,
+                                selected_offerings: [...current, offering.id],
+                              });
+                            }
+                          }}
+                          className="mt-0.5 w-4 h-4 rounded border-slate-300"
+                        />
+                        <div className="flex-1">
+                          <p className="text-sm font-medium text-slate-800">{offering.title}</p>
+                          {offering.subOptions && (
+                            <span className="text-[11px] text-slate-500">
+                              Select to choose from 5 sub-options
+                            </span>
+                          )}
+                        </div>
+                      </label>
+
+                      {offering.subOptions && parentActive && (
+                        <div className="pl-9 pr-3 pb-3 pt-1 space-y-1.5 border-t border-blue-100/80">
+                          {offering.subOptions.map((sub) => {
+                            const subChecked = newLead.selected_offerings.includes(sub.id);
+                            return (
+                              <label
+                                key={sub.id}
+                                className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition ${
+                                  subChecked
+                                    ? 'border-[#1E3A5F] bg-white font-semibold text-[#1E3A5F]'
+                                    : 'border-slate-200 bg-white/70 text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={subChecked}
+                                  onChange={() => {
+                                    const current = newLead.selected_offerings;
+                                    if (subChecked) {
+                                      setNewLead({
+                                        ...newLead,
+                                        selected_offerings: current.filter((id) => id !== sub.id),
+                                      });
+                                    } else {
+                                      const next = current.includes(offering.id)
+                                        ? [...current, sub.id]
+                                        : [...current, offering.id, sub.id];
+                                      setNewLead({ ...newLead, selected_offerings: next });
+                                    }
+                                  }}
+                                  className="w-3.5 h-3.5 rounded border-slate-300"
+                                />
+                                <span>{sub.title}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
 
             {/* Quoted Price — Per Student × approx count OR Fixed contract value */}
             <div>
@@ -10309,9 +10399,7 @@ ${FOOTER}</div></body></html>`
                 className="w-full h-10 px-3 border border-slate-200 rounded-lg"
               >
                 <option value="">Select from offerings</option>
-                {offerings.map(o => (
-                  <option key={o.id} value={o.id}>{o.title || o.name}</option>
-                ))}
+                {renderOfferingSelectOptions()}
               </select>
             </div>
             
@@ -11557,15 +11645,13 @@ ${FOOTER}</div></body></html>`
                         setEditOnboardData(prev => ({ 
                           ...prev, 
                           offering: e.target.value,
-                          model: selected?.title || prev.model
+                          model: selected?.title || e.target.value || prev.model
                         }));
                       }}
                       className="w-full h-10 px-4 border border-slate-200 rounded-lg bg-white"
                     >
                       <option value="">Select Offering</option>
-                      {offerings.map(off => (
-                        <option key={off.id} value={off.id}>{off.title}</option>
-                      ))}
+                      {renderOfferingSelectOptions()}
                     </select>
                   </div>
                   <div>
