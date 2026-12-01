@@ -15,6 +15,7 @@ from .notifications import send_whatsapp_notification, send_ticket_overdue_notif
 from .expenses import transform_tracking_url, VENDOR_PUBLIC_API, fetch_vendor_products
 import httpx
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 

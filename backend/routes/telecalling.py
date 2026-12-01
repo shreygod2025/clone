@@ -68,6 +68,11 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _norm_phone(p: str) -> str:
+    digits = re.sub(r"\D+", "", str(p or ""))
+    return digits[-10:] if len(digits) > 10 else digits
+
+
 def _is_super_admin(user: dict) -> bool:
     if not user:
         return False
