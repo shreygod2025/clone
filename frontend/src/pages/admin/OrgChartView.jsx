@@ -110,11 +110,25 @@ const buildTree = (users) => {
     }
   });
   const sortRec = (arr) => {
-    arr.sort((a, b) => (a.role_id || '').localeCompare(b.role_id || '') || (a.name || '').localeCompare(b.name || ''));
+    arr.sort((a, b) => (b.children.length - a.children.length) || (a.role_id || '').localeCompare(b.role_id || '') || (a.name || '').localeCompare(b.name || ''));
     arr.forEach((n) => sortRec(n.children));
   };
-  sortRec(roots);
-  return roots;
+
+  // Remove standalone/unlinked Admin root cards (the blue Admin boxes on the left)
+  // that have no reporting manager and no direct reports.
+  const hasConnectedTree = roots.some((r) => r.children.length > 0);
+  const filteredRoots = hasConnectedTree
+    ? roots.filter((r) => {
+        const roleName = (r.role || '').trim().toLowerCase();
+        const isStandaloneAdmin =
+          r.children.length === 0 &&
+          (!r.role_id || roleName === 'admin' || roleName === 'super_admin' || roleName === 'team_member' || roleName === '');
+        return !isStandaloneAdmin;
+      })
+    : roots;
+
+  sortRec(filteredRoots);
+  return filteredRoots;
 };
 
 // Inline expanded panel with salary / city / KPIs / role details.
