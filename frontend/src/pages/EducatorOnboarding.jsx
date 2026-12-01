@@ -4,7 +4,7 @@ import { useUserAuth } from '../context/UserAuthContext';
 import { 
   Play, CheckCircle, Circle, Upload, User, MapPin, Phone, CreditCard, 
   FileText, Video, Award, Download, ChevronRight, ChevronLeft, Loader2,
-  AlertCircle, Check, X, Camera, Building, Heart, Clock, Linkedin, Copy, ExternalLink
+  AlertCircle, Check, X, Camera, Building, Heart, Clock, Linkedin, Copy, ExternalLink, MessageSquare
 } from 'lucide-react';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -14,6 +14,8 @@ import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+const EDUCATOR_TRAINING_URL = process.env.REACT_APP_EDUCATOR_TRAINING_URL || 'https://oll.co/training';
+const EDUCATOR_COMMUNICATION_URL = process.env.REACT_APP_EDUCATOR_COMMUNICATION_URL || 'https://oll.co/communication';
 
 const TSHIRT_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
 
@@ -391,8 +393,30 @@ const EducatorOnboarding = () => {
               <p className="text-white/70 text-sm">Welcome, {educator?.name}</p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <div className="text-right">
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href={EDUCATOR_TRAINING_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 transition"
+              data-testid="educator-training-external-btn"
+            >
+              <Video className="w-3.5 h-3.5" />
+              Training
+              <ExternalLink className="w-3 h-3 opacity-80" />
+            </a>
+            <a
+              href={EDUCATOR_COMMUNICATION_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D63031] hover:bg-[#c0392b] text-white text-xs font-semibold transition"
+              data-testid="educator-communication-external-btn"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Communication
+              <ExternalLink className="w-3 h-3 opacity-80" />
+            </a>
+            <div className="text-right ml-1">
               <p className="text-sm text-white/70">Progress</p>
               <p className="font-bold">{Math.round((onboarding?.completed_steps?.length || 0) / 8 * 100)}%</p>
             </div>

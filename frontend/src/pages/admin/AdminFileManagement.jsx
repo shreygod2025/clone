@@ -429,23 +429,11 @@ export default function AdminFileManagement() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-black text-[#0A1F44]">File Management</h1>
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                  r2Status.r2_configured
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                }`}
-              >
-                {r2Status.r2_configured ? (
-                  <>
-                    <Cloud className="w-3 h-3" /> Cloudflare R2 Active
-                  </>
-                ) : (
-                  <>
-                    <HardDrive className="w-3 h-3" /> R2 Ready (Add .env keys)
-                  </>
-                )}
-              </span>
+              {r2Status.r2_configured && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                  <Cloud className="w-3 h-3" /> Cloudflare R2 Active
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Organize folders &amp; files, manage Read / Edit permissions, and audit every read &amp; write in MongoDB.
