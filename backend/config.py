@@ -39,6 +39,31 @@ CLOUDINARY_CLOUD_NAME: str = os.getenv("CLOUDINARY_CLOUD_NAME", "")
 CLOUDINARY_API_KEY: str = os.getenv("CLOUDINARY_API_KEY", "")
 CLOUDINARY_API_SECRET: str = os.getenv("CLOUDINARY_API_SECRET", "")
 
+# ── Cloudflare R2 / Object Storage ────────────────────────────────────────
+STORAGE_ENDPOINT: str = (
+    os.getenv("STORAGE_ENDPOINT") or os.getenv("CLOUDFLARE_R2_ENDPOINT_URL") or ""
+).strip()
+STORAGE_ACCESS_KEY_ID: str = (
+    os.getenv("STORAGE_ACCESS_KEY_ID") or os.getenv("CLOUDFLARE_R2_ACCESS_KEY_ID") or ""
+).strip()
+STORAGE_SECRET_ACCESS_KEY: str = (
+    os.getenv("STORAGE_SECRET_ACCESS_KEY") or os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY") or ""
+).strip()
+STORAGE_TOKEN: str = (
+    os.getenv("STORAGE_TOKEN") or os.getenv("CLOUDFLARE_R2_API_TOKEN") or ""
+).strip()
+STORAGE_BUCKET: str = (
+    os.getenv("STORAGE_BUCKET")
+    or os.getenv("CLOUDFLARE_R2_BUCKET_NAME")
+    or ("oll-admin" if (STORAGE_ENDPOINT and STORAGE_ACCESS_KEY_ID and STORAGE_SECRET_ACCESS_KEY) else "")
+).strip()
+STORAGE_PUBLIC_URL: str = (
+    os.getenv("STORAGE_PUBLIC_URL") or os.getenv("CLOUDFLARE_R2_PUBLIC_URL") or ""
+).strip()
+CLOUDFLARE_R2_ACCOUNT_ID: str = os.getenv("CLOUDFLARE_R2_ACCOUNT_ID", "").strip()
+if not CLOUDFLARE_R2_ACCOUNT_ID and ".r2.cloudflarestorage.com" in STORAGE_ENDPOINT:
+    CLOUDFLARE_R2_ACCOUNT_ID = STORAGE_ENDPOINT.split("://")[-1].split(".")[0]
+
 # ── Frontend URL ─────────────────────────────────────────────────────────
 FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://camp-lead-capture.preview.emergentagent.com")
 
@@ -72,6 +97,13 @@ class Settings:
     CLOUDINARY_CLOUD_NAME: str = CLOUDINARY_CLOUD_NAME
     CLOUDINARY_API_KEY: str = CLOUDINARY_API_KEY
     CLOUDINARY_API_SECRET: str = CLOUDINARY_API_SECRET
+    STORAGE_ENDPOINT: str = STORAGE_ENDPOINT
+    STORAGE_ACCESS_KEY_ID: str = STORAGE_ACCESS_KEY_ID
+    STORAGE_SECRET_ACCESS_KEY: str = STORAGE_SECRET_ACCESS_KEY
+    STORAGE_TOKEN: str = STORAGE_TOKEN
+    STORAGE_BUCKET: str = STORAGE_BUCKET
+    STORAGE_PUBLIC_URL: str = STORAGE_PUBLIC_URL
+    CLOUDFLARE_R2_ACCOUNT_ID: str = CLOUDFLARE_R2_ACCOUNT_ID
     FRONTEND_URL: str = FRONTEND_URL
 
 

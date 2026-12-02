@@ -7,7 +7,8 @@ import {
   Folder, FileText, Upload, FolderPlus, FilePlus, Search,
   Download, Share2, Trash2, Edit3, Eye, ChevronRight, Home,
   RefreshCw, LayoutGrid, List, Shield, Users, Clock, Cloud,
-  HardDrive, Lock, Check, X, History, Save, Link2, ExternalLink
+  HardDrive, Lock, Check, X, History, Save, Link2, ExternalLink,
+  FolderUp, AlertTriangle
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
@@ -77,7 +78,9 @@ export default function AdminFileManagement() {
   const [creatingLink, setCreatingLink] = useState(false);
 
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState('');
   const fileInputRef = useRef(null);
+  const folderInputRef = useRef(null);
 
   // Viewer / Editor Modal
   const [activeFile, setActiveFile] = useState(null);
@@ -221,26 +224,63 @@ export default function AdminFileManagement() {
     }
   };
 
-  // Upload File to Cloudflare R2
-  const handleUploadFile = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Upload single/multiple files or entire folders to Cloudflare R2
+  const uploadSelectedFiles = async (fileList, isFolderUpload = false) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
     setUploading(true);
+    let successCount = 0;
+    let firstError = null;
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      if (currentFolderId) fd.append('parent_id', currentFolderId);
-      await fetchClient.post(`${API}/file-management/files/upload`, fd, {
-        headers: getAuthHeaders(),
-      });
-      toast.success(`Uploaded "${file.name}"`);
-      fetchItems();
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || 'Upload failed');
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setUploadProgressText(
+          files.length > 1 ? `Uploading ${i + 1}/${files.length}...` : 'Uploading...'
+        );
+        const fd = new FormData();
+        fd.append('file', file);
+        if (currentFolderId) fd.append('parent_id', currentFolderId);
+        if (isFolderUpload && file.webkitRelativePath) {
+          fd.append('relative_path', file.webkitRelativePath);
+        }
+        try {
+          await fetchClient.post(`${API}/file-management/files/upload`, fd, {
+            headers: getAuthHeaders(),
+          });
+          successCount += 1;
+        } catch (err) {
+          if (!firstError) {
+            firstError = err?.response?.data?.detail || err?.message || 'Upload failed';
+          }
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(
+          files.length === 1
+            ? `Uploaded "${files[0].name}"`
+            : `Uploaded ${successCount} of ${files.length} file(s)`
+        );
+        fetchItems();
+      }
+      if (firstError) {
+        toast.error(firstError);
+      }
     } finally {
       setUploading(false);
+      setUploadProgressText('');
       if (fileInputRef.current) fileInputRef.current.value = '';
+      if (folderInputRef.current) folderInputRef.current.value = '';
     }
+  };
+
+  const handleUploadFile = async (e) => {
+    await uploadSelectedFiles(e.target.files, false);
+  };
+
+  const handleUploadFolder = async (e) => {
+    await uploadSelectedFiles(e.target.files, true);
   };
 
   // Add Drive / External Link
@@ -354,7 +394,17 @@ export default function AdminFileManagement() {
       URL.revokeObjectURL(url);
       toast.success(`Downloading "${item.name}"`);
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Failed to download file');
+      let detail = err?.response?.data?.detail || err?.message;
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.detail) detail = parsed.detail;
+        } catch {
+          // ignore non-JSON blob
+        }
+      }
+      toast.error(detail || 'Failed to download file');
     }
   };
 
@@ -389,6 +439,8 @@ export default function AdminFileManagement() {
     const msg =
       item.type === 'folder'
         ? `Delete folder "${item.name}" and everything inside it?`
+        : item.type === 'link'
+        ? `Remove drive link "${item.name}"?`
         : `Permanently delete file "${item.name}"?`;
     if (!window.confirm(msg)) return;
     try {
@@ -483,9 +535,21 @@ export default function AdminFileManagement() {
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-black text-[#0A1F44]">File Management</h1>
               {r2Status.r2_configured && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200">
-                  <Cloud className="w-3 h-3" /> Cloudflare R2 Active
-                </span>
+                r2Status.r2_connected === false ? (
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-amber-50 text-amber-700 border-amber-200"
+                    title={r2Status.r2_error || 'Cloudflare R2 connection warning'}
+                  >
+                    <AlertTriangle className="w-3 h-3" /> R2 Warning{r2Status.bucket_name ? ` (${r2Status.bucket_name})` : ''}
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200"
+                    title={r2Status.bucket_name ? `Bucket: ${r2Status.bucket_name}` : 'Cloudflare R2'}
+                  >
+                    <Cloud className="w-3 h-3" /> Cloudflare R2 Active{r2Status.bucket_name ? ` (${r2Status.bucket_name})` : ''}
+                  </span>
+                )
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -602,7 +666,11 @@ export default function AdminFileManagement() {
                         </td>
                         <td className="px-4 py-2.5">
                           <span className="text-[11px] text-slate-600">
-                            {log.storage_backend === 'cloudflare_r2' ? 'Cloudflare R2' : 'Local Fallback'}
+                            {log.storage_backend === 'cloudflare_r2'
+                              ? 'Cloudflare R2'
+                              : log.storage_backend === 'external_link'
+                              ? 'External Link'
+                              : 'Local Fallback'}
                           </span>
                         </td>
                       </tr>
@@ -681,16 +749,35 @@ export default function AdminFileManagement() {
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   onChange={handleUploadFile}
                   className="hidden"
                 />
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  webkitdirectory=""
+                  directory=""
+                  multiple
+                  onChange={handleUploadFolder}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => folderInputRef.current?.click()}
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
+                  title="Upload an entire folder with its files & subfolders to Cloudflare R2"
+                >
+                  <FolderUp className="w-3.5 h-3.5 text-emerald-600" /> Upload Folder
+                </button>
                 <button
                   type="button"
                   disabled={uploading}
                   onClick={() => fileInputRef.current?.click()}
                   className="h-8 px-3.5 rounded-lg bg-[#D63031] hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  <Upload className="w-3.5 h-3.5" /> {uploading ? 'Uploading...' : 'Upload File'}
+                  <Upload className="w-3.5 h-3.5" /> {uploading ? (uploadProgressText || 'Uploading...') : 'Upload File'}
                 </button>
 
                 <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden">
@@ -1095,7 +1182,9 @@ export default function AdminFileManagement() {
       <Dialog open={!!renameTarget} onOpenChange={(open) => !open && setRenameTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Rename {renameTarget?.type === 'folder' ? 'Folder' : 'File'}</DialogTitle>
+            <DialogTitle>
+              Rename {renameTarget?.type === 'folder' ? 'Folder' : renameTarget?.type === 'link' ? 'Link' : 'File'}
+            </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleConfirmRename} className="space-y-4">
             <Input
@@ -1131,7 +1220,16 @@ export default function AdminFileManagement() {
               <div className="text-xs text-slate-500 flex flex-wrap gap-4">
                 <span>Owner: <strong>{activeFile.owner_name}</strong></span>
                 <span>Size: <strong>{formatBytes(activeFile.size_bytes)}</strong></span>
-                <span>Storage: <strong>{activeFile.storage_backend === 'cloudflare_r2' ? 'Cloudflare R2' : 'Local'}</strong></span>
+                <span>
+                  Storage:{' '}
+                  <strong>
+                    {activeFile.storage_backend === 'cloudflare_r2'
+                      ? 'Cloudflare R2'
+                      : activeFile.storage_backend === 'external_link'
+                      ? 'External Link'
+                      : 'Local'}
+                  </strong>
+                </span>
               </div>
 
               {activeFile.is_editable_text ? (
