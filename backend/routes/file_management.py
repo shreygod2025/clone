@@ -166,64 +166,27 @@ def _check_r2_health(force: bool = False) -> Dict[str, Any]:
 
 
 def _sanitize_segment(name: str, fallback: str = "item") -> str:
-    """Clean a single file or folder segment so it is safe in R2 keys and local fallback paths."""
+    """Clean a filename so it is safe as a flat object key in R2 and local storage."""
     cleaned = re.sub(r"[\\/\x00-\x1f]+", "_", (name or "").strip()).strip(".")
     return cleaned[:180] if cleaned else fallback
 
 
-async def _get_folder_path_segments(parent_id: Optional[str]) -> List[str]:
-    """Return sanitized folder path segments from root down to `parent_id`."""
-    if not parent_id:
-        return []
-    segments: List[str] = []
-    visited = set()
-    curr_id = parent_id
-    while curr_id and curr_id not in visited:
-        visited.add(curr_id)
-        folder = await db.file_management_items.find_one(
-            {"id": curr_id}, {"_id": 0, "name": 1, "parent_id": 1}
-        )
-        if not folder:
-            break
-        segments.insert(0, _sanitize_segment(folder.get("name") or curr_id, fallback="folder"))
-        curr_id = folder.get("parent_id")
-    return segments
+def _build_r2_file_key(file_id: str, filename: str) -> str:
+    """Build a flat top-level R2 object key (no nested subfolders) for fast direct uploads."""
+    safe_name = _sanitize_segment(filename, fallback="file")
+    return f"{file_id[:8]}_{safe_name}"
 
 
-async def _build_r2_file_key(
-    owner_id: str, file_id: str, filename: str, parent_id: Optional[str] = None
-) -> str:
-    safe_name = _sanitize_segment(filename, fallback=f"file-{file_id[:8]}")
-    folder_segments = await _get_folder_path_segments(parent_id)
-    if folder_segments:
-        prefix = "/".join(folder_segments)
-        return f"drive/{prefix}/{file_id}/{safe_name}"
-    return f"drive/{owner_id or 'root'}/{file_id}/{safe_name}"
-
-
-async def _build_r2_folder_key(folder_name: str, parent_id: Optional[str] = None) -> str:
-    folder_segments = await _get_folder_path_segments(parent_id)
-    folder_segments.append(_sanitize_segment(folder_name, fallback="folder"))
-    return f"drive/{'/'.join(folder_segments)}/"
-
-
-def _create_folder_marker(r2_key: str) -> bool:
-    """Best-effort creation of a zero-byte folder marker object in Cloudflare R2."""
-    client = _get_r2_client()
-    if client is None or not r2_key:
-        return False
+def _build_file_url(r2_key: str, storage_backend: str) -> str:
+    """Build the direct storage URL saved in MongoDB for an uploaded file."""
+    if storage_backend != "cloudflare_r2" or not r2_key:
+        return ""
     cfg = _r2_config()
-    try:
-        client.put_object(
-            Bucket=cfg["bucket"],
-            Key=r2_key if r2_key.endswith("/") else f"{r2_key}/",
-            Body=b"",
-            ContentType="application/x-directory",
-        )
-        return True
-    except Exception as exc:
-        logger.warning("R2 folder marker skipped for %s: %s", r2_key, exc)
-        return False
+    if cfg["public_url"]:
+        return f"{cfg['public_url']}/{r2_key}"
+    if cfg["endpoint"] and cfg["bucket"]:
+        return f"{cfg['endpoint']}/{cfg['bucket']}/{r2_key}"
+    return ""
 
 
 def _upload_bytes(r2_key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
@@ -562,17 +525,13 @@ async def _ensure_folder_chain(
 
         now_iso = datetime.now(timezone.utc).isoformat()
         folder_id = str(uuid.uuid4())
-        r2_key = await _build_r2_folder_key(part, curr_parent)
         storage_backend = "cloudflare_r2" if _is_r2_configured() else "local"
-        if storage_backend == "cloudflare_r2":
-            await asyncio.to_thread(_create_folder_marker, r2_key)
 
         doc = {
             "id": folder_id,
             "name": part,
             "type": "folder",
             "parent_id": curr_parent,
-            "r2_key": r2_key,
             "owner_id": _uid(user),
             "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
             "owner_email": user.get("email") or "",
@@ -592,7 +551,7 @@ async def _ensure_folder_chain(
             operation="create_folder",
             user=user,
             storage_backend=storage_backend,
-            details={"parent_id": curr_parent, "r2_key": r2_key, "auto_created": True},
+            details={"parent_id": curr_parent, "auto_created": True},
         )
         curr_parent = folder_id
 
@@ -618,17 +577,13 @@ async def create_folder(
 
     now_iso = datetime.now(timezone.utc).isoformat()
     folder_id = str(uuid.uuid4())
-    r2_key = await _build_r2_folder_key(name, parent_id)
     storage_backend = "cloudflare_r2" if _is_r2_configured() else "local"
-    if storage_backend == "cloudflare_r2":
-        await asyncio.to_thread(_create_folder_marker, r2_key)
 
     doc = {
         "id": folder_id,
         "name": name,
         "type": "folder",
         "parent_id": parent_id,
-        "r2_key": r2_key,
         "owner_id": _uid(user),
         "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
         "owner_email": user.get("email") or "",
@@ -650,7 +605,7 @@ async def create_folder(
         operation="create_folder",
         user=user,
         storage_backend=doc["storage_backend"],
-        details={"parent_id": parent_id, "r2_key": r2_key},
+        details={"parent_id": parent_id},
     )
     doc["effective_access"] = "write"
     doc["can_edit"] = True
@@ -663,7 +618,7 @@ async def create_text_file(
     payload: CreateTextFileRequest,
     user: dict = Depends(get_current_user),
 ):
-    """Create a new text/document file directly in the Drive and persist to Cloudflare R2."""
+    """Create a new text/document file directly in the Drive and persist flat to Cloudflare R2."""
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="File name is required")
@@ -680,8 +635,9 @@ async def create_text_file(
     owner_id = _uid(user)
     raw_bytes = (payload.content or "").encode("utf-8")
     mime_type = payload.mime_type or mimetypes.guess_type(name)[0] or "text/plain"
-    r2_key = await _build_r2_file_key(owner_id, file_id, name, parent_id)
+    r2_key = _build_r2_file_key(file_id, name)
     storage_backend = await asyncio.to_thread(_upload_bytes, r2_key, raw_bytes, mime_type)
+    file_url = _build_file_url(r2_key, storage_backend)
 
     now_iso = datetime.now(timezone.utc).isoformat()
     doc = {
@@ -693,6 +649,7 @@ async def create_text_file(
         "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
         "owner_email": user.get("email") or "",
         "r2_key": r2_key,
+        "file_url": file_url,
         "storage_backend": storage_backend,
         "mime_type": mime_type,
         "size_bytes": len(raw_bytes),
@@ -820,8 +777,9 @@ async def upload_file(
     mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
     file_id = str(uuid.uuid4())
     owner_id = _uid(user)
-    r2_key = await _build_r2_file_key(owner_id, file_id, filename, clean_parent_id)
+    r2_key = _build_r2_file_key(file_id, filename)
     storage_backend = await asyncio.to_thread(_upload_bytes, r2_key, raw_bytes, mime_type)
+    file_url = _build_file_url(r2_key, storage_backend)
 
     is_text = mime_type.startswith("text/") or filename.lower().endswith(
         (".txt", ".md", ".csv", ".json", ".xml", ".html", ".js", ".py")
@@ -843,6 +801,7 @@ async def upload_file(
         "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
         "owner_email": user.get("email") or "",
         "r2_key": r2_key,
+        "file_url": file_url,
         "storage_backend": storage_backend,
         "mime_type": mime_type,
         "size_bytes": len(raw_bytes),
@@ -1072,11 +1031,9 @@ async def update_item(
 
     if payload.content is not None and item.get("type") == "file":
         raw_bytes = payload.content.encode("utf-8")
-        r2_key = item.get("r2_key") or await _build_r2_file_key(
-            item.get("owner_id") or _uid(user),
+        r2_key = item.get("r2_key") or _build_r2_file_key(
             item["id"],
             updates.get("name", item["name"]),
-            item.get("parent_id"),
         )
         storage_backend = await asyncio.to_thread(
             _upload_bytes, r2_key, raw_bytes, item.get("mime_type") or "text/plain"
@@ -1084,6 +1041,7 @@ async def update_item(
         updates["text_content"] = payload.content
         updates["size_bytes"] = len(raw_bytes)
         updates["r2_key"] = r2_key
+        updates["file_url"] = _build_file_url(r2_key, storage_backend)
         updates["storage_backend"] = storage_backend
         updates["is_editable_text"] = True
         details["size_bytes"] = len(raw_bytes)

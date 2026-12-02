@@ -141,15 +141,14 @@ def test_file_and_folder_lifecycle_with_r2(monkeypatch):
         assert st_data["r2_connected"] is True
         assert st_data["bucket_name"] == "oll-admin"
 
-        # 2. Create a folder -> creates Mongo doc + R2 marker
+        # 2. Create a folder -> lightweight Mongo doc only (no subfolders/markers in R2)
         f_res = client.post("/api/file-management/folders", json={"name": "Proposals"})
         assert f_res.status_code == 200
         folder = f_res.json()
         assert folder["type"] == "folder"
-        assert folder["r2_key"] == "drive/Proposals/"
-        assert ("oll-admin", "drive/Proposals/") in fake_r2.objects
+        assert len(fake_r2.objects) == 0
 
-        # 3. Create a text file inside the folder -> uploads to R2 under folder prefix
+        # 3. Create a text file inside the folder -> uploaded flat directly in bucket root + file_url saved
         txt_res = client.post(
             "/api/file-management/files/create",
             json={"name": "notes.txt", "parent_id": folder["id"], "content": "Hello OLL R2"},
@@ -157,10 +156,12 @@ def test_file_and_folder_lifecycle_with_r2(monkeypatch):
         assert txt_res.status_code == 200
         txt_doc = txt_res.json()
         assert txt_doc["storage_backend"] == "cloudflare_r2"
-        assert txt_doc["r2_key"].startswith("drive/Proposals/")
+        assert "/" not in txt_doc["r2_key"]
+        assert txt_doc["r2_key"].endswith("_notes.txt")
+        assert txt_doc["file_url"].endswith(f"/oll-admin/{txt_doc['r2_key']}")
         assert fake_r2.objects[("oll-admin", txt_doc["r2_key"])]["Body"] == b"Hello OLL R2"
 
-        # 4. Upload a nested folder via relative_path (2 files into same subfolder)
+        # 4. Upload a nested folder via relative_path -> folders in Mongo, files flat in R2 bucket root
         up1 = client.post(
             "/api/file-management/files/upload",
             files={"file": ("syllabus.pdf", b"%PDF-1.4 content", "application/pdf")},
@@ -170,7 +171,8 @@ def test_file_and_folder_lifecycle_with_r2(monkeypatch):
         up1_doc = up1.json()
         assert up1_doc["name"] == "syllabus.pdf"
         assert up1_doc["storage_backend"] == "cloudflare_r2"
-        assert up1_doc["r2_key"].startswith("drive/Proposals/Curriculum/2026/")
+        assert "/" not in up1_doc["r2_key"]
+        assert up1_doc["file_url"].endswith(f"/oll-admin/{up1_doc['r2_key']}")
 
         up2 = client.post(
             "/api/file-management/files/upload",
