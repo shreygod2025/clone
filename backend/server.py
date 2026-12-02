@@ -4148,6 +4148,7 @@ from routes.educator_salary_sync import router as educator_salary_sync_router
 from routes.admin_keys import router as admin_keys_router
 from routes.daily_report import router as daily_report_router, send_daily_reports
 from routes.school_emails import router as school_emails_router
+from routes.school_brochures import router as school_brochures_router
 from routes.checkin_api import router as checkin_router
 from routes.ai_chat import router as ai_chat_router
 from routes.faq_chat import router as faq_chat_router
@@ -4206,6 +4207,7 @@ api_router.include_router(db_backup_router)
 api_router.include_router(gp_onboarding_router)
 api_router.include_router(daily_report_router)
 api_router.include_router(school_emails_router)
+api_router.include_router(school_brochures_router)
 api_router.include_router(checkin_router)
 api_router.include_router(ai_chat_router)
 api_router.include_router(faq_chat_router)

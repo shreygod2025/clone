@@ -1096,6 +1096,12 @@ const AdminSchoolCRM = () => {
   const [emailModalPreviewLoading, setEmailModalPreviewLoading] = useState(false);
   const [emailModalEditingBody, setEmailModalEditingBody] = useState(false);
   const [emailModalSending, setEmailModalSending] = useState(false);
+  // Offering Brochure email states
+  const [brochureCatalog, setBrochureCatalog] = useState([]);
+  const [emailModalBrochureIds, setEmailModalBrochureIds] = useState([]);
+  const [emailModalMatchedBrochureIds, setEmailModalMatchedBrochureIds] = useState([]);
+  const [emailModalBrochuresLoading, setEmailModalBrochuresLoading] = useState(false);
+  const [previewingBrochureId, setPreviewingBrochureId] = useState(null);
 
   const [newLead, setNewLead] = useState({
     school_name: '',
@@ -1598,6 +1604,48 @@ const AdminSchoolCRM = () => {
     setEmailModalTaskId(task.id);
   };
 
+  const refreshBrochureEmailPreview = async (schoolObj, selectedIds, toAddr, customNote = '') => {
+    if (!schoolObj?.id) return;
+    setEmailModalPreviewLoading(true);
+    try {
+      const res = await fetchClient.post(
+        `${API}/schools/${schoolObj.id}/send-brochure-email`,
+        {
+          preview: true,
+          brochure_ids: selectedIds,
+          to_email: toAddr || schoolObj.email || '',
+          custom_message: customNote,
+        },
+        { headers: getAuthHeaders() }
+      );
+      if (res.data?.subject) setEmailModalSubject(res.data.subject);
+      if (res.data?.html) setEmailModalBodyHtml(res.data.html);
+    } catch (err) {
+      console.warn('Brochure preview fetch failed', err);
+    } finally {
+      setEmailModalPreviewLoading(false);
+    }
+  };
+
+  const handlePreviewBrochurePdf = async (brochureId) => {
+    if (!showEmailModal?.id || !brochureId) return;
+    setPreviewingBrochureId(brochureId);
+    try {
+      const res = await fetchClient.get(
+        `${API}/schools/${showEmailModal.id}/brochures/${brochureId}/preview`,
+        { headers: getAuthHeaders(), responseType: 'blob' }
+      );
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to generate personalized brochure preview');
+    } finally {
+      setPreviewingBrochureId(null);
+    }
+  };
+
   // Reset editable-recipient state when the email modal opens or the type
   // changes, and pull a fresh preview from the backend so admin can review
   // the exact subject + body before hitting Send.
@@ -1609,6 +1657,9 @@ const AdminSchoolCRM = () => {
       setEmailModalSubject('');
       setEmailModalBodyHtml('');
       setEmailModalEditingBody(false);
+      setEmailModalBrochureIds([]);
+      setEmailModalMatchedBrochureIds([]);
+      setEmailModalBrochuresLoading(false);
       return;
     }
     const meEmail = user?.email || '';
@@ -1621,6 +1672,31 @@ const AdminSchoolCRM = () => {
     setEmailModalSubject('');
     setEmailModalBodyHtml('');
     setEmailModalEditingBody(false);
+
+    if (emailModalType === 'brochure') {
+      const loadBrochuresAndPreview = async () => {
+        setEmailModalBrochuresLoading(true);
+        try {
+          const res = await fetchClient.get(
+            `${API}/schools/${showEmailModal.id}/brochures/resolve`,
+            { headers: getAuthHeaders() }
+          );
+          const catalog = res.data?.brochures || [];
+          const matched = res.data?.matched_brochure_ids || [];
+          setBrochureCatalog(catalog);
+          setEmailModalMatchedBrochureIds(matched);
+          setEmailModalBrochureIds(matched);
+          await refreshBrochureEmailPreview(showEmailModal, matched, emailModalToEmail, emailModalCustomMsg);
+        } catch (err) {
+          console.warn('Failed to resolve school brochures', err);
+        } finally {
+          setEmailModalBrochuresLoading(false);
+        }
+      };
+      loadBrochuresAndPreview();
+      return;
+    }
+
     // Fetch preview (best-effort — if the endpoint errors we just leave the
     // fields blank and let the caller send the default template).
     const fetchPreview = async () => {
@@ -4984,6 +5060,20 @@ ${FOOTER}</div></body></html>`
         >
           <Mail className="w-3 h-3" />
           Mail
+        </button>
+        <button
+          onClick={() => {
+            setShowEmailModal(inquiry);
+            setEmailModalType('brochure');
+            setEmailModalToEmail(inquiry.email || '');
+            setEmailModalCustomMsg('');
+          }}
+          className="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-700 flex items-center gap-1 font-medium"
+          title="Send personalized offering brochure PDF(s) with school name"
+          data-testid={`send-brochure-${inquiry.id}`}
+        >
+          <FileText className="w-3 h-3" />
+          Brochure
         </button>
         <button
           onClick={() => setShowAssignModal(inquiry)}
@@ -9632,7 +9722,7 @@ ${FOOTER}</div></body></html>`
 
       {/* Send Mail Modal */}
       <Dialog open={!!showEmailModal} onOpenChange={() => setShowEmailModal(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Mail className="w-5 h-5 text-blue-600" />
@@ -9645,6 +9735,7 @@ ${FOOTER}</div></body></html>`
               <label className="block text-sm font-medium text-slate-700 mb-2">Email Type</label>
               <div className="grid grid-cols-2 gap-2">
                 {[
+                  { value: 'brochure', label: 'Offering Brochure PDF', color: 'emerald' },
                   { value: 'introduction', label: 'Introduction', color: 'blue' },
                   { value: 'meeting_confirmation', label: 'Meeting Confirm', color: 'green' },
                   { value: 'proposal', label: 'Proposal', color: 'amber' },
@@ -9670,6 +9761,105 @@ ${FOOTER}</div></body></html>`
                 ))}
               </div>
             </div>
+
+            {/* Offering Brochure Selector (personalized with School Name) */}
+            {emailModalType === 'brochure' && (() => {
+              const selectedBrochures = brochureCatalog.filter(b => emailModalBrochureIds.includes(b.id));
+              const totalMb = selectedBrochures.reduce((sum, b) => sum + (Number(b.size_mb) || 0), 0);
+              const overLimit = totalMb > 24;
+              return (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-emerald-900">
+                        Personalized Offering Brochures
+                      </p>
+                      <p className="text-[11px] text-emerald-700">
+                        <strong>{showEmailModal?.school_name}</strong> is automatically stamped inside each brochure PDF.
+                      </p>
+                    </div>
+                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                      overLimit ? 'bg-red-100 text-red-700' : 'bg-white text-emerald-700 border border-emerald-200'
+                    }`}>
+                      {emailModalBrochureIds.length} selected · {totalMb.toFixed(1)} MB
+                    </span>
+                  </div>
+
+                  {showEmailModal?.selected_offerings?.length > 0 && (
+                    <div className="text-[11px] text-slate-600 bg-white/80 rounded-lg px-2.5 py-1.5 border border-emerald-100">
+                      <span className="font-medium text-slate-700">Lead&apos;s selected offerings:</span>{' '}
+                      {showEmailModal.selected_offerings.join(', ')}
+                    </div>
+                  )}
+
+                  {emailModalBrochuresLoading ? (
+                    <div className="py-4 text-center text-xs text-slate-500">Loading offering brochures…</div>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                      {brochureCatalog.map((b) => {
+                        const checked = emailModalBrochureIds.includes(b.id);
+                        const isMatched = emailModalMatchedBrochureIds.includes(b.id);
+                        return (
+                          <div
+                            key={b.id}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                              checked
+                                ? 'bg-white border-emerald-400 shadow-sm'
+                                : 'bg-white/60 border-slate-200 hover:bg-white'
+                            }`}
+                          >
+                            <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!b.available}
+                                onChange={() => {
+                                  const next = checked
+                                    ? emailModalBrochureIds.filter(id => id !== b.id)
+                                    : [...emailModalBrochureIds, b.id];
+                                  setEmailModalBrochureIds(next);
+                                  refreshBrochureEmailPreview(showEmailModal, next, emailModalToEmail, emailModalCustomMsg);
+                                }}
+                                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                              />
+                              <span className="truncate font-medium text-slate-800">{b.label}</span>
+                              {isMatched && (
+                                <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
+                                  Matched
+                                </span>
+                              )}
+                              <span className="shrink-0 text-[10px] text-slate-400">
+                                {b.size_mb ? `${b.size_mb} MB` : ''}
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewBrochurePdf(b.id)}
+                              disabled={!b.available || previewingBrochureId === b.id}
+                              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-800 disabled:opacity-50"
+                              title={`Preview personalized PDF for ${showEmailModal?.school_name}`}
+                            >
+                              {previewingBrochureId === b.id ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Eye className="w-3 h-3" />
+                              )}
+                              Preview
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {overLimit && (
+                    <p className="text-[11px] text-red-600 font-medium">
+                      Total size exceeds 24 MB email attachment limit — please uncheck one or more brochures and send in batches.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* To Email */}
             <div>
@@ -9732,13 +9922,18 @@ ${FOOTER}</div></body></html>`
               />
             </div>
 
-            {/* Custom message (for followup) */}
-            {emailModalType === 'followup' && (
+            {/* Custom message (for followup or brochure) */}
+            {(emailModalType === 'followup' || emailModalType === 'brochure') && (
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Custom Message (optional)</label>
                 <Textarea
                   value={emailModalCustomMsg}
                   onChange={(e) => setEmailModalCustomMsg(e.target.value)}
+                  onBlur={() => {
+                    if (emailModalType === 'brochure' && showEmailModal) {
+                      refreshBrochureEmailPreview(showEmailModal, emailModalBrochureIds, emailModalToEmail, emailModalCustomMsg);
+                    }
+                  }}
                   placeholder="Add a personal note to include in the email..."
                   className="h-20"
                   data-testid="email-modal-custom-msg"
@@ -9781,6 +9976,13 @@ ${FOOTER}</div></body></html>`
 
             <div className="bg-blue-50 rounded-lg p-3 text-xs text-blue-700">
               <strong>From:</strong> OLL Team &nbsp;|&nbsp; <strong>Reply-to:</strong> {emailModalReplyTo || 'info@oll.co'}
+              {emailModalType === 'brochure' && (
+                <span className="ml-2 text-emerald-700 font-semibold">
+                  {emailModalBrochureIds.length > 0
+                    ? `✓ ${emailModalBrochureIds.length} personalized brochure PDF${emailModalBrochureIds.length > 1 ? 's' : ''} will be attached`
+                    : 'Select at least 1 brochure above'}
+                </span>
+              )}
               {emailModalType === 'proposal' && (
                 lastProposalPDF?.schoolId === showEmailModal?.id
                   ? <span className="ml-2 text-green-700 font-semibold">&#10003; Proposal PDF will be attached (cached)</span>
@@ -9801,8 +10003,33 @@ ${FOOTER}</div></body></html>`
                     toast.error('Please enter a valid email address');
                     return;
                   }
+                  if (emailModalType === 'brochure' && emailModalBrochureIds.length === 0) {
+                    toast.error('Please select at least one offering brochure to attach');
+                    return;
+                  }
                   setEmailModalSending(true);
                   try {
+                    const parseEmails = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean);
+
+                    // Personalized Offering Brochure email flow (PDFs generated & stamped server-side)
+                    if (emailModalType === 'brochure') {
+                      const res = await fetchClient.post(`${API}/schools/${showEmailModal.id}/send-brochure-email`, {
+                        brochure_ids: emailModalBrochureIds,
+                        to_email: emailModalToEmail,
+                        custom_message: emailModalCustomMsg || undefined,
+                        additional_to: parseEmails(emailModalAdditionalTo),
+                        cc: parseEmails(emailModalCc),
+                        reply_to: emailModalReplyTo || undefined,
+                        subject_override: emailModalSubject || undefined,
+                        body_override: emailModalBodyHtml || undefined,
+                      }, { headers: getAuthHeaders() });
+                      toast.success(res.data?.message || `Personalized brochure email sent to ${emailModalToEmail}!`);
+                      setShowEmailModal(null);
+                      setEmailModalTaskId(null);
+                      fetchInquiries();
+                      return;
+                    }
+
                     let pdfAttachment = {};
 
                     // Auto-generate and attach Proposal PDF
@@ -9833,9 +10060,6 @@ ${FOOTER}</div></body></html>`
                       }
                     }
 
-                    // Parse the comma-separated recipient / cc / bcc strings
-                    // so admins can type "a@x.com, b@y.com" naturally.
-                    const parseEmails = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean);
                     await fetchClient.post(`${API}/schools/${showEmailModal.id}/send-crm-email`, {
                       email_type: emailModalType,
                       to_email: emailModalToEmail,
@@ -9863,7 +10087,12 @@ ${FOOTER}</div></body></html>`
                     setEmailModalSending(false);
                   }
                 }}
-                disabled={emailModalSending || !emailModalToEmail || emailModalToEmail.endsWith('@school.oll')}
+                disabled={
+                  emailModalSending ||
+                  !emailModalToEmail ||
+                  emailModalToEmail.endsWith('@school.oll') ||
+                  (emailModalType === 'brochure' && emailModalBrochureIds.length === 0)
+                }
                 className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
                 data-testid="send-email-confirm-btn"
               >
