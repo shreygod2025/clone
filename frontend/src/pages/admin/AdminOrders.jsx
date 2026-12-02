@@ -184,7 +184,19 @@ const AdminOrders = () => {
   // Otherwise only tabs whose sub-perm (orders.<tab>) is in the user's list.
   const perms = user?.permissions || [];
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
-  const isAccountant = user?.user_type === 'accountant' || user?.role === 'accountant';
+  const roleNameLower = (user?.role_name || '').toLowerCase();
+  const designationLower = (user?.designation || '').toLowerCase();
+  const departmentLower = (user?.department || '').toLowerCase();
+  const isAccountant = Boolean(
+    user?.is_accountant ||
+    user?.user_type === 'accountant' ||
+    (user?.role || '').toLowerCase().includes('account') ||
+    roleNameLower.includes('account') ||
+    roleNameLower.includes('finance') ||
+    designationLower.includes('account') ||
+    departmentLower.includes('account') ||
+    (user?.email || '').toLowerCase().startsWith('accounts@')
+  );
   const canManageCustomInvoices = isAdmin || isAccountant;
   const fullOrdersAccess = isAdmin || isAccountant || perms.includes('orders');
   const canSee = (subKey) => fullOrdersAccess || perms.includes(`orders.${subKey}`);

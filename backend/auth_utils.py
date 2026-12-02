@@ -78,13 +78,15 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         # permissions onto the team-user doc. Doing the merge here means
         # the same user always sees the effective set on every request.
         role_perms: list = []
+        role_name = ""
         role_id = team_user.get("role_id")
         if role_id:
             role_doc = await db.roles.find_one(
-                {"id": role_id, "is_active": True},
-                {"_id": 0, "permissions": 1, "grants_full_access": 1},
+                {"id": role_id},
+                {"_id": 0, "name": 1, "permissions": 1, "grants_full_access": 1, "is_active": 1},
             )
-            if role_doc:
+            if role_doc and role_doc.get("is_active", True):
+                role_name = role_doc.get("name") or ""
                 # A "grants full access" role is treated as admin.
                 if role_doc.get("grants_full_access"):
                     team_user["role"] = "admin"
@@ -92,6 +94,14 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         # Preserve any ad-hoc permissions saved directly on the user.
         merged = list(dict.fromkeys((team_user.get("permissions") or []) + role_perms))
         team_user["permissions"] = merged
+        team_user["role_name"] = role_name
+        rn = role_name.lower()
+        team_user["is_accountant"] = (
+            (team_user.get("user_type") or "").lower() == "accountant"
+            or (team_user.get("role") or "").lower() == "accountant"
+            or any(k in rn for k in ("accountant", "accounts", "finance"))
+            or (team_user.get("email") or "").strip().lower().startswith("accounts@")
+        )
         return team_user
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")

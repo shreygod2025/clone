@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-from .shared import db, get_current_user, hash_password, verify_password, create_access_token
+from .shared import db, get_current_user, hash_password, verify_password, create_access_token, is_accountant_user
 from auth_utils import (
     create_portal_token,
     get_portal_phone,
@@ -29,6 +29,9 @@ class AdminUser(BaseModel):
     email: EmailStr
     name: str
     role: str = "admin"  # admin, team_member, fs_center_owner
+    role_name: str = ""
+    user_type: str = ""
+    is_accountant: bool = False
     username: str = ""  # unique username for /add/{username} routes
     is_active: bool = True
     permissions: List[str] = []  # ['students', 'schools', 'educators', 'support', 'growth_partners', 'team_applications']
@@ -188,25 +191,31 @@ async def login_admin(data: AdminLogin):
             #   else stored role or team_member
             stored_role = team_user.get("role") or "team_member"
             effective_role = stored_role
+            role_name = ""
             merged_perms = list(team_user.get("permissions") or [])
             if stored_role in ("admin", "super_admin"):
                 effective_role = "admin"
-            elif team_user.get("role_id"):
+            if team_user.get("role_id"):
                 role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
                 if role_doc and role_doc.get("is_active", True):
-                    if role_doc.get("grants_full_access"):
+                    role_name = role_doc.get("name") or ""
+                    if stored_role not in ("admin", "super_admin") and role_doc.get("grants_full_access"):
                         effective_role = "admin"
                     # Merge role-level permissions so the sidebar reflects
                     # the assigned role immediately on login.
                     for p in (role_doc.get("permissions") or []):
                         if p not in merged_perms:
                             merged_perms.append(p)
+            acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
             token = create_access_token({"sub": data.email, "role": effective_role, "user_id": team_user["id"]})
             user = AdminUser(
                 id=team_user["id"],
                 email=team_user["email"],
                 name=team_user["name"],
                 role=effective_role,
+                role_name=role_name,
+                user_type=team_user.get("user_type", "team_user"),
+                is_accountant=acct_flag,
                 username=team_user.get("username", ""),
                 permissions=merged_perms,
             )
@@ -706,16 +715,19 @@ async def team_user_login(data: AdminLogin):
     # Merge permissions from the linked role_id so the frontend sees the
     # effective set immediately on login (mirrors /auth/login above).
     effective_role = "team_member"
+    role_name = ""
     merged_perms = list(team_user.get("permissions") or [])
     if team_user.get("role_id"):
         role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
         if role_doc and role_doc.get("is_active", True):
+            role_name = role_doc.get("name") or ""
             if role_doc.get("grants_full_access"):
                 effective_role = "admin"
             for p in (role_doc.get("permissions") or []):
                 if p not in merged_perms:
                     merged_perms.append(p)
 
+    acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
     access_token = create_access_token(data={"sub": team_user["email"], "role": effective_role, "user_id": team_user["id"]})
     
     return {
@@ -727,6 +739,9 @@ async def team_user_login(data: AdminLogin):
             "name": team_user["name"],
             "username": team_user["username"],
             "role": effective_role,
+            "role_name": role_name,
+            "user_type": team_user.get("user_type", "team_user"),
+            "is_accountant": acct_flag,
             "permissions": merged_perms,
         }
     }
