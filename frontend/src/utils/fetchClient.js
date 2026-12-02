@@ -9,6 +9,7 @@
 import {
   isPrimaryBackendUrl,
   isUsingBackupBackend,
+  rewriteBackendUrl,
   rewriteToBackupUrl,
   switchToBackupBackend,
 } from './backendFailover';
@@ -77,7 +78,7 @@ function buildUrl(baseURL, url, params) {
     }
   }
 
-  return fullUrl;
+  return rewriteBackendUrl(fullUrl);
 }
 
 function normalizeHeaders(headersObj = {}) {

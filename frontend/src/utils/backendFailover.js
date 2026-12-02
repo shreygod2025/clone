@@ -18,9 +18,11 @@ export const PRIMARY_BACKEND_URL = normalizeBaseUrl(
   process.env.REACT_APP_BACKEND_URL ||
     (process.env.NODE_ENV === 'production' ? DEFAULT_PROD_BACKEND : '')
 );
-export const BACKUP_BACKEND_URL = normalizeBaseUrl(process.env.REACT_APP_BACKUP_URL);
+export const BACKUP_BACKEND_URL = normalizeBaseUrl(
+  process.env.REACT_APP_BACKUP_URL || process.env.REACT_BACKUP_URL || ''
+);
 
-const HEALTH_TIMEOUT_MS = 5000;
+const HEALTH_TIMEOUT_MS = 4000;
 const RECOVERY_CHECK_INTERVAL_MS = 60000;
 
 const FAILOVER_HTTP_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
@@ -88,10 +90,11 @@ async function probeUrl(url, timeoutMs = HEALTH_TIMEOUT_MS) {
   try {
     const res = await rawFetch(url, {
       method: 'GET',
+      mode: 'cors',
       cache: 'no-store',
       signal: controller.signal,
     });
-    return { ok: res.ok, status: res.status };
+    return { ok: res.status === 200, status: res.status };
   } catch (err) {
     return { ok: false, status: 0, error: err };
   } finally {
@@ -100,18 +103,18 @@ async function probeUrl(url, timeoutMs = HEALTH_TIMEOUT_MS) {
 }
 
 /**
- * Probe `${PRIMARY_BACKEND_URL}/health` first.
+ * Probe `${PRIMARY_BACKEND_URL}/health` first and require HTTP 200.
  * Falls back to `/api/health` only if `/health` returns 404 (older backend builds).
  */
 export async function checkPrimaryHealth(timeoutMs = HEALTH_TIMEOUT_MS) {
   if (!PRIMARY_BACKEND_URL) return true;
 
   const rootRes = await probeUrl(`${PRIMARY_BACKEND_URL}/health`, timeoutMs);
-  if (rootRes.ok) return true;
+  if (rootRes.status === 200) return true;
 
   if (rootRes.status === 404) {
     const apiRes = await probeUrl(`${PRIMARY_BACKEND_URL}/api/health`, timeoutMs);
-    if (apiRes.ok) return true;
+    if (apiRes.status === 200) return true;
   }
 
   return false;

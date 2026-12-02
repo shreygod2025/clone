@@ -6,9 +6,9 @@ import { toast } from 'sonner';
 import {
   Folder, FileText, Upload, FolderPlus, FilePlus, Search,
   Download, Share2, Trash2, Edit3, Eye, ChevronRight, Home,
-  RefreshCw, LayoutGrid, List, Shield, Users, Clock, Cloud,
+  RefreshCw, LayoutGrid, List, Shield, Users, Clock,
   HardDrive, Lock, Check, X, History, Save, Link2, ExternalLink,
-  FolderUp, AlertTriangle
+  FolderUp
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
@@ -53,7 +53,6 @@ export default function AdminFileManagement() {
   // Data state
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [r2Status, setR2Status] = useState({ r2_configured: false, bucket_name: null });
   const [allUsers, setAllUsers] = useState([]);
 
   // Logs state
@@ -101,14 +100,9 @@ export default function AdminFileManagement() {
   const [selectedShareAccess, setSelectedShareAccess] = useState('read');
   const [savingShare, setSavingShare] = useState(false);
 
-  // Load R2 status & active users for sharing
+  // Load active users for sharing
   useEffect(() => {
     const headers = getAuthHeaders();
-    fetchClient
-      .get(`${API}/file-management/status`, { headers, skipCache: true })
-      .then((res) => setR2Status(res.data || {}))
-      .catch(() => {});
-
     fetchClient
       .get(`${API}/users`, { headers, params: { active_only: true }, skipCache: true })
       .then((res) => setAllUsers(Array.isArray(res.data) ? res.data : []))
@@ -131,9 +125,6 @@ export default function AdminFileManagement() {
       });
       setItems(res.data?.items || []);
       setBreadcrumbs(res.data?.breadcrumbs || []);
-      if (res.data?.r2_configured !== undefined) {
-        setR2Status((prev) => ({ ...prev, r2_configured: res.data.r2_configured }));
-      }
     } catch (err) {
       toast.error(err?.response?.data?.detail || err?.message || 'Failed to load files');
     } finally {
@@ -534,23 +525,6 @@ export default function AdminFileManagement() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-black text-[#0A1F44]">File Management</h1>
-              {r2Status.r2_configured && (
-                r2Status.r2_connected === false ? (
-                  <span
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-amber-50 text-amber-700 border-amber-200"
-                    title={r2Status.r2_error || 'Cloudflare R2 connection warning'}
-                  >
-                    <AlertTriangle className="w-3 h-3" /> R2 Warning{r2Status.bucket_name ? ` (${r2Status.bucket_name})` : ''}
-                  </span>
-                ) : (
-                  <span
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200"
-                    title={r2Status.bucket_name ? `Bucket: ${r2Status.bucket_name}` : 'Cloudflare R2'}
-                  >
-                    <Cloud className="w-3 h-3" /> Cloudflare R2 Active{r2Status.bucket_name ? ` (${r2Status.bucket_name})` : ''}
-                  </span>
-                )
-              )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Organize folders &amp; files, manage Read / Edit permissions, and audit every read &amp; write in MongoDB.

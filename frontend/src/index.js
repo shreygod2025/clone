@@ -6,7 +6,7 @@ import "./index.css";
 import App from "@/App";
 
 import { setupFetchCache, clearCache } from "./utils/apiCache";
-import { installFetchFailover } from "./utils/backendFailover";
+import { installFetchFailover, ensureBackendReady } from "./utils/backendFailover";
 
 // Check primary /health first and fail over to REACT_APP_BACKUP_URL if unresponsive
 installFetchFailover();
@@ -58,8 +58,14 @@ const tree = (
   </React.StrictMode>
 );
 
-if (rootElement.hasChildNodes()) {
-  ReactDOM.hydrateRoot(rootElement, tree);
-} else {
-  ReactDOM.createRoot(rootElement).render(tree);
-}
+const mountApp = () => {
+  if (rootElement.hasChildNodes()) {
+    ReactDOM.hydrateRoot(rootElement, tree);
+  } else {
+    ReactDOM.createRoot(rootElement).render(tree);
+  }
+};
+
+// Complete the initial /health check before mounting React so that if the primary
+// backend is not returning HTTP 200, all initial requests route straight to REACT_APP_BACKUP_URL.
+ensureBackendReady().finally(mountApp);
