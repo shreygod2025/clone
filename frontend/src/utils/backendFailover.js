@@ -12,8 +12,12 @@
  */
 
 const normalizeBaseUrl = (url) => (url || '').trim().replace(/\/+$/, '');
+const DEFAULT_PROD_BACKEND = 'https://api.oll.co';
 
-export const PRIMARY_BACKEND_URL = normalizeBaseUrl(process.env.REACT_APP_BACKEND_URL);
+export const PRIMARY_BACKEND_URL = normalizeBaseUrl(
+  process.env.REACT_APP_BACKEND_URL ||
+    (process.env.NODE_ENV === 'production' ? DEFAULT_PROD_BACKEND : '')
+);
 export const BACKUP_BACKEND_URL = normalizeBaseUrl(process.env.REACT_APP_BACKUP_URL);
 
 const HEALTH_TIMEOUT_MS = 5000;
