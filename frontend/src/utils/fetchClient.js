@@ -303,7 +303,9 @@ export function createFetchClient(defaultConfig = {}) {
         }
         if (timedOut) {
           // If primary backend timed out and a backup URL is configured, fail over and retry once
-          if (!cfg._retriedWithBackup && isPrimaryBackendUrl(fullUrl) && !isUsingBackupBackend()) {
+          // (skip failover for FormData file uploads — a slow large upload does not mean primary is down)
+          const isUploadBody = typeof FormData !== 'undefined' && cfg.data instanceof FormData;
+          if (!isUploadBody && !cfg._retriedWithBackup && isPrimaryBackendUrl(fullUrl) && !isUsingBackupBackend()) {
             const switched = switchToBackupBackend(`timeout after ${cfg.timeout}ms`);
             if (switched) {
               return executeFetch({

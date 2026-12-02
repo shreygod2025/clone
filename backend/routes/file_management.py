@@ -133,6 +133,9 @@ def _get_r2_client():
         region_name="auto",
         config=Config(
             signature_version="s3v4",
+            connect_timeout=15,
+            read_timeout=300,
+            retries={"max_attempts": 3, "mode": "standard"},
             request_checksum_calculation="when_required",
             response_checksum_validation="when_required",
         ),
@@ -189,6 +192,32 @@ def _build_file_url(r2_key: str, storage_backend: str) -> str:
     return ""
 
 
+def _handle_r2_upload_error(exc: Exception, bucket: str, r2_key: str) -> None:
+    err_resp = getattr(exc, "response", {}) or {}
+    err_info = err_resp.get("Error", {}) if isinstance(err_resp, dict) else {}
+    err_code = err_info.get("Code", type(exc).__name__)
+    err_msg = err_info.get("Message", str(exc))
+    logger.error(
+        "Cloudflare R2 upload failed for bucket=%s key=%s (%s: %s)",
+        bucket,
+        r2_key,
+        err_code,
+        err_msg,
+    )
+    if err_code in ("AccessDenied", "403"):
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"Cloudflare R2 write denied (AccessDenied) for bucket '{bucket}'. "
+                "Please ensure the R2 API token has 'Object Read & Write' permissions."
+            ),
+        )
+    raise HTTPException(
+        status_code=502,
+        detail=f"Cloudflare R2 upload failed ({err_code}): {err_msg}",
+    )
+
+
 def _upload_bytes(r2_key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
     """Upload bytes to Cloudflare R2 if configured, otherwise save locally as fallback.
     Returns storage backend string ('cloudflare_r2' or 'local').
@@ -205,34 +234,61 @@ def _upload_bytes(r2_key: str, data: bytes, content_type: str = "application/oct
             )
             return "cloudflare_r2"
         except Exception as exc:
-            err_resp = getattr(exc, "response", {}) or {}
-            err_info = err_resp.get("Error", {}) if isinstance(err_resp, dict) else {}
-            err_code = err_info.get("Code", type(exc).__name__)
-            err_msg = err_info.get("Message", str(exc))
-            logger.error(
-                "Cloudflare R2 PutObject failed for bucket=%s key=%s (%s: %s)",
-                cfg["bucket"],
-                r2_key,
-                err_code,
-                err_msg,
-            )
-            if err_code in ("AccessDenied", "403"):
-                raise HTTPException(
-                    status_code=502,
-                    detail=(
-                        f"Cloudflare R2 write denied (AccessDenied) for bucket '{cfg['bucket']}'. "
-                        "Please ensure the R2 API token has 'Object Read & Write' permissions."
-                    ),
-                )
-            raise HTTPException(
-                status_code=502,
-                detail=f"Cloudflare R2 upload failed ({err_code}): {err_msg}",
-            )
+            _handle_r2_upload_error(exc, cfg["bucket"], r2_key)
 
     # Local fallback while Cloudflare R2 credentials are pending in .env
     target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
+    return "local"
+
+
+def _upload_fileobj(r2_key: str, file_obj: Any, content_type: str = "application/octet-stream") -> str:
+    """Stream a file-like object directly to Cloudflare R2 using parallel multipart chunks
+    for large files (low RAM usage and faster uploads), or fall back to local storage.
+    """
+    file_obj.seek(0)
+    client = _get_r2_client()
+    if client is not None:
+        cfg = _r2_config()
+        from boto3.s3.transfer import TransferConfig
+
+        transfer_cfg = TransferConfig(
+            multipart_threshold=8 * 1024 * 1024,
+            multipart_chunksize=8 * 1024 * 1024,
+            max_concurrency=4,
+            use_threads=True,
+        )
+        try:
+            client.upload_fileobj(
+                Fileobj=file_obj,
+                Bucket=cfg["bucket"],
+                Key=r2_key,
+                ExtraArgs={"ContentType": content_type or "application/octet-stream"},
+                Config=transfer_cfg,
+            )
+            return "cloudflare_r2"
+        except Exception as exc:
+            # Abort any partial multipart upload left for this key so R2 doesn't retain phantom MBs
+            try:
+                mpus = client.list_multipart_uploads(Bucket=cfg["bucket"], Prefix=r2_key)
+                for u in mpus.get("Uploads") or []:
+                    if u.get("Key") == r2_key:
+                        client.abort_multipart_upload(
+                            Bucket=cfg["bucket"], Key=r2_key, UploadId=u["UploadId"]
+                        )
+            except Exception:
+                pass
+            _handle_r2_upload_error(exc, cfg["bucket"], r2_key)
+
+    target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "wb") as out_f:
+        while True:
+            chunk = file_obj.read(1024 * 1024)
+            if not chunk:
+                break
+            out_f.write(chunk)
     return "local"
 
 
@@ -759,7 +815,6 @@ async def upload_file(
         if await _effective_access(parent, user) != "write":
             raise HTTPException(status_code=403, detail="Write access required to upload here")
 
-    raw_bytes = await file.read()
     raw_rel = (relative_path or "").replace("\\", "/").strip("/")
     raw_filename = (file.filename or "").replace("\\", "/").strip("/")
 
@@ -774,22 +829,32 @@ async def upload_file(
     else:
         filename = raw_filename or f"file-{uuid.uuid4().hex[:8]}"
 
+    # Determine file size without reading large binary files into RAM
+    file.file.seek(0, os.SEEK_END)
+    size_bytes = file.file.tell()
+    file.file.seek(0)
+
     mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
     file_id = str(uuid.uuid4())
     owner_id = _uid(user)
     r2_key = _build_r2_file_key(file_id, filename)
-    storage_backend = await asyncio.to_thread(_upload_bytes, r2_key, raw_bytes, mime_type)
-    file_url = _build_file_url(r2_key, storage_backend)
 
     is_text = mime_type.startswith("text/") or filename.lower().endswith(
         (".txt", ".md", ".csv", ".json", ".xml", ".html", ".js", ".py")
     )
     text_content = None
-    if is_text and len(raw_bytes) <= 2_000_000:
+    if is_text and size_bytes <= 2_000_000:
+        sample_bytes = file.file.read()
+        file.file.seek(0)
         try:
-            text_content = raw_bytes.decode("utf-8")
+            text_content = sample_bytes.decode("utf-8")
         except UnicodeDecodeError:
             is_text = False
+    elif size_bytes > 2_000_000:
+        is_text = False
+
+    storage_backend = await asyncio.to_thread(_upload_fileobj, r2_key, file.file, mime_type)
+    file_url = _build_file_url(r2_key, storage_backend)
 
     now_iso = datetime.now(timezone.utc).isoformat()
     doc = {
@@ -804,7 +869,7 @@ async def upload_file(
         "file_url": file_url,
         "storage_backend": storage_backend,
         "mime_type": mime_type,
-        "size_bytes": len(raw_bytes),
+        "size_bytes": size_bytes,
         "is_editable_text": is_text,
         "text_content": text_content,
         "permissions": [],
@@ -824,7 +889,7 @@ async def upload_file(
         operation="upload_file",
         user=user,
         storage_backend=storage_backend,
-        details={"parent_id": clean_parent_id, "size_bytes": len(raw_bytes), "mime_type": mime_type, "r2_key": r2_key},
+        details={"parent_id": clean_parent_id, "size_bytes": size_bytes, "mime_type": mime_type, "r2_key": r2_key},
     )
     doc["effective_access"] = "write"
     doc["can_edit"] = True
@@ -1200,3 +1265,65 @@ async def list_file_management_logs(
 
     logs = await db.file_management_logs.find(query, {"_id": 0}).sort("timestamp", -1).to_list(limit)
     return {"logs": logs, "total": len(logs)}
+
+
+def _cleanup_r2_bucket_sync(active_keys: set[str], purge_all: bool = False) -> Dict[str, Any]:
+    """Abort incomplete multipart uploads and delete orphaned (or all) R2 objects."""
+    client = _get_r2_client()
+    if client is None:
+        return {"r2_configured": False, "deleted_objects": 0, "aborted_multiparts": 0, "remaining_objects": 0}
+
+    cfg = _r2_config()
+    bucket = cfg["bucket"]
+    aborted_mpus = 0
+    deleted_objs = 0
+    remaining_objs = 0
+    remaining_bytes = 0
+
+    try:
+        mpus = client.list_multipart_uploads(Bucket=bucket)
+        for u in mpus.get("Uploads") or []:
+            client.abort_multipart_upload(Bucket=bucket, Key=u["Key"], UploadId=u["UploadId"])
+            aborted_mpus += 1
+    except Exception as exc:
+        logger.warning("R2 multipart cleanup warning: %s", exc)
+
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket):
+        for obj in page.get("Contents") or []:
+            key = obj["Key"]
+            if purge_all or key not in active_keys:
+                client.delete_object(Bucket=bucket, Key=key)
+                deleted_objs += 1
+            else:
+                remaining_objs += 1
+                remaining_bytes += int(obj.get("Size") or 0)
+
+    return {
+        "r2_configured": True,
+        "bucket": bucket,
+        "deleted_objects": deleted_objs,
+        "aborted_multiparts": aborted_mpus,
+        "remaining_objects": remaining_objs,
+        "remaining_bytes": remaining_bytes,
+    }
+
+
+@router.post("/storage/cleanup")
+async def cleanup_r2_storage(
+    purge_all: bool = Query(False),
+    user: dict = Depends(get_current_user),
+):
+    """Admin-only cleanup: aborts incomplete multipart uploads and deletes orphaned (or all) R2 objects."""
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    docs = await db.file_management_items.find(
+        {"r2_key": {"$exists": True, "$ne": ""}}, {"_id": 0, "r2_key": 1}
+    ).to_list(10000)
+    active_keys = {d["r2_key"] for d in docs if d.get("r2_key")}
+
+    result = await asyncio.to_thread(_cleanup_r2_bucket_sync, active_keys, purge_all)
+    if purge_all:
+        await db.file_management_items.delete_many({"type": "file", "storage_backend": "cloudflare_r2"})
+    return result

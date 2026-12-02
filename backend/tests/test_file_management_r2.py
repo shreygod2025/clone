@@ -40,6 +40,13 @@ class FakeR2Client:
         self.objects[(Bucket, Key)] = {"Body": Body, "ContentType": ContentType}
         return {"ETag": '"fake-etag"'}
 
+    def upload_fileobj(self, Fileobj, Bucket, Key, ExtraArgs=None, Config=None):
+        content_type = (ExtraArgs or {}).get("ContentType", "application/octet-stream")
+        self.put_object(Bucket=Bucket, Key=Key, Body=Fileobj.read(), ContentType=content_type)
+
+    def list_multipart_uploads(self, Bucket, Prefix=""):
+        return {"Uploads": []}
+
     def get_object(self, Bucket, Key):
         if (Bucket, Key) not in self.objects:
             raise ClientError(

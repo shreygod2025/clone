@@ -276,8 +276,13 @@ export default function AdminFileManagement() {
     try {
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
+        const sizeLabel = file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
         setUploadProgressText(
-          files.length > 1 ? `Uploading ${i + 1}/${files.length}...` : 'Uploading...'
+          files.length > 1
+            ? `Uploading ${i + 1}/${files.length} (${sizeLabel})...`
+            : `Uploading "${file.name}" (${sizeLabel})...`
         );
         const fd = new FormData();
         fd.append('file', file);
@@ -288,6 +293,7 @@ export default function AdminFileManagement() {
         try {
           await fetchClient.post(`${API}/file-management/files/upload`, fd, {
             headers: getAuthHeaders(),
+            timeout: 300000, // 5 min timeout for large R2 uploads
           });
           successCount += 1;
         } catch (err) {
@@ -402,6 +408,7 @@ export default function AdminFileManagement() {
               params: { inline: true },
               responseType: 'blob',
               skipCache: true,
+              timeout: 180000,
             }
           );
           const resolvedMime =
@@ -468,6 +475,7 @@ export default function AdminFileManagement() {
         headers: getAuthHeaders(),
         responseType: 'blob',
         skipCache: true,
+        timeout: 180000,
       });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
