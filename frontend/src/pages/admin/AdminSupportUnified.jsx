@@ -686,11 +686,12 @@ const AdminSupportUnified = () => {
     if (!loadedOnceRef.current) setLoading(true);
     try {
       // Fetch all sources: inquiry queries, user support queries, legacy tickets, and tracking page tickets
+      const reqConfig = { headers: getAuthHeaders(), timeout: 60000 };
       const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse] = await Promise.all([
-        fetchClient.get(`${API}/inquiry/queries`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        fetchClient.get(`${API}/support/queries`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        fetchClient.get(`${API}/support/tickets`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        fetchClient.get(`${API}/support/tracking-tickets`, { headers: getAuthHeaders() }).catch(() => ({ data: { tickets: [] } }))
+        fetchClient.get(`${API}/inquiry/queries`, { ...reqConfig, params: { limit: 250 } }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/queries`, { ...reqConfig, params: { limit: 250 } }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/tickets`, reqConfig).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/tracking-tickets`, reqConfig).catch(() => ({ data: { tickets: [] } }))
       ]);
       
       // Add source identifier
@@ -775,10 +776,19 @@ const AdminSupportUnified = () => {
         });
       }
       toast.success(newStatus === 'on_hold' ? `Query put on hold — ${holdReason}` : 'Status updated');
+      // Optimistically update local state so UI reflects immediately without waiting for re-fetch
+      const patchLocal = (list) =>
+        list.map((item) =>
+          item.id === query.id
+            ? { ...item, status: newStatus, ...(newStatus === 'on_hold' ? { hold_reason: holdReason } : {}) }
+            : item
+        );
+      setQueries(patchLocal);
+      setLegacyTickets(patchLocal);
       setShowHoldModal(null);
       fetchAllQueries();
     } catch (error) {
-      toast.error('Failed to update status');
+      toast.error(error?.response?.data?.detail || 'Failed to update status');
     }
   };
 
@@ -1216,11 +1226,23 @@ const AdminSupportUnified = () => {
         headers: getAuthHeaders()
       });
       toast.success('Query updated successfully');
+      const patchLocal = (list) =>
+        list.map((item) =>
+          item.id === showEditModal.id
+            ? {
+                ...item,
+                ...editForm,
+                query_details: editForm.message !== undefined ? editForm.message : item.query_details,
+              }
+            : item
+        );
+      setQueries(patchLocal);
+      setLegacyTickets(patchLocal);
       setShowEditModal(null);
       setEditForm({});
       fetchAllQueries();
     } catch (error) {
-      toast.error('Failed to update query');
+      toast.error(error?.response?.data?.detail || 'Failed to update query');
     }
   };
 
@@ -1251,8 +1273,14 @@ const AdminSupportUnified = () => {
     }
   };
 
-  // Combine and filter all queries
-  const allQueriesRaw = [...queries, ...legacyTickets];
+  // Combine and deduplicate all queries by id (primary sources take precedence over legacy)
+  const seenIds = new Set();
+  const allQueriesRaw = [];
+  for (const q of [...queries, ...legacyTickets]) {
+    if (q?.id && seenIds.has(q.id)) continue;
+    if (q?.id) seenIds.add(q.id);
+    allQueriesRaw.push(q);
+  }
   
   // Team members can see queries assigned to them OR where they are viewers OR created by them
   const isTeamMember = user?.role === 'team_member';
@@ -1270,7 +1298,7 @@ const AdminSupportUnified = () => {
     : allQueriesRaw;
   
   // Calculate tab counts
-  const newCount = allQueries.filter(q => ['open', 'in_progress'].includes(q.status) && !isOverdue(q)).length;
+  const newCount = allQueries.filter(q => ['new', 'open', 'in_progress'].includes(q.status) && !isOverdue(q)).length;
   const overdueCount = allQueries.filter(q => isOverdue(q)).length;
   const onHoldCount = allQueries.filter(q => q.status === 'on_hold').length;
   const closedCount = allQueries.filter(q => ['resolved', 'closed'].includes(q.status)).length;
@@ -1278,7 +1306,7 @@ const AdminSupportUnified = () => {
   const filteredQueries = allQueries.filter(query => {
     // Tab filter
     if (activeTab === 'new') {
-      if (!['open', 'in_progress'].includes(query.status)) return false;
+      if (!['new', 'open', 'in_progress'].includes(query.status)) return false;
       if (isOverdue(query)) return false;
     } else if (activeTab === 'overdue') {
       if (!isOverdue(query)) return false;
@@ -1870,18 +1898,33 @@ const AdminSupportUnified = () => {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
+                    onClick={async () => {
                       setShowEditModal(query);
                       setEditForm({
                         name: query.name || '',
                         phone: query.phone || '',
                         email: query.email || '',
                         query_type: query.query_type || '',
+                        related_to: query.related_to || '',
                         inquiry_type: query.inquiry_type || '',
                         message: query.message || query.query_details || '',
                         priority: query.priority || 'normal',
-                        source: query.source || ''
+                        source: query.source || '',
+                        status: query.status || 'open',
                       });
+                      if (query._truncated) {
+                        try {
+                          const fullRes = await fetchClient.get(`${API}/support/queries/${query.id}`, {
+                            headers: getAuthHeaders(),
+                          });
+                          const fullMsg = fullRes.data?.message || fullRes.data?.query_details || '';
+                          if (fullMsg) {
+                            setEditForm((prev) => ({ ...prev, message: fullMsg }));
+                          }
+                        } catch {
+                          // keep preview text if full fetch fails
+                        }
+                      }
                     }}
                     className="flex items-center gap-1 text-blue-600 border-blue-200 hover:bg-blue-50"
                     data-testid={`edit-${query.id}`}
@@ -3037,12 +3080,14 @@ const AdminSupportUnified = () => {
               <div>
                 <label className="text-sm font-medium text-slate-700">Status</label>
                 <select
-                  value={editForm.status || 'new'}
+                  value={editForm.status || 'open'}
                   onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
                   className="w-full h-10 px-3 border border-slate-200 rounded-lg"
                 >
+                  <option value="open">Open</option>
                   <option value="new">New</option>
                   <option value="in_progress">In Progress</option>
+                  <option value="on_hold">On Hold</option>
                   <option value="resolved">Resolved</option>
                   <option value="closed">Closed</option>
                 </select>

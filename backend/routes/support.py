@@ -7,7 +7,7 @@ import logging
 import resend
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
 from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number
@@ -115,11 +115,37 @@ async def create_support_query(data: dict):
     await db.support_queries.insert_one(data)
     return {"message": "Query submitted successfully", "id": data['id'], "ticket_number": data['ticket_number']}
 
+# Lightweight projection for Support Center list endpoints: excludes heavy nested
+# arrays (`activity_history`, `comments`, `replies`, `notes`) that are fetched
+# on-demand via GET /support/queries/{id} and /history when opening a ticket modal.
+_SUPPORT_LIST_PROJECTION = {
+    "_id": 0,
+    "activity_history": 0,
+    "comments": 0,
+    "replies": 0,
+    "notes": 0,
+    "gmail.raw_html": 0,
+    "gmail.body_html": 0,
+    "gmail.raw": 0,
+}
+
+
+def _trim_ticket_for_list(doc: dict) -> dict:
+    """Keep Support Center list payloads compact so page loads finish in <2s."""
+    for field in ("message", "query_details", "details", "description"):
+        val = doc.get(field)
+        if isinstance(val, str) and len(val) > 500:
+            doc[field] = val[:500] + "…"
+            doc["_truncated"] = True
+    return doc
+
+
 @router.get("/support/queries")
 async def get_support_queries(
     status: Optional[str] = None,
     assigned_to: Optional[str] = None,
     my_tickets: bool = False,
+    limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
     """Get support queries - filters by assigned_to OR viewers for non-admin users"""
@@ -142,26 +168,29 @@ async def get_support_queries(
     elif assigned_to:
         query["assigned_to"] = assigned_to
         
-    queries = await db.support_queries.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return queries
+    cursor = db.support_queries.find(query, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(limit)
+    queries = await cursor.to_list(limit)
+    return [_trim_ticket_for_list(q) for q in queries]
 
 @router.patch("/support/queries/{query_id}")
 async def update_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Update a support query status"""
+    """Update a support query status (works across support_queries, inquiry_queries, and legacy support_tickets)."""
     update_data = {k: v for k, v in data.items() if v is not None}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     update_data["updated_by"] = user.get("email", "admin")
 
-    # Pre-fetch the doc once so we can both manage the hold timer AND fire
-    # the customer-facing status-change email below.
+    # Pre-fetch the doc once across the unified support_tickets collection so
+    # tickets from any source (support_queries / inquiry_queries / legacy) always update.
     new_status = data.get("status")
-    existing = await db.support_queries.find_one({"id": query_id}, {"_id": 0}) if new_status is not None else None
-    prev_status = (existing or {}).get("status")
+    existing = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Query not found")
+    prev_status = existing.get("status")
 
     # ── Hold lifecycle: pause resolution timer ─────────────────────────────
     # When status → on_hold: stamp hold_started_at + hold_reason.
     # When status → away from on_hold: accumulate (now - hold_started_at) into paused_seconds.
-    if new_status is not None and existing is not None:
+    if new_status is not None:
         now_iso = datetime.now(timezone.utc).isoformat()
 
         if new_status == "on_hold" and prev_status != "on_hold":
@@ -178,7 +207,7 @@ async def update_support_query(query_id: str, data: dict, user: dict = Depends(g
 
     # Auto-set resolved_at when status → resolved/closed (if not already set)
     if data.get("status") in ("resolved", "closed"):
-        if not (existing or {}).get("resolved_at"):
+        if not existing.get("resolved_at"):
             update_data["resolved_at"] = datetime.now(timezone.utc).isoformat()
     elif data.get("status") in ("new", "open", "in_progress"):
         # Re-opened — clear resolved_at so resolution-time recalculates on next close
@@ -194,12 +223,12 @@ async def update_support_query(query_id: str, data: dict, user: dict = Depends(g
         }
         if data.get("status") == "on_hold" and data.get("hold_reason"):
             activity["hold_reason"] = data["hold_reason"]
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id},
             {"$set": update_data, "$push": {"activity_history": activity}}
         )
     else:
-        await db.support_queries.update_one({"id": query_id}, {"$set": update_data})
+        await db.support_tickets.update_one({"id": query_id}, {"$set": update_data})
 
     # ── Customer status-change email ────────────────────────────────────────
     # Fires ONLY on actual transitions (prev != new) into one of:
@@ -391,14 +420,14 @@ async def assign_support_query(query_id: str, data: dict, user: dict = Depends(g
     assigned_to = data.get("assigned_to")
     deadline = data.get("deadline")  # ISO format datetime string
     
-    # Get the query
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    # Get the query (across support_queries, inquiry_queries, or legacy support_tickets)
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
     # Handle unassign case
     if not assigned_to or assigned_to == "":
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id}, 
             {"$set": {"assigned_to": None, "deadline": None}}
         )
@@ -422,7 +451,7 @@ async def assign_support_query(query_id: str, data: dict, user: dict = Depends(g
         "by": user.get("name", user.get("email", "admin")),
         "date": datetime.now(timezone.utc).isoformat()
     }
-    await db.support_queries.update_one(
+    await db.support_tickets.update_one(
         {"id": query_id}, 
         {"$set": update_data, "$push": {"activity_history": activity}}
     )
@@ -626,19 +655,21 @@ async def add_query_note(query_id: str, data: dict, user: dict = Depends(get_cur
         "date": datetime.now(timezone.utc).isoformat()
     }
     
-    await db.support_queries.update_one(
+    result = await db.support_tickets.update_one(
         {"id": query_id},
         {
             "$push": {"notes": note, "activity_history": activity},
             "$set": {"updated_at": datetime.now(timezone.utc).isoformat(), "latest_note": note["text"]}
         }
     )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Query not found")
     return {"message": "Note added successfully", "note": note}
 
 @router.delete("/support/queries/{query_id}/notes/{note_id}")
 async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(get_current_user)):
     """Delete a note from a support query"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -650,7 +681,7 @@ async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(ge
         "date": datetime.now(timezone.utc).isoformat()
     }
     
-    await db.support_queries.update_one(
+    await db.support_tickets.update_one(
         {"id": query_id},
         {
             "$pull": {"notes": {"id": note_id}},
@@ -662,8 +693,8 @@ async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(ge
 
 @router.get("/support/queries/{query_id}")
 async def get_query_by_id(query_id: str, user: dict = Depends(get_current_user)):
-    """Get a single support query with all its data including replies"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    """Get a single support query with all its data including replies (works for all ticket sources)."""
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     return query
@@ -697,11 +728,13 @@ async def add_query_reply(query_id: str, data: dict, user: dict = Depends(get_cu
         "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}
     }
     
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
-    if query and query.get("status") == "new":
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
+    if not query:
+        raise HTTPException(status_code=404, detail="Query not found")
+    if query.get("status") in ("new", "open"):
         update["$set"]["status"] = "in_progress"
     
-    await db.support_queries.update_one({"id": query_id}, update)
+    await db.support_tickets.update_one({"id": query_id}, update)
     
     # Send email notifications to assignee and viewers (fire-and-forget)
     if query:
@@ -826,8 +859,8 @@ async def _send_reply_notifications(query: dict, reply: dict, replier: dict):
 
 @router.get("/support/queries/{query_id}/history")
 async def get_query_history(query_id: str, user: dict = Depends(get_current_user)):
-    """Get activity history for a support query"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    """Get activity history for a support query (works across all ticket sources)."""
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -886,8 +919,8 @@ async def get_query_history(query_id: str, user: dict = Depends(get_current_user
 
 @router.put("/support/queries/{query_id}")
 async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Edit/update a support query"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    """Edit/update a support query (works across support_queries, inquiry_queries, and legacy tickets)."""
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -895,11 +928,28 @@ async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get
     changes = []
     update_data = {}
     
-    editable_fields = ["name", "phone", "email", "query_type", "inquiry_type", "message", "priority", "source"]
+    editable_fields = [
+        "name", "phone", "email", "query_type", "related_to", "inquiry_type",
+        "message", "query_details", "priority", "source", "status",
+        "subject_summary", "deadline",
+    ]
     for field in editable_fields:
-        if field in data and data[field] != query.get(field):
+        if field in data and data[field] is not None and data[field] != query.get(field):
             changes.append(f"{field}: '{query.get(field, '')}' -> '{data[field]}'")
             update_data[field] = data[field]
+
+    # Keep message and query_details in sync so both inquiry_queries and support_queries reflect edits
+    if "message" in update_data and "query_details" not in update_data:
+        update_data["query_details"] = update_data["message"]
+    elif "query_details" in update_data and "message" not in update_data:
+        update_data["message"] = update_data["query_details"]
+
+    # Handle resolution timestamp when status is updated from the Edit modal
+    if "status" in update_data:
+        if update_data["status"] in ("resolved", "closed") and not query.get("resolved_at"):
+            update_data["resolved_at"] = datetime.now(timezone.utc).isoformat()
+        elif update_data["status"] in ("new", "open", "in_progress"):
+            update_data["resolved_at"] = None
     
     if not update_data:
         return {"message": "No changes detected"}
@@ -915,7 +965,7 @@ async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get
         "date": datetime.now(timezone.utc).isoformat()
     }
     
-    await db.support_queries.update_one(
+    await db.support_tickets.update_one(
         {"id": query_id},
         {"$set": update_data, "$push": {"activity_history": activity}}
     )
@@ -929,7 +979,7 @@ async def delete_support_query(query_id: str, user: dict = Depends(get_current_u
     if user.get("role") not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Only admins can delete queries")
     
-    result = await db.support_queries.delete_one({"id": query_id})
+    result = await db.support_tickets.delete_one({"id": query_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -944,7 +994,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
     if not viewer_id:
         raise HTTPException(status_code=400, detail="viewer_id is required")
     
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -963,7 +1013,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
     }
     
     if action == "add":
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id},
             {
                 "$addToSet": {"viewers": viewer_id},
@@ -973,7 +1023,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
         )
         return {"message": f"Viewer {viewer_name} added successfully"}
     else:
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id},
             {
                 "$pull": {"viewers": viewer_id},
@@ -986,7 +1036,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
 @router.get("/support/queries/{query_id}/viewers")
 async def get_query_viewers(query_id: str, user: dict = Depends(get_current_user)):
     """Get list of viewers for a support query with their details"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -1009,15 +1059,19 @@ async def get_query_viewers(query_id: str, user: dict = Depends(get_current_user
 
 @router.get("/support/school-queries")
 async def get_school_support_queries(user: dict = Depends(get_current_user)):
-    queries = await db.school_support_queries.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return queries
+    queries = await db.school_support_queries.find({}, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(250).to_list(250)
+    return [_trim_ticket_for_list(q) for q in queries]
 
 @router.get("/support/tickets")
 async def get_support_tickets(status: Optional[str] = None, user: dict = Depends(get_current_user)):
-    query = {"source": {"$ne": "tracking_page"}}  # Exclude tracking page tickets
+    """Return ONLY legacy support_tickets (excluding docs already served by /support/queries and /inquiry/queries)."""
+    query: dict = {
+        "source": {"$ne": "tracking_page"},
+        "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
+    }
     if status:
         query["status"] = status
-    tickets = await db.support_tickets.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    tickets = await db.support_tickets.find(query, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(100).to_list(100)
     for ticket in tickets:
         if isinstance(ticket.get('created_at'), str):
             try:

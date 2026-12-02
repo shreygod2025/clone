@@ -1312,6 +1312,7 @@ async def get_inquiry_leads(
 async def get_inquiry_queries(
     inquiry_type: Optional[str] = None,
     status: Optional[str] = None,
+    limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
     query = {}
@@ -1330,7 +1331,9 @@ async def get_inquiry_queries(
                 {"assigned_to": user_id},
                 {"viewers": user_id},
                 {"added_by": user_id},
-                {"added_by": user.get("email")}
+                {"added_by": user.get("email")},
+                {"created_by": user_id},
+                {"created_by": user.get("email")},
             ]
         }
         if query:
@@ -1338,7 +1341,24 @@ async def get_inquiry_queries(
         else:
             query = user_filter
     
-    queries = await db.inquiry_queries.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
+    list_proj = {
+        "_id": 0,
+        "activity_history": 0,
+        "comments": 0,
+        "replies": 0,
+        "notes": 0,
+        "gmail.raw_html": 0,
+        "gmail.body_html": 0,
+        "gmail.raw": 0,
+    }
+    cursor = db.inquiry_queries.find(query, list_proj).sort("created_at", -1).batch_size(limit)
+    queries = await cursor.to_list(limit)
+    for q in queries:
+        for field in ("message", "query_details", "details", "description"):
+            val = q.get(field)
+            if isinstance(val, str) and len(val) > 500:
+                q[field] = val[:500] + "…"
+                q["_truncated"] = True
     return queries
 
 @router.patch("/inquiry/leads/{lead_id}")
@@ -1351,11 +1371,16 @@ async def update_inquiry_lead(lead_id: str, data: dict, user: dict = Depends(get
 async def update_inquiry_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
     update_data = {k: v for k, v in data.items() if v is not None}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update_data["updated_by"] = user.get("email", "admin")
+
+    # Query across unified support_tickets so tickets from any source update cleanly
+    existing = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Query not found")
 
     # Hold lifecycle: pause resolution timer
     new_status = data.get("status")
     if new_status is not None:
-        existing = await db.inquiry_queries.find_one({"id": query_id}, {"_id": 0}) or {}
         prev_status = existing.get("status")
         now_iso = datetime.now(timezone.utc).isoformat()
         if new_status == "on_hold" and prev_status != "on_hold":
@@ -1372,13 +1397,24 @@ async def update_inquiry_query(query_id: str, data: dict, user: dict = Depends(g
 
     # Auto-set resolved_at when status → resolved/closed (if not already set)
     if data.get("status") in ("resolved", "closed"):
-        existing = await db.inquiry_queries.find_one({"id": query_id}, {"_id": 0, "resolved_at": 1})
-        if not (existing or {}).get("resolved_at"):
+        if not existing.get("resolved_at"):
             update_data["resolved_at"] = datetime.now(timezone.utc).isoformat()
     elif data.get("status") in ("new", "open", "in_progress"):
         update_data["resolved_at"] = None
 
-    await db.inquiry_queries.update_one({"id": query_id}, {"$set": update_data})
+    if "status" in data:
+        activity = {
+            "type": "status_change",
+            "new_status": data["status"],
+            "by": user.get("name", user.get("email", "admin")),
+            "date": datetime.now(timezone.utc).isoformat(),
+        }
+        await db.support_tickets.update_one(
+            {"id": query_id},
+            {"$set": update_data, "$push": {"activity_history": activity}},
+        )
+    else:
+        await db.support_tickets.update_one({"id": query_id}, {"$set": update_data})
     return {"message": "Query updated successfully"}
 
 @router.post("/inquiry/queries/{query_id}/assign")
