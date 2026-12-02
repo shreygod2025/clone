@@ -19,7 +19,10 @@ export const PRIMARY_BACKEND_URL = normalizeBaseUrl(
     (process.env.NODE_ENV === 'production' ? DEFAULT_PROD_BACKEND : '')
 );
 export const BACKUP_BACKEND_URL = normalizeBaseUrl(
-  process.env.REACT_APP_BACKUP_URL || process.env.REACT_BACKUP_URL || ''
+  process.env.REACT_APP_BACKUP_URL ||
+    process.env.REACT_BACKUP_URL ||
+    process.env.REACT_BACKEND_URL ||
+    ''
 );
 
 const HEALTH_TIMEOUT_MS = 4000;
@@ -32,6 +35,12 @@ let initialCheckPromise = null;
 let recoveryTimer = null;
 let nativeFetchRef = null;
 let fetchWrapped = false;
+
+export function isVercelAppHost() {
+  if (typeof window === 'undefined' || !window.location?.hostname) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'vercel.app' || host.endsWith('.vercel.app');
+}
 
 const hasDistinctBackup = () =>
   Boolean(PRIMARY_BACKEND_URL && BACKUP_BACKEND_URL && PRIMARY_BACKEND_URL !== BACKUP_BACKEND_URL);
@@ -157,6 +166,16 @@ export function switchToBackupBackend(reason = 'health check failed') {
 export function ensureBackendReady() {
   if (!hasDistinctBackup() || isPrerenderEnv()) {
     return Promise.resolve(PRIMARY_BACKEND_URL);
+  }
+  // Any frontend hosted on *.vercel.app uses the Render backup backend directly
+  if (isVercelAppHost()) {
+    if (!usingBackup) {
+      usingBackup = true;
+      console.info(
+        `[BackendFailover] Vercel host (${window.location.hostname}) detected — using Render backend (${BACKUP_BACKEND_URL}).`
+      );
+    }
+    return Promise.resolve(BACKUP_BACKEND_URL);
   }
   if (usingBackup) {
     return Promise.resolve(BACKUP_BACKEND_URL);

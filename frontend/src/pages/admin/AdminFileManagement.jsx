@@ -8,7 +8,7 @@ import {
   Download, Share2, Trash2, Edit3, Eye, ChevronRight, Home,
   RefreshCw, LayoutGrid, List, Shield, Users, Clock,
   HardDrive, Lock, Check, X, History, Save, Link2, ExternalLink,
-  FolderUp
+  FolderUp, ZoomIn, ZoomOut
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
@@ -37,6 +37,35 @@ const formatDateTime = (iso) => {
   } catch {
     return iso;
   }
+};
+
+const detectPreviewKind = (file) => {
+  if (!file) return 'binary';
+  const name = (file.name || '').toLowerCase();
+  const mime = (file.mime_type || '').toLowerCase();
+  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  if (mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/.test(name)) return 'image';
+  if (mime.startsWith('video/') || /\.(mp4|webm|mov|ogg|m4v)$/.test(name)) return 'video';
+  if (mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/.test(name)) return 'audio';
+  if (name.endsWith('.docx')) return 'docx';
+  if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return 'spreadsheet';
+  if (file.is_editable_text) return 'text';
+  return 'binary';
+};
+
+const guessMimeFromName = (name, fallback = 'application/octet-stream') => {
+  const lower = (name || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  return fallback;
 };
 
 export default function AdminFileManagement() {
@@ -87,6 +116,27 @@ export default function AdminFileManagement() {
   const [editFileName, setEditFileName] = useState('');
   const [editFileContent, setEditFileContent] = useState('');
   const [savingFile, setSavingFile] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [previewKind, setPreviewKind] = useState('binary');
+  const [previewDocData, setPreviewDocData] = useState(null);
+  const [previewSheetIndex, setPreviewSheetIndex] = useState(0);
+  const [previewError, setPreviewError] = useState('');
+  const [imageZoom, setImageZoom] = useState(100);
+  const previewUrlRef = useRef(null);
+
+  const clearPreviewState = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreviewUrl(null);
+    setPreviewDocData(null);
+    setPreviewSheetIndex(0);
+    setPreviewError('');
+    setImageZoom(100);
+  }, []);
+
+  useEffect(() => () => clearPreviewState(), [clearPreviewState]);
 
   // Rename Modal
   const [renameTarget, setRenameTarget] = useState(null);
@@ -327,6 +377,7 @@ export default function AdminFileManagement() {
       }
       return;
     }
+    clearPreviewState();
     setFileLoading(true);
     setActiveFile(item);
     try {
@@ -338,6 +389,47 @@ export default function AdminFileManagement() {
       setActiveFile(full);
       setEditFileName(full.name || '');
       setEditFileContent(full.text_content ?? '');
+
+      const kind = detectPreviewKind(full);
+      setPreviewKind(kind);
+
+      if (['pdf', 'image', 'video', 'audio'].includes(kind)) {
+        try {
+          const blobRes = await fetchClient.get(
+            `${API}/file-management/items/${full.id}/download`,
+            {
+              headers: getAuthHeaders(),
+              params: { inline: true },
+              responseType: 'blob',
+              skipCache: true,
+            }
+          );
+          const resolvedMime =
+            full.mime_type && full.mime_type !== 'application/octet-stream'
+              ? full.mime_type
+              : guessMimeFromName(full.name, blobRes.data?.type || 'application/octet-stream');
+          const typedBlob = new Blob([blobRes.data], { type: resolvedMime });
+          const objectUrl = URL.createObjectURL(typedBlob);
+          previewUrlRef.current = objectUrl;
+          setPreviewUrl(objectUrl);
+        } catch (previewErr) {
+          setPreviewError(previewErr?.response?.data?.detail || 'Unable to load inline preview.');
+        }
+      } else if (kind === 'docx' || kind === 'spreadsheet') {
+        try {
+          const docRes = await fetchClient.get(
+            `${API}/file-management/items/${full.id}/preview-doc`,
+            {
+              headers: getAuthHeaders(),
+              skipCache: true,
+            }
+          );
+          setPreviewDocData(docRes.data);
+          setPreviewSheetIndex(0);
+        } catch (previewErr) {
+          setPreviewError(previewErr?.response?.data?.detail || 'Unable to render document preview.');
+        }
+      }
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to open file');
       setActiveFile(null);
@@ -1178,9 +1270,23 @@ export default function AdminFileManagement() {
         </DialogContent>
       </Dialog>
 
-      {/* ── File Viewer / Editor Modal ── */}
-      <Dialog open={!!activeFile} onOpenChange={(open) => !open && setActiveFile(null)}>
-        <DialogContent className="max-w-2xl">
+      {/* ── File Viewer / Editor Modal (Google Drive-style inline preview) ── */}
+      <Dialog
+        open={!!activeFile}
+        onOpenChange={(open) => {
+          if (!open) {
+            clearPreviewState();
+            setActiveFile(null);
+          }
+        }}
+      >
+        <DialogContent
+          className={
+            ['pdf', 'image', 'video', 'docx', 'spreadsheet'].includes(previewKind)
+              ? 'max-w-5xl w-[95vw] max-h-[92vh] overflow-y-auto'
+              : 'max-w-2xl max-h-[90vh] overflow-y-auto'
+          }
+        >
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between gap-2 pr-6">
               <span className="truncate">{activeFile?.name}</span>
@@ -1188,25 +1294,42 @@ export default function AdminFileManagement() {
             </DialogTitle>
           </DialogHeader>
           {fileLoading ? (
-            <div className="py-12 text-center text-slate-400 text-sm">Loading file...</div>
+            <div className="py-16 text-center text-slate-400 text-sm">
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[#1E3A5F]" />
+              Loading preview...
+            </div>
           ) : activeFile ? (
             <div className="space-y-3">
-              <div className="text-xs text-slate-500 flex flex-wrap gap-4">
-                <span>Owner: <strong>{activeFile.owner_name}</strong></span>
-                <span>Size: <strong>{formatBytes(activeFile.size_bytes)}</strong></span>
-                <span>
-                  Storage:{' '}
-                  <strong>
-                    {activeFile.storage_backend === 'cloudflare_r2'
-                      ? 'Cloudflare R2'
-                      : activeFile.storage_backend === 'external_link'
-                      ? 'External Link'
-                      : 'Local'}
-                  </strong>
-                </span>
+              <div className="text-xs text-slate-500 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-4">
+                  <span>Owner: <strong>{activeFile.owner_name}</strong></span>
+                  <span>Size: <strong>{formatBytes(activeFile.size_bytes)}</strong></span>
+                  <span>Type: <strong>{activeFile.mime_type || 'file'}</strong></span>
+                </div>
+                {previewKind === 'image' && previewUrl && (
+                  <div className="inline-flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setImageZoom((z) => Math.max(25, z - 25))}
+                      className="p-1 rounded hover:bg-white text-slate-600"
+                      title="Zoom out"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-1.5 text-[11px] font-semibold text-slate-700">{imageZoom}%</span>
+                    <button
+                      type="button"
+                      onClick={() => setImageZoom((z) => Math.min(300, z + 25))}
+                      className="p-1 rounded hover:bg-white text-slate-600"
+                      title="Zoom in"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {activeFile.is_editable_text ? (
+              {previewKind === 'text' ? (
                 <>
                   {activeFile.can_edit && (
                     <div>
@@ -1223,7 +1346,7 @@ export default function AdminFileManagement() {
                       Content {activeFile.can_edit ? '(Editable)' : '(Read Only)'}
                     </label>
                     <Textarea
-                      rows={12}
+                      rows={14}
                       value={editFileContent}
                       readOnly={!activeFile.can_edit}
                       onChange={(e) => setEditFileContent(e.target.value)}
@@ -1231,12 +1354,121 @@ export default function AdminFileManagement() {
                     />
                   </div>
                 </>
+              ) : previewKind === 'pdf' && previewUrl ? (
+                <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                  <iframe
+                    src={previewUrl}
+                    title={activeFile.name}
+                    className="w-full h-[66vh] bg-white"
+                  />
+                </div>
+              ) : previewKind === 'image' && previewUrl ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-900/95 p-4 overflow-auto max-h-[66vh] flex items-center justify-center">
+                  <img
+                    src={previewUrl}
+                    alt={activeFile.name}
+                    style={{ width: `${imageZoom}%`, maxWidth: imageZoom <= 100 ? '100%' : 'none' }}
+                    className="rounded shadow-lg object-contain transition-all"
+                  />
+                </div>
+              ) : previewKind === 'video' && previewUrl ? (
+                <div className="rounded-xl overflow-hidden border border-slate-200 bg-black flex items-center justify-center">
+                  <video controls src={previewUrl} className="w-full max-h-[65vh]" />
+                </div>
+              ) : previewKind === 'audio' && previewUrl ? (
+                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-center">
+                  <FileText className="w-10 h-10 text-indigo-500 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700">{activeFile.name}</p>
+                  <audio controls src={previewUrl} className="w-full" />
+                </div>
+              ) : previewKind === 'docx' && previewDocData ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 max-h-[65vh] overflow-y-auto shadow-inner space-y-3">
+                  {(previewDocData.paragraphs || []).length === 0 &&
+                  (previewDocData.tables || []).length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-8">Document appears empty.</p>
+                  ) : (
+                    <>
+                      {(previewDocData.paragraphs || []).map((p, idx) => (
+                        <p key={idx} className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+                          {p}
+                        </p>
+                      ))}
+                      {(previewDocData.tables || []).map((tbl, tIdx) => (
+                        <div key={tIdx} className="overflow-x-auto pt-2">
+                          <table className="w-full text-xs border border-slate-200 border-collapse">
+                            <tbody>
+                              {tbl.map((row, rIdx) => (
+                                <tr key={rIdx} className={rIdx === 0 ? 'bg-slate-50 font-semibold' : ''}>
+                                  {row.map((cell, cIdx) => (
+                                    <td key={cIdx} className="border border-slate-200 px-2.5 py-1.5 text-slate-700">
+                                      {cell}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              ) : previewKind === 'spreadsheet' && previewDocData?.sheets ? (
+                <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                  {previewDocData.sheets.length > 1 && (
+                    <div className="flex items-center gap-1 bg-slate-50 border-b border-slate-200 px-2 py-1.5 overflow-x-auto">
+                      {previewDocData.sheets.map((sh, idx) => (
+                        <button
+                          key={sh.name}
+                          type="button"
+                          onClick={() => setPreviewSheetIndex(idx)}
+                          className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                            previewSheetIndex === idx
+                              ? 'bg-[#1E3A5F] text-white'
+                              : 'text-slate-600 hover:bg-slate-200/70'
+                          }`}
+                        >
+                          {sh.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="overflow-auto max-h-[60vh]">
+                    {(() => {
+                      const activeSheet = previewDocData.sheets[previewSheetIndex] || { rows: [] };
+                      if (!activeSheet.rows || activeSheet.rows.length === 0) {
+                        return <div className="py-10 text-center text-xs text-slate-400">Empty sheet</div>;
+                      }
+                      return (
+                        <table className="w-full text-xs text-left border-collapse">
+                          <tbody>
+                            {activeSheet.rows.map((row, rIdx) => (
+                              <tr
+                                key={rIdx}
+                                className={rIdx === 0 ? 'bg-slate-100 font-bold text-slate-800 sticky top-0' : 'hover:bg-slate-50'}
+                              >
+                                <td className="border border-slate-200 px-2 py-1 text-[10px] text-slate-400 bg-slate-50 w-10 text-center">
+                                  {rIdx + 1}
+                                </td>
+                                {row.map((cell, cIdx) => (
+                                  <td key={cIdx} className="border border-slate-200 px-2.5 py-1.5 whitespace-nowrap">
+                                    {cell}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      );
+                    })()}
+                  </div>
+                </div>
               ) : (
                 <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
                   <FileText className="w-10 h-10 text-blue-500 mx-auto" />
                   <p className="text-sm font-semibold text-slate-700">{activeFile.name}</p>
                   <p className="text-xs text-slate-500">
-                    Binary file ({activeFile.mime_type || 'application/octet-stream'}). Download to view or open locally.
+                    {previewError || `Preview not supported for this file format (${activeFile.mime_type || 'application/octet-stream'}). Download to open locally.`}
                   </p>
                   <Button
                     type="button"
@@ -1249,13 +1481,29 @@ export default function AdminFileManagement() {
               )}
 
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setActiveFile(null)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    clearPreviewState();
+                    setActiveFile(null);
+                  }}
+                >
                   Close
                 </Button>
+                {previewUrl && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => window.open(previewUrl, '_blank', 'noopener,noreferrer')}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 mr-1.5" /> Open in New Tab
+                  </Button>
+                )}
                 <Button type="button" variant="outline" onClick={() => handleDownloadFile(activeFile)}>
                   <Download className="w-3.5 h-3.5 mr-1.5" /> Download
                 </Button>
-                {activeFile.is_editable_text && activeFile.can_edit && (
+                {previewKind === 'text' && activeFile.can_edit && (
                   <Button
                     type="button"
                     disabled={savingFile}

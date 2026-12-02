@@ -346,11 +346,12 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
         elif f_st == "lost":
             update_fields["status"] = "lost"
             update_fields["lead_interested"] = "no"
-        elif f_st in ("demo_scheduled", "demo_done", "interested"):
+        elif f_st in ("demo_scheduled", "interested"):
             update_fields["status"] = "interested"
             update_fields["lead_interested"] = "yes"
-        elif f_st == "followup":
+        elif f_st in ("follow_up", "followup", "demo_completed", "demo_done"):
             update_fields["status"] = "follow_up"
+            update_fields["lead_interested"] = "yes"
 
         if lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at"):
             update_fields["meeting_at"] = lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at")
@@ -1761,7 +1762,7 @@ async def log_franchise_demo(
         raise HTTPException(status_code=404, detail="Franchise lead not found")
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    status_update = "demo_completed" if payload.demo_status == "completed" else lead.get("status", "contacted")
+    status_update = "follow_up" if payload.demo_status == "completed" else lead.get("status", "contacted")
 
     comment_entry = {
         "id": str(uuid.uuid4()),
@@ -1770,16 +1771,23 @@ async def log_franchise_demo(
         "created_at": now_iso,
     }
 
+    set_fields = {
+        "demo_status": payload.demo_status,
+        "demo_notes": payload.demo_notes,
+        "last_demo_at": now_iso,
+        "status": status_update,
+        "updated_at": now_iso,
+    }
+    if payload.demo_status == "completed":
+        # Once demo is done, move lead directly out of Demo Scheduled into Follow Up
+        set_fields["scheduled_demo_at"] = None
+        if not lead.get("followup_status") or lead.get("followup_status") == "none":
+            set_fields["followup_status"] = "pending"
+
     await db.franchise_leads.update_one(
         {"id": lead_id},
         {
-            "$set": {
-                "demo_status": payload.demo_status,
-                "demo_notes": payload.demo_notes,
-                "last_demo_at": now_iso,
-                "status": status_update,
-                "updated_at": now_iso,
-            },
+            "$set": set_fields,
             "$inc": {"demos_count": 1},
             "$push": {"comments": comment_entry},
         }

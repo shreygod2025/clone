@@ -911,9 +911,67 @@ async def get_item(item_id: str, user: dict = Depends(get_current_user)):
     return item
 
 
+def _parse_office_preview(filename: str, data: bytes) -> Dict[str, Any]:
+    """Extract structured preview content for DOCX / XLSX / CSV files."""
+    import io
+    lower = (filename or "").lower()
+
+    if lower.endswith(".docx"):
+        from docx import Document
+
+        doc = Document(io.BytesIO(data))
+        paragraphs = [p.text for p in doc.paragraphs if p.text and p.text.strip()]
+        tables = []
+        for tbl in doc.tables[:20]:
+            rows = []
+            for row in tbl.rows[:200]:
+                rows.append([cell.text.strip() for cell in row.cells[:30]])
+            if rows:
+                tables.append(rows)
+        return {"preview_type": "docx", "paragraphs": paragraphs[:2000], "tables": tables}
+
+    if lower.endswith(".xlsx") or lower.endswith(".xlsm"):
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        sheets = []
+        try:
+            for sheet_name in wb.sheetnames[:15]:
+                ws = wb[sheet_name]
+                rows = []
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
+                    if r_idx >= 300:
+                        break
+                    cells = ["" if v is None else str(v) for v in row[:40]]
+                    if any(cells):
+                        rows.append(cells)
+                sheets.append({"name": sheet_name, "rows": rows})
+        finally:
+            wb.close()
+        return {"preview_type": "spreadsheet", "sheets": sheets}
+
+    if lower.endswith(".csv"):
+        import csv
+
+        text = data.decode("utf-8", errors="replace")
+        reader = csv.reader(io.StringIO(text))
+        rows = []
+        for r_idx, row in enumerate(reader):
+            if r_idx >= 300:
+                break
+            rows.append([str(c) for c in row[:40]])
+        return {"preview_type": "spreadsheet", "sheets": [{"name": "Sheet 1", "rows": rows}]}
+
+    return {"preview_type": "unsupported"}
+
+
 @router.get("/items/{item_id}/download")
-async def download_item(item_id: str, user: dict = Depends(get_current_user)):
-    """Download file contents from Cloudflare R2 (or local fallback). Logs a `read` event."""
+async def download_item(
+    item_id: str,
+    inline: bool = Query(False),
+    user: dict = Depends(get_current_user),
+):
+    """Download or inline-preview file contents from Cloudflare R2 (or local fallback). Logs a `read` event."""
     item = await db.file_management_items.find_one({"id": item_id, "type": "file"}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="File not found")
@@ -931,18 +989,56 @@ async def download_item(item_id: str, user: dict = Depends(get_current_user)):
         item_name=item["name"],
         item_type="file",
         action="read",
-        operation="download",
+        operation="preview" if inline else "download",
         user=user,
         storage_backend=item.get("storage_backend", ""),
-        details={"size_bytes": len(data)},
+        details={"size_bytes": len(data), "inline": inline},
     )
 
     filename = item["name"].replace('"', "")
+    media_type = item.get("mime_type") or ""
+    if not media_type or media_type == "application/octet-stream":
+        media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    disposition = "inline" if inline else "attachment"
     return Response(
         content=data,
-        media_type=item.get("mime_type") or "application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        media_type=media_type,
+        headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
     )
+
+
+@router.get("/items/{item_id}/preview-doc")
+async def preview_office_item(item_id: str, user: dict = Depends(get_current_user)):
+    """Return structured inline preview JSON for Word (.docx) and Excel/CSV (.xlsx/.csv) files."""
+    item = await db.file_management_items.find_one({"id": item_id, "type": "file"}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    access = await _effective_access(item, user)
+    if not access:
+        raise HTTPException(status_code=403, detail="You do not have read access to this file")
+
+    data = await asyncio.to_thread(
+        _download_bytes, item["r2_key"], item.get("storage_backend", "local")
+    )
+
+    try:
+        parsed = await asyncio.to_thread(_parse_office_preview, item["name"], data)
+    except Exception as exc:
+        logger.warning("Failed to parse office preview for %s: %s", item["name"], exc)
+        raise HTTPException(status_code=422, detail=f"Could not generate preview for {item['name']}")
+
+    await _log_file_event(
+        item_id=item["id"],
+        item_name=item["name"],
+        item_type="file",
+        action="read",
+        operation="preview",
+        user=user,
+        storage_backend=item.get("storage_backend", ""),
+        details={"preview_type": parsed.get("preview_type")},
+    )
+    return parsed
 
 
 @router.put("/items/{item_id}")

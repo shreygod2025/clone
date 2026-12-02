@@ -24,7 +24,6 @@ const STAGES = [
   { value: 'all', label: 'All Leads', dotColor: 'bg-slate-400' },
   { value: 'new', label: 'New Leads', dotColor: 'bg-blue-500' },
   { value: 'demo_scheduled', label: 'Demo Scheduled', dotColor: 'bg-amber-500' },
-  { value: 'demo_completed', label: 'Demo Done', dotColor: 'bg-purple-500' },
   { value: 'follow_up', label: 'Follow Up', dotColor: 'bg-teal-500' },
   { value: 'converted', label: 'Converted', dotColor: 'bg-emerald-500' },
   { value: 'lost', label: 'Lost', dotColor: 'bg-rose-500' },
@@ -49,11 +48,8 @@ export default function AdminFranchiseCRM() {
     statusCounts,
     assignees,
     loadingAssignees,
-    tracksheetData,
-    tracksheetLoading,
     fetchLeads: fetchLeadsFromContext,
     fetchAssignees: fetchAssigneesFromContext,
-    fetchTracksheet: fetchTracksheetFromContext,
     downloadSampleTemplate: downloadSampleTemplateBlob,
     createLead,
     updateLead,
@@ -86,7 +82,7 @@ export default function AdminFranchiseCRM() {
   const hasAccess = isAdmin || isGPManager;
   const isManager = hasAccess || Boolean(user?.is_manager);
 
-  // Sub-navigation tabs: 'leads' | 'dashboard' | 'tracksheet'
+  // Sub-navigation tabs: 'leads' | 'dashboard'
   const [activeSubTab, setActiveSubTab] = useState('leads');
 
   // View mode: 'grid' | 'list'
@@ -106,12 +102,6 @@ export default function AdminFranchiseCRM() {
 
   // Multi-select for bulk assign
   const [selectedLeadIds, setSelectedLeadIds] = useState([]);
-
-  // Tracksheet filters
-  const [trackDateFilter, setTrackDateFilter] = useState('month');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [trackUserFilter, setTrackUserFilter] = useState('all');
 
   // Modals state
   const [showAddLeadModal, setShowAddLeadModal] = useState(false);
@@ -238,20 +228,6 @@ export default function AdminFranchiseCRM() {
     }
   }, [fetchAssigneesFromContext]);
 
-  // Fetch tracksheet via FranchiseCRMContext
-  const fetchTracksheet = useCallback(async () => {
-    try {
-      await fetchTracksheetFromContext({
-        range: trackDateFilter,
-        fromDate: customFrom,
-        toDate: customTo,
-        userId: trackUserFilter,
-      });
-    } catch (err) {
-      console.error('Failed to load tracksheet:', err);
-    }
-  }, [fetchTracksheetFromContext, trackDateFilter, customFrom, customTo, trackUserFilter]);
-
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
@@ -259,12 +235,6 @@ export default function AdminFranchiseCRM() {
   useEffect(() => {
     fetchAssignees();
   }, [fetchAssignees]);
-
-  useEffect(() => {
-    if (activeSubTab === 'tracksheet') {
-      fetchTracksheet();
-    }
-  }, [activeSubTab, fetchTracksheet]);
 
   // Unique cities list for dropdown
   const uniqueCities = useMemo(() => {
@@ -283,12 +253,10 @@ export default function AdminFranchiseCRM() {
     if (selectedStage !== 'all') {
       if (selectedStage === 'demo_scheduled' || selectedStage === 'call_scheduled') {
         result = result.filter(l => ['demo_scheduled', 'call_scheduled'].includes(l.status) || Boolean(l.scheduled_demo_at));
-      } else if (selectedStage === 'demo_completed' || selectedStage === 'meeting_done') {
-        result = result.filter(l => ['demo_completed', 'meeting_done'].includes(l.status) || l.demo_status === 'completed');
       } else if (selectedStage === 'converted') {
         result = result.filter(l => ['converted', 'won', 'active'].includes(l.status));
       } else if (selectedStage === 'follow_up') {
-        result = result.filter(l => ['follow_up', 'followup'].includes(l.status));
+        result = result.filter(l => ['follow_up', 'followup', 'demo_completed', 'meeting_done'].includes(l.status));
       } else if (selectedStage === 'lost') {
         result = result.filter(l => ['lost', 'lost_lead'].includes(l.status));
       } else if (selectedStage === 'archived') {
@@ -452,7 +420,11 @@ export default function AdminFranchiseCRM() {
         demo_notes: meetingDoneData.notes,
         interest_level: meetingDoneData.interest_level,
       });
-      toast.success('Meeting / Demo logged as Done!');
+      toast.success(
+        meetingDoneData.outcome === 'completed'
+          ? 'Demo completed — lead moved to Follow Up!'
+          : 'Demo outcome logged!'
+      );
       setShowMeetingDoneModal(null);
       fetchLeads();
     } catch (err) {
@@ -911,79 +883,7 @@ export default function AdminFranchiseCRM() {
           >
             <Users className="w-4 h-4" /> Leads & Franchises
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('tracksheet')}
-            className={`pb-2.5 flex items-center gap-1.5 transition ${
-              activeSubTab === 'tracksheet'
-                ? 'text-slate-900 border-b-2 border-slate-900 font-bold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <UserCheck className="w-4 h-4" /> Contact Management
-          </button>
         </div>
-
-        {/* ════════════════════ VIEW: TRACKSHEET / REPORT ════════════════════ */}
-        {activeSubTab === 'tracksheet' && (
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-indigo-600" /> Executive Calling & Demo Performance Track Sheet
-              </h2>
-              <div className="flex items-center gap-2">
-                {['today', 'week', 'month'].map(r => (
-                  <button
-                    key={r}
-                    onClick={() => setTrackDateFilter(r)}
-                    className={`px-3 py-1 text-xs font-semibold rounded-lg capitalize border ${
-                      trackDateFilter === r
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {tracksheetLoading ? (
-              <div className="py-12 text-center text-slate-400 text-xs">Loading Track Sheet...</div>
-            ) : tracksheetData ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b text-slate-600 font-bold uppercase text-[10px]">
-                    <tr>
-                      <th className="py-2.5 px-3">Sales Executive</th>
-                      <th className="py-2.5 px-3 text-center">Total Assigned</th>
-                      <th className="py-2.5 px-3 text-center">Calls Made</th>
-                      <th className="py-2.5 px-3 text-center">Calls Picked</th>
-                      <th className="py-2.5 px-3 text-center">Demos Sched.</th>
-                      <th className="py-2.5 px-3 text-center">Demos Done</th>
-                      <th className="py-2.5 px-3 text-center">Follow-ups</th>
-                      <th className="py-2.5 px-3 text-center">Converted</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(tracksheetData.per_user || []).map(u => (
-                      <tr key={u.user_id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">{u.name} <span className="text-[10px] text-slate-400">({u.role})</span></td>
-                        <td className="py-2.5 px-3 text-center font-bold">{u.leads_assigned}</td>
-                        <td className="py-2.5 px-3 text-center">{u.calls_made}</td>
-                        <td className="py-2.5 px-3 text-center text-emerald-600 font-medium">{u.calls_picked}</td>
-                        <td className="py-2.5 px-3 text-center text-purple-600 font-medium">{u.demos_scheduled}</td>
-                        <td className="py-2.5 px-3 text-center font-bold text-teal-600">{u.demos_completed}</td>
-                        <td className="py-2.5 px-3 text-center text-orange-600">{u.followups_scheduled}</td>
-                        <td className="py-2.5 px-3 text-center font-bold text-emerald-600">{u.converted}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-          </div>
-        )}
 
         {/* ════════════════════ VIEW: DASHBOARD KPI SUMMARY ════════════════════ */}
         {activeSubTab === 'dashboard' && (
@@ -996,9 +896,11 @@ export default function AdminFranchiseCRM() {
               <p className="text-xs text-blue-700 font-medium uppercase">New Leads</p>
               <p className="text-2xl font-bold text-blue-900 mt-1">{statusCounts.new || 0}</p>
             </div>
-            <div className="p-4 bg-white rounded-xl border border-purple-200 bg-purple-50/20 shadow-sm">
-              <p className="text-xs text-purple-700 font-medium uppercase">Demos Completed</p>
-              <p className="text-2xl font-bold text-purple-900 mt-1">{statusCounts.demo_completed || 0}</p>
+            <div className="p-4 bg-white rounded-xl border border-teal-200 bg-teal-50/20 shadow-sm">
+              <p className="text-xs text-teal-700 font-medium uppercase">Follow Up</p>
+              <p className="text-2xl font-bold text-teal-900 mt-1">
+                {(statusCounts.follow_up || 0) + (statusCounts.followup || 0) + (statusCounts.demo_completed || 0) + (statusCounts.meeting_done || 0)}
+              </p>
             </div>
             <div className="p-4 bg-white rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-sm">
               <p className="text-xs text-emerald-700 font-medium uppercase">Converted Partners</p>
@@ -1162,10 +1064,8 @@ export default function AdminFranchiseCRM() {
                   ? ((statusCounts.new || 0) + (statusCounts.interested || 0) + (statusCounts.no_answer || 0))
                   : s.value === 'demo_scheduled'
                   ? (statusCounts.demo_scheduled || statusCounts.call_scheduled || 0)
-                  : s.value === 'demo_completed'
-                  ? (statusCounts.demo_completed || statusCounts.meeting_done || 0)
                   : s.value === 'follow_up'
-                  ? (statusCounts.follow_up || 0)
+                  ? ((statusCounts.follow_up || 0) + (statusCounts.followup || 0) + (statusCounts.demo_completed || 0) + (statusCounts.meeting_done || 0))
                   : s.value === 'converted'
                   ? (statusCounts.converted || 0)
                   : s.value === 'lost'
@@ -1384,7 +1284,7 @@ export default function AdminFranchiseCRM() {
                         )}
                       </div>
 
-                      {/* Core Action Buttons: Demo, Demo Done, Online/Offline, Lost Lead */}
+                      {/* Core Action Buttons: Demo, Follow Up, Online/Offline, Lost Lead */}
                       <div className="grid grid-cols-2 gap-1.5">
                         {/* Demo / Schedule Demo */}
                         <button
@@ -1397,19 +1297,19 @@ export default function AdminFranchiseCRM() {
                           <span>{lead.scheduled_demo_at ? 'Reschedule' : 'Demo'}</span>
                         </button>
 
-                        {/* Demo Done */}
+                        {/* Follow Up (logs completed demo & moves to Follow Up) */}
                         <button
                           type="button"
                           onClick={() => openMeetingDoneModal(lead)}
                           className={`text-xs py-2 px-2.5 rounded-lg flex items-center justify-center gap-1.5 font-bold shadow-xs transition ${
-                            lead.status === 'demo_completed'
-                              ? 'bg-purple-100 text-purple-800 border border-purple-200 hover:bg-purple-200'
-                              : 'bg-purple-600 hover:bg-purple-700 text-white'
+                            ['follow_up', 'followup', 'demo_completed'].includes(lead.status)
+                              ? 'bg-teal-100 text-teal-800 border border-teal-200 hover:bg-teal-200'
+                              : 'bg-teal-600 hover:bg-teal-700 text-white'
                           }`}
-                          data-testid={`demo-done-btn-${lead.id}`}
+                          data-testid={`followup-btn-${lead.id}`}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{lead.status === 'demo_completed' ? 'Demo Done ✓' : 'Demo Done'}</span>
+                          <span>{['follow_up', 'followup', 'demo_completed'].includes(lead.status) ? 'Follow Up ✓' : 'Follow Up'}</span>
                         </button>
 
                         {/* Online / Offline Toggle */}
@@ -1559,9 +1459,9 @@ export default function AdminFranchiseCRM() {
                                     {lead.scheduled_demo_at.includes('T') ? lead.scheduled_demo_at.slice(11, 16) : ''}
                                   </span>
                                 </div>
-                              ) : lead.status === 'demo_completed' ? (
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                                  Demo Done
+                              ) : ['follow_up', 'followup', 'demo_completed'].includes(lead.status) ? (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                                  Follow Up
                                 </span>
                               ) : (
                                 <span className="text-[11px] text-slate-400">Not Scheduled</span>
@@ -1596,11 +1496,17 @@ export default function AdminFranchiseCRM() {
                             {/* Stage */}
                             <td className="py-3 px-4">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                {lead.status === 'new' ? 'New Lead' : lead.status === 'demo_scheduled' ? 'Demo Scheduled' : lead.status === 'demo_completed' ? 'Demo Done' : lead.status}
+                                {lead.status === 'new'
+                                  ? 'New Lead'
+                                  : lead.status === 'demo_scheduled'
+                                  ? 'Demo Scheduled'
+                                  : ['follow_up', 'followup', 'demo_completed', 'meeting_done'].includes(lead.status)
+                                  ? 'Follow Up'
+                                  : lead.status}
                               </span>
                             </td>
 
-                            {/* Actions: Demo, Demo Done, Lost Lead, View */}
+                            {/* Actions: Demo, Follow Up, Lost Lead, View */}
                             <td className="py-3 px-4 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 <Button
@@ -1615,13 +1521,13 @@ export default function AdminFranchiseCRM() {
                                   size="sm"
                                   onClick={() => openMeetingDoneModal(lead)}
                                   className={`h-7 px-2.5 text-xs font-bold text-white ${
-                                    lead.status === 'demo_completed'
-                                      ? 'bg-purple-800 hover:bg-purple-900'
-                                      : 'bg-purple-600 hover:bg-purple-700'
+                                    ['follow_up', 'followup', 'demo_completed'].includes(lead.status)
+                                      ? 'bg-teal-800 hover:bg-teal-900'
+                                      : 'bg-teal-600 hover:bg-teal-700'
                                   }`}
-                                  title="Mark Demo Done"
+                                  title="Complete Demo & Move to Follow Up"
                                 >
-                                  <CheckCircle2 className="w-3 h-3 mr-1" /> Demo Done
+                                  <CheckCircle2 className="w-3 h-3 mr-1" /> Follow Up
                                 </Button>
                                 <Button
                                   variant="outline"
@@ -1925,8 +1831,8 @@ export default function AdminFranchiseCRM() {
                 <Button variant="outline" size="sm" onClick={() => setShowMeetingDoneModal(null)}>
                   Cancel
                 </Button>
-                <Button size="sm" onClick={handleMeetingDoneSubmit} disabled={savingMeetingDone} className="bg-purple-600 hover:bg-purple-700 text-white">
-                  {savingMeetingDone ? 'Saving...' : 'Mark Demo Done'}
+                <Button size="sm" onClick={handleMeetingDoneSubmit} disabled={savingMeetingDone} className="bg-teal-600 hover:bg-teal-700 text-white">
+                  {savingMeetingDone ? 'Saving...' : 'Save & Move to Follow Up'}
                 </Button>
               </div>
             </div>

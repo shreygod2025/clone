@@ -9,8 +9,15 @@ const isDevServer = process.env.NODE_ENV !== "production";
 if (!isDevServer && !process.env.REACT_APP_BACKEND_URL) {
   process.env.REACT_APP_BACKEND_URL = "https://api.oll.co";
 }
-if (!process.env.REACT_APP_BACKUP_URL && process.env.REACT_BACKUP_URL) {
-  process.env.REACT_APP_BACKUP_URL = process.env.REACT_BACKUP_URL;
+if (!process.env.REACT_APP_BACKUP_URL) {
+  const backup =
+    process.env.REACT_BACKUP_URL ||
+    process.env.REACT_BACKEND_URL ||
+    process.env.REACT_APP_RENDER_BACKEND_URL ||
+    "";
+  if (backup) {
+    process.env.REACT_APP_BACKUP_URL = backup;
+  }
 }
 
 // Environment variable overrides
