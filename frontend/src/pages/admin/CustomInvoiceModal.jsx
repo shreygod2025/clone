@@ -91,6 +91,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
     gst_type: 'exclusive_18',
     // Invoice metadata
     invoice_date: today,
+    due_date: '',
     payment_status: 'pending',       // pending | paid | partial
     paid_amount: '',                 // used when payment_status === 'partial'
     notes: '',
@@ -262,6 +263,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         place_of_supply: data.place_of_supply || data.state || 'Maharashtra',
         gst_type: data.gst_type || 'exclusive_18',
         invoice_date: data.invoice_date || (data.created_at ? data.created_at.slice(0, 10) : today),
+        due_date: data.due_date ? String(data.due_date).slice(0, 10) : '',
         payment_status: data.payment_status || 'pending',
         paid_amount: data.paid_amount || '',
         notes: data.notes || '',
@@ -297,6 +299,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
       place_of_supply: 'Maharashtra',
       gst_type: 'exclusive_18',
       invoice_date: today,
+      due_date: '',
       payment_status: 'pending',
       paid_amount: '',
       notes: '',
@@ -362,7 +365,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         gst_type: form.gst_type,
         tranche_index: 0,
         tranche_info: '',
-        due_date: '',
+        due_date: form.due_date ? new Date(form.due_date).toISOString() : '',
         status: form.payment_status === 'paid' ? 'paid' : form.payment_status === 'partial' ? 'partial' : 'pending',
         paid_amount: form.payment_status === 'partial' ? Number(form.paid_amount || 0) : (form.payment_status === 'paid' ? totalAmount : 0),
         payment_date: invoiceDateISO,
@@ -438,6 +441,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         generated_invoice_no: invoiceNo,
         pdf_base64: base64,
         invoice_date: form.invoice_date || today,
+        due_date: form.due_date || '',
         payment_status: effectiveStatus,
         paid_amount: effectivePaid,
         tranches: tranches.map((t, i) => ({
@@ -661,7 +665,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
             3. Invoice Metadata & Payment Details
           </h3>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-slate-700">Invoice Number *</label>
@@ -687,6 +691,16 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
               onChange={(e) => setForm(prev => ({ ...prev, invoice_date: e.target.value }))}
               className="mt-1 text-xs sm:text-sm font-medium"
               data-testid="custom-invoice-date"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-700">Due Date</label>
+            <Input
+              type="date"
+              value={form.due_date || ''}
+              onChange={(e) => setForm(prev => ({ ...prev, due_date: e.target.value }))}
+              className="mt-1 text-xs sm:text-sm font-medium"
+              data-testid="custom-invoice-due-date"
             />
           </div>
           <div>

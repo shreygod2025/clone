@@ -90,6 +90,7 @@ def _compute_invoice_diff(old_doc: dict, new_data: dict) -> dict:
         "gst_type",
         "total_amount",
         "invoice_date",
+        "due_date",
         "payment_status",
         "paid_amount",
         "notes",
@@ -249,6 +250,7 @@ async def create_custom_invoice(
     invoice_date = (payload.get("invoice_date") or "").strip()
     if not invoice_date:
         invoice_date = datetime.now(timezone.utc).date().isoformat()
+    due_date = (payload.get("due_date") or "").strip()
 
     # ── Payment tranches (optional) ──────────────────────────────────────
     tranches_in = payload.get("tranches") or []
@@ -324,8 +326,9 @@ async def create_custom_invoice(
         "total_amount": total_amount,
         "notes": (payload.get("notes") or "").strip(),
         "pdf_base64": pdf_base64,
-        # Invoice date + payment status
+        # Invoice date + due date + payment status
         "invoice_date": invoice_date,
+        "due_date": due_date,
         "payment_status": payment_status,
         "paid_amount": paid_amount,
         "tranches": tranches_clean,
@@ -439,6 +442,7 @@ async def lookup_custom_invoice(
             }],
             "total_amount": float(inv.get("amount") or 0),
             "invoice_date": (inv.get("updated_at") or inv.get("created_at") or "")[:10] or datetime.now(timezone.utc).date().isoformat(),
+            "due_date": (inv.get("due_date") or "")[:10],
             "payment_status": inv.get("status") or "pending",
             "paid_amount": float(inv.get("amount") or 0) if inv.get("status") == "paid" else 0.0,
             "notes": f"Imported from School Invoice: {inv.get('school_name', '')}",
@@ -551,6 +555,11 @@ async def update_custom_invoice(
             paid_amount = paid_from_tranches
 
     invoice_date = (payload.get("invoice_date") or "").strip() or existing.get("invoice_date") or datetime.now(timezone.utc).date().isoformat()
+    due_date = (
+        (payload.get("due_date") or "").strip()
+        if "due_date" in payload
+        else (existing.get("due_date") or "").strip()
+    )
 
     u_info = _get_user_audit_info(user)
     updated_at_iso = datetime.now(timezone.utc).isoformat()
@@ -570,6 +579,7 @@ async def update_custom_invoice(
         "total_amount": total_amount,
         "notes": (payload.get("notes") or "").strip(),
         "invoice_date": invoice_date,
+        "due_date": due_date,
         "payment_status": payment_status,
         "paid_amount": paid_amount,
         "tranches": tranches_clean,
