@@ -17,7 +17,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .shared import db, get_current_user
+from .shared import db, get_current_user, is_accountant_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -31,11 +31,7 @@ def _is_admin(user: dict) -> bool:
 
 
 def _is_accountant(user: dict) -> bool:
-    if not user:
-        return False
-    user_type = (user.get("user_type") or "").lower()
-    role = (user.get("role") or "").lower()
-    return user_type == "accountant" or role == "accountant"
+    return is_accountant_user(user)
 
 
 def _is_admin_or_accountant(user: dict) -> bool:
@@ -64,20 +60,18 @@ def _require_admin_or_accountant(user: dict) -> None:
 
 def _get_user_audit_info(user: dict) -> dict:
     """Extract standard audit metadata for whoever initiated the invoice change."""
-    user_type = user.get("user_type")
-    if not user_type:
-        if _is_accountant(user):
-            user_type = "accountant"
-        elif _is_admin(user):
-            user_type = "admin"
-        else:
-            user_type = "team_user"
+    if _is_accountant(user):
+        user_type = "accountant"
+    elif _is_admin(user):
+        user_type = "admin"
+    else:
+        user_type = user.get("user_type") or "team_user"
     return {
         "id": str(user.get("_id") or user.get("id") or ""),
         "email": user.get("email") or "",
         "name": user.get("name") or user.get("username") or user.get("email") or "Unknown",
         "user_type": user_type,
-        "role": user.get("role") or "",
+        "role": user.get("role_name") or user.get("role") or "",
     }
 
 

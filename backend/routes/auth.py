@@ -26,6 +26,7 @@ from .shared import (
     SENDER_EMAIL,
     send_email_gmail,
     GMAIL_APP_PASSWORD,
+    is_accountant_user,
 )
 import jwt
 
@@ -54,6 +55,8 @@ class AdminUser(BaseModel):
     email: EmailStr
     name: str
     role: str = "admin"
+    role_name: str = ""
+    is_accountant: bool = False
     username: str = ""
     is_active: bool = True
     permissions: list = []
@@ -286,19 +289,22 @@ async def login_admin(data: AdminLogin):
             # assigned via the "Assign Role" dropdown reflect in the sidebar
             # immediately on login (not only after the next /auth/me refresh).
             merged_perms = list(team_user.get("permissions") or [])
+            role_name = ""
             role_id = team_user.get("role_id")
             if role_id:
                 role_doc = await db.roles.find_one(
-                    {"id": role_id, "is_active": True},
-                    {"_id": 0, "permissions": 1, "grants_full_access": 1},
+                    {"id": role_id},
+                    {"_id": 0, "name": 1, "permissions": 1, "grants_full_access": 1, "is_active": 1},
                 )
-                if role_doc:
+                if role_doc and role_doc.get("is_active", True):
+                    role_name = role_doc.get("name") or ""
                     if role_doc.get("grants_full_access"):
                         actual_role = "admin"
                     for p in (role_doc.get("permissions") or []):
                         if p not in merged_perms:
                             merged_perms.append(p)
             u_type = team_user.get("user_type", "team_user")
+            acct_flag = is_accountant_user({**team_user, "role": actual_role, "role_name": role_name})
             token = create_access_token({
                 "sub": data.email,
                 "role": actual_role,
@@ -310,6 +316,8 @@ async def login_admin(data: AdminLogin):
                 email=team_user["email"],
                 name=team_user["name"],
                 role=actual_role,
+                role_name=role_name,
+                is_accountant=acct_flag,
                 username=team_user.get("username", ""),
                 permissions=merged_perms,
                 user_type=u_type,
