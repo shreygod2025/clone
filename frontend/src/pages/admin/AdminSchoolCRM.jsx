@@ -1633,7 +1633,7 @@ const AdminSchoolCRM = () => {
     try {
       const res = await fetchClient.get(
         `${API}/schools/${showEmailModal.id}/brochures/${brochureId}/preview`,
-        { headers: getAuthHeaders(), responseType: 'blob' }
+        { headers: getAuthHeaders(), responseType: 'blob', timeout: 120000 }
       );
       const blob = new Blob([res.data], { type: 'application/pdf' });
       const blobUrl = URL.createObjectURL(blob);
@@ -10022,7 +10022,7 @@ ${FOOTER}</div></body></html>`
                         reply_to: emailModalReplyTo || undefined,
                         subject_override: emailModalSubject || undefined,
                         body_override: emailModalBodyHtml || undefined,
-                      }, { headers: getAuthHeaders() });
+                      }, { headers: getAuthHeaders(), timeout: 120000 });
                       toast.success(res.data?.message || `Personalized brochure email sent to ${emailModalToEmail}!`);
                       setShowEmailModal(null);
                       setEmailModalTaskId(null);

@@ -25,6 +25,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
+from config import SENDER_EMAIL
 from database import db
 from routes.admin_keys import get_current_user, get_resend_api_key
 
@@ -32,7 +33,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 BROCHURES_DIR = Path(__file__).resolve().parent.parent / "uploads" / "school_brochures"
-SENDER_EMAIL = "OLL Team <skills@oll.co>"
 DEFAULT_REPLY_TO = "info@oll.co"
 # Keep total raw PDF attachments safely under Gmail (25 MB) and Resend (40 MB base64) limits
 MAX_TOTAL_ATTACHMENT_BYTES = 24 * 1024 * 1024
