@@ -6,6 +6,10 @@ import "./index.css";
 import App from "@/App";
 
 import { setupFetchCache, clearCache } from "./utils/apiCache";
+import { installFetchFailover } from "./utils/backendFailover";
+
+// Check primary /health first and fail over to REACT_APP_BACKUP_URL if unresponsive
+installFetchFailover();
 
 // Global fetchClient configuration
 fetchClient.defaults.timeout = 30000; // 30 second timeout

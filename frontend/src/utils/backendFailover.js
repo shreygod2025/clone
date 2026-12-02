@@ -1,0 +1,259 @@
+/**
+ * Automatic Backend Health-Check & Failover Manager
+ *
+ * Checks `${REACT_APP_BACKEND_URL}/health` first on startup (with fallback check
+ * to `/api/health` if `/health` returns 404). If the primary backend is not
+ * responding (network error, timeout, or 5xx outage), transparently switches all
+ * outgoing API traffic (`fetchClient` and native `fetch`) to `REACT_APP_BACKUP_URL`
+ * (e.g. Render backup deployment).
+ *
+ * Also performs runtime failover if the primary backend drops mid-session and
+ * periodically checks `/health` in the background to recover when primary returns.
+ */
+
+const normalizeBaseUrl = (url) => (url || '').trim().replace(/\/+$/, '');
+
+export const PRIMARY_BACKEND_URL = normalizeBaseUrl(process.env.REACT_APP_BACKEND_URL);
+export const BACKUP_BACKEND_URL = normalizeBaseUrl(process.env.REACT_APP_BACKUP_URL);
+
+const HEALTH_TIMEOUT_MS = 5000;
+const RECOVERY_CHECK_INTERVAL_MS = 60000;
+
+const FAILOVER_HTTP_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
+
+let usingBackup = false;
+let initialCheckPromise = null;
+let recoveryTimer = null;
+let nativeFetchRef = null;
+let fetchWrapped = false;
+
+const hasDistinctBackup = () =>
+  Boolean(PRIMARY_BACKEND_URL && BACKUP_BACKEND_URL && PRIMARY_BACKEND_URL !== BACKUP_BACKEND_URL);
+
+const isPrerenderEnv = () =>
+  typeof navigator !== 'undefined' && /ReactSnap/i.test(navigator.userAgent || '');
+
+function getNativeFetch() {
+  if (nativeFetchRef) return nativeFetchRef;
+  if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+    return window.fetch.bind(window);
+  }
+  if (typeof fetch === 'function') {
+    return fetch;
+  }
+  return null;
+}
+
+export function isFailoverStatus(status) {
+  return FAILOVER_HTTP_STATUSES.has(status);
+}
+
+export function isUsingBackupBackend() {
+  return usingBackup && hasDistinctBackup();
+}
+
+export function getActiveBackendUrl() {
+  return isUsingBackupBackend() ? BACKUP_BACKEND_URL : PRIMARY_BACKEND_URL;
+}
+
+export function isPrimaryBackendUrl(url) {
+  if (!url || !PRIMARY_BACKEND_URL) return false;
+  const str = String(url);
+  return str === PRIMARY_BACKEND_URL || str.startsWith(`${PRIMARY_BACKEND_URL}/`) || str.startsWith(`${PRIMARY_BACKEND_URL}?`);
+}
+
+export function rewriteToBackupUrl(url) {
+  if (!hasDistinctBackup() || !isPrimaryBackendUrl(url)) return String(url || '');
+  return BACKUP_BACKEND_URL + String(url).slice(PRIMARY_BACKEND_URL.length);
+}
+
+export function rewriteBackendUrl(url) {
+  if (!url) return url;
+  if (isUsingBackupBackend() && isPrimaryBackendUrl(url)) {
+    return rewriteToBackupUrl(url);
+  }
+  return url;
+}
+
+async function probeUrl(url, timeoutMs = HEALTH_TIMEOUT_MS) {
+  const rawFetch = getNativeFetch();
+  if (!rawFetch) return { ok: true, status: 200 };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await rawFetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, status: 0, error: err };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Probe `${PRIMARY_BACKEND_URL}/health` first.
+ * Falls back to `/api/health` only if `/health` returns 404 (older backend builds).
+ */
+export async function checkPrimaryHealth(timeoutMs = HEALTH_TIMEOUT_MS) {
+  if (!PRIMARY_BACKEND_URL) return true;
+
+  const rootRes = await probeUrl(`${PRIMARY_BACKEND_URL}/health`, timeoutMs);
+  if (rootRes.ok) return true;
+
+  if (rootRes.status === 404) {
+    const apiRes = await probeUrl(`${PRIMARY_BACKEND_URL}/api/health`, timeoutMs);
+    if (apiRes.ok) return true;
+  }
+
+  return false;
+}
+
+function schedulePrimaryRecoveryCheck() {
+  if (recoveryTimer || typeof window === 'undefined' || !hasDistinctBackup()) return;
+  recoveryTimer = window.setInterval(async () => {
+    if (!usingBackup) {
+      window.clearInterval(recoveryTimer);
+      recoveryTimer = null;
+      return;
+    }
+    const healthy = await checkPrimaryHealth(HEALTH_TIMEOUT_MS);
+    if (healthy) {
+      usingBackup = false;
+      console.info(`[BackendFailover] Primary backend (${PRIMARY_BACKEND_URL}) recovered. Switching back from backup.`);
+      window.clearInterval(recoveryTimer);
+      recoveryTimer = null;
+    }
+  }, RECOVERY_CHECK_INTERVAL_MS);
+}
+
+export function switchToBackupBackend(reason = 'health check failed') {
+  if (!hasDistinctBackup()) return false;
+  if (!usingBackup) {
+    usingBackup = true;
+    console.warn(
+      `[BackendFailover] Primary backend (${PRIMARY_BACKEND_URL}) unavailable (${reason}). Switching to backup (${BACKUP_BACKEND_URL}).`
+    );
+    schedulePrimaryRecoveryCheck();
+  }
+  return true;
+}
+
+/**
+ * Run (or await) the initial `/health` check on the primary backend.
+ * Resolves to the active backend URL (`PRIMARY_BACKEND_URL` or `BACKUP_BACKEND_URL`).
+ */
+export function ensureBackendReady() {
+  if (!hasDistinctBackup() || isPrerenderEnv()) {
+    return Promise.resolve(PRIMARY_BACKEND_URL);
+  }
+  if (usingBackup) {
+    return Promise.resolve(BACKUP_BACKEND_URL);
+  }
+  if (!initialCheckPromise) {
+    initialCheckPromise = checkPrimaryHealth(HEALTH_TIMEOUT_MS)
+      .then((healthy) => {
+        if (!healthy) {
+          switchToBackupBackend('/health did not respond');
+          return BACKUP_BACKEND_URL;
+        }
+        return PRIMARY_BACKEND_URL;
+      })
+      .catch(() => {
+        switchToBackupBackend('/health error');
+        return BACKUP_BACKEND_URL;
+      });
+  }
+  return initialCheckPromise;
+}
+
+function extractRequestUrl(input) {
+  if (typeof input === 'string') return input;
+  if (typeof URL !== 'undefined' && input instanceof URL) return input.toString();
+  if (typeof Request !== 'undefined' && input instanceof Request) return input.url;
+  return '';
+}
+
+function rebuildRequestWithUrl(input, newUrl) {
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    return new Request(newUrl, input);
+  }
+  return newUrl;
+}
+
+/**
+ * Install a transparent `window.fetch` wrapper so both `fetchClient` and direct
+ * `fetch()` calls wait for the initial `/health` check and automatically route
+ * to `REACT_APP_BACKUP_URL` when the primary backend is unreachable.
+ */
+export function installFetchFailover() {
+  if (fetchWrapped || typeof window === 'undefined' || typeof window.fetch !== 'function') {
+    return;
+  }
+  if (!hasDistinctBackup() || isPrerenderEnv()) {
+    return;
+  }
+
+  nativeFetchRef = window.fetch.bind(window);
+  fetchWrapped = true;
+
+  // Kick off the startup /health probe immediately
+  ensureBackendReady();
+
+  window.fetch = async function failoverFetch(input, init) {
+    const rawUrl = extractRequestUrl(input);
+
+    // Only intercept requests targeting the primary backend URL
+    if (!isPrimaryBackendUrl(rawUrl)) {
+      return nativeFetchRef(input, init);
+    }
+
+    // Wait for the initial /health check before sending the first primary request
+    await ensureBackendReady();
+
+    if (isUsingBackupBackend()) {
+      const backupUrl = rewriteToBackupUrl(rawUrl);
+      return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+    }
+
+    try {
+      const response = await nativeFetchRef(input, init);
+      if (isFailoverStatus(response.status) && hasDistinctBackup()) {
+        switchToBackupBackend(`HTTP ${response.status}`);
+        const backupUrl = rewriteToBackupUrl(rawUrl);
+        return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+      }
+      return response;
+    } catch (err) {
+      // Do not retry if the caller explicitly aborted the request
+      if (err && err.name === 'AbortError') {
+        throw err;
+      }
+      if (hasDistinctBackup()) {
+        switchToBackupBackend(err?.message || 'network error');
+        const backupUrl = rewriteToBackupUrl(rawUrl);
+        return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+      }
+      throw err;
+    }
+  };
+}
+
+export default {
+  PRIMARY_BACKEND_URL,
+  BACKUP_BACKEND_URL,
+  checkPrimaryHealth,
+  ensureBackendReady,
+  getActiveBackendUrl,
+  isUsingBackupBackend,
+  isPrimaryBackendUrl,
+  isFailoverStatus,
+  rewriteBackendUrl,
+  rewriteToBackupUrl,
+  switchToBackupBackend,
+  installFetchFailover,
+};

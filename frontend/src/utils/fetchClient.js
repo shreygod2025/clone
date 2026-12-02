@@ -6,6 +6,13 @@
  * responses, request/response interceptors, custom cache adapters, and abort cancellation.
  */
 
+import {
+  isPrimaryBackendUrl,
+  isUsingBackupBackend,
+  rewriteToBackupUrl,
+  switchToBackupBackend,
+} from './backendFailover';
+
 function createInterceptorManager() {
   const handlers = [];
   return {
@@ -277,6 +284,19 @@ export function createFetchClient(defaultConfig = {}) {
           throw err;
         }
         if (timedOut) {
+          // If primary backend timed out and a backup URL is configured, fail over and retry once
+          if (!cfg._retriedWithBackup && isPrimaryBackendUrl(fullUrl) && !isUsingBackupBackend()) {
+            const switched = switchToBackupBackend(`timeout after ${cfg.timeout}ms`);
+            if (switched) {
+              return executeFetch({
+                ...cfg,
+                baseURL: '',
+                url: rewriteToBackupUrl(fullUrl),
+                params: undefined,
+                _retriedWithBackup: true,
+              });
+            }
+          }
           const timeoutErr = new Error(`timeout of ${cfg.timeout}ms exceeded`);
           timeoutErr.code = 'ECONNABORTED';
           timeoutErr.config = cfg;
