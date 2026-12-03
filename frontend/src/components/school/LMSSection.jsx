@@ -7,14 +7,16 @@
  *  3. Three role-based feature columns (Student & Parent · Teacher · School)
  */
 
+import { useRef, useState } from 'react';
 import {
   BookOpen, MessageCircle, Trophy, ClipboardList, BarChart3, Bell, UserCircle2,
   FileText, FlaskConical, ClipboardCheck, CheckCircle2, LineChart, MessageSquare,
   CalendarCheck, FileBarChart, LayoutDashboard, Users, Activity, Image as ImageIcon,
-  Calendar, Shield, Megaphone, Settings,
+  Calendar, Shield, Megaphone, Settings, Play, Pause, Volume2, VolumeX,
 } from 'lucide-react';
 
 const LMS_VIDEO_ID = 'PYmEN7txzOI';
+const LMS_VIDEO_THUMB = `https://i.ytimg.com/vi/${LMS_VIDEO_ID}/maxresdefault.jpg`;
 
 const STUDENT_FEATURES = [
   { i: BookOpen,       t: 'E-Material Access',              s: 'Access study material, notes, videos, e-books and reference resources anytime.' },
@@ -69,6 +71,46 @@ export default function LMSSection({
   testid = 'lms-section',
   hideHeading = false,
 }) {
+  const [started, setStarted] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const iframeRef = useRef(null);
+
+  const sendPlayerCmd = (func) => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func, args: [] }),
+        '*',
+      );
+    } catch {}
+  };
+
+  const togglePlay = () => {
+    if (!started) {
+      setStarted(true);
+      setPaused(false);
+      return;
+    }
+    if (paused) {
+      sendPlayerCmd('playVideo');
+      setPaused(false);
+    } else {
+      sendPlayerCmd('pauseVideo');
+      setPaused(true);
+    }
+  };
+
+  const toggleMute = (e) => {
+    e.stopPropagation();
+    if (muted) {
+      sendPlayerCmd('unMute');
+      setMuted(false);
+    } else {
+      sendPlayerCmd('mute');
+      setMuted(true);
+    }
+  };
+
   return (
     <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20" data-testid={testid}>
       <style>{`
@@ -137,19 +179,87 @@ export default function LMSSection({
         </div>
       )}
 
-      {/* Laptop mockup with embedded demo video (plays inline in iframe, no YouTube redirect) */}
+      {/* Laptop mockup with embedded demo video (plays inline, YouTube logo & branding hidden) */}
       <div className="mt-10 lms-laptop" data-testid="lms-laptop">
         <div className="lms-laptop-lid">
           <span className="lms-laptop-notch" />
           <div className="lms-laptop-screen">
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${LMS_VIDEO_ID}?rel=0&modestbranding=1&playsinline=1`}
-              title="OLL LMS Demo — Learning Management System walkthrough"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              loading="lazy"
-              data-testid="lms-video-iframe"
-            />
+            {!started ? (
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="absolute inset-0 w-full h-full group cursor-pointer overflow-hidden block border-0 p-0 bg-black text-left"
+                data-testid="lms-video-play"
+                aria-label="Play OLL LMS demo video"
+              >
+                <img
+                  src={LMS_VIDEO_THUMB}
+                  alt="OLL Learning Management System walkthrough"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  loading="lazy"
+                  onError={(e) => { e.currentTarget.src = `https://i.ytimg.com/vi/${LMS_VIDEO_ID}/hqdefault.jpg`; }}
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent" />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/95 flex items-center justify-center shadow-2xl transition-transform duration-300 group-hover:scale-110">
+                    <Play className="w-7 h-7 sm:w-9 sm:h-9 text-[#0A1F44] ml-1" fill="#0A1F44" />
+                  </div>
+                </div>
+                <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0A1F44]/90 text-white text-[11px] uppercase tracking-widest font-bold backdrop-blur-sm">
+                  <Play className="w-3 h-3" fill="#fff" strokeWidth={0} /> Watch LMS Demo
+                </div>
+              </button>
+            ) : (
+              <>
+                <iframe
+                  ref={iframeRef}
+                  src={`https://www.youtube-nocookie.com/embed/${LMS_VIDEO_ID}?autoplay=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&playsinline=1&loop=1&playlist=${LMS_VIDEO_ID}&fs=0&disablekb=1`}
+                  title="OLL LMS Demo — Learning Management System walkthrough"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  style={{ pointerEvents: 'none' }}
+                  data-testid="lms-video-iframe"
+                />
+                {/* Click-to-play/pause layer (blocks hover overlays & masks paused branding) */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={togglePlay}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePlay(); } }}
+                  aria-label={paused ? 'Resume LMS demo video' : 'Pause LMS demo video'}
+                  className={`absolute inset-0 z-10 cursor-pointer transition-colors duration-200 ${paused ? 'bg-black/60 flex items-center justify-center' : 'bg-transparent'}`}
+                >
+                  {paused && (
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/95 flex items-center justify-center shadow-2xl">
+                      <Play className="w-7 h-7 sm:w-9 sm:h-9 text-[#0A1F44] ml-1" fill="#0A1F44" />
+                    </div>
+                  )}
+                </div>
+                {/* Custom bottom control bar (also masks bottom-right player watermark) */}
+                <div className="absolute inset-x-0 bottom-0 z-20 flex items-center justify-between px-3 py-2 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); togglePlay(); }}
+                      className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+                      aria-label={paused ? 'Play' : 'Pause'}
+                    >
+                      {paused ? <Play className="w-4 h-4 ml-0.5" fill="#fff" /> : <Pause className="w-4 h-4" fill="#fff" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+                      aria-label={muted ? 'Unmute' : 'Mute'}
+                    >
+                      {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <span className="px-2.5 py-1 rounded bg-[#0A1F44] text-white text-[10px] font-bold tracking-wider uppercase select-none">
+                    OLL LMS
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         </div>
         <div className="lms-laptop-base" />

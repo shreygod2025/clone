@@ -759,10 +759,8 @@ const RaiseQueryButton = () => {
   // these render just above the composer so visitors can tap a question
   // instead of typing (mirrors the /faq page UX, requested on mobile).
   React.useEffect(() => {
-    const API_BASE = `${process.env.REACT_APP_BACKEND_URL}/api`;
-    fetch(`${API_BASE}/faq-chat/suggestions`)
-      .then((r) => r.ok ? r.json() : null)
-      .then((d) => setChatSuggestions((d?.suggestions || []).slice(0, 6)))
+    fetchClient.get(`${API}/faq-chat/suggestions`)
+      .then((r) => setChatSuggestions((r.data?.suggestions || []).slice(0, 6)))
       .catch(() => {});
   }, []);
   const chatBottomRef = React.useRef(null);
@@ -795,16 +793,21 @@ const RaiseQueryButton = () => {
     setChatMessages((prev) => [...prev, { role: 'user', text }]);
     setChatSending(true);
     try {
-      const API_BASE = `${process.env.REACT_APP_BACKEND_URL}/api`;
-      const res = await fetch(`${API_BASE}/faq-chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Visitor-Id': getVisitorId() },
-        body: JSON.stringify({ message: text, session_id: chatSessionId }),
-      });
-      const data = await res.json();
+      const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+      const headers = {
+        'X-Visitor-Id': getVisitorId(),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      const res = await fetchClient.post(
+        `${API}/faq-chat`,
+        { message: text, session_id: chatSessionId },
+        { headers, timeout: 60000 },
+      );
+      const data = res.data;
       const reply = data?.reply || "Sorry, I couldn't fetch an answer. Please try again or raise a ticket below.";
       setChatMessages((prev) => [...prev, { role: 'assistant', text: reply, source: data?.source, feedback: null }]);
     } catch (err) {
+      console.error('FAQ chat error:', err?.response?.data || err?.message || err);
       setChatMessages((prev) => [...prev, { role: 'assistant', text: 'Network error — please try again or raise a ticket below.', feedback: null }]);
     } finally {
       setChatSending(false);
@@ -817,11 +820,10 @@ const RaiseQueryButton = () => {
     setChatMessages((prev) => prev.map((m, i) => i === idx ? { ...m, feedback: verdict } : m));
     try {
       const lastUserQ = chatMessages.slice(0, idx).reverse().find((x) => x.role === 'user')?.text || '';
-      const API_BASE = `${process.env.REACT_APP_BACKEND_URL}/api`;
-      fetch(`${API_BASE}/faq-chat/feedback`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: chatSessionId, verdict, question: lastUserQ }),
+      fetchClient.post(`${API}/faq-chat/feedback`, {
+        session_id: chatSessionId,
+        verdict,
+        question: lastUserQ,
       }).catch(() => {});
     } catch {}
   };
