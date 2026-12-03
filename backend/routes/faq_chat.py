@@ -902,7 +902,7 @@ async def faq_chat_suggestions():
 
 @router.post("/faq-chat", response_model=FaqChatReply)
 async def faq_chat(req: FaqChatRequest, request: Request):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage  # pre-installed
+    from routes.gemini_client import gemini_chat, get_gemini_api_key
 
     t0 = _time.time()
 
@@ -982,24 +982,23 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     user_tickets_block = await _fetch_user_tickets_block(request.headers.get("authorization"))
     system = await _build_system_prompt(user_tickets_block=user_tickets_block, topics=topics)
 
-    llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-    if not llm_key:
-        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable")
+    if not get_gemini_api_key():
+        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable (missing GEMINI_API_KEY)")
 
-    initial_messages = [{"role": "system", "content": system}] + [
+    history_msgs = [
         {"role": m["role"], "content": m["content"]}
         for m in sess["messages"][-20:]
     ]
 
-    chat = LlmChat(
-        api_key=llm_key,
-        session_id=req.session_id,
-        system_message=system,
-        initial_messages=initial_messages,
-    ).with_model("anthropic", "claude-haiku-4-5-20251001")
-
     try:
-        reply = await chat.send_message(UserMessage(text=req.message))
+        reply = await gemini_chat(
+            user_text=req.message,
+            system_message=system,
+            history=history_msgs,
+            temperature=0.3,
+            max_output_tokens=2048,
+            timeout=45.0,
+        )
     except Exception:
         return FaqChatReply(
             reply=(

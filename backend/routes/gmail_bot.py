@@ -543,15 +543,11 @@ ABSOLUTE RULES:
 async def _ai_generate_ack(
     *, first_name: str, ticket_number: int, subject: str, body: str
 ) -> Optional[str]:
-    """Generate a personalised acknowledgment email body using Emergent LLM.
+    """Generate a personalised acknowledgment email body using Gemini.
     Returns the body string on success, or None to let the caller fall back to
     the static template."""
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-    except Exception:
-        return None
-    llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-    if not llm_key:
+    from routes.gemini_client import gemini_chat, get_gemini_api_key
+    if not get_gemini_api_key():
         return None
 
     body_trim = (body or "")[:2500]
@@ -561,13 +557,14 @@ async def _ai_generate_ack(
         f"Email subject: {subject or '(no subject)'}\n"
         f"---\n{body_trim}\n"
     )
-    chat = LlmChat(
-        api_key=llm_key,
-        session_id=f"gmail-ack-{uuid.uuid4().hex[:8]}",
-        system_message=AI_ACK_PROMPT,
-    ).with_model("openai", "gpt-4o-mini")
     try:
-        raw = (await chat.send_message(UserMessage(text=text)) or "").strip()
+        raw = (await gemini_chat(
+            user_text=text,
+            system_message=AI_ACK_PROMPT,
+            temperature=0.3,
+            max_output_tokens=1024,
+            timeout=30.0,
+        ) or "").strip()
     except Exception:
         logger.exception("AI ack generation failed — falling back to static template")
         return None
@@ -781,28 +778,23 @@ async def _classify_email(subject: str, sender: str, body: str) -> dict:
         "priority": "normal",
         "subject_summary": (subject or "")[:80],
     }
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-    except Exception:
-        logger.warning("emergentintegrations not available — using fallback classification")
-        return fallback
-
-    llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-    if not llm_key:
-        logger.warning("EMERGENT_LLM_KEY not set — using fallback classification")
+    from routes.gemini_client import gemini_chat, get_gemini_api_key
+    if not get_gemini_api_key():
+        logger.warning("GEMINI_API_KEY not set — using fallback classification")
         return fallback
 
     body_trim = (body or "")[:3000]
     text = f"From: {sender}\nSubject: {subject}\n---\n{body_trim}\n"
 
-    chat = LlmChat(
-        api_key=llm_key,
-        session_id=f"gmail-classifier-{uuid.uuid4().hex[:8]}",
-        system_message=CLASSIFIER_PROMPT,
-    ).with_model("openai", "gpt-4o-mini")
-
     try:
-        raw = await chat.send_message(UserMessage(text=text))
+        raw = await gemini_chat(
+            user_text=text,
+            system_message=CLASSIFIER_PROMPT,
+            response_mime_type="application/json",
+            temperature=0.1,
+            max_output_tokens=512,
+            timeout=30.0,
+        )
     except Exception:
         logger.exception("LLM classifier call failed")
         return fallback

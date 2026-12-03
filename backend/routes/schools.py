@@ -1769,23 +1769,20 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         if not followup_date:
             raise HTTPException(status_code=400, detail="Followup date is required")
         
-        # Generate AI email content
-        llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-        if not llm_key:
-            raise HTTPException(status_code=500, detail="LLM service not configured")
+        # Generate AI email content via Gemini
+        from routes.gemini_client import gemini_chat, get_gemini_api_key
+        if not get_gemini_api_key():
+            raise HTTPException(status_code=503, detail="LLM service not configured (missing GEMINI_API_KEY)")
         
         programs_str = ", ".join(programs) if programs else "skill education programs"
         
-        # Create AI prompt for email generation
-        chat = LlmChat(  # noqa: F821
-            api_key=llm_key,
-            session_id=f"followup-{school_id}-{followup_date}",
-            system_message="""You are a professional business development representative for OLL (Omni Learning Labs), 
-            a company that provides skill education programs (Robotics, Coding, AI, Entrepreneurship, Financial Literacy) to schools.
-            Write warm, professional, and personalized followup emails that encourage schools to continue the conversation.
-            Keep emails concise (under 200 words), friendly but professional.
-            Do not use generic templates - make each email feel personalized based on the context provided."""
-        ).with_model("gemini", "gemini-3-flash-preview")
+        sys_prompt = (
+            "You are a professional business development representative for OLL (On Learn Learn), "
+            "a company that provides skill education programs (Robotics, Coding, AI, Entrepreneurship, Financial Literacy) to schools. "
+            "Write warm, professional, and personalized followup emails that encourage schools to continue the conversation. "
+            "Keep emails concise (under 200 words), friendly but professional. "
+            "Do not use generic templates - make each email feel personalized based on the context provided."
+        )
         
         prompt = f"""Write a followup email for:
         - School: {school_name}
@@ -1803,8 +1800,13 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         Write ONLY the email body (no subject line, no signature - just the greeting and body text).
         Start with "Dear {contact_name}," and end before the signature."""
         
-        user_message = UserMessage(text=prompt)  # noqa: F821
-        ai_email_content = await chat.send_message(user_message)
+        ai_email_content = await gemini_chat(
+            user_text=prompt,
+            system_message=sys_prompt,
+            temperature=0.4,
+            max_output_tokens=1024,
+            timeout=30.0,
+        )
         
         # Store scheduled email in database
         scheduled_email = {

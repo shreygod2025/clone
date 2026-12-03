@@ -1587,7 +1587,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     round-tripping through FastAPI. Returns
     ``{"session_id", "message", "actions"}``.
     """
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+    from routes.gemini_client import gemini_chat, GeminiConfigError, GeminiAPIError
 
 
     # ── Pronoun resolution: inject last-mentioned school into message ──────
@@ -1734,49 +1734,42 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
             f"no markdown, no plain prose, no code fences.]\n{enriched_text}"
         )
 
-    # LLM call. GPT-5.2 is the default for text — but emergentintegrations only
-    # wraps PDFs for the OpenAI provider ('messages[].content[].file.file_data'),
-    # which 400s on images. When the user attaches images we route to
-    # Claude Sonnet 4.5 instead — Anthropic's provider handler sends them as
-    # proper vision content blocks.
-    llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-    use_vision = bool(attachments)
-    chat = LlmChat(
-        api_key=llm_key,
-        session_id=session_id,
-        system_message=system,
-        initial_messages=initial_messages or None,
-    )
-    if use_vision:
-        chat = chat.with_model("anthropic", "claude-sonnet-4-5-20250929")
-    else:
-        chat = chat.with_model("openai", "gpt-5.2")
-
-    # Build the user message with any attached images so the vision-capable
-    # model can read business cards, event invites, WhatsApp screenshots, etc.
-    file_contents = []
+    # LLM call via Google Gemini (supports both text + native image vision + JSON output).
+    image_parts = []
     for att in (attachments or []):
         ctype = (att.get("content_type") or "image/png").strip() or "image/png"
         data_b64 = (att.get("data_base64") or "").strip()
         if not data_b64:
             continue
-        # Accept both raw base64 and full data URLs — normalise to raw base64.
         if data_b64.startswith("data:"):
             try:
                 _, _, data_b64 = data_b64.partition(",")
             except Exception:
                 continue
-        try:
-            file_contents.append(ImageContent(image_base64=data_b64))
-        except Exception:
-            continue
+        image_parts.append({"content_type": ctype, "data_base64": data_b64})
 
-    user_msg = (
-        UserMessage(text=enriched_text, file_contents=file_contents)
-        if file_contents
-        else UserMessage(text=enriched_text)
-    )
-    raw = await chat.send_message(user_msg)
+    try:
+        raw = await gemini_chat(
+            user_text=enriched_text,
+            system_message=system,
+            history=initial_messages or None,
+            images=image_parts or None,
+            response_mime_type="application/json",
+            temperature=0.2,
+            max_output_tokens=4096,
+            timeout=60.0,
+        )
+    except GeminiConfigError:
+        raise HTTPException(
+            status_code=503,
+            detail="AI Chat is not configured on the server yet (missing GEMINI_API_KEY).",
+        )
+    except GeminiAPIError as e:
+        logging.error("AI Chat Gemini call failed: %s", e)
+        raise HTTPException(
+            status_code=503,
+            detail="AI service is temporarily busy or unavailable. Please try again in a moment.",
+        )
 
     # Parse response
     parsed = _parse_response(raw)
