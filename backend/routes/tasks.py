@@ -178,14 +178,18 @@ async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str)
             params = [title, priority, user_type, project_name, details, by, due]
         else:
             # `support_ticket_added` fallback (5 vars) for reassign / due-date change
+            # Template order: [{{1}} ID, {{2}} Priority, {{3}} User_type, {{4}} Ticket related to, {{5}} Details]
             intro = "Reassigned" if template_key == "task_reassigned" else "Due date updated"
             task_code = task.get("code") or (f"TASK-{task.get('id','')[:6].upper()}")
+            fallback_details = f"{title} | Due {due} | by {by} | {task_link}"
+            if len(fallback_details) > 220:
+                fallback_details = fallback_details[:217] + "..."
             params = [
-                assignee.get("name") or "Team",             # {{1}} name
-                task_code,                                  # {{2}} ticket_id
-                f"{intro}: {title}",                        # {{3}} subject
-                priority,                                   # {{4}} priority
-                f"Due {due} · from {by} · {task_link}",     # {{5}} school_name (extras)
+                task_code,                                  # {{1}} ID
+                priority,                                   # {{2}} Priority
+                user_type,                                  # {{3}} User_type
+                f"{intro}: {project_name}",                 # {{4}} Ticket related to
+                fallback_details,                           # {{5}} Details
             ]
 
         result = await send_whatsapp_notification(

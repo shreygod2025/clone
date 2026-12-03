@@ -571,17 +571,17 @@ async def send_assignment_notifications(
 
     print(f"[ASSIGN] Notify {assignee_name} (phone={assignee_phone}, email={assignee_email})")
 
-    # WhatsApp notification (template: ticket_assigned)
+    # WhatsApp notification (template: ticket_assigned → AiSensy `support_ticket_added`)
+    # Template order: [{{1}} ID, {{2}} Priority, {{3}} User_type, {{4}} Ticket related to, {{5}} Details]
+    from .notifications import build_support_ticket_whatsapp_params
+    wa_params = build_support_ticket_whatsapp_params(query, fallback_id=query_id)
+
     if assignee_phone and str(assignee_phone).strip() not in ['None', '', 'null']:
         try:
-            ticket_id = (query.get("ticket_number") or query_id[:8]).upper()
-            subject = query.get("query_type", "Support Request")
-            priority = (query.get("priority") or "normal").upper()
-            customer_name = query.get("name", "Customer")
             wa_result = await send_whatsapp_notification(
                 assignee_phone, "ticket_assigned",
-                params=[assignee_name, ticket_id, subject, priority, customer_name],
-                user_name="Clone Futura Live Solutions Ltd"
+                params=wa_params,
+                user_name=assignee_name or "Clone Futura Live Solutions Ltd"
             )
             result["whatsapp"] = {
                 "sent": bool(wa_result.get("success")),
@@ -597,15 +597,11 @@ async def send_assignment_notifications(
         try:
             admin_phones_doc = await db.settings.find_one({"key": "admin_notification_phones"})
             admin_phones = admin_phones_doc.get("value", []) if admin_phones_doc else []
-            ticket_id_short = (query.get("ticket_number") or query_id[:8]).upper()
-            subject = query.get("query_type", "Support Request")
-            priority = (query.get("priority") or "normal").upper()
-            customer_name = query.get("name", "Customer")
             for phone in admin_phones:
                 await send_whatsapp_notification(
                     phone, "ticket_assigned",
-                    params=[assignee_name, ticket_id_short, subject, priority, customer_name],
-                    user_name="Clone Futura Live Solutions Ltd"
+                    params=wa_params,
+                    user_name=assignee_name or "Clone Futura Live Solutions Ltd"
                 )
         except Exception as e:
             print(f"[ASSIGN] Admin fallback WhatsApp failed: {e}")

@@ -418,6 +418,88 @@ async def send_support_ticket_assignment_email(
         return {"sent": False, "message": f"exception: {e}"}
 
 
+def _clean_wa_param(value: str, fallback: str = "N/A", max_len: int = 220) -> str:
+    """Sanitize a WhatsApp/AiSensy template parameter (no newlines, non-empty, bounded length)."""
+    text = " ".join(str(value or "").split()).strip()
+    if not text:
+        return fallback
+    if len(text) > max_len:
+        return text[: max_len - 3].rstrip() + "..."
+    return text
+
+
+def _format_label(value: str) -> str:
+    text = " ".join(str(value or "").split()).strip()
+    if not text:
+        return ""
+    if "_" in text or text.islower():
+        return text.replace("_", " ").title()
+    return text
+
+
+def build_support_ticket_whatsapp_params(ticket: dict, fallback_id: str = "") -> list:
+    """
+    Build the exact 5 template parameters for AiSensy's `support_ticket_added` template:
+      {{1}} ID                 → ticket number / short ID
+      {{2}} Priority           → HIGH / NORMAL / URGENT / LOW
+      {{3}} User_type          → Student / Teacher / School / Customer
+      {{4}} Ticket related to  → Query category / sub-category / subject
+      {{5}} Details            → Query details + customer info
+    """
+    raw_id = str(ticket.get("id") or fallback_id or "")
+    ticket_id = _clean_wa_param(
+        str(ticket.get("ticket_number") or (raw_id[:8] if raw_id else "N/A")).upper(),
+        fallback="N/A",
+        max_len=40,
+    )
+    priority = _clean_wa_param(
+        str(ticket.get("priority") or "normal").upper(),
+        fallback="NORMAL",
+        max_len=30,
+    )
+
+    raw_user_type = (
+        ticket.get("inquiry_type")
+        or ticket.get("user_type")
+        or ("school" if ticket.get("school_name") else "customer")
+    )
+    user_type = _clean_wa_param(_format_label(raw_user_type), fallback="Customer", max_len=50)
+
+    primary_topic = _format_label(
+        ticket.get("query_type") or ticket.get("subject") or ticket.get("type") or ""
+    )
+    sub_topic = _format_label(ticket.get("related_to") or "")
+    if primary_topic and sub_topic and sub_topic.lower() != primary_topic.lower():
+        related_to = f"{primary_topic} - {sub_topic}"
+    else:
+        related_to = primary_topic or sub_topic or "Support Request"
+    related_to = _clean_wa_param(related_to, fallback="Support Request", max_len=100)
+
+    customer_name = (ticket.get("name") or ticket.get("contact_name") or "").strip()
+    school_name = (ticket.get("school_name") or "").strip()
+    customer_phone = (ticket.get("phone") or ticket.get("contact_phone") or "").strip()
+    message_text = " ".join(
+        str(ticket.get("message") or ticket.get("description") or ticket.get("query") or "").split()
+    ).strip()
+
+    who_parts = []
+    if school_name and school_name.lower() != customer_name.lower():
+        who_parts.append(school_name)
+    if customer_name:
+        who_parts.append(customer_name)
+    who = " - ".join(who_parts) if who_parts else "Customer"
+    if customer_phone:
+        who = f"{who} ({customer_phone})"
+
+    if message_text:
+        details_raw = f"{message_text} | {who}"
+    else:
+        details_raw = who
+    details = _clean_wa_param(details_raw, fallback="Support query assigned", max_len=220)
+
+    return [ticket_id, priority, user_type, related_to, details]
+
+
 async def send_support_ticket_notification(
     ticket: dict,
     assignee: dict,
@@ -436,10 +518,7 @@ async def send_support_ticket_notification(
 
     assignee_name = assignee.get("name", "Team Member")
     assignee_phone = assignee.get("phone")
-    ticket_id = str(ticket.get("ticket_number") or (ticket.get("id") or "N/A")[:8]).upper()
-    subject = ticket.get("subject") or ticket.get("query_type") or "Support Request"
-    priority = str(ticket.get("priority") or "medium").upper()
-    school_name = ticket.get("school_name") or ticket.get("contact_name") or ticket.get("name") or "Customer"
+    wa_params = build_support_ticket_whatsapp_params(ticket)
 
     # 1. WhatsApp notification (if phone on file)
     if assignee_phone and str(assignee_phone).strip() not in ("None", "", "null"):
@@ -447,7 +526,7 @@ async def send_support_ticket_notification(
             wa_res = await send_whatsapp_notification(
                 phone=assignee_phone,
                 template_key="support_ticket_added",
-                params=[assignee_name, ticket_id, subject, priority, school_name],
+                params=wa_params,
                 user_name=assignee_name,
             )
             result["whatsapp"] = {
