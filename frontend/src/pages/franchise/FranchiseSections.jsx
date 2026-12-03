@@ -64,7 +64,6 @@ export const FrHero = ({ onApply }) => (
       <div className="fr-hero-actions">
           <button type="button" className="fr-cta" onClick={onApply} data-testid="franchise-hero-apply-btn">Apply for an OLL Franchise <ArrowRight size={18} /></button>
           <BrochureButton testid="franchise-hero-brochure-btn" />
-          <div className="fr-invest" data-testid="franchise-investment"><span>Total Investment</span><b>₹2.5 Lakhs</b></div>
       </div>
       <div className="fr-hero-art">
         <div className="fr-hero-photo">

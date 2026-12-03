@@ -11,13 +11,10 @@ import {
   BookOpen, MessageCircle, Trophy, ClipboardList, BarChart3, Bell, UserCircle2,
   FileText, FlaskConical, ClipboardCheck, CheckCircle2, LineChart, MessageSquare,
   CalendarCheck, FileBarChart, LayoutDashboard, Users, Activity, Image as ImageIcon,
-  Calendar, Shield, Megaphone, Settings, Play,
+  Calendar, Shield, Megaphone, Settings,
 } from 'lucide-react';
-import { useState } from 'react';
 
-const LMS_VIDEO_ID = 'pkMSv6-bpic';
-const LMS_VIDEO_URL = `https://www.youtube.com/watch?v=${LMS_VIDEO_ID}`;
-const LMS_VIDEO_THUMB = `https://i.ytimg.com/vi/${LMS_VIDEO_ID}/maxresdefault.jpg`;
+const LMS_VIDEO_ID = 'PYmEN7txzOI';
 
 const STUDENT_FEATURES = [
   { i: BookOpen,       t: 'E-Material Access',              s: 'Access study material, notes, videos, e-books and reference resources anytime.' },
@@ -72,7 +69,6 @@ export default function LMSSection({
   testid = 'lms-section',
   hideHeading = false,
 }) {
-  const [videoPlaying, setVideoPlaying] = useState(false);
   return (
     <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20" data-testid={testid}>
       <style>{`
@@ -141,48 +137,19 @@ export default function LMSSection({
         </div>
       )}
 
-      {/* Laptop mockup with embedded demo video */}
+      {/* Laptop mockup with embedded demo video (plays inline in iframe, no YouTube redirect) */}
       <div className="mt-10 lms-laptop" data-testid="lms-laptop">
         <div className="lms-laptop-lid">
           <span className="lms-laptop-notch" />
           <div className="lms-laptop-screen">
-            {videoPlaying ? (
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${LMS_VIDEO_ID}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
-                title="OLL LMS Demo — Learning Management System walkthrough"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-              />
-            ) : (
-              <a
-                href={LMS_VIDEO_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="absolute inset-0 group cursor-pointer overflow-hidden block"
-                data-testid="lms-video-play"
-                aria-label="Watch OLL LMS demo video on YouTube"
-              >
-                <img
-                  src={LMS_VIDEO_THUMB}
-                  alt="OLL Learning Management System — demo video preview"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  loading="lazy"
-                  onError={(e) => { e.currentTarget.src = `https://i.ytimg.com/vi/${LMS_VIDEO_ID}/hqdefault.jpg`; }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="w-20 h-20 rounded-full bg-white/95 flex items-center justify-center shadow-2xl transition-transform duration-300 group-hover:scale-110">
-                    <Play className="w-9 h-9 text-[#DC2626] ml-1" fill="#DC2626" />
-                  </div>
-                </div>
-                <div className="absolute bottom-4 left-4 flex items-center gap-2 text-white text-xs uppercase tracking-widest font-bold">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#DC2626]">
-                    <Play className="w-3 h-3" fill="#fff" strokeWidth={0} /> Watch on YouTube
-                  </span>
-                  <span className="opacity-80">60-sec walkthrough</span>
-                </div>
-              </a>
-            )}
+            <iframe
+              src={`https://www.youtube-nocookie.com/embed/${LMS_VIDEO_ID}?rel=0&modestbranding=1&playsinline=1`}
+              title="OLL LMS Demo — Learning Management System walkthrough"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              loading="lazy"
+              data-testid="lms-video-iframe"
+            />
           </div>
         </div>
         <div className="lms-laptop-base" />

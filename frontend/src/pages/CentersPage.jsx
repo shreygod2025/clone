@@ -74,6 +74,17 @@ const CentersPage = () => {
           <p className="text-lg text-slate-600 max-w-2xl mx-auto">
             Visit our centers for hands-on learning experience. Meet our educators and explore our labs.
           </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              to="/franchise/robotics-ai-learning-center"
+              className="bg-[#D63031] hover:bg-[#b82526] text-white px-6 py-3 rounded-full font-semibold inline-flex items-center gap-2 shadow-md hover:shadow-lg transition-all"
+              data-testid="centers-hero-open-franchise-btn"
+            >
+              <Building2 className="w-4 h-4" />
+              Open Your OLL Robotics &amp; AI Center
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
         </div>
       </section>
 
@@ -209,25 +220,34 @@ const CentersPage = () => {
         </div>
       </section>
 
-      {/* Growth Partner CTA */}
+      {/* Franchise / Open Your Own Center CTA */}
       <section className="py-16 px-4 bg-gradient-to-r from-amber-500 to-orange-500">
         <div className="max-w-4xl mx-auto text-center">
           <div className="w-16 h-16 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-6">
             <Building2 className="w-8 h-8 text-white" />
           </div>
           <h2 className="text-2xl md:text-3xl font-bold text-white mb-4" style={{ fontFamily: 'Manrope, sans-serif' }}>
-            Want to Open Your Own OLL Center?
+            Open Your OLL Robotics &amp; AI Center
           </h2>
           <p className="text-white/90 mb-8 text-lg max-w-2xl mx-auto">
-            Become an OLL Growth Partner and bring quality skill education to your city. 
-            Low investment, high impact, full support from OLL team.
+            Bring hands-on Robotics, AI, and future-skills education to your city with full curriculum,
+            equipment, teacher training, LMS, and marketing support from OLL.
           </p>
-          <Link 
-            to="/growth-partner" 
-            className="bg-white text-orange-600 px-8 py-4 rounded-full font-bold text-lg inline-flex items-center gap-2 hover:bg-orange-50 transition-colors shadow-lg hover:shadow-xl"
-          >
-            Become a Growth Partner <ArrowRight className="w-5 h-5" />
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <Link 
+              to="/franchise/robotics-ai-learning-center" 
+              className="bg-white text-orange-600 px-8 py-4 rounded-full font-bold text-lg inline-flex items-center gap-2 hover:bg-orange-50 transition-colors shadow-lg hover:shadow-xl"
+              data-testid="centers-open-franchise-cta"
+            >
+              Open Your OLL Robotics &amp; AI Center <ArrowRight className="w-5 h-5" />
+            </Link>
+            <Link 
+              to="/growth-partner" 
+              className="bg-white/15 text-white border border-white/40 px-6 py-4 rounded-full font-semibold text-base inline-flex items-center gap-2 hover:bg-white/25 transition-colors"
+            >
+              Become a Growth Partner <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
         </div>
       </section>
 

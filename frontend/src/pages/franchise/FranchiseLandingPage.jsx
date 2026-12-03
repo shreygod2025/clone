@@ -23,7 +23,6 @@ const FrNav = ({ onApply }) => (
     <nav className="fr-nav" data-testid="franchise-nav">
       <Link to="/" aria-label="OLL home"><img src={OLL_LOGO_COLOR} alt="OLL" style={{ height: 34 }} /></Link>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span className="fr-nav-invest">Investment <b>₹2.5 Lakhs</b></span>
         <BrochureButton className="fr-ghost dark sm" label="Brochure" testid="franchise-nav-brochure-btn" />
         <button type="button" className="fr-cta sm" onClick={onApply} data-testid="franchise-nav-apply-btn">Apply Now <ArrowRight size={16} /></button>
       </div>
@@ -60,8 +59,8 @@ export default function FranchiseLandingPage() {
     return () => { io.disconnect(); window.removeEventListener('scroll', update); };
   }, []);
   useSeo({
-    title: 'Start a Robotics & AI Learning Center Franchise | OLL — ₹2.5 Lakh Investment',
-    description: 'Open your own OLL Robotics & AI Learning Center. 1 room + 1 teacher — OLL provides equipment, curriculum, teacher training, LMS, branding and marketing. Total investment ₹2.5 Lakhs.',
+    title: 'Start a Robotics & AI Learning Center Franchise | OLL',
+    description: 'Open your own OLL Robotics & AI Learning Center. 1 room + 1 teacher — OLL provides equipment, curriculum, teacher training, LMS, branding and marketing.',
     canonical: CANONICAL,
     robots: 'index, follow, max-image-preview:large',
     og: { title: 'Start Your Own Robotics & AI Learning Center with OLL', description: 'All you need is 1 furnished room & 1 teacher. Rest everything is done by OLL.', type: 'website', url: CANONICAL, siteName: 'OLL' },
@@ -90,7 +89,7 @@ export default function FranchiseLandingPage() {
       <FrFinal formRef={formRef} />
       <Footer />
       <div className={`fr-sticky ${showSticky ? 'on' : ''}`} data-testid="franchise-sticky-cta">
-        <div><small>Total Investment</small><b>₹2.5 Lakhs</b></div>
+        <div><small>OLL Franchise</small><b>Robotics &amp; AI Center</b></div>
         <BrochureButton className="fr-cta sm" label="Download Brochure" testid="franchise-sticky-brochure-btn" />
       </div>
     </div>

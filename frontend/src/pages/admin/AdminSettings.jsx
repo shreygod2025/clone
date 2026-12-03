@@ -49,6 +49,7 @@ const AdminSettings = () => {
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [generatingKey, setGeneratingKey] = useState(false);
   const [revokingKey, setRevokingKey] = useState(null);
+  const [updatingKeyPerm, setUpdatingKeyPerm] = useState(null);
   const [optimizing, setOptimizing] = useState(false);
   const [optimizeResult, setOptimizeResult] = useState(null);
   const [mongoInfo, setMongoInfo] = useState(null);
@@ -300,6 +301,33 @@ const AdminSettings = () => {
       toast.error('Failed to revoke API key');
     } finally {
       setRevokingKey(null);
+    }
+  };
+
+  const handleToggleApiKeyPermission = async (apiKey, permKey) => {
+    const current = Array.isArray(apiKey.permissions) ? apiKey.permissions : ['schools:read'];
+    const hasPerm = current.includes(permKey);
+    const next = hasPerm ? current.filter((p) => p !== permKey) : [...current, permKey];
+    if (next.length === 0) {
+      toast.error('An API key must have at least one permission');
+      return;
+    }
+    const busyId = `${apiKey.id}:${permKey}`;
+    setUpdatingKeyPerm(busyId);
+    try {
+      await fetchClient.patch(
+        `${API}/admin/api-keys/${apiKey.id}`,
+        { permissions: next },
+        { headers: getAuthHeaders() }
+      );
+      setApiKeys((prev) =>
+        prev.map((k) => (k.id === apiKey.id ? { ...k, permissions: next } : k))
+      );
+      toast.success('API key permissions updated');
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to update permissions');
+    } finally {
+      setUpdatingKeyPerm(null);
     }
   };
 
@@ -1156,6 +1184,7 @@ const AdminSettings = () => {
                     <tr>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Name</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Key</th>
+                      <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Permissions</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Created</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Last Used</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Status</th>
@@ -1188,6 +1217,33 @@ const AdminSettings = () => {
                             >
                               <Copy className="w-4 h-4" />
                             </button>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {AVAILABLE_API_PERMISSIONS.map((perm) => {
+                              const currentPerms = Array.isArray(apiKey.permissions) ? apiKey.permissions : ['schools:read'];
+                              const active = currentPerms.includes(perm.key);
+                              const busy = updatingKeyPerm === `${apiKey.id}:${perm.key}`;
+                              return (
+                                <button
+                                  key={perm.key}
+                                  type="button"
+                                  disabled={Boolean(updatingKeyPerm)}
+                                  onClick={() => handleToggleApiKeyPermission(apiKey, perm.key)}
+                                  title={`${active ? 'Click to remove' : 'Click to grant'}: ${perm.desc}`}
+                                  className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-colors ${
+                                    active
+                                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                      : 'bg-slate-50 text-slate-400 border-slate-200 hover:text-slate-600 hover:bg-slate-100'
+                                  } ${busy ? 'opacity-50' : ''}`}
+                                  data-testid={`toggle-perm-${apiKey.id}-${perm.key}`}
+                                >
+                                  {active ? '✓ ' : '+ '}
+                                  {perm.label}
+                                </button>
+                              );
+                            })}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-slate-600 text-sm">
