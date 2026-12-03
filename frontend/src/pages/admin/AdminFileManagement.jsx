@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import fetchClient from '@/utils/fetchClient';
+import { getCachedData } from '../../utils/apiCache';
 import { toast } from 'sonner';
 import {
   Folder, FileText, Upload, FolderPlus, FilePlus, Search,
@@ -75,14 +76,18 @@ export default function AdminFileManagement() {
   // Navigation & view state
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my_drive' | 'shared' | 'logs'
   const [currentFolderId, setCurrentFolderId] = useState(null);
-  const [breadcrumbs, setBreadcrumbs] = useState([]);
+  const initialFilesCache = getCachedData('/file-management/items', { scope: 'all' });
+  const [breadcrumbs, setBreadcrumbs] = useState(() => initialFilesCache?.breadcrumbs || []);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [search, setSearch] = useState('');
 
-  // Data state
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [allUsers, setAllUsers] = useState([]);
+  // Data state (hydrated immediately from cache when returning from another tab)
+  const [items, setItems] = useState(() => initialFilesCache?.items || []);
+  const [loading, setLoading] = useState(!initialFilesCache);
+  const [allUsers, setAllUsers] = useState(() => {
+    const cached = getCachedData('/users', { active_only: true });
+    return Array.isArray(cached) ? cached : [];
+  });
 
   // Logs state
   const [logs, setLogs] = useState([]);
@@ -150,28 +155,36 @@ export default function AdminFileManagement() {
   const [selectedShareAccess, setSelectedShareAccess] = useState('read');
   const [savingShare, setSavingShare] = useState(false);
 
-  // Load active users for sharing
+  // Load active users for sharing (uses in-memory cache across page switches)
   useEffect(() => {
     const headers = getAuthHeaders();
     fetchClient
-      .get(`${API}/users`, { headers, params: { active_only: true }, skipCache: true })
+      .get(`${API}/users`, { headers, params: { active_only: true } })
       .then((res) => setAllUsers(Array.isArray(res.data) ? res.data : []))
       .catch(() => {});
   }, [getAuthHeaders]);
 
-  // Fetch Drive items
-  const fetchItems = useCallback(async () => {
+  // Fetch Drive items (instant from cache on tab switch; auto-invalidated on mutations)
+  const fetchItems = useCallback(async ({ force = false } = {}) => {
     if (activeTab === 'logs') return;
+    const reqParams = {
+      parent_id: currentFolderId || undefined,
+      search: search.trim() || undefined,
+      scope: activeTab,
+    };
+    const cached = !force ? getCachedData('/file-management/items', reqParams) : undefined;
+    if (cached) {
+      setItems(cached.items || []);
+      setBreadcrumbs(cached.breadcrumbs || []);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetchClient.get(`${API}/file-management/items`, {
         headers: getAuthHeaders(),
-        params: {
-          parent_id: currentFolderId || undefined,
-          search: search.trim() || undefined,
-          scope: activeTab,
-        },
-        skipCache: true,
+        params: reqParams,
+        ...(force ? { skipCache: true } : {}),
       });
       setItems(res.data?.items || []);
       setBreadcrumbs(res.data?.breadcrumbs || []);
@@ -183,16 +196,23 @@ export default function AdminFileManagement() {
   }, [activeTab, currentFolderId, search, getAuthHeaders]);
 
   // Fetch Audit Logs
-  const fetchLogs = useCallback(async () => {
+  const fetchLogs = useCallback(async ({ force = false } = {}) => {
+    const reqParams = {
+      action: logActionFilter === 'all' ? undefined : logActionFilter,
+      limit: 200,
+    };
+    const cached = !force ? getCachedData('/file-management/logs', reqParams) : undefined;
+    if (cached) {
+      setLogs(cached.logs || []);
+      setLogsLoading(false);
+      return;
+    }
     setLogsLoading(true);
     try {
       const res = await fetchClient.get(`${API}/file-management/logs`, {
         headers: getAuthHeaders(),
-        params: {
-          action: logActionFilter === 'all' ? undefined : logActionFilter,
-          limit: 200,
-        },
-        skipCache: true,
+        params: reqParams,
+        ...(force ? { skipCache: true } : {}),
       });
       setLogs(res.data?.logs || []);
     } catch (err) {
@@ -684,7 +704,7 @@ export default function AdminFileManagement() {
                 ))}
                 <button
                   type="button"
-                  onClick={fetchLogs}
+                  onClick={() => fetchLogs({ force: true })}
                   className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600"
                   title="Refresh logs"
                 >
@@ -875,7 +895,7 @@ export default function AdminFileManagement() {
 
                 <button
                   type="button"
-                  onClick={fetchItems}
+                  onClick={() => fetchItems({ force: true })}
                   className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500"
                   title="Refresh"
                 >

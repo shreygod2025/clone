@@ -769,12 +769,12 @@ const renderOfferingSelectOptions = () =>
 const AdminSchoolCRM = () => {
   const navigate = useNavigate();
   const { getAuthHeaders, user } = useAuth();
-  const [inquiries, setInquiries] = useState(() => {
-    const cached = getCachedData('/schools/inquiries');
-    return Array.isArray(cached) ? cached : (cached?.inquiries || []);
-  });
+  const cachedSchoolsInit = getCachedData('/schools/inquiries');
+  const [inquiries, setInquiries] = useState(() =>
+    Array.isArray(cachedSchoolsInit) ? cachedSchoolsInit : (cachedSchoolsInit?.inquiries || [])
+  );
   const [teamUsers, setTeamUsers] = useState(() => getCachedData('/team-users') || []);
-  const [loading, setLoading] = useState(() => !hasCachedData('/schools/inquiries'));
+  const [loading, setLoading] = useState(!cachedSchoolsInit);
   const [searchQuery, setSearchQuery] = useState('');
   // Search across ALL stages by default — the previous stage-scoped behaviour
   // hid legitimate matches sitting in a different pipeline stage. Users still

@@ -209,7 +209,9 @@ export function createFetchClient(defaultConfig = {}) {
         return cfg.adapter(cfg);
       }
 
-      const fullUrl = buildUrl(cfg.baseURL, cfg.url, cfg.params);
+      const rawFullUrl = buildUrl(cfg.baseURL, cfg.url, cfg.params);
+      const fullUrl = rewriteBackendUrl(rawFullUrl);
+      const effectiveCfg = fullUrl !== rawFullUrl ? { ...cfg, url: fullUrl } : cfg;
       const method = (cfg.method || 'get').toUpperCase();
       const headers = { ...cfg.headers };
 
@@ -291,7 +293,7 @@ export function createFetchClient(defaultConfig = {}) {
             typeof errorMsg === 'string' ? errorMsg : JSON.stringify(errorMsg)
           );
           error.response = responseObj;
-          error.config = cfg;
+          error.config = effectiveCfg;
           error.status = fetchResponse.status;
           error.isFetchError = true;
           throw error;

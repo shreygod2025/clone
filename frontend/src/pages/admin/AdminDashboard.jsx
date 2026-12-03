@@ -211,6 +211,14 @@ const AdminLayout = ({ children, title }) => {
               <Link
                 key={item.path}
                 to={item.path}
+                onMouseEnter={() => {
+                  // Preload heavy lazy route JS bundles on hover so clicks open immediately
+                  if (item.path === '/admin/support') import('./AdminSupportUnified').catch(() => {});
+                  else if (item.path === '/admin/schools') import('./AdminSchoolCRM').catch(() => {});
+                  else if (item.path === '/admin/files' || item.path === '/admin/file-management') import('./AdminFileManagement').catch(() => {});
+                  else if (item.path === '/admin/ai-chat') import('./AdminAIChat').catch(() => {});
+                  else if (item.path === '/admin/orders') import('./AdminOrders').catch(() => {});
+                }}
                 onClick={() => setSidebarOpen(false)}
                 className={`admin-nav-item ${(location.pathname === item.path || (item.path === '/admin/my-space' && ['/admin/tasks', '/admin/projects', '/admin/me/performance'].includes(location.pathname))) ? 'active' : ''}`}
                 data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}

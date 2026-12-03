@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { toast } from 'sonner';
 import { format, differenceInHours } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
+import { getCachedData, hasCachedData } from '../../utils/apiCache';
 import GmailReplyModal from './GmailReplyModal';
 import LmsCredentialsModal from './LmsCredentialsModal';
 
@@ -256,13 +257,66 @@ const CollapsibleMessage = ({ text, gmailUrl, source }) => {
   );
 };
 
+const mapSupportQueriesPayload = (inquiryData, supportData, trackingData) => {
+  const inquiryQueries = (inquiryData || []).map(q => ({ ...q, _source: 'inquiry' }));
+  const supportQueries = (supportData || []).map(q => ({
+    ...q,
+    _source: q.type === 'educator_query' ? 'educator' : 'user_support',
+    query_type: q.type === 'educator_query' ? q.category : (q.category || q.main_category || q.query_type || 'other'),
+    query_details: q.type === 'educator_query'
+      ? `[${q.category_label || ''}] ${q.subcategory_label || ''}: ${q.query || ''}`
+      : (q.details || q.reason || q.query_details || q.message || ''),
+    inquiry_type: q.inquiry_type || (q.type === 'educator_query' ? 'educator' : 'student'),
+    name: q.educator_name || q.contact_name || q.name || 'User',
+    phone: q.educator_phone || q.phone || '',
+    email: q.educator_email || q.email || '',
+    priority: q.priority || 'normal'
+  }));
+  const trackingTickets = (trackingData?.tickets || []).map(t => ({
+    ...t,
+    _source: 'tracking_page',
+    query_type: t.query_type || 'other',
+    query_details: t.description || `${t.query_type} - Step: ${t.step}`,
+    inquiry_type: 'school',
+    name: t.school_name || t.contact_name || 'School',
+    phone: t.contact_phone || '',
+    email: t.contact_email || '',
+    priority: t.priority || 'medium'
+  }));
+  return [...inquiryQueries, ...supportQueries, ...trackingTickets];
+};
+
 const AdminSupportUnified = () => {
   const { getAuthHeaders, user } = useAuth();
-  const [queries, setQueries] = useState([]);
-  const [legacyTickets, setLegacyTickets] = useState([]);
-  const [teamUsers, setTeamUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const loadedOnceRef = useRef(false);
+  const hasWarmSupportCache =
+    hasCachedData('/support/queries', { limit: 250 }) ||
+    hasCachedData('/inquiry/queries', { limit: 250 });
+  const [queries, setQueries] = useState(() => {
+    if (!hasWarmSupportCache) return [];
+    return mapSupportQueriesPayload(
+      getCachedData('/inquiry/queries', { limit: 250 }),
+      getCachedData('/support/queries', { limit: 250 }),
+      getCachedData('/support/tracking-tickets')
+    );
+  });
+  const [legacyTickets, setLegacyTickets] = useState(() => {
+    const cached = getCachedData('/support/tickets');
+    return Array.isArray(cached)
+      ? cached.map(t => ({
+          ...t,
+          _source: 'legacy',
+          query_type: t.type || 'other',
+          query_details: t.message || '',
+          inquiry_type: t.user_type || 'student'
+        }))
+      : [];
+  });
+  const [teamUsers, setTeamUsers] = useState(() => {
+    const cached = getCachedData('/support/assignees');
+    return Array.isArray(cached) ? cached.map(u => ({ ...u, is_active: u.is_active !== false })) : [];
+  });
+  const [loading, setLoading] = useState(!hasWarmSupportCache);
+  const loadedOnceRef = useRef(hasWarmSupportCache);
   const [searchQuery, setSearchQuery] = useState('');
   const [queryTypeFilter, setQueryTypeFilter] = useState('');
   const [activeTab, setActiveTab] = useState('new'); // 'new', 'overdue', 'closed'
