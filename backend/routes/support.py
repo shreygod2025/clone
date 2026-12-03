@@ -145,6 +145,22 @@ def _trim_ticket_for_list(doc: dict) -> dict:
     return doc
 
 
+def has_full_support_access(user: dict) -> bool:
+    """Admins, super_admins, and dedicated Support roles (e.g. Customer Support)
+    see the entire Support Center queue (including unassigned & all team queries).
+    Other team members (Growth Partners, RMs, Sales, etc.) remain scoped to their own tickets."""
+    role = (user.get("role") or "").strip().lower()
+    if role in ("admin", "super_admin"):
+        return True
+    role_name = (user.get("role_name") or "").strip().lower()
+    if "support" in role_name:
+        return True
+    perms = user.get("permissions") or []
+    if "support.view_all" in perms:
+        return True
+    return False
+
+
 @router.get("/support/queries")
 async def get_support_queries(
     status: Optional[str] = None,
@@ -153,16 +169,15 @@ async def get_support_queries(
     limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
-    """Get support queries - filters by assigned_to OR viewers for non-admin users"""
+    """Get support queries - filters by assigned_to OR viewers for non-admin/non-support users"""
     query = {}
     if status:
         query["status"] = status
     
-    # If my_tickets is true or user is not admin, filter by assigned_to OR viewers
-    user_role = user.get("role", "")
+    # If my_tickets is true or user lacks full support queue access, scope to their own tickets
     user_id = user.get("id") or user.get("email")
     
-    if my_tickets or (user_role not in ["admin", "super_admin"]):
+    if my_tickets or not has_full_support_access(user):
         # For center users, team users, etc. - show tickets assigned to them OR where they are viewers OR created by them
         query["$or"] = [
             {"assigned_to": user_id},

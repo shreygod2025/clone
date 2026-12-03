@@ -1282,8 +1282,13 @@ const AdminSupportUnified = () => {
     allQueriesRaw.push(q);
   }
   
-  // Team members can see queries assigned to them OR where they are viewers OR created by them
-  const isTeamMember = user?.role === 'team_member';
+  // Team members (except dedicated Support roles like Customer Support) can only see
+  // queries assigned to them OR where they are viewers OR created by them
+  const hasFullSupportAccess =
+    ['admin', 'super_admin'].includes((user?.role || '').toLowerCase()) ||
+    (user?.role_name || '').toLowerCase().includes('support') ||
+    (Array.isArray(user?.permissions) && user.permissions.includes('support.view_all'));
+  const isTeamMember = user?.role === 'team_member' && !hasFullSupportAccess;
   const allQueries = isTeamMember 
     ? allQueriesRaw.filter(q => 
         q.assigned_to === user?.id || 

@@ -1321,11 +1321,11 @@ async def get_inquiry_queries(
     if status:
         query["status"] = status
     
-    # Non-admin users can only see queries assigned to them, where they are viewers, or created by them
-    user_role = user.get("role", "")
+    # Non-admin / non-support users can only see queries assigned to them, where they are viewers, or created by them
+    from .support import has_full_support_access
     user_id = user.get("id") or user.get("email")
     
-    if user_role not in ["admin", "super_admin"]:
+    if not has_full_support_access(user):
         user_filter = {
             "$or": [
                 {"assigned_to": user_id},
