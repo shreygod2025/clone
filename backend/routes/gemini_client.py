@@ -41,11 +41,9 @@ class GeminiAPIError(RuntimeError):
 
 
 def get_gemini_api_key() -> str:
-    return (
-        os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("GOOGLE_API_KEY")
-        or ""
-    ).strip()
+    # Read GEMINI_API_KEY exclusively (avoid accidentally picking up an unrelated
+    # Google Maps/YouTube GOOGLE_API_KEY) and strip accidental quotes/whitespace.
+    return (os.environ.get("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
 
 
 def _candidate_models(models: Optional[List[str]] = None) -> List[str]:
@@ -157,8 +155,18 @@ async def gemini_chat(
     async with httpx.AsyncClient(timeout=timeout) as client:
         for model in _candidate_models(models):
             url = f"{GEMINI_API_BASE}/{model}:generateContent"
+            # Disable thinking tokens on 2.5 models for 3-5x faster chat replies & lower token usage
+            req_payload = payload
+            if "2.5" in model:
+                req_payload = {
+                    **payload,
+                    "generationConfig": {
+                        **payload["generationConfig"],
+                        "thinkingConfig": {"thinkingBudget": 0},
+                    },
+                }
             try:
-                resp = await client.post(url, headers=headers, json=payload)
+                resp = await client.post(url, headers=headers, json=req_payload)
             except Exception as e:
                 last_error = f"{model}: network error ({e})"
                 logger.warning("Gemini network error on %s: %s", model, e)

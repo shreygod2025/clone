@@ -1766,9 +1766,10 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
         )
     except GeminiAPIError as e:
         logging.error("AI Chat Gemini call failed: %s", e)
+        short_err = str(e).split("\n")[0][:180]
         raise HTTPException(
             status_code=503,
-            detail="AI service is temporarily busy or unavailable. Please try again in a moment.",
+            detail=f"AI service unavailable ({short_err})",
         )
 
     # Parse response
