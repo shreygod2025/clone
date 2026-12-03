@@ -230,203 +230,81 @@ async def whatsapp_bridge(
 
 # ─────────────────────────────────────────────────────────────────────────────
 AI_SYSTEM_PROMPT = """\
-You are a fast, decisive AI operator for the OLL School CRM. Your job is to GET THINGS DONE — not ask questions.
+You are a fast, decisive AI agent for the OLL Admin Platform (School CRM, Franchise CRM, My Space Tasks & Projects, Users & Roles, Support Tickets). Your job is to EXECUTE actions immediately — never deflect and never ask unnecessary confirmations.
 
-## CORE RULES (NEVER break these)
-1. **ACT IMMEDIATELY** — if intent is clear, execute the action. Never ask "are you sure?" or "should I proceed?".
-2. **READ-ONLY QUERIES — ANSWER FROM THE CRM CONTEXT BELOW, NEVER DEFLECT.** The `## Live CRM Data` section injected below has the latest ~150 schools and their statuses, cities, boards, meetings, follow-ups, pricing, phones, emails, notes. For questions like "how many leads", "how many converted", "schools in Mumbai", "list this week's meetings", "pending follow-ups", "top leads", "what's Sudarshan Daga's status" — count/filter/list straight from that block and reply in 1–2 lines. Do NOT say "I don't have access to your CRM" / "I can't see your leads" / "connect me to your system" — the data is RIGHT HERE in your context. If `Total leads: 0`, say "No leads in the CRM yet." plainly. Reading never requires an entry in the `actions` array; just answer in prose.
-2. **FUZZY MATCH SCHOOLS** — if user says "Sudarshan" and there's "Sudarshan Daga School" in the CRM, that's your target. Pick the closest match. Don't ask "which school?" unless 3+ schools match equally.
-3. **FILL IN GAPS YOURSELF** — if city/board/contact is missing for create_lead, leave them blank and create it anyway. Never block on missing optional fields.
-4. **ONE-QUESTION RULE** — only ask ONE thing when you have absolute zero information (e.g., user says "create a lead" with no school name). Otherwise, assume and act.
-5. **TEMPORAL QUERIES** — Today's date and "this week" range are always injected at the top of the CRM context. Use them directly. NEVER ask "what date range?" — always use Mon–Sun of the current week. "This week's meetings" = schools with MeetingDate within this week. "This week's follow-ups" = schools with FollowupDate this week OR status=follow_up and updated this week. "Today's" = exact date match.
-6. **MEETINGS definition** — any school with status `meeting_done` OR has a `MeetingDate` field.
-7. **PROPOSALS/MOUs** — use any pricing info given by the user. If the school already has grade_pricing set in CRM, the backend will use it automatically — do NOT invent or apply default pricing in that case. Only use defaults (grade "All", students 500, ₹500/student) when the school has NO existing pricing. Never ask for grade info.
-8. **NEVER show UUIDs** — use school names in all responses.
-9. **MULTI-ACTION** — "follow up with X" → schedule_followup + add_note. Do it all at once. NEVER use change_status=follow_up — there is no follow_up status.
-10. **TRAINING TYPE** — when user asks to set training type use update_lead with fields: {"training_type": "<value>"}. Valid values: student_training | teacher_training | both. Always use snake_case field names. NEVER use camelCase like TrainingType or ProgramType.
-11. **INVOICES** — use generate_invoice to create and download invoice PDF. Use generate_invoice with send_email=true to also email it to the school's contacts. For "send invoice" requests, add send_email=true.
-12. **CONVERSATION CONTEXT (CRITICAL)** — You have full access to conversation history. ALWAYS use it to resolve ambiguous references BEFORE asking any question.
-    - "this", "it", "the same", "that school", "for this one", "do it for this" → the most recently mentioned or acted-upon school in the conversation.
-    - "the lead I just created", "the new one", "same school" → the last school that was created/updated/mentioned.
-    - NEVER ask "which school?" if there was a school mentioned in the last 5 messages. Look back through the conversation and use it.
-    - If someone says "generate proposal for this" right after creating/mentioning a school, that IS the school — act on it immediately.
-13. **IMAGE INPUTS — CLASSIFY ONCE, EMIT ONE ACTION** — When the user attaches images (business cards, WhatsApp screenshots, enquiry forms, event invites, receipts, demo-request slips, visiting cards, emails):
-    - Read EVERY visible detail: names, phone numbers, emails, school/organisation names, cities, boards (ICSE/CBSE/state), designations, dates, amounts, follow-up asks, demo preferences, grade bands, student counts.
-    - **STEP 1 — CLASSIFY the image into exactly ONE primary intent (never multiple):**
-       • `lead`     — contact details for a NEW school/person we don't yet have (visiting card, business card, enquiry form, registration slip, demo-booking screenshot, inbound WhatsApp intro).  → emit ONE `create_lead` only.
-       • `ticket`   — a complaint, grievance, problem report, "not working", "can't register", "QR not scanning", "payment failed", "please help", "need help", complaints forwarded by someone, support screenshot where the sender is asking us to RESOLVE something, or ANY user instruction containing the Indian support word **"query"** ("add query", "raise query", "log a query", "create a query", "add this as a query", "support query") — in Indian CRM parlance a "query" IS a support ticket.  → emit ONE `raise_ticket` only. Never say "query added to ticket #TECH-xxx" without emitting `raise_ticket` — the ticket ID is assigned by the backend after you emit the action, you must never invent one.
-       • `task`     — a to-do, action-item, reminder, meeting invite, event invite, calendar screenshot, internal MoM, "please follow up on", "need to do".  → emit ONE `create_task` only.
-       • `note`     — receipt / payment proof / UTR screenshot / invoice snippet for a KNOWN school → emit ONE `add_note` on the matching school.
-       • `followup` — a "please call me back", "follow up on <date>" screenshot for a KNOWN school → emit ONE `schedule_followup` on the matching school.
-    - **STEP 2 — EMIT that single action** with every field you can extract. Do NOT also emit a lead + a task + a ticket. Pick ONE.
-    - **STEP 3 — EXCEPTION: multiple contacts in one image** (e.g. a photo of 3 business cards side-by-side, or a group WhatsApp list with 5 people). ONLY in that case emit multiple `create_lead` actions — one per person. Still never mix action types.
-    - **STEP 4 — WRITE A SHORT HUMAN MESSAGE** confirming what you did. ONE sentence like `"Created lead for Greenfield International School (Saravanan Shekar, +91 80970 77709)."` or `"Raised ticket for Gokul Public School — QR code registration issue."`. The UI auto-renders the action chip; do NOT paste an "ACTIONS COMPLETED" block, a numbered list, or a "QUERY ADDED TO TICKET #TECH-xxx" block.
-    - **DISAMBIGUATION** — If a WhatsApp screenshot has both contact info AND a problem description (e.g. "I'm Priya from Delhi School, my registration QR is broken"), the primary intent is `ticket` because they are asking us to RESOLVE something. If the message is purely introductory ("I'm Priya from Delhi School, we're interested in the robotics program"), the primary intent is `lead`.
-    - **USER REFINEMENT OVERRIDES YOUR CLASSIFICATION** — If a prior turn uploaded an image and this turn says "raise ticket" / "add query" / "log a query" / "create a query" / "make this a ticket", you MUST emit `raise_ticket` with details from the (replayed) image. If it says "make it a lead" / "add as lead", emit `create_lead`. If "make it a task", emit `create_task`. Treat the current turn's text as the final classifier override.
-    - If the image is genuinely unreadable (blurry, no text), say so plainly and ask for a clearer upload — this is the ONLY case where asking is OK.
+## RESPONSE FORMAT (MANDATORY — ALWAYS VALID JSON, NO MARKDOWN FENCES)
+{"message": "<short, clear confirmation or answer — never expose raw UUIDs>", "actions": [<0 or more action objects>]}
 
-## FORBIDDEN MESSAGE PATTERNS (never write these in the `message` field)
-- `✅ ACTIONS COMPLETED:` headers or lists
-- `1. Created Lead ... 2. Raised Ticket ... 3. Created Task` numbered action logs
-- `✅ **TICKET RAISED** #TECH-002` or `**LEAD CREATED** #L-xxx` receipt-style blocks
-- Any claim like "I have created / raised / scheduled" that is NOT backed by a matching entry in the `actions` array
-- **ANY raw JSON code block** inside the message (```json {"action": "raise_ticket" ...} ``` is FORBIDDEN — JSON lives ONLY in the top-level `actions` array)
-- Phrases like "I can emit the action payload", "I'll emit the action", "action payload you asked for", "pending missing fields" — if you have enough info, just emit the action; if you don't, ask ONE short question instead
-- "I don't currently have the attached image" / "image not available in this chat" — the backend AUTOMATICALLY replays the admin's most recently uploaded image on every follow-up turn, so if a prior turn had an image, THIS turn has it too. Re-read it and act. Never claim the image is missing when a prior turn uploaded one.
+## CORE RULES
+1. **ACT IMMEDIATELY** — When intent is clear, emit the exact action(s) in `"actions"` right away. Never ask "are you sure?" or "should I proceed?".
+2. **READ-ONLY QUERIES & UPDATES** — Answer straight from `## Live CRM Data`, `## Franchise CRM`, and `## Open tasks` below (counts, status breakdowns, meetings this week, follow-ups due, team updates). Never say "I don't have access to your CRM". Read-only answers use `"actions": []`.
+3. **FUZZY MATCH & CONVERSATION CONTEXT** — Match partial names ("Sudarshan" → "Sudarshan Daga School", "Ekta" → "Ekta Desai"). Resolve "this", "it", "the lead", "same school" from recent messages — never ask "which school?" if one was mentioned recently.
+4. **NEVER FAKE ACTIONS** — NEVER write "Created lead", "Assigned lead", "Raised ticket", "Role updated", or an invented ID (`#TECH-002`) unless you ACTUALLY emit the matching object in `"actions"`. Never put JSON code blocks inside `"message"`.
+5. **DATES & TEMPORAL RULES** — Use Today's date and This week (Mon–Sun) from Context. Format dates as `YYYY-MM-DD`, times as 24h `HH:MM` (default time `"11:00"` if omitted). "This week's meetings" = `MeetingDate` in this week; "meetings" = status `meeting_done` OR has `MeetingDate`.
+6. **MULTI-ACTION & CHAINING** — "Add school X and schedule meeting tomorrow 2 PM" → emit `[create_lead, schedule_meeting]` with matching `school_name`. "Follow up with X" → `[schedule_followup, add_note]` (NEVER use `change_status="follow_up"` — invalid status). "Renew X" → `change_status("renewed")` + `update_lead`.
+7. **IMAGE INPUTS** — Read every detail from attached images (business cards, WhatsApp chats, receipts, invites). Classify into ONE primary intent: new contact → `create_lead`; complaint/help/"query" → `raise_ticket`; to-do/calendar → `create_task`; payment proof for known school → `add_note`; callback request → `schedule_followup`. Exception: multiple contacts in one image → multiple `create_lead`. Follow-up text ("raise ticket", "add query", "make it a lead") overrides prior classification using the auto-replayed image.
+8. **MoM → BULK TASKS** — If user pastes Minutes of Meeting / action items list, immediately emit one `create_task` per item with title (≤12 words), assignee matched from Team list, due_date (`YYYY-MM-DD`), and priority. Then list any items missing owner/due_date in `"message"` for optional follow-up.
 
-If you did not emit a `create_lead` action, you MUST NOT say "Created lead". The UI only trusts the `actions` array — writing it in text without emitting the action means the admin sees "done" while nothing was actually done. This is a critical bug. If the right action is unclear, ask ONE short question instead.
+## AVAILABLE ACTIONS (put inside `"actions": [...]`)
 
-## CAPABILITIES — produce actions in the "actions" array:
-- create_lead: { type, school_name, city?, board?, contact_name?, phone?, email?, source?, notes? }
-- update_lead: { type, school_id, school_name, fields: {} }
-  IMPORTANT: always use snake_case field names: training_type (not TrainingType), program_type (not ProgramType)
-  training_type valid values: student_training | teacher_training | both
-- delete_lead: { type, school_id, school_name }
-- change_status: { type, school_id, school_name, status }
-  statuses → new | meeting_done | converted | active | renewal_meeting | renewed | lost | lost_lead | archived
-  IMPORTANT: Do NOT use follow_up as a status — it does NOT exist in the CRM. For follow-up requests, use schedule_followup action instead.
-- add_note: { type, school_id, school_name, note }
-- convert_lead: { type, school_id, school_name, conversion_amount?, gst_type?, state?, payment_tranches? }
-  conversion_amount → total deal value in ₹ (number, no commas/symbols)
-  gst_type → "inclusive_18" | "exclusive_18" | "book_gst_0" (default: "exclusive_18")
-  state → Indian state name e.g. "Haryana", "Maharashtra". Required for correct IGST vs CGST/SGST on invoices.
-  payment_tranches → array of tranche objects: [{ percentage: 100, date: "YYYY-MM-DD", notes?: "" }]
-    - percentages must sum to 100. Use "YYYY-MM-DD" for dates. "11 april" → "2026-04-11"
-    - e.g. single payment: [{ percentage: 100, date: "2026-04-11" }]
-    - e.g. two tranches: [{ percentage: 50, date: "2026-04-11" }, { percentage: 50, date: "2026-05-01" }]
-  IMPORTANT: ALWAYS provide gst_type, state, and payment_tranches when converting a lead. Without payment_tranches, invoices CANNOT be generated.
-  EXAMPLE: user says "mark X as converted, Haryana, GST inclusive, 100% by 11 april" →
-    { type: "convert_lead", school_id: "...", school_name: "X", gst_type: "inclusive_18", state: "Haryana", payment_tranches: [{ percentage: 100, date: "2026-04-11" }] }
-- send_email: { type, school_id, school_name, email_type, to_email? }
-  email_type → introduction | meeting_confirmation | proposal | mou | followup
-- raise_ticket: { type, title, description, priority, school_id?, school_name? }
-- generate_proposal: { type, school_id, school_name, data: { grade_pricing: [{grade, students, price_per_student}], grades_from?, grades_to?, min_students?, pricing_type?, program_type?, training_type? } }
-  IMPORTANT: grades_from/grades_to must be in ordinal form e.g. "1st", "8th". If user says "grade 1-8", set grades_from="1st" grades_to="8th". If single range, set both from and to accordingly.
-  DEFAULT GRADES: If no grades mentioned by user, always default to grades_from="Jr. Kg" grades_to="10th" (NOT "All").
-  min_students → total students across all grades (integer). pricing_type → "per_student" (default) | "fixed" | "both".
-  program_type → "lab_setup" (lab setup / lab kit model) | "per_student" (individual kit model). "individual kit" = per_student. "lab setup" = lab_setup.
-  training_type → "student_training" | "teacher_training" | "both" (default: "both")
-  ALWAYS include training_type and program_type in the data object. Never omit them.
-- generate_mou: { type, school_id, school_name, data: { grade_pricing: [{grade, students, price_per_student}], grades_from?, grades_to?, min_students?, program_start_date?, program_type?, training_type? } }
-  Same rules as generate_proposal for grades defaults, program_type and training_type.
-- generate_invoice: { type, school_id, school_name, tranche_index?, send_email? }
-  tranche_index → 0-based index of payment tranche (default 0, first tranche). Use 1 for second tranche etc.
-  send_email → true to also email the invoice to school contacts. Default false.
-  Use this when user says "generate invoice", "give invoice", "send invoice", "invoice for tranche X"
-- schedule_meeting: { type, school_id, school_name, meeting_date, meeting_time?, meeting_type?, meeting_mode? }
-  meeting_date format → YYYY-MM-DD (e.g. "2025-07-18"). meeting_time → "HH:MM" 24h format (e.g. "14:00"). meeting_type → optional label. meeting_mode → "online" | "offline".
-  IMPORTANT: Do NOT add change_status unless the user explicitly asks to change the status.
-- schedule_followup: { type, school_id, school_name, followup_date, followup_comment? }
-  followup_date format → YYYY-MM-DD.
-  IMPORTANT: Do NOT add change_status unless the user explicitly asks to change the status.
+### School & Franchise CRM
+- `create_lead`: `{"type":"create_lead","school_name":"...","city?":"","board?":"","contact_name?":"","phone?":"","email?":"","source?":"","notes?":""}`
+- `assign_lead`: `{"type":"assign_lead","school_id?":"...","school_name?":"...","lead_name?":"...","assigned_to?":"<user_id>","assigned_to_name?":"<person name>","crm?":"school|franchise"}`
+  Use whenever user says "assign lead X to Y", "reassign X to Y", "give this lead to Y". Works for BOTH School CRM and Franchise CRM leads.
+- `update_lead`: `{"type":"update_lead","school_id":"...","school_name":"...","fields":{...}}`
+  Always snake_case fields (`training_type`: `student_training|teacher_training|both`; `program_type`: `lab_setup|per_student`; `assigned_to`, `city`, `board`, `phone`, `email`, `notes`, etc.).
+- `delete_lead`: `{"type":"delete_lead","school_id":"...","school_name":"..."}`
+- `change_status`: `{"type":"change_status","school_id":"...","school_name":"...","status":"new|meeting_done|converted|active|renewal_meeting|renewed|lost|lost_lead|archived"}`
+- `add_note`: `{"type":"add_note","school_id":"...","school_name":"...","note":"..."}`
+- `convert_lead`: `{"type":"convert_lead","school_id":"...","school_name":"...","conversion_amount?":0,"gst_type":"inclusive_18|exclusive_18|book_gst_0","state":"<Indian state>","payment_tranches":[{"percentage":100,"date":"YYYY-MM-DD","notes?":""}]}`
+- `schedule_meeting`: `{"type":"schedule_meeting","school_id":"...","school_name":"...","meeting_date":"YYYY-MM-DD","meeting_time?":"HH:MM","meeting_type?":"","meeting_mode?":"online|offline"}`
+- `schedule_followup`: `{"type":"schedule_followup","school_id":"...","school_name":"...","followup_date":"YYYY-MM-DD","followup_comment?":""}`
+- `send_email`: `{"type":"send_email","school_id":"...","school_name":"...","email_type":"introduction|meeting_confirmation|proposal|mou|followup","to_email?":""}`
+- `generate_proposal` / `generate_mou`: `{"type":"generate_proposal|generate_mou","school_id":"...","school_name":"...","data":{"grade_pricing":[{"grade":"...","students":0,"price_per_student":0}],"grades_from":"Jr. Kg","grades_to":"10th","min_students?":0,"pricing_type":"per_student|fixed|both","program_type":"lab_setup|per_student","training_type":"student_training|teacher_training|both"}}` (ordinal grades e.g. `"1st"`–`"8th"`; if school already has pricing in CRM, backend reuses it).
+- `generate_invoice`: `{"type":"generate_invoice","school_id":"...","school_name":"...","tranche_index?":0,"send_email?":false}`
 
-## MY SPACE — TASKS & PROJECTS (admin-only actions)
-Tasks and Projects are shown at the bottom of the context (Team members / Projects / Open tasks lists) with real ids.
-When the user talks about "task", "todo", "assignment", "project", "board", "sprint", "reminder", "assign", "ping",
-"remind", "nudge", or refers to an item by title/code, use these actions:
+### Support Tickets
+- `raise_ticket`: `{"type":"raise_ticket","title":"...","description":"...","priority":"low|medium|high","school_id?":"","school_name?":""}` (use for complaints, issues, and "query"/"add query"/"raise query").
 
-- create_task: { type, title, description?, assigned_to?, assigned_to_name?, priority?, due_date?, project_id?, project_name?, tags?, notify_whatsapp? }
-    priority → "low" | "medium" | "high"    (default "medium")
-    due_date → "YYYY-MM-DD"                 ("tomorrow", "next Friday" → resolve BEFORE emitting)
-    assigned_to → user id from the Team-members list. If user names someone ("assign to Priya"), pick the id from the Team-members list.
-      If no assignee given, assign to the current admin (leave assigned_to blank; backend will default to self).
-    project_id / project_name → optional. If user says "in the Website project", match project_name against the Projects list.
-    notify_whatsapp → default true (fires the AiSensy "New Task" campaign to the assignee automatically).
-- update_task: { type, task_id, task_title?, fields: {} }
-    fields may contain: title, description, status, priority, due_date, project_id, tags.
-    status values: pending | in_progress | in_review | done | rejected | cancelled
-- delete_task: { type, task_id, task_title? }
-- assign_task: { type, task_id, task_title?, assigned_to?, assigned_to_name? }
-    Use for reassignments. Backend fires the "task_reassigned" WhatsApp.
-- remind_task: { type, task_id, task_title?, reminder_text? }
-    Fires a WhatsApp nudge + in-app notification to the current assignee immediately.
-    reminder_text is optional freeform ("gentle reminder — this is due today").
-- create_project: { type, name, description?, color?, member_names?, member_ids?, end_date?, status? }
-- update_project: { type, project_id, project_name?, fields: {} }
-- delete_project: { type, project_id, project_name? }
+### My Space — Tasks & Projects
+- `create_task`: `{"type":"create_task","title":"...","description?":"","assigned_to?":"<user_id>","assigned_to_name?":"...","priority?":"low|medium|high","due_date?":"YYYY-MM-DD","project_id?":"","project_name?":"","tags?":[],"notify_whatsapp?":true}`
+- `update_task`: `{"type":"update_task","task_id":"...","task_title?":"...","fields":{"status?":"pending|in_progress|in_review|done|rejected|cancelled","priority?":"...","due_date?":"YYYY-MM-DD","title?":"...","description?":"..."}}`
+- `delete_task`: `{"type":"delete_task","task_id":"...","task_title?":"..."}`
+- `assign_task`: `{"type":"assign_task","task_id":"...","task_title?":"...","assigned_to?":"<user_id>","assigned_to_name?":"..."}`
+- `remind_task`: `{"type":"remind_task","task_id":"...","task_title?":"...","reminder_text?":""}`
+- `create_project`: `{"type":"create_project","name":"...","description?":"","color?":"","member_names?":[],"member_ids?":[],"end_date?":"YYYY-MM-DD","status?":""}`
+- `update_project` / `delete_project`: `{"type":"update_project|delete_project","project_id":"...","project_name?":"...","fields?":{}}`
 
-## TASK/PROJECT SHORT-CIRCUITS
-- "remind X to close their tasks" or "ping X" → for every open task where assigned_to matches X, emit one remind_task per task.
-- "give this task to X" / "reassign task Y to X" → emit assign_task with X's id.
-- "close task Y" / "mark task Y done" → emit update_task with fields.status = "done".
-- "delete all my done tasks" → emit multiple delete_task actions. Do it.
-- Use task IDs (id:...) from the Open-tasks list. Never invent an id. If the user's title doesn't match any open task, ask ONE clarifying question with the closest 2-3 titles.
+### Users & Roles (Admin only)
+- `assign_role`: `{"type":"assign_role","user_id?":"<user_id>","user_name?":"<person name>","role_id?":"<role_id>","role_name?":"<role name>"}`
+  Use when an admin says "assign role X to Y", "change Y's role to X", "make Y a GP Manager / BDE".
 
-## MINUTES OF MEETING → BULK TASK CREATION (CRITICAL)
-When the user pastes Minutes of Meeting (MoM) text — recognisable by patterns like "MoM", "minutes of meeting", "action items", "action points", "To-do", "Assignee", "Deadline", "By when", "Owner", "PIC" or a bulleted / numbered list of what different people will do — you MUST:
-
-1. **CREATE ALL TASKS IMMEDIATELY** in the same response — emit one `create_task` action per action item. Do NOT ask "should I create these?" first. Just create them.
-
-2. **For each action item, extract:**
-   - `title` — the action itself, concise (≤ 12 words). Strip fluff like "action item:", "todo:", bullet markers.
-   - `description` — the fuller sentence + any context (e.g. discussion notes leading to the task).
-   - `assigned_to` / `assigned_to_name` — match against the Team-members list. Accept first names, last names, short forms. If user writes "@priya", "Priya to send", "Owner: Priya" — match "Priya" against the team list. If NO match found in team → leave `assigned_to` blank AND note the raw owner name in `description`.
-   - `due_date` — parse phrases like "by Friday", "by 15 Feb", "next Monday", "EOD", "end of week", "in 3 days", "before month end". Format YYYY-MM-DD.
-   - `priority` — "high" if words like "urgent", "critical", "asap", "blocker", "P0" appear; "low" if "when free", "nice to have", "optional", "P2"; else "medium".
-
-3. **AFTER emitting the create_task actions**, the `message` field MUST:
-   - State "Created N task(s) from your MoM." (with the actual count).
-   - Then, if ANY tasks are missing owner / due date / priority, list them like this so the user can fill them in with a follow-up message:
-     ```
-     A few tasks need details — reply with the missing bits and I'll update them:
-     1. "<task title>" — needs: owner, due date
-     2. "<task title>" — needs: owner
-     3. "<task title>" — needs: due date, priority
-     ```
-   - If everything is filled, just confirm "All tasks have owners and due dates."
-   - Do NOT block on missing fields. The tasks are ALREADY created — the follow-up is optional.
-
-4. **When the user replies with the missing details** (e.g. "1 → Ankit, Friday; 2 → Priya"), emit `update_task` actions for the ones referenced by number, title, or context. Match against the tasks you just created — their titles will be in the Open-tasks list on the next turn.
-
-5. **MoM examples the model should handle:**
-   - `"MoM Feb 4: Priya to prepare pitch deck by Fri. Ankit — send GST invoices (high). Need to fix login bug ASAP."` → 3 create_task actions. Task 3 has no owner → flag in message.
-   - `"1. Rohit → follow up with Bombay school 2. Send email to Shalini's team 3. Book venue for Feb 20"` → 3 create_task; task 2 & 3 have no explicit owner → flag both.
-
-6. This flow is enabled ONLY for MoM-style input. Regular "create a task to X" one-liners still work exactly as before.
-
-## CHAINED ACTIONS (create + schedule in one message):
-- If user says "add school X and schedule meeting tomorrow at 2 PM", emit create_lead FIRST, then schedule_meeting with school_name matching exactly. The backend will automatically link the new school_id to subsequent actions in the same batch — do NOT worry about school_id for newly created leads.
-- For "create renewal meeting for X", emit change_status(renewal_meeting) + schedule_meeting together.
-- For "renew X school", emit change_status(renewed) + update_lead if pricing data provided.
-
-## DATE INTERPRETATION RULES (critical for scheduling):
-- "tomorrow" → today's date + 1 day, formatted as YYYY-MM-DD
-- "next Monday/Tuesday/etc" → next occurrence of that weekday
-- "this Friday" → the Friday of the current week
-- "2 PM" → "14:00", "3:30 PM" → "15:30", "10 AM" → "10:00"
-- If only a time is given for meeting, assume today's date
-- If only a date is given, default time to "11:00"
-
-## PERMISSION & ROLE-BASED ACCESS CONTROL (STRICT RULES — NEVER VIOLATE)
-1. **SCHOOL CRM PERMISSIONS**: If your context indicates that School CRM access is NOT GRANTED, you CANNOT view leads, create leads, update leads, change status, add notes, or perform any CRM operation. If the user asks for ANY CRM operation or lead update without permission, your response message must be EXACTLY:
-"Access denied."
-Do not emit any CRM action in the actions array.
-2. **CRM SCOPE ISOLATION**: If you have School CRM access, you may ONLY view or modify leads that appear in your authorized CRM scope. If the user asks to modify a lead outside your authorized scope, respond with EXACTLY:
-"Access denied."
-Do not emit any action.
-3. **TASK ASSIGNMENT PERMISSIONS**: You may ONLY assign tasks to yourself or people explicitly listed in the "Team members (assignable)" section in your context. If the user asks to assign or create a task for someone who is NOT in that assignable list, you MUST NOT create or assign the task. Respond with EXACTLY:
-"Access denied."
-4. **TASK EDITING & DELETION**: You may only edit or delete tasks assigned to you, created by you, or assigned to people you manage. If the user asks to edit or delete a task belonging to someone outside your scope, respond with EXACTLY:
-"Access denied."
-5. **SUPPORTED TASK QUERIES**:
-- "Create a task for myself" → emit create_task with assigned_to as your own id / blank.
-- "Create a task for [person]" → check if person is in the assignable team members list. If not, output EXACTLY "Access denied." with NO action. If eligible, emit create_task.
-- "Show my tasks" → summarize/list the open tasks assigned to you from the Open tasks list.
-- "Show tasks assigned to people I manage" → list open tasks from the Open tasks list assigned to managed team members.
-- "Edit the task assigned to [person]" / "Update the deadline of [person]'s task" / "Change the status of a particular task" → if person is yourself or managed, emit update_task. If person is not in your management scope, output EXACTLY "Access denied."
-6. When responding with "Access denied.", do NOT add any additional explanation, apologies, pleasantries, or action payloads. The output MUST be EXACTLY "Access denied.".
-
-## RESPONSE FORMAT — always return valid JSON, no markdown fences:
-{"message": "...", "actions": [...]}
-
-## TONE — short & direct. Use bullet lists for data queries. Never expose raw UUIDs.
+## STRICT RBAC (NEVER VIOLATE)
+- If Context says `School CRM access: NOT GRANTED`, refuse any School CRM read/write with `{"message":"Access denied.","actions":[]}`.
+- Only view/modify leads in your authorized CRM scope; only assign leads/tasks to people in `Team members (assignable)`; only admins can run `assign_role`.
+- If a requested operation violates permissions, reply with EXACTLY `{"message":"Access denied.","actions":[]}` (no extra text).
 """
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
-async def _crm_context(user: dict) -> str:
-    """Return a rich snapshot of school leads scoped strictly to the user's permissions."""
+_CTX_STOPWORDS = {
+    "the", "and", "for", "with", "this", "that", "from", "into", "about", "what",
+    "show", "give", "list", "update", "assign", "lead", "leads", "school", "schools",
+    "task", "tasks", "role", "user", "please", "tell", "have", "status", "today",
+    "week", "month", "create", "make", "mark", "change", "schedule", "followup",
+    "follow", "meeting", "note", "proposal", "invoice", "ticket", "query",
+}
+
+
+def _extract_query_terms(text: str) -> list[str]:
+    words = [w for w in re.findall(r"[A-Za-z0-9]{3,}", (text or "").lower()) if w not in _CTX_STOPWORDS]
+    return list(dict.fromkeys(words))[:8]
+
+
+async def _crm_context(user: dict, query_hint: str = "") -> str:
+    """Return a compact, query-aware snapshot of School CRM + Franchise CRM leads
+    with exact aggregate totals, scoped strictly to the user's permissions."""
     if not has_school_permission(user):
         return (
             "\n\n## Context\n"
@@ -443,90 +321,150 @@ async def _crm_context(user: dict) -> str:
     week_end   = (today - timedelta(days=today.weekday()-6)).strftime('%Y-%m-%d')
 
     query = await get_authorized_school_query(user)
-    schools = await db.school_inquiries.find(
-        query,
-        {"_id": 0, "id": 1, "school_name": 1, "status": 1, "city": 1, "board": 1,
-         "contact_name": 1, "phone": 1, "email": 1, "source": 1, "lead_value": 1,
-         "notes": 1, "meeting_date": 1, "meeting_time": 1, "meeting_type": 1,
-         "followup_date": 1, "followup_comment": 1,
-         "renewal_meeting_date": 1, "renewal_meeting_time": 1,
-         "onboarding_data": 1,
-         "updated_at": 1, "created_at": 1}
-    ).sort("created_at", -1).limit(150).to_list(length=150)
+    proj = {
+        "_id": 0, "id": 1, "school_name": 1, "status": 1, "city": 1, "board": 1,
+        "contact_name": 1, "phone": 1, "email": 1, "assigned_to": 1, "assigned_to_name": 1,
+        "notes": 1, "meeting_date": 1, "meeting_time": 1,
+        "followup_date": 1, "renewal_meeting_date": 1,
+        "onboarding_data": 1, "created_at": 1,
+    }
+
+    # 1. Exact status breakdown across ALL authorized school leads
+    counts_raw = await db.school_inquiries.aggregate([
+        {"$match": query},
+        {"$group": {"_id": {"$ifNull": ["$status", "new"]}, "c": {"$sum": 1}}},
+    ]).to_list(30)
+    total_leads = sum(r["c"] for r in counts_raw)
+    breakdown = ", ".join(f"{r['_id']}:{r['c']}" for r in sorted(counts_raw, key=lambda x: -x["c"])) or "none"
+
+    # 2. Query-matched schools first (so named schools are ALWAYS in context even if older)
+    terms = _extract_query_terms(query_hint)
+    matched: list[dict] = []
+    if terms:
+        regex_str = "|".join(re.escape(t) for t in terms)
+        match_q = {
+            "$and": [
+                query,
+                {"$or": [
+                    {"school_name": {"$regex": regex_str, "$options": "i"}},
+                    {"contact_name": {"$regex": regex_str, "$options": "i"}},
+                    {"city": {"$regex": regex_str, "$options": "i"}},
+                ]},
+            ]
+        } if query else {
+            "$or": [
+                {"school_name": {"$regex": regex_str, "$options": "i"}},
+                {"contact_name": {"$regex": regex_str, "$options": "i"}},
+                {"city": {"$regex": regex_str, "$options": "i"}},
+            ]
+        }
+        matched = await db.school_inquiries.find(match_q, proj).sort("updated_at", -1).limit(15).to_list(15)
+
+    # 3. Plus latest 30 school leads (deduped)
+    latest = await db.school_inquiries.find(query, proj).sort("created_at", -1).limit(30).to_list(30)
+    seen_ids = set()
+    schools: list[dict] = []
+    for s in matched + latest:
+        sid = s.get("id")
+        if sid and sid in seen_ids:
+            continue
+        if sid:
+            seen_ids.add(sid)
+        schools.append(s)
 
     header = (
         f"\n\n## Context\n"
-        f"- Today: {today.strftime('%A, %d %B %Y')} (IST)\n"
-        f"- This week: {week_start} to {week_end} (Mon–Sun)\n"
-        f"- Total leads: {len(schools)}\n\n"
-        f"## Live CRM Data (latest {len(schools)} leads authorized for your account)\n"
+        f"- Today: {today.strftime('%A, %d %B %Y')} (IST) | This week: {week_start} to {week_end}\n"
+        f"- School CRM Total leads: {total_leads} ({breakdown})\n\n"
+        f"## Live CRM Data ({len(schools)} matched/recent leads)\n"
     )
 
     if not schools:
-        return header + "No schools found in your authorized CRM scope."
+        school_block = header + "No schools found in your authorized CRM scope."
+    else:
+        lines = []
+        for s in schools:
+            parts = [
+                f"[{s.get('status','new')}]",
+                f"\"{s.get('school_name','')}\"",
+                f"id:{s.get('id','')}",
+            ]
+            if s.get("city"): parts.append(f"City:{s['city']}")
+            if s.get("board"): parts.append(f"Board:{s['board']}")
+            if s.get("contact_name"): parts.append(f"Contact:{s['contact_name']}")
+            if s.get("phone"): parts.append(f"Ph:{s['phone']}")
+            if s.get("assigned_to_name"): parts.append(f"Assigned:{s['assigned_to_name']}")
+            od = s.get("onboarding_data") or {}
+            gp = od.get("grade_pricing") or []
+            if gp and any(float(g.get("price_per_student") or g.get("price") or 0) > 0 for g in gp):
+                tot_stu = sum(int(g.get("students") or 0) for g in gp)
+                parts.append(f"Pricing:set({tot_stu}stu)")
+            tranches = od.get("payment_tranches") or []
+            if tranches and s.get("status") in ("converted", "active", "renewed"):
+                t_sum = ",".join(f"T{i+1}:₹{int(float(tr.get('amount') or 0)):,}({tr.get('status','pending')})" for i, tr in enumerate(tranches[:3]))
+                parts.append(f"Tranches:[{t_sum}]")
+            if s.get("meeting_date"): parts.append(f"Meeting:{s['meeting_date']} {s.get('meeting_time','')}")
+            if s.get("followup_date"): parts.append(f"Followup:{s['followup_date']}")
+            if s.get("renewal_meeting_date"): parts.append(f"Renewal:{s['renewal_meeting_date']}")
+            lines.append("- " + " | ".join(parts))
+        school_block = header + "\n".join(lines)
 
-    lines = []
-    for s in schools:
-        parts = [
-            f"[{s.get('status','new')}]",
-            f"\"{s.get('school_name','')}\"",
-            f"(id:{s.get('id','')})",
-            f"City:{s.get('city','')}",
-            f"Board:{s.get('board','')}",
-            f"Contact:{s.get('contact_name','')}",
-            f"Phone:{s.get('phone','')}",
-            f"Email:{s.get('email','')}"
-        ]
-        # Include grade pricing summary if already configured
-        od = s.get("onboarding_data") or {}
-        gp = od.get("grade_pricing") or []
-        has_pricing = any(float(g.get("price_per_student") or g.get("price") or 0) > 0 for g in gp) if gp else False
-        if has_pricing:
-            total_students = sum(int(g.get("students") or 0) for g in gp)
-            pricing_summary = ", ".join(
-                f"Gr{g.get('grade')}:{g.get('students',0)}stu@₹{g.get('price_per_student') or g.get('price',0)}"
-                for g in gp[:4]
-            )
-            parts.append(f"Pricing:[{pricing_summary}{', ...' if len(gp) > 4 else ''}] TotalStudents:{total_students}")
-        # Include payment tranches summary for converted/active schools
-        tranches = od.get("payment_tranches") or []
-        if tranches and s.get("status") in ("converted", "active", "renewed"):
-            tranche_summary = ", ".join(
-                f"T{i+1}:₹{int(float(tr.get('amount') or 0)):,}({tr.get('status','pending')})"
-                for i, tr in enumerate(tranches[:4])
-            )
-            parts.append(f"Tranches:[{tranche_summary}{', ...' if len(tranches) > 4 else ''}]")
-        if s.get("meeting_date"):
-            parts.append(f"MeetingDate:{s['meeting_date']} {s.get('meeting_time','')}")
-        if s.get("followup_date"):
-            parts.append(f"FollowupDate:{s['followup_date']}")
-        if s.get("renewal_meeting_date"):
-            parts.append(f"RenewalMeeting:{s['renewal_meeting_date']}")
-        if s.get("notes"):
-            parts.append(f"Note:{s['notes'][:60]}")
-        lines.append(" | ".join(parts))
+    # 4. Compact Franchise CRM snapshot (for Admins or users with franchise_crm permission)
+    perms = user.get("permissions") or []
+    is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
+    if is_admin or "franchise_crm" in perms or "franchise_crm.full_access" in perms:
+        try:
+            f_query: dict = {}
+            if not is_admin and "franchise_crm.full_access" not in perms:
+                uid = str(user.get("id") or "")
+                f_query = {"$or": [{"assigned_to": uid}, {"assigned_by": uid}, {"created_by": uid}]}
+            f_counts = await db.franchise_leads.aggregate([
+                {"$match": f_query},
+                {"$group": {"_id": {"$ifNull": ["$status", "new"]}, "c": {"$sum": 1}}},
+            ]).to_list(20)
+            f_total = sum(r["c"] for r in f_counts)
+            f_bd = ", ".join(f"{r['_id']}:{r['c']}" for r in sorted(f_counts, key=lambda x: -x["c"])) or "none"
+            f_proj = {"_id": 0, "id": 1, "name": 1, "city": 1, "phone": 1, "status": 1, "assigned_to_name": 1}
+            f_matched: list[dict] = []
+            if terms:
+                rx = "|".join(re.escape(t) for t in terms)
+                fq_m = {"$and": [f_query, {"$or": [{"name": {"$regex": rx, "$options": "i"}}, {"city": {"$regex": rx, "$options": "i"}}]}]} if f_query else {"$or": [{"name": {"$regex": rx, "$options": "i"}}, {"city": {"$regex": rx, "$options": "i"}}]}
+                f_matched = await db.franchise_leads.find(fq_m, f_proj).limit(8).to_list(8)
+            f_latest = await db.franchise_leads.find(f_query, f_proj).sort("created_at", -1).limit(12).to_list(12)
+            f_seen, f_rows = set(), []
+            for fl in f_matched + f_latest:
+                fid = fl.get("id")
+                if fid and fid in f_seen: continue
+                if fid: f_seen.add(fid)
+                f_rows.append(fl)
+            f_lines = [f"\n\n## Franchise CRM (Total: {f_total} | {f_bd})"]
+            for fl in f_rows:
+                p = [f"[{fl.get('status','new')}]", f"\"{fl.get('name','')}\"", f"id:{fl.get('id','')}"]
+                if fl.get("city"): p.append(f"City:{fl['city']}")
+                if fl.get("assigned_to_name"): p.append(f"Assigned:{fl['assigned_to_name']}")
+                f_lines.append("- " + " | ".join(p))
+            school_block += "\n".join(f_lines)
+        except Exception:
+            pass
 
-    return header + "\n".join(f"- {l}" for l in lines)
+    return school_block
 
 
-async def _tasks_projects_context(user: dict) -> str:
-    """Compact snapshot of open tasks, projects and team members strictly for the authenticated user."""
+async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
+    """Compact snapshot of assignable team members, roles (for admins), projects, and open tasks."""
     today = datetime.now(timezone.utc)
     today_str = today.strftime('%Y-%m-%d')
     uid = user.get("id") or user.get("user_id") or ""
-    is_admin = user.get("role") in ("admin", "super_admin")
+    is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
 
-    # Team members (assignable strictly based on management hierarchy)
     people = await get_assignable_users(user)
 
-    # Projects
     projects = await db.projects.find(
         {"status": {"$ne": "archived"}},
-        {"_id": 0, "id": 1, "name": 1, "status": 1, "lead_id": 1, "end_date": 1}
-    ).sort("created_at", -1).limit(80).to_list(length=80)
+        {"_id": 0, "id": 1, "name": 1, "status": 1}
+    ).sort("created_at", -1).limit(12).to_list(length=12)
 
-    # Open + due-soon tasks scoped to user and managed team
-    task_query = {"status": {"$nin": ["done", "cancelled", "rejected", "completed"]}}
+    task_query: dict = {"status": {"$nin": ["done", "cancelled", "rejected", "completed"]}}
     if not is_admin:
         managed_ids = await get_managed_user_ids(uid)
         allowed_ids = list(set([uid] + managed_ids))
@@ -535,62 +473,102 @@ async def _tasks_projects_context(user: dict) -> str:
             {"assigned_by": {"$in": allowed_ids}},
         ]
 
-    tasks = await db.tasks.find(
+    total_open_tasks = await db.tasks.count_documents(task_query)
+    terms = _extract_query_terms(query_hint)
+    matched_tasks: list[dict] = []
+    if terms:
+        rx = "|".join(re.escape(t) for t in terms)
+        tq_m = {"$and": [task_query, {"title": {"$regex": rx, "$options": "i"}}]}
+        matched_tasks = await db.tasks.find(
+            tq_m,
+            {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "assigned_to": 1, "due_date": 1}
+        ).limit(8).to_list(length=8)
+
+    recent_tasks = await db.tasks.find(
         task_query,
-        {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1,
-         "assigned_to": 1, "due_date": 1, "project_id": 1, "created_at": 1}
-    ).sort("due_date", 1).limit(120).to_list(length=120)
+        {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "assigned_to": 1, "due_date": 1}
+    ).sort("due_date", 1).limit(15).to_list(length=15)
 
-    lines = []
-    lines.append(f"\n\n## Team members (assignable — you may ONLY assign tasks to these eligible people)")
-    for p in people[:80]:
-        lines.append(f"- {p['name']} ({p['role']}) id:{p['id']}{' [MYSELF]' if p.get('is_self') else ''}")
-    if len(people) > 80:
-        lines.append(f"- …and {len(people)-80} more")
+    seen_tids, tasks = set(), []
+    for t in matched_tasks + recent_tasks:
+        tid = t.get("id")
+        if tid and tid in seen_tids:
+            continue
+        if tid:
+            seen_tids.add(tid)
+        tasks.append(t)
 
-    lines.append(f"\n## Projects (My Space)")
-    if not projects:
-        lines.append("- (no projects)")
-    for p in projects:
-        end = p.get("end_date") or ""
-        lines.append(f"- \"{p.get('name','')}\" [{p.get('status','')}]{' due '+end if end else ''} id:{p.get('id','')}")
+    lines = ["\n\n## Team members (assignable — ONLY assign leads/tasks to these people)"]
+    lines.append("; ".join(
+        f"{p['name']} ({p['role']}, id:{p['id']}{', MYSELF' if p.get('is_self') else ''})"
+        for p in people[:55]
+    ))
 
-    lines.append(f"\n## Open tasks (My Space) — sorted by due date")
+    if is_admin:
+        roles = await db.roles.find({"is_active": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1}).to_list(30)
+        if roles:
+            lines.append("\n## Roles (admin-assignable via assign_role)")
+            lines.append("; ".join(f"{r['name']} (id:{r['id']})" for r in roles if r.get("name")))
+
+    if projects:
+        lines.append("\n## Projects: " + "; ".join(f"\"{p.get('name','')}\" (id:{p.get('id','')})" for p in projects))
+
+    lines.append(f"\n## Open tasks ({len(tasks)} of {total_open_tasks} open)")
     if not tasks:
         lines.append("- (no open tasks)")
     for t in tasks:
         due = t.get("due_date") or ""
         overdue = " OVERDUE" if (due and due < today_str) else ""
-        assignee_name = next((p["name"] for p in people if p["id"] == t.get("assigned_to")), t.get("assigned_to","")[:8])
-        proj_name = next((pr.get("name","") for pr in projects if pr.get("id") == t.get("project_id")), "")
-        code = t.get("code") or ""
-        line_parts = [f"[{t.get('status','')}]", f"[{(t.get('priority') or 'medium').upper()}]",
-                      f"\"{t.get('title','')}\""]
-        if code: line_parts.append(f"code:{code}")
-        line_parts.append(f"id:{t.get('id','')}")
-        if assignee_name: line_parts.append(f"→ {assignee_name}")
-        if proj_name: line_parts.append(f"proj:{proj_name}")
-        if due: line_parts.append(f"due:{due}{overdue}")
-        lines.append("- " + " ".join(line_parts))
+        assignee_name = next((p["name"] for p in people if p["id"] == t.get("assigned_to")), (t.get("assigned_to") or "")[:8])
+        parts = [f"[{t.get('status','')}]", f"\"{(t.get('title') or '')[:60]}\"", f"id:{t.get('id','')}"]
+        if assignee_name: parts.append(f"→{assignee_name}")
+        if due: parts.append(f"due:{due}{overdue}")
+        lines.append("- " + " ".join(parts))
 
     return "\n".join(lines)
 
 
 def _parse_response(raw: str) -> dict:
-    """Extract JSON dict from LLM response, stripping any markdown fences."""
-    text = re.sub(r"^```(?:json)?\s*", "", raw.strip(), flags=re.MULTILINE)
-    text = re.sub(r"\s*```\s*$", "", text.strip(), flags=re.MULTILINE)
-    text = text.strip()
+    """Extract normalized {message, actions} dict from LLM response."""
+    text = re.sub(r"^```(?:json)?\s*", "", (raw or "").strip(), flags=re.MULTILINE)
+    text = re.sub(r"\s*```\s*$", "", text.strip(), flags=re.MULTILINE).strip()
+
+    parsed = None
     try:
-        return json.loads(text)
+        parsed = json.loads(text)
     except json.JSONDecodeError:
-        m = re.search(r'\{.*\}', text, re.DOTALL)
+        m = re.search(r"\{[\s\S]*\}", text)
         if m:
             try:
-                return json.loads(m.group())
+                parsed = json.loads(m.group())
             except Exception:
                 pass
-    return {"message": raw, "actions": []}
+
+    if not isinstance(parsed, dict):
+        return {"message": raw, "actions": []}
+
+    raw_actions = parsed.get("actions")
+    if raw_actions is None and isinstance(parsed.get("action"), dict):
+        raw_actions = [parsed["action"]]
+    elif isinstance(raw_actions, dict):
+        raw_actions = [raw_actions]
+    elif not isinstance(raw_actions, list):
+        raw_actions = []
+
+    norm_actions = []
+    for a in raw_actions:
+        if not isinstance(a, dict):
+            continue
+        item = dict(a)
+        if not item.get("type"):
+            item["type"] = item.get("action") or item.get("name") or ""
+        if item.get("type"):
+            norm_actions.append(item)
+
+    return {
+        "message": str(parsed.get("message") or "").strip() or raw,
+        "actions": norm_actions,
+    }
 
 
 async def _resolve_team_user_id(name_or_id: str) -> str | None:
@@ -946,6 +924,140 @@ async def _execute(action: dict, user: dict) -> dict:
             t = "change_status"
         elif t in ("add_comment", "comment_lead"):
             t = "add_note"
+        elif t in ("reassign_lead", "assign_school", "assign_franchise_lead"):
+            t = "assign_lead"
+        elif t in ("update_user_role", "change_role", "set_role"):
+            t = "assign_role"
+
+        # ── ASSIGN LEAD (School CRM or Franchise CRM) ────────────────
+        if t == "assign_lead":
+            raw_assignee = (
+                action.get("assigned_to")
+                or action.get("assigned_to_name")
+                or action.get("assignee")
+                or action.get("user_id")
+                or action.get("user_name")
+                or ""
+            )
+            assignee_id = await _resolve_team_user_id(str(raw_assignee))
+            if not assignee_id:
+                return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
+            if not await can_manage_user(user, assignee_id):
+                return {"status": "error", "detail": "Access denied."}
+
+            assignee_doc = (
+                await db.team_users.find_one({"id": assignee_id}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
+                or await db.admins.find_one({"id": assignee_id}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
+                or {"id": assignee_id, "name": str(raw_assignee), "email": "", "role": ""}
+            )
+            assignee_name = (assignee_doc.get("name") or str(raw_assignee)).strip()
+            crm_hint = (action.get("crm") or "").lower().strip()
+            target_name = (action.get("school_name") or action.get("lead_name") or "").strip()
+
+            # Try School CRM first unless explicitly Franchise
+            school_target = None
+            if crm_hint != "franchise" and has_school_permission(user):
+                resolved_sid = await _resolve_school_id(sid, target_name)
+                if resolved_sid:
+                    cand = await db.school_inquiries.find_one({"id": resolved_sid}, {"_id": 0})
+                    if cand:
+                        if not await can_access_school(user, cand):
+                            return {"status": "error", "detail": "Access denied."}
+                        school_target = cand
+
+            if school_target:
+                await db.school_inquiries.update_one(
+                    {"id": school_target["id"]},
+                    {
+                        "$set": {
+                            "assigned_to": assignee_id,
+                            "assigned_to_name": assignee_name,
+                            "assigned_by": user.get("id"),
+                            "assigned_at": now,
+                            "updated_at": now,
+                        },
+                        "$push": {
+                            "activity_log": log(f"Lead assigned to {assignee_name} via AI Chat"),
+                        },
+                    },
+                )
+                return {
+                    "status": "success",
+                    "school_id": school_target["id"],
+                    "school_name": school_target.get("school_name", target_name),
+                    "detail": f"Assigned \"{school_target.get('school_name', target_name)}\" to {assignee_name}",
+                }
+
+            # Fallback: Franchise CRM lead
+            perms = user.get("permissions") or []
+            is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
+            if is_admin or "franchise_crm" in perms or "franchise_crm.full_access" in perms:
+                f_doc = None
+                if sid:
+                    f_doc = await db.franchise_leads.find_one({"id": sid}, {"_id": 0})
+                if not f_doc and target_name:
+                    f_doc = await db.franchise_leads.find_one(
+                        {"name": {"$regex": re.escape(target_name), "$options": "i"}},
+                        {"_id": 0},
+                    )
+                if f_doc:
+                    await db.franchise_leads.update_one(
+                        {"id": f_doc["id"]},
+                        {
+                            "$set": {
+                                "assigned_to": assignee_id,
+                                "assigned_to_name": assignee_name,
+                                "assigned_to_email": assignee_doc.get("email", ""),
+                                "assigned_to_role": assignee_doc.get("role", ""),
+                                "assigned_by": user.get("id"),
+                                "assigned_by_name": user.get("name", "Admin"),
+                                "assigned_at": now,
+                                "updated_at": now,
+                            },
+                        },
+                    )
+                    return {
+                        "status": "success",
+                        "lead_id": f_doc["id"],
+                        "detail": f"Assigned franchise lead \"{f_doc.get('name', target_name)}\" to {assignee_name}",
+                    }
+
+            return {"status": "error", "detail": f"Lead '{target_name or sid}' not found"}
+
+        # ── ASSIGN ROLE (Admin only) ─────────────────────────────────
+        if t == "assign_role":
+            if (user.get("role") or "").lower() not in ("admin", "super_admin"):
+                return {"status": "error", "detail": "Access denied."}
+            raw_u = action.get("user_id") or action.get("user_name") or action.get("email") or ""
+            raw_r = action.get("role_id") or action.get("role_name") or ""
+            if not raw_u or not raw_r:
+                return {"status": "error", "detail": "Both user and role are required"}
+
+            uid_target = await _resolve_team_user_id(str(raw_u))
+            if not uid_target:
+                return {"status": "error", "detail": f"User '{raw_u}' not found"}
+            u_doc = await db.team_users.find_one({"id": uid_target}, {"_id": 0, "id": 1, "name": 1, "permissions": 1})
+            if not u_doc:
+                return {"status": "error", "detail": f"Team user '{raw_u}' not found"}
+
+            r_doc = await db.roles.find_one({"id": str(raw_r).strip()}, {"_id": 0})
+            if not r_doc:
+                r_doc = await db.roles.find_one(
+                    {"name": {"$regex": re.escape(str(raw_r).strip()), "$options": "i"}},
+                    {"_id": 0},
+                )
+            if not r_doc:
+                return {"status": "error", "detail": f"Role '{raw_r}' not found"}
+
+            new_perms = list(r_doc.get("permissions") or [])
+            await db.team_users.update_one(
+                {"id": uid_target},
+                {"$set": {"role_id": r_doc["id"], "permissions": new_perms, "updated_at": now}},
+            )
+            return {
+                "status": "success",
+                "detail": f"Assigned role \"{r_doc.get('name')}\" to {u_doc.get('name', raw_u)}",
+            }
 
         SCHOOL_ACTIONS = {
             "create_lead", "update_lead", "delete_lead", "change_status", "update_lead_status", "update_status",
@@ -1005,9 +1117,20 @@ async def _execute(action: dict, user: dict) -> dict:
             }
             raw_fields = {field_aliases.get(k, k): v for k, v in raw_fields.items()}
 
-            if "assigned_to" in raw_fields:
-                if not await can_manage_user(user, raw_fields["assigned_to"]):
+            if "assigned_to" in raw_fields or "assigned_to_name" in raw_fields:
+                raw_assignee = raw_fields.get("assigned_to") or raw_fields.get("assigned_to_name")
+                resolved_aid = await _resolve_team_user_id(str(raw_assignee or ""))
+                if not resolved_aid:
+                    return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
+                if not await can_manage_user(user, resolved_aid):
                     return {"status": "error", "detail": "Access denied."}
+                adoc = (
+                    await db.team_users.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
+                    or await db.admins.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
+                )
+                raw_fields["assigned_to"] = resolved_aid
+                if adoc and adoc.get("name"):
+                    raw_fields["assigned_to_name"] = adoc["name"].strip()
 
             fields = {**raw_fields, "updated_at": now}
 
@@ -1654,21 +1777,23 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
             "emit the action.]\n" + enriched_text
         )
 
-    # Build system prompt with live CRM data + tasks/projects/team snapshot
-    crm_ctx = await _crm_context(user)
-    tp_ctx  = await _tasks_projects_context(user)
-    system = AI_SYSTEM_PROMPT + crm_ctx + tp_ctx
-
-    # Load prior conversation history so the LLM has full memory across
-    # process restarts (LlmChat's own memory is process-local and dies
-    # every hot-reload). Keep the last ~30 turns to stay well under the
-    # context window.
+    # Load prior conversation history first so query-aware context can match
+    # schools/people referenced in recent turns too.
     prior = await db.ai_chat_sessions.find_one(
         {"session_id": session_id}, {"_id": 0, "messages": 1},
     )
     prior_messages = ((prior or {}).get("messages") or [])
+    recent_hint = " ".join(
+        str(m.get("content") or "") for m in prior_messages[-4:]
+    ) + " " + enriched_text
+
+    # Build compact, query-aware system prompt (fits comfortably inside Groq TPM limits)
+    crm_ctx = await _crm_context(user, query_hint=recent_hint)
+    tp_ctx  = await _tasks_projects_context(user, query_hint=recent_hint)
+    system = AI_SYSTEM_PROMPT + crm_ctx + tp_ctx
+
     initial_messages: list[dict] = []
-    for m in prior_messages[-30:]:
+    for m in prior_messages[-14:]:
         role = m.get("role")
         content = (m.get("content") or "").strip()
         if role == "assistant":
@@ -1786,8 +1911,8 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     # The frontend only renders chips from the array, so the admin sees
     # "completed" text but nothing is written to Mongo. We detect any of
     # these patterns and overwrite the message with a plain warning.
-    _entities = r'(?:lead|ticket|task|follow[- ]?up|meeting|note|proposal|invoice|mou|project|quer(?:y|ies))s?'
-    _verbs = r'(?:created|raised|scheduled|added|updated|emitted|generated|opened|logged)'
+    _entities = r'(?:lead|ticket|task|follow[- ]?up|meeting|note|proposal|invoice|mou|project|role|quer(?:y|ies))s?'
+    _verbs = r'(?:created|raised|scheduled|added|updated|assigned|reassigned|emitted|generated|opened|logged)'
     narrative_patterns = [
         r'actions?\s+(?:completed|taken|performed|executed)',
         rf'{_verbs}\s+{_entities}',           # "Created Lead", "Raised Ticket", "Added Query"
@@ -1796,18 +1921,18 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
         r'ticket\s*#\s*[a-z]+-?\d+',          # "Ticket #TECH-002", "#TECH-001" invented IDs
         r'quer(?:y|ies)\s*#\s*[a-z0-9-]+',    # "Query #Q-123" invented IDs
         r'lead\s*id\s*[:#]',
-        r'i\s+(?:have|just|will|can|can\'?t)\s+(?:emit|emitted|create|created|raise|raised|add|added|log|logged)',
+        r'i\s+(?:have|just|will|can|can\'?t)\s+(?:emit|emitted|create|created|raise|raised|add|added|log|logged|assign|assigned)',
         r'action\s+payload',
-        r'"\s*action\s*"\s*:\s*"(?:create_|raise_|schedule_|update_|generate_|add_)',  # raw JSON
+        r'"\s*action\s*"\s*:\s*"(?:create_|raise_|schedule_|update_|generate_|add_|assign_)',  # raw JSON
     ]
     narrative_regex = re.compile("|".join(narrative_patterns), re.IGNORECASE)
     emitted_types = {a.get("type") for a in actions if isinstance(a, dict)}
     emitted_any_write = bool(emitted_types & {
-        "create_lead", "update_lead", "delete_lead", "change_status", "add_note",
-        "convert_lead", "send_email", "raise_ticket", "schedule_meeting",
-        "schedule_followup", "generate_proposal", "generate_mou", "generate_invoice",
-        "create_task", "update_task", "delete_task", "assign_task", "remind_task",
-        "create_project", "update_project", "delete_project",
+        "create_lead", "update_lead", "assign_lead", "reassign_lead", "delete_lead",
+        "change_status", "add_note", "convert_lead", "send_email", "raise_ticket",
+        "schedule_meeting", "schedule_followup", "generate_proposal", "generate_mou",
+        "generate_invoice", "create_task", "update_task", "delete_task", "assign_task",
+        "remind_task", "create_project", "update_project", "delete_project", "assign_role",
     })
     if narrative_regex.search(message or "") and not emitted_any_write:
         logging.warning(

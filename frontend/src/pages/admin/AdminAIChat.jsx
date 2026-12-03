@@ -23,6 +23,7 @@ function getAuthHeaders() {
 const ACTION_CFG = {
   create_lead:       { label: 'Lead Created',        Icon: Building2,     cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
   update_lead:       { label: 'Lead Updated',        Icon: Building2,     cls: 'bg-blue-50 border-blue-200 text-blue-800' },
+  assign_lead:       { label: 'Lead Assigned',       Icon: UserCheck,     cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
   delete_lead:       { label: 'Lead Deleted',        Icon: Building2,     cls: 'bg-red-50 border-red-200 text-red-800' },
   change_status:     { label: 'Status Changed',      Icon: Tag,           cls: 'bg-violet-50 border-violet-200 text-violet-800' },
   add_note:          { label: 'Note Added',          Icon: StickyNote,    cls: 'bg-amber-50 border-amber-200 text-amber-800' },
@@ -34,6 +35,11 @@ const ACTION_CFG = {
   generate_invoice:  { label: 'Invoice Generated',   Icon: FileText,      cls: 'bg-green-50 border-green-200 text-green-800' },
   schedule_meeting:  { label: 'Meeting Scheduled',   Icon: Calendar,      cls: 'bg-teal-50 border-teal-200 text-teal-800' },
   schedule_followup: { label: 'Follow-up Scheduled', Icon: CalendarCheck, cls: 'bg-cyan-50 border-cyan-200 text-cyan-800' },
+  assign_role:       { label: 'Role Assigned',       Icon: UserCheck,     cls: 'bg-indigo-50 border-indigo-200 text-indigo-800' },
+  create_task:       { label: 'Task Created',        Icon: CheckCircle,   cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+  update_task:       { label: 'Task Updated',        Icon: CheckCircle,   cls: 'bg-blue-50 border-blue-200 text-blue-800' },
+  assign_task:       { label: 'Task Assigned',       Icon: UserCheck,     cls: 'bg-violet-50 border-violet-200 text-violet-800' },
+  remind_task:       { label: 'Reminder Sent',       Icon: CalendarCheck, cls: 'bg-amber-50 border-amber-200 text-amber-800' },
 };
 
 function ActionCard({ action, onGeneratePDF }) {

@@ -210,7 +210,13 @@ def _build_groq_messages(
     messages: List[dict] = []
     sys_txt = (system_message or "").strip()
     if max_system_chars and len(sys_txt) > max_system_chars:
-        sys_txt = sys_txt[:max_system_chars] + "\n...[trimmed for token limit]"
+        head_len = int(max_system_chars * 0.72)
+        tail_len = max_system_chars - head_len
+        sys_txt = (
+            sys_txt[:head_len]
+            + "\n...[middle context trimmed for token limit]...\n"
+            + sys_txt[-tail_len:]
+        )
     if require_json and "json" not in sys_txt.lower() and "json" not in (user_text or "").lower():
         sys_txt = (sys_txt + "\nRespond with valid JSON only.").strip()
     if sys_txt:
@@ -325,7 +331,12 @@ async def groq_chat(
             if resp.status_code == 200:
                 choices = resp.json().get("choices") or []
                 content = (choices[0].get("message", {}).get("content") or "").strip() if choices else ""
-                return _strip_reasoning_tags(content)
+                cleaned = _strip_reasoning_tags(content)
+                if cleaned:
+                    return cleaned
+                last_error = f"groq/{model}: empty content in 200 response"
+                logger.warning("Groq returned empty content on %s — trying next model", model)
+                continue
 
             err_msg = _parse_api_error(resp)
 
@@ -333,14 +344,14 @@ async def groq_chat(
             if resp.status_code == 413 or "too large" in err_msg.lower() or "tokens per minute" in err_msg.lower():
                 trimmed_payload = {
                     **payload,
-                    "max_tokens": min(max_output_tokens, 1024),
+                    "max_tokens": min(max_output_tokens, 2048),
                     "messages": _build_groq_messages(
                         system_message=system_message,
                         history=(history or [])[-6:],
                         user_text=user_text,
                         images=images,
                         require_json=require_json,
-                        max_system_chars=10000,
+                        max_system_chars=14000,
                     ),
                 }
                 try:
@@ -348,7 +359,9 @@ async def groq_chat(
                     if retry_resp.status_code == 200:
                         choices = retry_resp.json().get("choices") or []
                         content = (choices[0].get("message", {}).get("content") or "").strip() if choices else ""
-                        return _strip_reasoning_tags(content)
+                        cleaned = _strip_reasoning_tags(content)
+                        if cleaned:
+                            return cleaned
                     err_msg = _parse_api_error(retry_resp)
                 except Exception as e:
                     err_msg = f"retry network error ({e})"
