@@ -211,14 +211,8 @@ const AdminLayout = ({ children, title }) => {
               <Link
                 key={item.path}
                 to={item.path}
-                onMouseEnter={() => {
-                  // Preload heavy lazy route JS bundles on hover so clicks open immediately
-                  if (item.path === '/admin/support') import('./AdminSupportUnified').catch(() => {});
-                  else if (item.path === '/admin/schools') import('./AdminSchoolCRM').catch(() => {});
-                  else if (item.path === '/admin/files' || item.path === '/admin/file-management') import('./AdminFileManagement').catch(() => {});
-                  else if (item.path === '/admin/ai-chat') import('./AdminAIChat').catch(() => {});
-                  else if (item.path === '/admin/orders') import('./AdminOrders').catch(() => {});
-                }}
+                onMouseEnter={() => preloadAdminRoute(item.path, getAuthHeaders)}
+                onFocus={() => preloadAdminRoute(item.path, getAuthHeaders)}
                 onClick={() => setSidebarOpen(false)}
                 className={`admin-nav-item ${(location.pathname === item.path || (item.path === '/admin/my-space' && ['/admin/tasks', '/admin/projects', '/admin/me/performance'].includes(location.pathname))) ? 'active' : ''}`}
                 data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}
@@ -277,13 +271,56 @@ const AdminLayout = ({ children, title }) => {
   );
 };
 
+const preloadedChunks = new Set();
+const ROUTE_PRELOADERS = {
+  '/admin/support': () => import('./AdminSupportUnified'),
+  '/admin/schools': () => import('./AdminSchoolCRM'),
+  '/admin/file-management': () => import('./AdminFileManagement'),
+  '/admin/expenses': () => import('./AdminExpenses'),
+  '/admin/orders': () => import('./AdminOrders'),
+  '/admin/ai-chat': () => import('./AdminAIChat'),
+  '/admin/students': () => import('./AdminStudentCRM'),
+  '/admin/educators': () => import('./AdminEducators'),
+  '/admin/competitions': () => import('./AdminCompetitions'),
+  '/admin/growth-partners': () => import('./AdminGrowthPartners'),
+  '/admin/franchise-crm': () => import('./AdminFranchiseCRM'),
+  '/admin/users': () => import('./AdminUsers'),
+  '/admin/reports': () => import('./AdminReports'),
+  '/admin/settings': () => import('./AdminSettings'),
+  '/admin/my-space': () => import('./AdminMySpace'),
+  '/admin/central-database': () => import('./AdminCentralDatabase'),
+  '/admin/team-applications': () => import('./AdminTeamApplications'),
+  '/admin/success-stories': () => import('./AdminSuccessStories'),
+};
+
+const preloadAdminRoute = (path, getAuthHeaders) => {
+  // 1. Preload lazy React JS bundle once per session
+  const loader = ROUTE_PRELOADERS[path];
+  if (loader && !preloadedChunks.has(path)) {
+    preloadedChunks.add(path);
+    loader().catch(() => preloadedChunks.delete(path));
+  }
+  // 2. Warm in-memory API cache on hover for heavy pages (deduped by apiCache)
+  const headers = getAuthHeaders ? getAuthHeaders() : {};
+  if (!headers.Authorization) return;
+  if (path === '/admin/expenses' && !hasCachedData('/school-expenses', { paginated: true, page: 1, limit: 50 })) {
+    fetchClient.get(`${API}/school-expenses?paginated=true&page=1&limit=50`, { headers }).catch(() => {});
+  } else if (path === '/admin/schools' && !hasCachedData('/schools/inquiries')) {
+    fetchClient.get(`${API}/schools/inquiries`, { headers }).catch(() => {});
+  } else if (path === '/admin/file-management' && !hasCachedData('/file-management/items', { scope: 'all' })) {
+    fetchClient.get(`${API}/file-management/items`, { headers, params: { scope: 'all' } }).catch(() => {});
+  } else if (path === '/admin/support' && !hasCachedData('/support/queries', { limit: 250 })) {
+    fetchClient.get(`${API}/support/queries`, { headers, params: { limit: 250 } }).catch(() => {});
+  }
+};
+
 // ── Notification bell ────────────────────────────────────────────────────────
 const NotificationBell = () => {
   const { getAuthHeaders } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState([]);
-  const [unread, setUnread] = useState(0);
+  const [items, setItems] = useState(() => getCachedData('/notifications', { limit: 20 }) || []);
+  const [unread, setUnread] = useState(() => getCachedData('/notifications/unread-count')?.count || 0);
 
   const load = useCallback(async () => {
     try {

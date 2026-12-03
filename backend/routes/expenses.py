@@ -5,6 +5,7 @@ Endpoints: /school-expenses/*, /expenses/*
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional, List
 from datetime import datetime, timezone
+import asyncio
 import uuid
 import httpx
 import os
@@ -43,6 +44,67 @@ async def get_school_expense_categories(user: dict = Depends(get_current_user)):
     return EXPENSE_CATEGORIES
 
 
+def _strip_huge_url_expr(field: str) -> dict:
+    """Strip inline base64 `data:` URIs and >500-char URL blobs INSIDE MongoDB
+    before sending over the wire (legacy expense docs had up to 2 MB base64 files)."""
+    ref = f"${field}"
+    return {
+        "$cond": [
+            {
+                "$and": [
+                    {"$eq": [{"$type": ref}, "string"]},
+                    {
+                        "$or": [
+                            {"$gt": [{"$strLenCP": ref}, 500]},
+                            {"$eq": [{"$substrCP": [ref, 0, 5]}, "data:"]},
+                        ]
+                    },
+                ]
+            },
+            "",
+            ref,
+        ]
+    }
+
+
+def _clean_expense_list_stages() -> list:
+    """MongoDB aggregation stages that sanitize multi-MB base64 fields server-side."""
+    return [
+        {"$project": {"_id": 0}},
+        {"$set": {
+            "invoice_file_url": _strip_huge_url_expr("invoice_file_url"),
+            "logistics_bill_url": _strip_huge_url_expr("logistics_bill_url"),
+            "delivery_proof_url": _strip_huge_url_expr("delivery_proof_url"),
+            "po_pdf_url": _strip_huge_url_expr("po_pdf_url"),
+            "attachments": {
+                "$cond": [
+                    {"$isArray": "$attachments"},
+                    {
+                        "$filter": {
+                            "input": "$attachments",
+                            "as": "att",
+                            "cond": {
+                                "$not": {
+                                    "$and": [
+                                        {"$eq": [{"$type": "$$att.url"}, "string"]},
+                                        {
+                                            "$or": [
+                                                {"$gt": [{"$strLenCP": "$$att.url"}, 500]},
+                                                {"$eq": [{"$substrCP": ["$$att.url", 0, 5]}, "data:"]},
+                                            ]
+                                        },
+                                    ]
+                                }
+                            },
+                        }
+                    },
+                    "$attachments",
+                ]
+            },
+        }},
+    ]
+
+
 @router.get("/school-expenses")
 async def get_all_school_expenses(
     school_id: Optional[str] = None,
@@ -50,26 +112,21 @@ async def get_all_school_expenses(
     category: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    search: Optional[str] = None,
+    page: Optional[int] = None,
+    paginated: bool = False,
     limit: int = 1000,
     skip: int = 0,
     user: dict = Depends(get_current_user)
 ):
-    """Get all expenses with optional filters.
+    """Get school expenses with optional filters & server-side pagination.
 
-    Performance: the previous implementation pulled up to 1000 full documents
-    (each with description, file URLs, GST breakdowns, …) and sorted by
-    `expense_date` in-memory because no index existed for that field. As the
-    collection grew this caused multi-second initial loads on /admin/expenses.
-
-    Fix: ensure an index on `expense_date` exists on first call (idempotent —
-    `create_index` is a no-op when the index already exists) and accept
-    `limit` / `skip` so the frontend can paginate.
-
-    Project mapping (2026-07-22): callers can filter by `project_id`.
-    Expenses without a `project_id` are treated as "General" and never
-    surface in project-scoped listings.
+    Strips multi-MB legacy base64 `data:` URIs INSIDE MongoDB before wire transfer
+    (reduces 71+ MB collection scans to ~18 KB per 50-row page).
+    When `paginated=true` (or `page` is passed), returns `{items, total, page, limit, total_pages}`.
+    Otherwise returns the plain list for backwards compatibility.
     """
-    query = {}
+    query: dict = {}
     if school_id:
         query["school_id"] = school_id
     if project_id:
@@ -83,41 +140,55 @@ async def get_all_school_expenses(
             query["expense_date"]["$lte"] = end_date
         else:
             query["expense_date"] = {"$lte": end_date}
+    if search and search.strip():
+        rx = {"$regex": re.escape(search.strip()), "$options": "i"}
+        search_or = [
+            {"school_name": rx},
+            {"description": rx},
+            {"vendor_name": rx},
+            {"invoice_number": rx},
+            {"po_number": rx},
+            {"project_name": rx},
+            {"category_name": rx},
+        ]
+        if query:
+            query = {"$and": [query, {"$or": search_or}]}
+        else:
+            query = {"$or": search_or}
 
+    use_pagination = paginated or page is not None
+    safe_limit = max(1, min(int(limit), 1000))
+    if use_pagination:
+        safe_page = max(1, int(page or 1))
+        safe_skip = (safe_page - 1) * safe_limit
+    else:
+        safe_page = 1
+        safe_skip = max(0, int(skip))
 
-    cursor = (
-        db.school_expenses
-        .find(query, {"_id": 0})
-        .sort("expense_date", -1)
-        .skip(max(0, int(skip)))
-        .limit(max(1, min(int(limit), 1000)))
-    )
-    docs = await cursor.to_list(length=max(1, min(int(limit), 1000)))
+    pipeline = [
+        {"$match": query},
+        {"$sort": {"expense_date": -1, "created_at": -1}},
+        {"$skip": safe_skip},
+        {"$limit": safe_limit},
+        *_clean_expense_list_stages(),
+    ]
 
-    # PERF: legacy rows sometimes stored file uploads as base64 `data:` URIs
-    # directly on the document (some going into the MB range each). The
-    # frontend already ignores anything that doesn't start with `http`, but
-    # shipping those bytes over the wire was causing multi-megabyte payloads
-    # and multi-second list loads on /admin/expenses. Strip them here so the
-    # table endpoint stays lean; individual detail views can fetch the raw
-    # doc if we ever need it.
-    _URL_FIELDS = ("invoice_file_url", "logistics_bill_url", "delivery_proof_url", "po_pdf_url")
-    for d in docs:
-        for f in _URL_FIELDS:
-            v = d.get(f)
-            if isinstance(v, str) and (v.startswith("data:") or len(v) > 500):
-                d[f] = ""
-        atts = d.get("attachments")
-        if isinstance(atts, list) and atts:
-            d["attachments"] = [
-                a for a in atts
-                if not (
-                    isinstance(a, dict)
-                    and isinstance(a.get("url"), str)
-                    and (a["url"].startswith("data:") or len(a["url"]) > 500)
-                )
-            ]
-    return docs
+    if use_pagination:
+        docs, total = await asyncio.gather(
+            db.school_expenses.aggregate(pipeline).to_list(safe_limit),
+            db.school_expenses.count_documents(query),
+        )
+        total_pages = max(1, (total + safe_limit - 1) // safe_limit)
+        return {
+            "items": docs,
+            "expenses": docs,
+            "total": total,
+            "page": safe_page,
+            "limit": safe_limit,
+            "total_pages": total_pages,
+        }
+
+    return await db.school_expenses.aggregate(pipeline).to_list(safe_limit)
 
 
 @router.get("/school-expenses/summary")
@@ -125,54 +196,57 @@ async def get_school_expenses_summary(
     school_id: Optional[str] = None,
     user: dict = Depends(get_current_user)
 ):
-    """Get expense summary by school and category"""
-    query = {}
+    """Get expense summary by school and category (computed server-side in MongoDB)."""
+    query: dict = {}
     if school_id:
         query["school_id"] = school_id
-    
-    docs = await db.school_expenses.find(
-        query,
-        {"_id": 0, "school_id": 1, "school_name": 1, "category": 1, "amount": 1}
-    ).to_list(5000)
-    
-    # Organize by school
+
+    pipeline = [
+        {"$match": query},
+        {
+            "$group": {
+                "_id": {
+                    "school_id": {"$ifNull": ["$school_id", "unknown"]},
+                    "category": {"$ifNull": ["$category", "other"]},
+                },
+                "school_name": {"$first": {"$ifNull": ["$school_name", "Unknown School"]}},
+                "amount": {"$sum": {"$toDouble": {"$ifNull": ["$amount", 0]}}},
+                "count": {"$sum": 1},
+            }
+        },
+    ]
+    rows = await db.school_expenses.aggregate(pipeline).to_list(5000)
+
     schools_summary = {}
-    for r in docs:
-        sid = r.get("school_id") or "unknown"
+    for r in rows:
+        sid = r["_id"]["school_id"] or "unknown"
         sname = r.get("school_name") or "Unknown School"
-        category = r.get("category") or "other"
-        amount = float(r.get("amount") or 0.0)
-        
+        cat = r["_id"]["category"] or "other"
+        amt = float(r.get("amount") or 0.0)
+        cnt = int(r.get("count") or 0)
+
         if sid not in schools_summary:
             schools_summary[sid] = {
                 "school_id": sid,
                 "school_name": sname,
                 "total_expenses": 0.0,
-                "by_category": {}
+                "by_category": {},
             }
-        
-        if category not in schools_summary[sid]["by_category"]:
-            schools_summary[sid]["by_category"][category] = {
-                "amount": 0.0,
-                "count": 0
-            }
-        
-        schools_summary[sid]["by_category"][category]["amount"] += amount
-        schools_summary[sid]["by_category"][category]["count"] += 1
-        schools_summary[sid]["total_expenses"] += amount
+        schools_summary[sid]["by_category"][cat] = {
+            "amount": round(amt, 2),
+            "count": cnt,
+        }
+        schools_summary[sid]["total_expenses"] += amt
 
-    # Sort schools by name for consistent presentation and round amounts
     sorted_schools = sorted(schools_summary.values(), key=lambda s: (s.get("school_name") or "").lower())
     for s in sorted_schools:
         s["total_expenses"] = round(s["total_expenses"], 2)
-        for cat_info in s["by_category"].values():
-            cat_info["amount"] = round(cat_info["amount"], 2)
-    
+
     grand_total = round(sum(s["total_expenses"] for s in sorted_schools), 2)
-    
+
     return {
         "grand_total": grand_total,
-        "schools": sorted_schools
+        "schools": sorted_schools,
     }
 
 

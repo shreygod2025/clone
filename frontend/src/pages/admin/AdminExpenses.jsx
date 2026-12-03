@@ -58,11 +58,20 @@ const AdminExpenses = () => {
   const [activeTab, setActiveTab] = useState(defaultTab); // 'expenses' | 'pnl'
   const [pnlData, setPnlData] = useState(null);
   const [pnlLoading, setPnlLoading] = useState(false);
-  const [loading, setLoading] = useState(() => !hasCachedData('/school-expenses'));
-  const [expenses, setExpenses] = useState(() => {
-    const cached = getCachedData('/school-expenses');
-    return Array.isArray(cached) ? cached : (cached?.expenses || []);
-  });
+  const PAGE_SIZE = 50;
+  const [page, setPage] = useState(1);
+  const initialExpensesCache = getCachedData('/school-expenses', { paginated: true, page: 1, limit: PAGE_SIZE });
+  const initialExpensesList = Array.isArray(initialExpensesCache)
+    ? initialExpensesCache
+    : (initialExpensesCache?.items || initialExpensesCache?.expenses || []);
+  const [loading, setLoading] = useState(!initialExpensesCache);
+  const [expenses, setExpenses] = useState(initialExpensesList);
+  const [totalExpenses, setTotalExpenses] = useState(
+    initialExpensesCache?.total ?? initialExpensesList.length
+  );
+  const [totalPages, setTotalPages] = useState(
+    initialExpensesCache?.total_pages ?? 1
+  );
   const [summary, setSummary] = useState(() => getCachedData('/school-expenses/summary') || { grand_total: 0, schools: [] });
   const [categories, setCategories] = useState(() => getCachedData('/school-expenses/categories') || []);
   const [schools, setSchools] = useState(() => {
@@ -79,6 +88,7 @@ const AdminExpenses = () => {
     end_date: ''
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
   const [schoolSearch, setSchoolSearch] = useState('');
   const [showSchoolDropdown, setShowSchoolDropdown] = useState(false);
@@ -125,10 +135,24 @@ const AdminExpenses = () => {
   // and used to render the linked-project chip on each expense row.
   const [projects, setProjects] = useState(() => getCachedData('/projects?status=active') || []);
 
+  // Debounce search text before querying server-side pagination
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [filters]);
+
   useEffect(() => {
     fetchData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters]);
+  }, [filters, page, debouncedSearch]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -143,20 +167,26 @@ const AdminExpenses = () => {
   const fetchData = async (options = {}) => {
     const force = options?.force === true;
     try {
-      // Only show full blocking loading spinner if no cached data exists or explicit refresh was forced
-      if (!hasCachedData('/school-expenses') || force) {
-        setLoading(true);
-      }
-      const headers = getAuthHeaders();
-
-      // Build expense query params
+      // Build expense query params (paginated: 50 rows per page)
       const params = new URLSearchParams();
+      params.append('paginated', 'true');
+      params.append('page', String(page));
+      params.append('limit', String(PAGE_SIZE));
       if (filters.school_id) params.append('school_id', filters.school_id);
       if (filters.project_id) params.append('project_id', filters.project_id);
       if (filters.category) params.append('category', filters.category);
       if (filters.start_date) params.append('start_date', filters.start_date);
       if (filters.end_date) params.append('end_date', filters.end_date);
+      if (debouncedSearch) params.append('search', debouncedSearch);
+      const expUrl = `${API}/school-expenses?${params.toString()}`;
       const summaryQuery = filters.school_id ? `?school_id=${filters.school_id}` : '';
+
+      // Only show full blocking loading spinner if no cached data exists for this page or explicit refresh was forced
+      if (!hasCachedData(expUrl) || force) {
+        setLoading(true);
+      }
+      const headers = getAuthHeaders();
+      const reqOpts = force ? { headers, skipCache: true } : { headers };
 
       // Run all API calls in parallel for faster load with defense-in-depth fallbacks
       const [catRes, schoolsRes, expRes, summaryRes, projectsRes] = await Promise.all([
@@ -168,14 +198,11 @@ const AdminExpenses = () => {
           console.warn('Failed to fetch schools list:', err);
           return { data: [] };
         }),
-        fetchClient.get(`${API}/school-expenses?${params.toString()}`, { headers }),
-        fetchClient.get(`${API}/school-expenses/summary${summaryQuery}`, { headers }).catch(err => {
+        fetchClient.get(expUrl, reqOpts),
+        fetchClient.get(`${API}/school-expenses/summary${summaryQuery}`, reqOpts).catch(err => {
           console.warn('Failed to fetch summary:', err);
           return { data: { grand_total: 0, schools: [] } };
         }),
-        // Active projects for the mapping dropdown. Silent-swallow errors so
-        // the expenses page still renders if projects service is temporarily
-        // unavailable (defence in depth).
         fetchClient.get(`${API}/projects?status=active`, { headers }).catch(() => ({ data: [] })),
       ]);
 
@@ -187,8 +214,11 @@ const AdminExpenses = () => {
       const projectsList = Array.isArray(projectsRes.data) ? projectsRes.data : [];
       setProjects(projectsList);
 
-      const expenseData = Array.isArray(expRes.data) ? expRes.data : (expRes.data?.expenses || []);
+      const rawExp = expRes.data;
+      const expenseData = Array.isArray(rawExp) ? rawExp : (rawExp?.items || rawExp?.expenses || []);
       setExpenses(expenseData);
+      setTotalExpenses(Array.isArray(rawExp) ? expenseData.length : (rawExp?.total ?? expenseData.length));
+      setTotalPages(Array.isArray(rawExp) ? 1 : (rawExp?.total_pages ?? 1));
       setSelectedIds([]);
 
       setSummary(summaryRes.data || { grand_total: 0, schools: [] });
@@ -905,6 +935,36 @@ const AdminExpenses = () => {
             </tbody>
           </table>
         </div>
+        {totalExpenses > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 bg-slate-50/70 text-sm">
+            <span className="text-slate-600">
+              Showing <strong>{Math.min((page - 1) * PAGE_SIZE + 1, totalExpenses)}</strong>–<strong>{Math.min(page * PAGE_SIZE, totalExpenses)}</strong> of <strong>{totalExpenses}</strong> expenses
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                data-testid="expenses-prev-page"
+              >
+                Previous
+              </Button>
+              <span className="text-xs font-medium text-slate-700 px-2">
+                Page {page} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                data-testid="expenses-next-page"
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Add/Edit Expense Modal */}

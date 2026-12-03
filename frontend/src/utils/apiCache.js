@@ -14,6 +14,7 @@
  */
 
 const cache = new Map();
+const inFlightGets = new Map();
 
 // Default cache TTL: 10 minutes (auto-invalidated immediately on POST/PUT/PATCH/DELETE)
 export const DEFAULT_CACHE_TTL = 10 * 60 * 1000;
@@ -198,6 +199,7 @@ export function invalidateCache(pattern) {
  */
 export function clearCache() {
   cache.clear();
+  inFlightGets.clear();
 }
 
 /**
@@ -216,6 +218,34 @@ export function getCacheSize() {
  */
 export function setupFetchCache(httpClient) {
   if (!httpClient || !httpClient.interceptors) return;
+
+  // Deduplicate concurrent identical GET requests (e.g. sidebar hover prefetch + page mount)
+  const origGet = httpClient.get?.bind(httpClient);
+  if (origGet) {
+    httpClient.get = (url, config = {}) => {
+      const skipCache =
+        config?.skipCache === true ||
+        config?.headers?.['Cache-Control'] === 'no-cache' ||
+        config?.headers?.['x-refresh'] === 'true' ||
+        Boolean(config?.params?._refresh) ||
+        (config?.responseType && !['json', 'text', ''].includes(config.responseType));
+      const isUncacheable = UNCACHEABLE_PATTERNS.some(p => p.test(url || ''));
+      if (!skipCache && !isUncacheable) {
+        const key = normalizeCacheKey(url, config?.params);
+        if (key && inFlightGets.has(key)) {
+          return inFlightGets.get(key);
+        }
+        if (key && !hasCachedData(key)) {
+          const promise = origGet(url, config).finally(() => {
+            inFlightGets.delete(key);
+          });
+          inFlightGets.set(key, promise);
+          return promise;
+        }
+      }
+      return origGet(url, config);
+    };
+  }
 
   // Request interceptor: Serve fresh cached responses immediately
   httpClient.interceptors.request.use((config) => {
