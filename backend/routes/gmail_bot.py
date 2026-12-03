@@ -543,11 +543,11 @@ ABSOLUTE RULES:
 async def _ai_generate_ack(
     *, first_name: str, ticket_number: int, subject: str, body: str
 ) -> Optional[str]:
-    """Generate a personalised acknowledgment email body using Gemini.
+    """Generate a personalised acknowledgment email body using Groq.
     Returns the body string on success, or None to let the caller fall back to
     the static template."""
-    from routes.gemini_client import gemini_chat, has_llm_api_key
-    if not has_llm_api_key():
+    from routes.groq_client import groq_chat, has_groq_api_key
+    if not has_groq_api_key():
         return None
 
     body_trim = (body or "")[:2500]
@@ -558,7 +558,7 @@ async def _ai_generate_ack(
         f"---\n{body_trim}\n"
     )
     try:
-        raw = (await gemini_chat(
+        raw = (await groq_chat(
             user_text=text,
             system_message=AI_ACK_PROMPT,
             temperature=0.3,
@@ -778,16 +778,16 @@ async def _classify_email(subject: str, sender: str, body: str) -> dict:
         "priority": "normal",
         "subject_summary": (subject or "")[:80],
     }
-    from routes.gemini_client import gemini_chat, has_llm_api_key
-    if not has_llm_api_key():
-        logger.warning("GROQ_API_KEY / GEMINI_API_KEY not set — using fallback classification")
+    from routes.groq_client import groq_chat, has_groq_api_key
+    if not has_groq_api_key():
+        logger.warning("GROQ_API_KEY not set — using fallback classification")
         return fallback
 
     body_trim = (body or "")[:3000]
     text = f"From: {sender}\nSubject: {subject}\n---\n{body_trim}\n"
 
     try:
-        raw = await gemini_chat(
+        raw = await groq_chat(
             user_text=text,
             system_message=CLASSIFIER_PROMPT,
             response_mime_type="application/json",

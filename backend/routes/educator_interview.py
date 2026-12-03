@@ -85,9 +85,9 @@ RUBRIC_BUCKETS = {
 
 # ── Helper: AI scoring of a single answer ─────────────────────────────────
 async def _score_answer_with_ai(question_text: str, answer_text: str, category: str) -> dict:
-    """Returns {score_0_to_10, reasoning, confidence_signal} via Gemini."""
+    """Returns {score_0_to_10, reasoning, confidence_signal} via Groq."""
     try:
-        from routes.gemini_client import gemini_chat
+        from routes.groq_client import groq_chat
         sys_msg = (
             "You are an experienced HR interviewer at OLL — a kids' robotics & coding education company. "
             "Score the candidate's spoken answer to a single interview question. "
@@ -102,7 +102,7 @@ async def _score_answer_with_ai(question_text: str, answer_text: str, category: 
             f"Candidate answer (transcribed from audio): \"\"\"{answer_text}\"\"\"\n\n"
             "Return JSON only."
         )
-        raw = await gemini_chat(
+        raw = await groq_chat(
             user_text=prompt,
             system_message=sys_msg,
             response_mime_type="application/json",
@@ -140,13 +140,13 @@ async def _score_answer_with_ai(question_text: str, answer_text: str, category: 
         return {"score": baseline, "reasoning": f"Auto-scored fallback ({words} words)", "signals": {}}
 
 
-# ── Audio STT helper (via Gemini native multimodal audio) ──────────────────
+# ── Audio STT helper (via Groq Whisper v3 Turbo) ──────────────────────────
 async def _transcribe_audio(file_bytes: bytes, filename: str) -> str:
     try:
-        from routes.gemini_client import gemini_transcribe_audio
-        return await gemini_transcribe_audio(file_bytes, filename or "audio.webm")
+        from routes.groq_client import groq_transcribe_audio
+        return await groq_transcribe_audio(file_bytes, filename or "audio.webm")
     except Exception as e:
-        logging.error(f"[Interview] Gemini STT failed: {e}")
+        logging.error(f"[Interview] Groq STT failed: {e}")
         return ""
 
 

@@ -956,7 +956,7 @@ async def _find_canonical_answer(nq: str) -> Optional[str]:
 
 @router.post("/faq-chat", response_model=FaqChatReply)
 async def faq_chat(req: FaqChatRequest, request: Request):
-    from routes.gemini_client import gemini_chat, has_llm_api_key
+    from routes.groq_client import groq_chat, has_groq_api_key
 
     t0 = _time.time()
 
@@ -1032,8 +1032,8 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     user_tickets_block = await _fetch_user_tickets_block(request.headers.get("authorization"))
     system = await _build_system_prompt(user_tickets_block=user_tickets_block, topics=topics)
 
-    if not has_llm_api_key():
-        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable (missing GROQ_API_KEY / GEMINI_API_KEY)")
+    if not has_groq_api_key():
+        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable (missing GROQ_API_KEY)")
 
     history_msgs = [
         {"role": m["role"], "content": m["content"]}
@@ -1041,7 +1041,7 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     ]
 
     try:
-        reply = await gemini_chat(
+        reply = await groq_chat(
             user_text=req.message,
             system_message=system,
             history=history_msgs,

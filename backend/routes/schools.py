@@ -1769,10 +1769,10 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         if not followup_date:
             raise HTTPException(status_code=400, detail="Followup date is required")
         
-        # Generate AI email content via Groq / Gemini
-        from routes.gemini_client import gemini_chat, has_llm_api_key
-        if not has_llm_api_key():
-            raise HTTPException(status_code=503, detail="LLM service not configured (missing GROQ_API_KEY / GEMINI_API_KEY)")
+        # Generate AI email content via Groq
+        from routes.groq_client import groq_chat, has_groq_api_key
+        if not has_groq_api_key():
+            raise HTTPException(status_code=503, detail="LLM service not configured (missing GROQ_API_KEY)")
         
         programs_str = ", ".join(programs) if programs else "skill education programs"
         
@@ -1800,7 +1800,7 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         Write ONLY the email body (no subject line, no signature - just the greeting and body text).
         Start with "Dear {contact_name}," and end before the signature."""
         
-        ai_email_content = await gemini_chat(
+        ai_email_content = await groq_chat(
             user_text=prompt,
             system_message=sys_prompt,
             temperature=0.4,

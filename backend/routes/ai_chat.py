@@ -1587,7 +1587,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     round-tripping through FastAPI. Returns
     ``{"session_id", "message", "actions"}``.
     """
-    from routes.gemini_client import gemini_chat, GeminiConfigError, GeminiAPIError
+    from routes.groq_client import groq_chat, GroqConfigError, GroqAPIError
 
 
     # ── Pronoun resolution: inject last-mentioned school into message ──────
@@ -1734,7 +1734,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
             f"no markdown, no plain prose, no code fences.]\n{enriched_text}"
         )
 
-    # LLM call via Google Gemini (supports both text + native image vision + JSON output).
+    # LLM call via Groq API (supports text, Llama 4 Scout vision, and JSON output).
     image_parts = []
     for att in (attachments or []):
         ctype = (att.get("content_type") or "image/png").strip() or "image/png"
@@ -1749,7 +1749,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
         image_parts.append({"content_type": ctype, "data_base64": data_b64})
 
     try:
-        raw = await gemini_chat(
+        raw = await groq_chat(
             user_text=enriched_text,
             system_message=system,
             history=initial_messages or None,
@@ -1759,13 +1759,13 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
             max_output_tokens=4096,
             timeout=60.0,
         )
-    except GeminiConfigError:
+    except GroqConfigError:
         raise HTTPException(
             status_code=503,
-            detail="AI Chat is not configured on the server yet (missing GROQ_API_KEY / GEMINI_API_KEY).",
+            detail="AI Chat is not configured on the server yet (missing GROQ_API_KEY).",
         )
-    except GeminiAPIError as e:
-        logging.error("AI Chat Gemini call failed: %s", e)
+    except GroqAPIError as e:
+        logging.error("AI Chat Groq call failed: %s", e)
         short_err = str(e).split("\n")[0][:180]
         raise HTTPException(
             status_code=503,
