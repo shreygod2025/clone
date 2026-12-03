@@ -1318,11 +1318,9 @@ async def get_inquiry_queries(
     query = {}
     if inquiry_type:
         query["inquiry_type"] = inquiry_type
-    if status:
-        query["status"] = status
     
     # Non-admin / non-support users can only see queries assigned to them, where they are viewers, or created by them
-    from .support import has_full_support_access, build_support_list_pipeline
+    from .support import has_full_support_access, fetch_support_collection_for_list
     user_id = user.get("id") or user.get("email")
     
     if not has_full_support_access(user):
@@ -1341,8 +1339,7 @@ async def get_inquiry_queries(
         else:
             query = user_filter
     
-    pipeline = build_support_list_pipeline(query, limit)
-    return await db.inquiry_queries.aggregate(pipeline).to_list(limit)
+    return await fetch_support_collection_for_list(db.inquiry_queries, query, status, limit)
 
 @router.patch("/inquiry/leads/{lead_id}")
 async def update_inquiry_lead(lead_id: str, data: dict, user: dict = Depends(get_current_user)):

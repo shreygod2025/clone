@@ -214,6 +214,32 @@ def build_support_list_pipeline(query: dict, limit: int) -> list:
     ]
 
 
+async def fetch_support_collection_for_list(collection, base_query: dict, status: Optional[str], limit: int) -> list:
+    """Fetch Support Center list items without EVER dropping open/in_progress/on_hold/overdue tickets.
+    When no explicit `status` filter is supplied, fetches ALL active tickets in parallel with
+    the most recent `limit` closed/resolved tickets (so high recent closed volume can never
+    push older active/on-hold tickets out of the response)."""
+    if status:
+        q = dict(base_query)
+        q["status"] = status
+        return await collection.aggregate(build_support_list_pipeline(q, limit)).to_list(limit)
+
+    active_filter = {"status": {"$nin": ["resolved", "closed"]}}
+    closed_filter = {"status": {"$in": ["resolved", "closed"]}}
+    if base_query:
+        active_q = {"$and": [base_query, active_filter]}
+        closed_q = {"$and": [base_query, closed_filter]}
+    else:
+        active_q = active_filter
+        closed_q = closed_filter
+
+    active_docs, closed_docs = await asyncio.gather(
+        collection.aggregate(build_support_list_pipeline(active_q, 500)).to_list(500),
+        collection.aggregate(build_support_list_pipeline(closed_q, limit)).to_list(limit),
+    )
+    return active_docs + closed_docs
+
+
 @router.get("/support/queries")
 async def get_support_queries(
     status: Optional[str] = None,
@@ -224,8 +250,6 @@ async def get_support_queries(
 ):
     """Get support queries - filters by assigned_to OR viewers for non-admin/non-support users"""
     query = {}
-    if status:
-        query["status"] = status
     
     # If my_tickets is true or user lacks full support queue access, scope to their own tickets
     user_id = user.get("id") or user.get("email")
@@ -241,9 +265,7 @@ async def get_support_queries(
     elif assigned_to:
         query["assigned_to"] = assigned_to
         
-    pipeline = build_support_list_pipeline(query, limit)
-    queries = await db.support_queries.aggregate(pipeline).to_list(limit)
-    return queries
+    return await fetch_support_collection_for_list(db.support_queries, query, status, limit)
 
 @router.patch("/support/queries/{query_id}")
 async def update_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
@@ -1030,9 +1052,9 @@ async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get
 @router.delete("/support/queries/{query_id}")
 async def delete_support_query(query_id: str, user: dict = Depends(get_current_user)):
     """Delete a support query"""
-    # Only admin can delete
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Only admins can delete queries")
+    # Allow admins and full-support-access users (e.g. Operations Head / Customer Support / support.view_all)
+    if not has_full_support_access(user):
+        raise HTTPException(status_code=403, detail="Only admins or support managers can delete queries")
     
     result = await db.support_tickets.delete_one({"id": query_id})
     if result.deleted_count == 0:
@@ -1640,8 +1662,8 @@ async def raise_po_for_support_query(query_id: str, data: dict, user: dict = Dep
     Used when a kit component is missing / damaged / delayed and needs replacement.
     Looks up the query across support_queries / support_tickets / inquiry_queries.
     """
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    if not has_full_support_access(user):
+        raise HTTPException(status_code=403, detail="Admin or support access required")
 
     delivery_date = data.get("delivery_date")
     products = data.get("products") or []
