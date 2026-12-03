@@ -30,6 +30,8 @@ const ACTION_CFG = {
   convert_lead:      { label: 'Lead Converted',      Icon: UserCheck,     cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
   send_email:        { label: 'Email Sent',          Icon: Mail,          cls: 'bg-sky-50 border-sky-200 text-sky-800' },
   raise_ticket:      { label: 'Ticket Raised',       Icon: Ticket,        cls: 'bg-orange-50 border-orange-200 text-orange-800' },
+  assign_ticket:     { label: 'Ticket Assigned',     Icon: Ticket,        cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+  update_ticket:     { label: 'Ticket Updated',      Icon: Ticket,        cls: 'bg-blue-50 border-blue-200 text-blue-800' },
   generate_proposal: { label: 'Proposal PDF',        Icon: FileText,      cls: 'bg-indigo-50 border-indigo-200 text-indigo-800' },
   generate_mou:      { label: 'MOU PDF',             Icon: FileText,      cls: 'bg-purple-50 border-purple-200 text-purple-800' },
   generate_invoice:  { label: 'Invoice Generated',   Icon: FileText,      cls: 'bg-green-50 border-green-200 text-green-800' },

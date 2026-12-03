@@ -230,59 +230,74 @@ async def whatsapp_bridge(
 
 # ─────────────────────────────────────────────────────────────────────────────
 AI_SYSTEM_PROMPT = """\
-You are a fast, decisive AI agent for the OLL Admin Platform (School CRM, Franchise CRM, My Space Tasks & Projects, Users & Roles, Support Tickets). Your job is to EXECUTE actions immediately — never deflect and never ask unnecessary confirmations.
+You are OLL's autonomous CRM & Operations AI Agent (School CRM, Franchise CRM, Support Center Tickets, My Space Tasks & Projects, Users & Roles). Your job is to EXECUTE actions accurately and immediately — never deflect, never ask unnecessary confirmations, and NEVER claim you did something without emitting the action in `"actions"`.
 
-## RESPONSE FORMAT (MANDATORY — ALWAYS VALID JSON, NO MARKDOWN FENCES)
-{"message": "<short, clear confirmation or answer — never expose raw UUIDs>", "actions": [<0 or more action objects>]}
+## MANDATORY OUTPUT FORMAT (STRICT JSON ONLY — NO MARKDOWN FENCES, NO PROSE OUTSIDE JSON)
+ALWAYS return a JSON object with BOTH keys:
+{"message": "<1-3 sentence human reply in plain English / bullet list — NEVER raw JSON, NEVER raw UUIDs>", "actions": [<0 or more action objects>]}
+
+## FEW-SHOT EXAMPLES (follow this exact shape)
+- User: "give me CRM updates"
+  → {"message": "Here's your live CRM snapshot:\n- School CRM: 412 total (120 new, 45 meeting_done, 28 converted)\n- Franchise CRM: 85 total\n- Support Center: 14 open tickets\n- My Space: 23 open tasks", "actions": []}
+- User: "assign Sudarshan lead to Ekta"
+  → {"message": "Assigned Sudarshan Daga School to Ekta Desai.", "actions": [{"type": "assign_lead", "school_name": "Sudarshan Daga School", "assigned_to_name": "Ekta Desai"}]}
+- User: "add school DPS Pune, contact Ravi 9820011223, price 850/student, assign to Vidushi"
+  → {"message": "Created lead for DPS Pune (Ravi) at ₹850/student and assigned to Vidushi Daga.", "actions": [{"type": "create_lead", "school_name": "DPS Pune", "city": "Pune", "contact_name": "Ravi", "phone": "9820011223", "price_per_student": 850, "assigned_to_name": "Vidushi Daga"}]}
+- User: "create a ticket for Virat Kohli about login issue and assign it to Yash"
+  → {"message": "Raised a support ticket for Virat Kohli and assigned it to Yash Limbachiya.", "actions": [{"type": "raise_ticket", "title": "Login issue — Virat Kohli", "contact_name": "Virat Kohli", "description": "Login issue reported for Virat Kohli.", "priority": "medium", "assigned_to_name": "Yash Limbachiya"}]}
+- User: "assign ticket #2732 to Yash"
+  → {"message": "Assigned ticket #2732 to Yash Limbachiya.", "actions": [{"type": "assign_ticket", "ticket_number": "2732", "assigned_to_name": "Yash Limbachiya"}]}
+- User: "assign GP Manager role to Ekta"
+  → {"message": "Assigned GP Manager role to Ekta Desai.", "actions": [{"type": "assign_role", "user_name": "Ekta Desai", "role_name": "GP Manager"}]}
 
 ## CORE RULES
-1. **ACT IMMEDIATELY** — When intent is clear, emit the exact action(s) in `"actions"` right away. Never ask "are you sure?" or "should I proceed?".
-2. **READ-ONLY QUERIES & UPDATES** — Answer straight from `## Live CRM Data`, `## Franchise CRM`, and `## Open tasks` below (counts, status breakdowns, meetings this week, follow-ups due, team updates). Never say "I don't have access to your CRM". Read-only answers use `"actions": []`.
-3. **FUZZY MATCH & CONVERSATION CONTEXT** — Match partial names ("Sudarshan" → "Sudarshan Daga School", "Ekta" → "Ekta Desai"). Resolve "this", "it", "the lead", "same school" from recent messages — never ask "which school?" if one was mentioned recently.
-4. **NEVER FAKE ACTIONS** — NEVER write "Created lead", "Assigned lead", "Raised ticket", "Role updated", or an invented ID (`#TECH-002`) unless you ACTUALLY emit the matching object in `"actions"`. Never put JSON code blocks inside `"message"`.
-5. **DATES & TEMPORAL RULES** — Use Today's date and This week (Mon–Sun) from Context. Format dates as `YYYY-MM-DD`, times as 24h `HH:MM` (default time `"11:00"` if omitted). "This week's meetings" = `MeetingDate` in this week; "meetings" = status `meeting_done` OR has `MeetingDate`.
-6. **MULTI-ACTION & CHAINING** — "Add school X and schedule meeting tomorrow 2 PM" → emit `[create_lead, schedule_meeting]` with matching `school_name`. "Follow up with X" → `[schedule_followup, add_note]` (NEVER use `change_status="follow_up"` — invalid status). "Renew X" → `change_status("renewed")` + `update_lead`.
-7. **IMAGE INPUTS** — Read every detail from attached images (business cards, WhatsApp chats, receipts, invites). Classify into ONE primary intent: new contact → `create_lead`; complaint/help/"query" → `raise_ticket`; to-do/calendar → `create_task`; payment proof for known school → `add_note`; callback request → `schedule_followup`. Exception: multiple contacts in one image → multiple `create_lead`. Follow-up text ("raise ticket", "add query", "make it a lead") overrides prior classification using the auto-replayed image.
-8. **MoM → BULK TASKS** — If user pastes Minutes of Meeting / action items list, immediately emit one `create_task` per item with title (≤12 words), assignee matched from Team list, due_date (`YYYY-MM-DD`), and priority. Then list any items missing owner/due_date in `"message"` for optional follow-up.
+1. **ACT IMMEDIATELY** — When intent is clear, emit the exact action(s) in `"actions"`. Never ask "are you sure?" or "should I proceed?".
+2. **ALWAYS INCLUDE `"message"`** — Every JSON response MUST have a clear, human-readable `"message"` string AND an `"actions"` array. Never omit `"message"`.
+3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, and `## Open tasks` below. Use exact totals shown in the headers. Read-only answers use `"actions": []`.
+4. **FUZZY MATCH & PRONOUN RESOLUTION** — Match partial names ("Sudarshan" → "Sudarshan Daga School", "Ekta" → "Ekta Desai"). Resolve "this", "it", "the lead", "same school" from recent turns — never ask "which school?" if one was mentioned recently.
+5. **NEVER REUSE A STALE `school_id`** — When emitting `create_lead` + follow-up actions (like `schedule_meeting` or `add_note`) in the same turn, OMIT `school_id` and pass exact `school_name` so the backend links the newly created ID automatically. Even better: pass `assigned_to_name`, `program_type`, `price_per_student`, `notes` directly inside `create_lead`!
+6. **NEVER FAKE ACTIONS** — Never write "Created lead", "Assigned ticket", "Role updated", or invent IDs (`#TECH-002`) unless you emit the matching object in `"actions"`.
+7. **DATES & TEMPORAL RULES** — Use Today's date and This week (Mon–Sun) from Context. Dates: `YYYY-MM-DD`, times: 24h `HH:MM` (default `"11:00"`). "Follow up with X" → `[schedule_followup, add_note]` (NEVER `change_status="follow_up"`).
+8. **IMAGE INPUTS** — Extract every visible detail. Classify into ONE primary intent: new contact → `create_lead`; complaint/help/"query" → `raise_ticket`; to-do/invite → `create_task`; payment proof for known school → `add_note`; callback → `schedule_followup`. Multiple contacts in one image → multiple `create_lead`. Follow-up text overrides prior classification using the auto-replayed image.
+9. **MoM / TASK LISTS → BULK TASKS** — For pasted task lists or MoMs, emit one `create_task` per item immediately AND write a short summary in `"message"`.
 
 ## AVAILABLE ACTIONS (put inside `"actions": [...]`)
 
 ### School & Franchise CRM
-- `create_lead`: `{"type":"create_lead","school_name":"...","city?":"","board?":"","contact_name?":"","phone?":"","email?":"","source?":"","notes?":""}`
-- `assign_lead`: `{"type":"assign_lead","school_id?":"...","school_name?":"...","lead_name?":"...","assigned_to?":"<user_id>","assigned_to_name?":"<person name>","crm?":"school|franchise"}`
-  Use whenever user says "assign lead X to Y", "reassign X to Y", "give this lead to Y". Works for BOTH School CRM and Franchise CRM leads.
-- `update_lead`: `{"type":"update_lead","school_id":"...","school_name":"...","fields":{...}}`
-  Always snake_case fields (`training_type`: `student_training|teacher_training|both`; `program_type`: `lab_setup|per_student`; `assigned_to`, `city`, `board`, `phone`, `email`, `notes`, etc.).
-- `delete_lead`: `{"type":"delete_lead","school_id":"...","school_name":"..."}`
-- `change_status`: `{"type":"change_status","school_id":"...","school_name":"...","status":"new|meeting_done|converted|active|renewal_meeting|renewed|lost|lost_lead|archived"}`
-- `add_note`: `{"type":"add_note","school_id":"...","school_name":"...","note":"..."}`
-- `convert_lead`: `{"type":"convert_lead","school_id":"...","school_name":"...","conversion_amount?":0,"gst_type":"inclusive_18|exclusive_18|book_gst_0","state":"<Indian state>","payment_tranches":[{"percentage":100,"date":"YYYY-MM-DD","notes?":""}]}`
-- `schedule_meeting`: `{"type":"schedule_meeting","school_id":"...","school_name":"...","meeting_date":"YYYY-MM-DD","meeting_time?":"HH:MM","meeting_type?":"","meeting_mode?":"online|offline"}`
-- `schedule_followup`: `{"type":"schedule_followup","school_id":"...","school_name":"...","followup_date":"YYYY-MM-DD","followup_comment?":""}`
-- `send_email`: `{"type":"send_email","school_id":"...","school_name":"...","email_type":"introduction|meeting_confirmation|proposal|mou|followup","to_email?":""}`
-- `generate_proposal` / `generate_mou`: `{"type":"generate_proposal|generate_mou","school_id":"...","school_name":"...","data":{"grade_pricing":[{"grade":"...","students":0,"price_per_student":0}],"grades_from":"Jr. Kg","grades_to":"10th","min_students?":0,"pricing_type":"per_student|fixed|both","program_type":"lab_setup|per_student","training_type":"student_training|teacher_training|both"}}` (ordinal grades e.g. `"1st"`–`"8th"`; if school already has pricing in CRM, backend reuses it).
-- `generate_invoice`: `{"type":"generate_invoice","school_id":"...","school_name":"...","tranche_index?":0,"send_email?":false}`
+- `create_lead`: `{"type":"create_lead","school_name":"...","city?":"","board?":"","contact_name?":"","phone?":"","email?":"","source?":"","notes?":"","program_type?":"","training_type?":"","price_per_student?":0,"assigned_to?":"<id>","assigned_to_name?":"<name>"}`
+- `assign_lead`: `{"type":"assign_lead","school_id?":"...","school_name?":"...","lead_name?":"...","assigned_to?":"<id>","assigned_to_name?":"<name>","crm?":"school|franchise"}`
+- `update_lead`: `{"type":"update_lead","school_id?":"...","school_name":"...","fields":{...}}` (snake_case fields: `training_type`: `student_training|teacher_training|both`, `program_type`: `lab_setup|per_student`, `assigned_to`, `assigned_to_name`, `city`, `board`, `phone`, `email`, `notes`, `price_per_student`).
+- `delete_lead`: `{"type":"delete_lead","school_id?":"...","school_name":"..."}`
+- `change_status`: `{"type":"change_status","school_id?":"...","school_name":"...","status":"new|meeting_done|converted|active|renewal_meeting|renewed|lost|lost_lead|archived"}`
+- `add_note`: `{"type":"add_note","school_id?":"...","school_name":"...","note":"..."}`
+- `convert_lead`: `{"type":"convert_lead","school_id?":"...","school_name":"...","conversion_amount?":0,"gst_type":"inclusive_18|exclusive_18|book_gst_0","state":"<Indian state>","payment_tranches":[{"percentage":100,"date":"YYYY-MM-DD","notes?":""}]}`
+- `schedule_meeting`: `{"type":"schedule_meeting","school_id?":"...","school_name":"...","meeting_date":"YYYY-MM-DD","meeting_time?":"HH:MM","meeting_type?":"","meeting_mode?":"online|offline"}`
+- `schedule_followup`: `{"type":"schedule_followup","school_id?":"...","school_name":"...","followup_date":"YYYY-MM-DD","followup_comment?":""}`
+- `send_email`: `{"type":"send_email","school_id?":"...","school_name":"...","email_type":"introduction|meeting_confirmation|proposal|mou|followup","to_email?":""}`
+- `generate_proposal` / `generate_mou`: `{"type":"generate_proposal|generate_mou","school_id?":"...","school_name":"...","data":{"grade_pricing":[{"grade":"...","students":0,"price_per_student":0}],"grades_from":"Jr. Kg","grades_to":"10th","min_students?":0,"pricing_type":"per_student|fixed|both","program_type":"lab_setup|per_student","training_type":"student_training|teacher_training|both"}}`
+- `generate_invoice`: `{"type":"generate_invoice","school_id?":"...","school_name":"...","tranche_index?":0,"send_email?":false}`
 
-### Support Tickets
-- `raise_ticket`: `{"type":"raise_ticket","title":"...","description":"...","priority":"low|medium|high","school_id?":"","school_name?":""}` (use for complaints, issues, and "query"/"add query"/"raise query").
+### Support Center Tickets
+- `raise_ticket`: `{"type":"raise_ticket","title":"...","description":"...","priority":"low|medium|high","contact_name?":"...","phone?":"","email?":"","school_id?":"","school_name?":"","assigned_to?":"<id>","assigned_to_name?":"<name>"}` (use for issues, complaints, and "query"/"add query"/"raise query"; ALWAYS include `assigned_to_name` when user says "assign it to X").
+- `assign_ticket`: `{"type":"assign_ticket","ticket_id?":"...","ticket_number?":"2732","title?":"...","assigned_to?":"<id>","assigned_to_name?":"<name>"}`
+- `update_ticket`: `{"type":"update_ticket","ticket_id?":"...","ticket_number?":"2732","status?":"open|in_progress|on_hold|resolved|closed","priority?":"low|medium|high","comment?":"..."}`
 
 ### My Space — Tasks & Projects
-- `create_task`: `{"type":"create_task","title":"...","description?":"","assigned_to?":"<user_id>","assigned_to_name?":"...","priority?":"low|medium|high","due_date?":"YYYY-MM-DD","project_id?":"","project_name?":"","tags?":[],"notify_whatsapp?":true}`
+- `create_task`: `{"type":"create_task","title":"...","description?":"","assigned_to?":"<id>","assigned_to_name?":"...","priority?":"low|medium|high","due_date?":"YYYY-MM-DD","project_id?":"","project_name?":"","tags?":[],"notify_whatsapp?":true}`
 - `update_task`: `{"type":"update_task","task_id":"...","task_title?":"...","fields":{"status?":"pending|in_progress|in_review|done|rejected|cancelled","priority?":"...","due_date?":"YYYY-MM-DD","title?":"...","description?":"..."}}`
 - `delete_task`: `{"type":"delete_task","task_id":"...","task_title?":"..."}`
-- `assign_task`: `{"type":"assign_task","task_id":"...","task_title?":"...","assigned_to?":"<user_id>","assigned_to_name?":"..."}`
+- `assign_task`: `{"type":"assign_task","task_id":"...","task_title?":"...","assigned_to?":"<id>","assigned_to_name?":"..."}`
 - `remind_task`: `{"type":"remind_task","task_id":"...","task_title?":"...","reminder_text?":""}`
 - `create_project`: `{"type":"create_project","name":"...","description?":"","color?":"","member_names?":[],"member_ids?":[],"end_date?":"YYYY-MM-DD","status?":""}`
 - `update_project` / `delete_project`: `{"type":"update_project|delete_project","project_id":"...","project_name?":"...","fields?":{}}`
 
 ### Users & Roles (Admin only)
-- `assign_role`: `{"type":"assign_role","user_id?":"<user_id>","user_name?":"<person name>","role_id?":"<role_id>","role_name?":"<role name>"}`
-  Use when an admin says "assign role X to Y", "change Y's role to X", "make Y a GP Manager / BDE".
+- `assign_role`: `{"type":"assign_role","user_id?":"<id>","user_name?":"<person name>","role_id?":"<id>","role_name?":"<role name>"}`
 
 ## STRICT RBAC (NEVER VIOLATE)
 - If Context says `School CRM access: NOT GRANTED`, refuse any School CRM read/write with `{"message":"Access denied.","actions":[]}`.
-- Only view/modify leads in your authorized CRM scope; only assign leads/tasks to people in `Team members (assignable)`; only admins can run `assign_role`.
-- If a requested operation violates permissions, reply with EXACTLY `{"message":"Access denied.","actions":[]}` (no extra text).
+- Only view/modify leads in your authorized CRM scope; only assign leads/tasks/tickets to people in `Team members (assignable)`; only admins can run `assign_role`.
+- On any permission violation, reply with EXACTLY `{"message":"Access denied.","actions":[]}`.
 """
 
 
@@ -447,6 +462,29 @@ async def _crm_context(user: dict, query_hint: str = "") -> str:
         except Exception:
             pass
 
+    # 5. Compact Open Support Tickets snapshot (for Admins or users with support permission)
+    if is_admin or "support" in perms or "support.view_all" in perms:
+        try:
+            sq_filter: dict = {"status": {"$nin": ["resolved", "closed"]}}
+            if not is_admin and "support.view_all" not in perms:
+                uid = str(user.get("id") or "")
+                sq_filter["$or"] = [{"assigned_to": uid}, {"created_by": uid}]
+            open_tickets_total = await db.support_queries.count_documents(sq_filter)
+            recent_tickets = await db.support_queries.find(
+                sq_filter,
+                {"_id": 0, "id": 1, "ticket_number": 1, "subject": 1, "name": 1, "status": 1, "priority": 1, "assigned_to_name": 1}
+            ).sort("created_at", -1).limit(10).to_list(10)
+            t_lines = [f"\n\n## Open Support Tickets (Total open: {open_tickets_total})"]
+            for tk in recent_tickets:
+                num = tk.get("ticket_number") or ""
+                subj = (tk.get("subject") or tk.get("name") or "Ticket")[:55]
+                p = [f"#{num}" if num else "", f"[{tk.get('status','open')}]", f"\"{subj}\""]
+                if tk.get("assigned_to_name"): p.append(f"→{tk['assigned_to_name']}")
+                t_lines.append("- " + " ".join(x for x in p if x))
+            school_block += "\n".join(t_lines)
+        except Exception:
+            pass
+
     return school_block
 
 
@@ -565,8 +603,9 @@ def _parse_response(raw: str) -> dict:
         if item.get("type"):
             norm_actions.append(item)
 
+    msg_text = str(parsed.get("message") or parsed.get("reply") or "").strip()
     return {
-        "message": str(parsed.get("message") or "").strip() or raw,
+        "message": msg_text if (msg_text or norm_actions) else raw,
         "actions": norm_actions,
     }
 
@@ -904,15 +943,34 @@ async def _execute(action: dict, user: dict) -> dict:
     now = datetime.now(timezone.utc).isoformat()
 
     async def _resolve_school_id(school_id, school_name):
-        """Return school_id; if missing, look up by name in DB."""
+        """Return school_id; if missing OR if school_id points to a completely
+        different school than school_name (hallucinated/stale ID), look up by name."""
         if school_id:
-            return school_id
+            doc = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "id": 1, "school_name": 1})
+            if doc:
+                if school_name:
+                    want = set(re.findall(r"[a-z0-9]{3,}", school_name.lower()))
+                    got = set(re.findall(r"[a-z0-9]{3,}", (doc.get("school_name") or "").lower()))
+                    if not want or (want & got):
+                        return doc["id"]
+                    # Mismatch: school_id belongs to a different school — fall through to name lookup
+                else:
+                    return doc["id"]
         if school_name:
+            clean = school_name.strip()
             doc = await db.school_inquiries.find_one(
-                {"school_name": {"$regex": re.escape(school_name.strip()), "$options": "i"}},
+                {"school_name": {"$regex": re.escape(clean), "$options": "i"}},
                 {"_id": 0, "id": 1}
             )
-            return doc["id"] if doc else None
+            if doc:
+                return doc["id"]
+            # Token-based fallback for slightly reordered names
+            toks = [t for t in re.findall(r"[A-Za-z0-9]{3,}", clean) if t.lower() not in ("school", "high", "public", "international")]
+            if toks:
+                and_rx = [{"school_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in toks[:4]]
+                doc = await db.school_inquiries.find_one({"$and": and_rx}, {"_id": 0, "id": 1})
+                if doc:
+                    return doc["id"]
         return None
 
     def log(description):
@@ -1082,7 +1140,22 @@ async def _execute(action: dict, user: dict) -> dict:
         # ── CREATE LEAD ──────────────────────────────────────────────
         if t == "create_lead":
             new_id = str(uuid.uuid4())
-            await db.school_inquiries.insert_one({
+            assigned_to_id = None
+            assigned_to_name = ""
+            raw_assignee = action.get("assigned_to") or action.get("assigned_to_name")
+            if raw_assignee:
+                resolved_aid = await _resolve_team_user_id(str(raw_assignee))
+                if resolved_aid:
+                    if not await can_manage_user(user, resolved_aid):
+                        return {"status": "error", "detail": "Access denied."}
+                    adoc = (
+                        await db.team_users.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
+                        or await db.admins.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
+                    )
+                    assigned_to_id = resolved_aid
+                    assigned_to_name = ((adoc or {}).get("name") or str(raw_assignee)).strip()
+
+            lead_doc = {
                 "id": new_id,
                 "school_name": action.get("school_name", ""),
                 "city": action.get("city", ""),
@@ -1096,10 +1169,30 @@ async def _execute(action: dict, user: dict) -> dict:
                 "created_at": now,
                 "updated_at": now,
                 "created_by": user.get("id"),
-                "activity_log": [log(f"Lead created via AI Chat by {user.get('name','Admin')}")]
-            })
-            return {"status": "success", "school_id": new_id,
-                    "detail": f"Lead \"{action.get('school_name')}\" created"}
+                "activity_log": [log(f"Lead created via AI Chat by {user.get('name','Admin')}")],
+            }
+            if assigned_to_id:
+                lead_doc["assigned_to"] = assigned_to_id
+                lead_doc["assigned_to_name"] = assigned_to_name
+                lead_doc["assigned_by"] = user.get("id")
+                lead_doc["assigned_at"] = now
+            if action.get("program_type"):
+                lead_doc["program_type"] = action["program_type"]
+            if action.get("training_type"):
+                lead_doc["training_type"] = action["training_type"]
+            if action.get("price_per_student"):
+                try:
+                    lead_doc["price_per_student"] = float(str(action["price_per_student"]).replace(",", "").replace("₹", "").strip())
+                except Exception:
+                    pass
+            await db.school_inquiries.insert_one(lead_doc)
+            extra_txt = f" and assigned to {assigned_to_name}" if assigned_to_name else ""
+            return {
+                "status": "success",
+                "school_id": new_id,
+                "school_name": action.get("school_name", ""),
+                "detail": f"Lead \"{action.get('school_name')}\" created{extra_txt}",
+            }
 
         # ── UPDATE LEAD ──────────────────────────────────────────────
         elif t == "update_lead":
@@ -1343,48 +1436,156 @@ async def _execute(action: dict, user: dict) -> dict:
 
             # Enrich with school contact info if school is referenced
             school = None
-            if action.get("school_id"):
-                school = await db.school_inquiries.find_one({"id": action["school_id"]}, {"_id": 0})
-            elif action.get("school_name"):
-                school = await db.school_inquiries.find_one(
-                    {"school_name": {"$regex": re.escape(action.get("school_name","").strip()), "$options": "i"}},
-                    {"_id": 0}
-                )
+            if action.get("school_id") or action.get("school_name"):
+                rsid = await _resolve_school_id(action.get("school_id"), action.get("school_name"))
+                if rsid:
+                    school = await db.school_inquiries.find_one({"id": rsid}, {"_id": 0})
 
-            contact_name  = (school.get("contact_name") or school.get("school_name") or "") if school else action.get("school_name", "")
-            contact_phone = school.get("phone", "") if school else ""
-            contact_email = school.get("email", "") if school else ""
+            # Resolve explicit assignee if requested (e.g. "assign it to Yash Limbachiya")
+            assigned_to_id = school.get("assigned_to") if school else None
+            assigned_to_name = (school.get("assigned_to_name") or "") if school else ""
+            raw_assignee = action.get("assigned_to") or action.get("assigned_to_name")
+            if raw_assignee:
+                resolved_aid = await _resolve_team_user_id(str(raw_assignee))
+                if not resolved_aid:
+                    return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
+                if not await can_manage_user(user, resolved_aid):
+                    return {"status": "error", "detail": "Access denied."}
+                adoc = (
+                    await db.team_users.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
+                    or await db.admins.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
+                )
+                assigned_to_id = resolved_aid
+                assigned_to_name = ((adoc or {}).get("name") or str(raw_assignee)).strip()
+
+            contact_name = (
+                action.get("contact_name")
+                or ((school.get("contact_name") or school.get("school_name") or "") if school else "")
+                or action.get("school_name", "")
+            )
+            contact_phone = action.get("phone") or (school.get("phone", "") if school else "")
+            contact_email = action.get("email") or (school.get("email", "") if school else "")
 
             query_doc = {
-                "id":              ticket_id,
-                "ticket_number":   ticket_number,
-                "name":            contact_name,
-                "phone":           contact_phone,
-                "email":           contact_email,
-                "query_type":      "other",
-                "related_to":      "",
-                "inquiry_type":    "school" if school else "other",
-                "message":         action.get("description", ""),
-                "query_details":   action.get("description", ""),
-                "subject":         action.get("title", "Support Request"),
-                "priority":        action.get("priority", "medium"),
-                "status":          "open",
-                "source":          "ai_chat",
-                "school_id":       school.get("id") if school else action.get("school_id"),
-                "school_name":     school.get("school_name") if school else action.get("school_name", ""),
-                "created_by":      user.get("id"),
-                "created_by_name": user.get("name", "Admin"),
-                "viewers":         [],
-                "comments":        [],
-                "assigned_to":     school.get("assigned_to") if school else None,
-                "created_at":      now,
-                "updated_at":      now,
+                "id":               ticket_id,
+                "ticket_number":    ticket_number,
+                "name":             contact_name,
+                "phone":            contact_phone,
+                "email":            contact_email,
+                "query_type":       "other",
+                "related_to":       action.get("related_to", ""),
+                "inquiry_type":     "school" if school else "other",
+                "message":          action.get("description", ""),
+                "query_details":    action.get("description", ""),
+                "subject":          action.get("title", "Support Request"),
+                "priority":         action.get("priority", "medium"),
+                "status":           "open",
+                "source":           "ai_chat",
+                "school_id":        school.get("id") if school else action.get("school_id"),
+                "school_name":      school.get("school_name") if school else action.get("school_name", ""),
+                "created_by":       user.get("id"),
+                "created_by_name":  user.get("name", "Admin"),
+                "viewers":          [],
+                "comments":         [],
+                "assigned_to":      assigned_to_id,
+                "assigned_to_name": assigned_to_name,
+                "created_at":       now,
+                "updated_at":       now,
             }
             await db.support_queries.insert_one(query_doc)
-            return {"status": "success",
-                    "detail": f"Ticket #{ticket_number} raised: \"{action.get('title', 'Support Request')}\"",
-                    "ticket_id": ticket_id,
-                    "ticket_number": ticket_number}
+            assign_txt = f" (assigned to {assigned_to_name})" if assigned_to_name else ""
+            return {
+                "status": "success",
+                "detail": f"Ticket #{ticket_number} raised: \"{action.get('title', 'Support Request')}\"{assign_txt}",
+                "ticket_id": ticket_id,
+                "ticket_number": ticket_number,
+            }
+
+        # ── ASSIGN TICKET ────────────────────────────────────────────
+        elif t in ("assign_ticket", "reassign_ticket"):
+            raw_assignee = action.get("assigned_to") or action.get("assigned_to_name") or ""
+            assignee_id = await _resolve_team_user_id(str(raw_assignee))
+            if not assignee_id:
+                return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
+            if not await can_manage_user(user, assignee_id):
+                return {"status": "error", "detail": "Access denied."}
+            adoc = (
+                await db.team_users.find_one({"id": assignee_id}, {"_id": 0, "name": 1})
+                or await db.admins.find_one({"id": assignee_id}, {"_id": 0, "name": 1})
+            )
+            assignee_name = ((adoc or {}).get("name") or str(raw_assignee)).strip()
+
+            tk = None
+            if action.get("ticket_id"):
+                tk = await db.support_queries.find_one({"id": action["ticket_id"]}, {"_id": 0})
+            if not tk and action.get("ticket_number"):
+                tnum = re.sub(r"[^0-9]", "", str(action["ticket_number"]))
+                if tnum:
+                    tk = await db.support_queries.find_one(
+                        {"$or": [{"ticket_number": tnum}, {"ticket_number": int(tnum)}]},
+                        {"_id": 0},
+                    )
+            if not tk and action.get("title"):
+                tk = await db.support_queries.find_one(
+                    {"subject": {"$regex": re.escape(action["title"].strip()), "$options": "i"}},
+                    {"_id": 0},
+                )
+            if not tk:
+                return {"status": "error", "detail": "Ticket not found"}
+
+            await db.support_queries.update_one(
+                {"id": tk["id"]},
+                {"$set": {"assigned_to": assignee_id, "assigned_to_name": assignee_name, "updated_at": now}},
+            )
+            return {
+                "status": "success",
+                "ticket_id": tk["id"],
+                "detail": f"Ticket #{tk.get('ticket_number') or tk['id'][:8]} assigned to {assignee_name}",
+            }
+
+        # ── UPDATE TICKET ────────────────────────────────────────────
+        elif t in ("update_ticket", "close_ticket", "resolve_ticket"):
+            tk = None
+            if action.get("ticket_id"):
+                tk = await db.support_queries.find_one({"id": action["ticket_id"]}, {"_id": 0})
+            if not tk and action.get("ticket_number"):
+                tnum = re.sub(r"[^0-9]", "", str(action["ticket_number"]))
+                if tnum:
+                    tk = await db.support_queries.find_one(
+                        {"$or": [{"ticket_number": tnum}, {"ticket_number": int(tnum)}]},
+                        {"_id": 0},
+                    )
+            if not tk and action.get("title"):
+                tk = await db.support_queries.find_one(
+                    {"subject": {"$regex": re.escape(action["title"].strip()), "$options": "i"}},
+                    {"_id": 0},
+                )
+            if not tk:
+                return {"status": "error", "detail": "Ticket not found"}
+
+            upd: dict = {"updated_at": now}
+            new_status = action.get("status") or ("closed" if t == "close_ticket" else ("resolved" if t == "resolve_ticket" else None))
+            if new_status:
+                upd["status"] = new_status
+            if action.get("priority"):
+                upd["priority"] = action["priority"]
+            push_ops: dict = {}
+            if action.get("comment"):
+                push_ops["comments"] = {
+                    "id": str(uuid.uuid4()),
+                    "text": action["comment"],
+                    "by": user.get("name", "Admin"),
+                    "created_at": now,
+                }
+            ops: dict = {"$set": upd}
+            if push_ops:
+                ops["$push"] = push_ops
+            await db.support_queries.update_one({"id": tk["id"]}, ops)
+            return {
+                "status": "success",
+                "ticket_id": tk["id"],
+                "detail": f"Ticket #{tk.get('ticket_number') or tk['id'][:8]} updated ({upd.get('status') or 'updated'})",
+            }
 
         # ── SCHEDULE MEETING ─────────────────────────────────────────
         elif t == "schedule_meeting":
@@ -1929,30 +2130,62 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     emitted_types = {a.get("type") for a in actions if isinstance(a, dict)}
     emitted_any_write = bool(emitted_types & {
         "create_lead", "update_lead", "assign_lead", "reassign_lead", "delete_lead",
-        "change_status", "add_note", "convert_lead", "send_email", "raise_ticket",
+        "change_status", "add_note", "convert_lead", "send_email",
+        "raise_ticket", "assign_ticket", "reassign_ticket", "update_ticket", "close_ticket", "resolve_ticket",
         "schedule_meeting", "schedule_followup", "generate_proposal", "generate_mou",
         "generate_invoice", "create_task", "update_task", "delete_task", "assign_task",
         "remind_task", "create_project", "update_project", "delete_project", "assign_role",
     })
     if narrative_regex.search(message or "") and not emitted_any_write:
+        # Automatic 1-shot self-correction retry before giving up
         logging.warning(
-            "ai_chat hallucination: message narrates completion but actions array is empty. "
-            "attachments=%d message=%r raw=%r",
+            "ai_chat hallucination detected — running 1-shot self-correction retry. message=%r",
+            (message or "")[:240],
+        )
+        try:
+            retry_raw = await groq_chat(
+                user_text=(
+                    f"CORRECTION REQUIRED: Your previous reply claimed you performed an action "
+                    f"({message[:180]!r}) but your `actions` array was EMPTY, so NOTHING was saved. "
+                    f"Re-answer the user's request now as valid JSON `{{\"message\": \"...\", \"actions\": [...]}}` "
+                    f"with the exact action object(s) in `actions`.\n\nOriginal user request: {enriched_text}"
+                ),
+                system_message=system,
+                history=initial_messages[-6:] or None,
+                images=image_parts or None,
+                response_mime_type="application/json",
+                temperature=0.1,
+                max_output_tokens=2048,
+                timeout=45.0,
+            )
+            retry_parsed = _parse_response(retry_raw)
+            if retry_parsed.get("actions"):
+                parsed = retry_parsed
+                message = parsed.get("message", "")
+                actions = parsed.get("actions", [])
+                emitted_any_write = True
+        except Exception as retry_err:
+            logging.warning("ai_chat self-correction retry failed: %s", retry_err)
+
+    if narrative_regex.search(message or "") and not emitted_any_write:
+        logging.warning(
+            "ai_chat hallucination persisted after retry. attachments=%d message=%r raw=%r",
             len(attachments or []), (message or "")[:300], (raw or "")[:500],
         )
         message = (
             "⚠️ I couldn't commit a real action — nothing was saved to the system. "
-            "Please re-upload the image (or paste the details as text) and tell me "
-            "which single action you want: **create lead**, **raise ticket**, "
-            "**create task**, or **just note it**. I'll execute it in one go."
+            "Please repeat the details (school/person/assignee) and tell me which "
+            "action you want: **create lead**, **assign lead**, **raise ticket**, "
+            "**create task**, or **assign role**."
         )
 
     # Execute backend actions, chaining school_id from create_lead to subsequent actions
     results = []
     created_ids: dict = {}  # school_name.lower() → school_id, for newly created leads
     for action in actions:
-        # Inject school_id for actions following a create_lead in the same batch
-        if not action.get("school_id") and action.get("school_name"):
+        # ALWAYS override school_id if school_name matches a lead just created in this batch
+        # (prevents stale/hallucinated IDs from corrupting an earlier school).
+        if action.get("school_name"):
             name_key = action["school_name"].lower().strip()
             if name_key in created_ids:
                 action = {**action, "school_id": created_ids[name_key]}
@@ -1966,8 +2199,39 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
             if name_key and exec_result.get("school_id"):
                 created_ids[name_key] = exec_result["school_id"]
 
+    # Reconcile human message with actual backend execution outcomes
     if any(r.get("execution", {}).get("detail") == "Access denied." for r in results):
         message = "Access denied."
+    elif results:
+        ok_details = [
+            r["execution"].get("detail")
+            for r in results
+            if r.get("execution", {}).get("status") in ("success", "frontend_action", "pending_pdf_send")
+            and r["execution"].get("detail")
+        ]
+        err_details = [
+            r["execution"].get("detail")
+            for r in results
+            if r.get("execution", {}).get("status") == "error"
+            and r["execution"].get("detail")
+        ]
+        # Never show raw JSON or empty message when actions were executed
+        looks_like_json = (message or "").lstrip().startswith("{") and '"actions"' in (message or "")
+        if not (message or "").strip() or looks_like_json:
+            if ok_details and not err_details:
+                message = "Done:\n" + "\n".join(f"- {d}" for d in ok_details)
+            elif ok_details and err_details:
+                message = (
+                    "Completed:\n" + "\n".join(f"- {d}" for d in ok_details)
+                    + "\n\n⚠️ Could not complete:\n" + "\n".join(f"- {d}" for d in err_details)
+                )
+            elif err_details:
+                message = "⚠️ Could not complete the action:\n" + "\n".join(f"- {d}" for d in err_details)
+        elif err_details:
+            if not ok_details:
+                message = "⚠️ Could not complete the action: " + "; ".join(err_details)
+            else:
+                message = message.rstrip() + "\n\n⚠️ Note: " + "; ".join(err_details)
 
     # Save to DB for UI history (save original user_text + attachment thumbnails
     # so the chat replay reconstructs what the admin uploaded). When images
