@@ -60,6 +60,15 @@ def _is_admin(user: dict) -> bool:
     return (user.get("role") or "").lower() in ("admin", "super_admin")
 
 
+def _has_full_franchise_access(user: dict) -> bool:
+    """Admins or users explicitly granted `franchise_crm.full_access` see all
+    Franchise CRM leads, stats, and tracksheet entries (not scoped to own leads)."""
+    if _is_admin(user):
+        return True
+    perms = user.get("permissions") or []
+    return "franchise_crm.full_access" in perms
+
+
 def _is_gp_manager(user: dict) -> bool:
     if not user:
         return False
@@ -1044,7 +1053,7 @@ async def list_franchise_leads(
             {"assigned_to_email": user.get("email")},
         ]
     }
-    if not _is_admin(user):
+    if not _has_full_franchise_access(user):
         and_clauses.append(fm_scope)
 
     if effective_assigned_to and effective_assigned_to != "all":
@@ -1085,7 +1094,7 @@ async def list_franchise_leads(
         query["created_at"] = date_q
 
     skip = (page - 1) * limit
-    stats_match = {} if _is_admin(user) else (fm_scope if is_mgr else {"assigned_to": curr_uid})
+    stats_match = {} if _has_full_franchise_access(user) else (fm_scope if is_mgr else {"assigned_to": curr_uid})
     stats_pipeline = [
         {"$match": stats_match},
         {"$group": {"_id": "$status", "count": {"$sum": 1}}},
@@ -2150,7 +2159,7 @@ async def get_franchise_tracksheet(
     # Lead metrics query: leads assigned in this timeframe or worked on
     leads_query: Dict[str, Any] = {}
     curr_uid = str(user.get("id") or user.get("_id") or "")
-    if not _is_admin(user):
+    if not _has_full_franchise_access(user):
         fm_track_filter = {
             "$or": [
                 {"assigned_to": curr_uid},
