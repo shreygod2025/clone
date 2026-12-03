@@ -283,10 +283,50 @@ async def get_school_inquiries(
     user_email = (user.get("email") or "").strip()
     user_name  = (user.get("name")  or "").strip()
 
-    inquiries = await db.school_inquiries.find(
-        query,
-        {"_id": 0, "activity_log": 0, "onboarding_workflow.timeline": 0}
-    ).sort("created_at", -1).to_list(1000)
+    # Slim `onboarding_workflow` server-side in MongoDB: strips massive nested step
+    # blobs (e.g. `steps.lms_setup.data.students_list`, up to 188 KB/school) while
+    # preserving `tracking_token` and each step's `completed` boolean for the CRM
+    # progress bar. Full workflow is still loaded on demand via GET /schools/{id}/onboarding.
+    pipeline = [
+        {"$match": query},
+        {"$sort": {"created_at": -1}},
+        {"$limit": 1000},
+        {"$project": {"_id": 0, "activity_log": 0}},
+        {"$set": {
+            "onboarding_workflow": {
+                "$cond": [
+                    {"$eq": [{"$type": "$onboarding_workflow"}, "object"]},
+                    {
+                        "tracking_token": "$onboarding_workflow.tracking_token",
+                        "started_at": "$onboarding_workflow.started_at",
+                        "completed_at": "$onboarding_workflow.completed_at",
+                        "current_step": "$onboarding_workflow.current_step",
+                        "is_renewal": "$onboarding_workflow.is_renewal",
+                        "steps": {
+                            "$cond": [
+                                {"$eq": [{"$type": "$onboarding_workflow.steps"}, "object"]},
+                                {
+                                    "$arrayToObject": {
+                                        "$map": {
+                                            "input": {"$objectToArray": "$onboarding_workflow.steps"},
+                                            "as": "st",
+                                            "in": {
+                                                "k": "$$st.k",
+                                                "v": {"completed": {"$ifNull": ["$$st.v.completed", False]}},
+                                            },
+                                        }
+                                    }
+                                },
+                                {},
+                            ]
+                        },
+                    },
+                    "$$REMOVE",
+                ]
+            }
+        }},
+    ]
+    inquiries = await db.school_inquiries.aggregate(pipeline).to_list(1000)
     
     # Add ownership flag for display purposes
     is_admin_or_mgr = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]

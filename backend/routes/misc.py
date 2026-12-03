@@ -1322,7 +1322,7 @@ async def get_inquiry_queries(
         query["status"] = status
     
     # Non-admin / non-support users can only see queries assigned to them, where they are viewers, or created by them
-    from .support import has_full_support_access
+    from .support import has_full_support_access, build_support_list_pipeline
     user_id = user.get("id") or user.get("email")
     
     if not has_full_support_access(user):
@@ -1341,25 +1341,8 @@ async def get_inquiry_queries(
         else:
             query = user_filter
     
-    list_proj = {
-        "_id": 0,
-        "activity_history": 0,
-        "comments": 0,
-        "replies": 0,
-        "notes": 0,
-        "gmail.raw_html": 0,
-        "gmail.body_html": 0,
-        "gmail.raw": 0,
-    }
-    cursor = db.inquiry_queries.find(query, list_proj).sort("created_at", -1).batch_size(limit)
-    queries = await cursor.to_list(limit)
-    for q in queries:
-        for field in ("message", "query_details", "details", "description"):
-            val = q.get(field)
-            if isinstance(val, str) and len(val) > 500:
-                q[field] = val[:500] + "…"
-                q["_truncated"] = True
-    return queries
+    pipeline = build_support_list_pipeline(query, limit)
+    return await db.inquiry_queries.aggregate(pipeline).to_list(limit)
 
 @router.patch("/inquiry/leads/{lead_id}")
 async def update_inquiry_lead(lead_id: str, data: dict, user: dict = Depends(get_current_user)):

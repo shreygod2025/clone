@@ -20,7 +20,8 @@ client = AsyncIOMotorClient(
     waitQueueTimeoutMS=10000,          # 10 s to wait for connection from pool
     minPoolSize=2,                     # start with 2 warm connections to avoid TLS handshake stampede
     maxPoolSize=100,                  # allow high concurrency under dashboard loads
-    maxIdleTimeMS=60000,              # recycle idle connections after 60s
+    maxIdleTimeMS=600000,             # keep pooled connections warm for 10 min (avoids TLS/SCRAM re-handshakes)
+    compressors="zlib",               # wire compression cuts Atlas -> AWS BSON transfer 4-6x
     retryWrites=True,
     retryReads=True,
 )

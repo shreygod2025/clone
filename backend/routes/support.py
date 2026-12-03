@@ -161,6 +161,59 @@ def has_full_support_access(user: dict) -> bool:
     return False
 
 
+def _mongo_truncate_expr(field: str, max_len: int = 500) -> dict:
+    """Truncate long string fields inside MongoDB BEFORE sending over the wire."""
+    ref = f"${field}"
+    return {
+        "$cond": [
+            {"$and": [{"$eq": [{"$type": ref}, "string"]}, {"$gt": [{"$strLenCP": ref}, max_len]}]},
+            {"$concat": [{"$substrCP": [ref, 0, max_len]}, "…"]},
+            ref,
+        ]
+    }
+
+
+def build_support_list_pipeline(query: dict, limit: int) -> list:
+    """Shared indexed aggregation pipeline for Support Center list endpoints.
+    Uses `src_created_idx` ($match -> $sort -> $limit), excludes heavy nested arrays
+    and full Gmail bodies (keeping only `gmail.gmail_url`), and truncates long text
+    fields inside MongoDB before wire transfer."""
+    return [
+        {"$match": query},
+        {"$sort": {"created_at": -1}},
+        {"$limit": limit},
+        {"$project": {
+            "_id": 0,
+            "activity_history": 0,
+            "comments": 0,
+            "replies": 0,
+            "notes": 0,
+            "transcript": 0,
+            "gmail.raw_html": 0,
+            "gmail.body_html": 0,
+            "gmail.raw": 0,
+            "gmail.body_text": 0,
+            "gmail.text": 0,
+            "gmail.headers": 0,
+            "gmail.snippet": 0,
+            "gmail.attachments": 0,
+        }},
+        {"$set": {
+            "message": _mongo_truncate_expr("message", 400),
+            "query_details": _mongo_truncate_expr("query_details", 400),
+            "details": _mongo_truncate_expr("details", 400),
+            "description": _mongo_truncate_expr("description", 400),
+            "gmail": {
+                "$cond": [
+                    {"$eq": [{"$type": "$gmail"}, "object"]},
+                    {"gmail_url": "$gmail.gmail_url"},
+                    "$$REMOVE",
+                ]
+            },
+        }},
+    ]
+
+
 @router.get("/support/queries")
 async def get_support_queries(
     status: Optional[str] = None,
@@ -188,9 +241,9 @@ async def get_support_queries(
     elif assigned_to:
         query["assigned_to"] = assigned_to
         
-    cursor = db.support_queries.find(query, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(limit)
-    queries = await cursor.to_list(limit)
-    return [_trim_ticket_for_list(q) for q in queries]
+    pipeline = build_support_list_pipeline(query, limit)
+    queries = await db.support_queries.aggregate(pipeline).to_list(limit)
+    return queries
 
 @router.patch("/support/queries/{query_id}")
 async def update_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
