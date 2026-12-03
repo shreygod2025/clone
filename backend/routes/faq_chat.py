@@ -907,12 +907,19 @@ async def _check_and_increment_rate_limit(identity: str) -> tuple[bool, int]:
 
 @router.get("/faq-chat/health")
 async def faq_chat_health():
-    from routes.groq_client import has_groq_api_key, GROQ_TEXT_MODELS, GROQ_LONG_PROMPT_MODELS
+    from routes.groq_client import (
+        has_groq_api_key,
+        fetch_available_groq_models,
+        _rank_models,
+    )
+    configured = has_groq_api_key()
+    discovered = await fetch_available_groq_models(force_refresh=True) if configured else []
+    ranked_chat = _rank_models(discovered, has_images=False, prompt_chars=12000) if discovered else []
     return {
         "provider": "groq",
-        "key_configured": has_groq_api_key(),
-        "models": GROQ_TEXT_MODELS,
-        "long_prompt_models": GROQ_LONG_PROMPT_MODELS,
+        "key_configured": configured,
+        "discovered_total": len(discovered),
+        "available_chat_models": ranked_chat,
     }
 
 
