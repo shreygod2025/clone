@@ -32,9 +32,31 @@ const FAILOVER_HTTP_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524])
 
 let usingBackup = false;
 let initialCheckPromise = null;
+let runtimeHealthCheckPromise = null;
 let recoveryTimer = null;
 let nativeFetchRef = null;
 let fetchWrapped = false;
+
+function isBrowserOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/**
+ * Deduplicated runtime `/health` verification used before failing over on a
+ * single request timeout or transient network error, so a slow endpoint or
+ * brief client Wi-Fi/4G drop never causes AWS ↔ Render flapping.
+ */
+export function verifyPrimaryBeforeFailover(timeoutMs = HEALTH_TIMEOUT_MS) {
+  if (!hasDistinctBackup() || isBrowserOffline()) {
+    return Promise.resolve(true); // treat primary as "don't switch" when offline or no backup
+  }
+  if (!runtimeHealthCheckPromise) {
+    runtimeHealthCheckPromise = checkPrimaryHealth(timeoutMs).finally(() => {
+      runtimeHealthCheckPromise = null;
+    });
+  }
+  return runtimeHealthCheckPromise;
+}
 
 export function isVercelAppHost() {
   if (typeof window === 'undefined' || !window.location?.hostname) return false;
@@ -180,6 +202,10 @@ export function ensureBackendReady() {
   if (usingBackup) {
     return Promise.resolve(BACKUP_BACKEND_URL);
   }
+  // If browser reports offline, don't cache a failed startup check or flip to backup
+  if (isBrowserOffline()) {
+    return Promise.resolve(PRIMARY_BACKEND_URL);
+  }
   if (!initialCheckPromise) {
     initialCheckPromise = checkPrimaryHealth(HEALTH_TIMEOUT_MS)
       .then((healthy) => {
@@ -255,14 +281,21 @@ export function installFetchFailover() {
       }
       return response;
     } catch (err) {
-      // Do not retry if the caller explicitly aborted the request
-      if (err && err.name === 'AbortError') {
+      // Do not retry or fail over if the caller aborted or the browser itself is offline
+      if ((err && err.name === 'AbortError') || isBrowserOffline()) {
         throw err;
       }
       if (hasDistinctBackup()) {
-        switchToBackupBackend(err?.message || 'network error');
-        const backupUrl = rewriteToBackupUrl(rawUrl);
-        return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+        const primaryStillHealthy = await verifyPrimaryBeforeFailover(HEALTH_TIMEOUT_MS);
+        if (!primaryStillHealthy) {
+          const backupUrl = rewriteToBackupUrl(rawUrl);
+          // Only commit failover if the backup actually responds; if backup also
+          // fails with a network/DNS error (e.g. client 4G/Wi-Fi drop), keep
+          // primary active so we don't flap when the user's connection returns.
+          const backupResponse = await nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+          switchToBackupBackend(err?.message || 'network error');
+          return backupResponse;
+        }
       }
       throw err;
     }
@@ -281,5 +314,6 @@ export default {
   rewriteBackendUrl,
   rewriteToBackupUrl,
   switchToBackupBackend,
+  verifyPrimaryBeforeFailover,
   installFetchFailover,
 };

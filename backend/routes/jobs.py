@@ -220,23 +220,9 @@ async def send_session_complete_notification(inquiry: dict, educator: dict = Non
 # ========================
 
 async def send_support_ticket_notification(ticket: dict, assignee: dict):
-    """Send notification when a support ticket is assigned to a team member"""
-    if not assignee or not assignee.get("phone"):
-        print("Support ticket notification skipped - no assignee phone")
-        return
-    
-    assignee_name = assignee.get("name", "Team Member")
-    ticket_id = ticket.get("id", "N/A")[:8]
-    subject = ticket.get("subject", "Support Request")
-    priority = ticket.get("priority", "medium").upper()
-    school_name = ticket.get("school_name", ticket.get("contact_name", "Customer"))
-    
-    await send_whatsapp_notification(
-        phone=assignee.get("phone"),
-        template_key="support_ticket_added",
-        params=[assignee_name, ticket_id, subject, priority, school_name],
-        user_name=assignee_name
-    )
+    """Send BOTH WhatsApp and Email notification when a support ticket is assigned."""
+    from .notifications import send_support_ticket_notification as _notify_ticket
+    return await _notify_ticket(ticket, assignee)
 
 
 async def send_ticket_overdue_notification(ticket: dict, assignee: dict):

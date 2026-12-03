@@ -868,26 +868,34 @@ async def raise_school_ticket(
     # Insert into support_queries collection (used by Support Center UI)
     await db.support_queries.insert_one(query_doc)
     
-    # Send WhatsApp notification to assigned team member (if school has assigned_to)
+    # Send WhatsApp + Email notification to assigned team member (if school has assigned_to)
     if school.get('assigned_to'):
-        # Check both users and team_users collections
-        assignee = await db.users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
+        from .notifications import send_support_ticket_notification
+        assignee = await db.team_users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
         if not assignee:
-            assignee = await db.team_users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
-        if assignee and assignee.get('phone'):
-            # Build ticket_data for notification
+            assignee = await db.users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
+        if assignee:
             ticket_data = {
                 "id": query_id,
+                "ticket_number": query_doc.get("ticket_number"),
                 "subject": data.get('subject', data.get('query_type', 'Support Query')),
+                "query_type": data.get('query_type', 'school_support'),
                 "priority": data.get('priority', 'medium'),
                 "school_name": school.get('school_name', ''),
                 "contact_name": data.get('contact_name', school.get('contact_name', '')),
-                "assigned_to_name": assignee.get('name', '')
+                "phone": data.get('contact_phone', school.get('phone', '')),
+                "email": data.get('contact_email', school.get('email', '')),
+                "message": data.get('description', data.get('message', '')),
+                "assigned_to_name": assignee.get('name', ''),
             }
-            await send_support_ticket_notification(ticket_data, assignee)  # noqa: F821
-            print(f"Query notification sent to {assignee.get('name')} at {assignee.get('phone')}")
+            notif_res = await send_support_ticket_notification(
+                ticket_data,
+                assignee,
+                assigned_by=user.get("name") or user.get("email"),
+            )
+            print(f"Query notifications sent to {assignee.get('name')}: {notif_res}")
         else:
-            print(f"Query notification skipped - assignee {school.get('assigned_to')} has no phone number")
+            print(f"Query notification skipped - assignee {school.get('assigned_to')} not found")
     
     return {"message": "Ticket raised successfully", "ticket_id": query_id}
 

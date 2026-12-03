@@ -11,7 +11,12 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
 from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number
-from .notifications import send_whatsapp_notification, send_ticket_overdue_notification, send_ticket_overdue_admin_notification
+from .notifications import (
+    send_whatsapp_notification,
+    send_support_ticket_assignment_email,
+    send_ticket_overdue_notification,
+    send_ticket_overdue_admin_notification,
+)
 from .expenses import transform_tracking_url, VENDOR_PUBLIC_API, fetch_vendor_products
 import httpx
 
@@ -456,7 +461,10 @@ async def assign_support_query(query_id: str, data: dict, user: dict = Depends(g
         {"$set": update_data, "$push": {"activity_history": activity}}
     )
 
-    notif_result = await send_assignment_notifications(query, assignee, assignee_name, query_id, deadline)
+    notif_result = await send_assignment_notifications(
+        query, assignee, assignee_name, query_id, deadline,
+        assigned_by=user.get("name") or user.get("email"),
+    )
     return {
         "message": "Query assigned successfully",
         "assigned_to": assigned_to,
@@ -529,11 +537,20 @@ async def get_support_assignees(user: dict = Depends(get_current_user)):
     return out
 
 
-async def send_assignment_notifications(query: dict, assignee: dict, assignee_name: str, query_id: str, deadline):
+async def send_assignment_notifications(
+    query: dict,
+    assignee: dict,
+    assignee_name: str,
+    query_id: str,
+    deadline,
+    assigned_by: str = None,
+):
     """Shared helper — fires WhatsApp + Email when a query is assigned.
 
-    Used by both /support/queries/{id}/assign and /inquiry/queries/{id}/assign so
-    the Need Help popup queries also notify the assignee.
+    Used by /support/queries/{id}/assign, /inquiry/queries/{id}/assign,
+    /support/tracking-tickets/{id}/assign, /support/tickets/{id}, and
+    /support/queries/create so every assignment path notifies via both
+    WhatsApp and Email.
 
     Returns a status dict so callers can surface delivery problems to the admin
     UI (e.g. AiSensy credit exhausted, missing phone, Resend failure):
@@ -551,9 +568,6 @@ async def send_assignment_notifications(query: dict, assignee: dict, assignee_na
 
     assignee_phone = assignee.get("phone", "")
     assignee_email = assignee.get("email", "")
-    query_type = query.get("query_type", query.get("type", "Support Request"))
-    query_details = (query.get("message") or query.get("query") or query.get("query_details") or "")[:100]
-    deadline_str = deadline if deadline else "As soon as possible"
 
     print(f"[ASSIGN] Notify {assignee_name} (phone={assignee_phone}, email={assignee_email})")
 
@@ -596,42 +610,19 @@ async def send_assignment_notifications(query: dict, assignee: dict, assignee_na
         except Exception as e:
             print(f"[ASSIGN] Admin fallback WhatsApp failed: {e}")
 
-    # Email via Resend
-    resend_ready = await ensure_resend_api_key()
-    if assignee_email and resend_ready:
-        try:
-            ticket_id_full = (query.get("ticket_number") or query_id[:8]).upper()
-            email_params = {
-                "from": SENDER_EMAIL,
-                "to": [assignee_email],
-                "subject": f"New Support Ticket Assigned — #{ticket_id_full} ({query_type})",
-                "html": f"""
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                    <h2 style="color: #1E3A5F;">New Support Ticket Assigned</h2>
-                    <p>Hi {assignee_name},</p>
-                    <p>A new support ticket has been assigned to you:</p>
-                    <div style="background: #f5f5f5; padding: 15px; border-radius: 8px; margin: 20px 0;">
-                        <p><strong>Ticket #:</strong> {ticket_id_full}</p>
-                        <p><strong>Type:</strong> {query_type}</p>
-                        <p><strong>Details:</strong> {query_details}...</p>
-                        <p><strong>Customer:</strong> {query.get("name", "Customer")} ({query.get("phone", "N/A")})</p>
-                        <p><strong>Deadline:</strong> {deadline_str}</p>
-                    </div>
-                    <p>Please resolve this ticket before the deadline.</p>
-                    <p>Best regards,<br>OLL Team</p>
-                </div>
-                """
-            }
-            await asyncio.to_thread(resend.Emails.send, email_params)
-            result["email"] = {"sent": True, "message": "delivered"}
-            print(f"[ASSIGN] Email sent to {assignee_email}")
-        except Exception as e:
-            result["email"] = {"sent": False, "message": f"exception: {e}"}
-            print(f"[ASSIGN] Email failed: {e}")
-    elif not assignee_email:
-        result["email"]["message"] = "assignee has no email on file"
-    elif not resend_ready:
-        result["email"]["message"] = "Resend API key not configured"
+    # Email notification via Resend (shared rich template)
+    ticket_for_email = dict(query)
+    if not ticket_for_email.get("id"):
+        ticket_for_email["id"] = query_id
+    assignee_for_email = dict(assignee)
+    if not assignee_for_email.get("name"):
+        assignee_for_email["name"] = assignee_name
+    result["email"] = await send_support_ticket_assignment_email(
+        ticket=ticket_for_email,
+        assignee=assignee_for_email,
+        deadline=deadline,
+        assigned_by=assigned_by,
+    )
 
     return result
 
@@ -1119,19 +1110,29 @@ async def update_support_ticket(ticket_id: str, data: dict, user: dict = Depends
     else:
         await db.support_tickets.update_one({"id": ticket_id}, {"$set": update_data})
     
-    # Send notification if ticket is being assigned to someone
+    # Send WhatsApp + Email notification if ticket is being assigned to someone
+    notif_result = None
     if "assigned_to" in data and data.get("assigned_to"):
-        # Get the updated ticket
         ticket = await db.support_tickets.find_one({"id": ticket_id}, {"_id": 0})
-        # Get assignee from team_users or users
-        assignee = await db.team_users.find_one({"id": data["assigned_to"]}, {"_id": 0})
+        assignee = await _resolve_assignee(data["assigned_to"])
         if not assignee:
             assignee = await db.users.find_one({"id": data["assigned_to"]}, {"_id": 0})
-        if assignee and assignee.get('phone') and ticket:
-            await send_support_ticket_notification(ticket, assignee)  # noqa: F821
-            print(f"Ticket assignment notification sent to {assignee.get('name')} at {assignee.get('phone')}")
+        if assignee and ticket:
+            assignee_name = assignee.get("name") or assignee.get("username") or "Team Member"
+            notif_result = await send_assignment_notifications(
+                ticket,
+                assignee,
+                assignee_name,
+                ticket_id,
+                data.get("deadline") or ticket.get("deadline"),
+                assigned_by=user.get("name") or user.get("email"),
+            )
+            print(f"Ticket assignment notifications sent to {assignee_name}: {notif_result}")
     
-    return {"message": "Updated successfully"}
+    resp = {"message": "Updated successfully"}
+    if notif_result is not None:
+        resp["notifications"] = notif_result
+    return resp
 
 # ========================
 # ADMIN CREATE SUPPORT TICKET
@@ -1301,24 +1302,28 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
                 {"$set": {"ack_error": str(e)[:200]}},
             )
 
-    # Send notification if assigned to someone
+    # Send WhatsApp + Email notification if assigned to someone on creation
+    notif_result = None
     if data.get("assigned_to"):
-        assignee = await db.team_users.find_one({"id": data["assigned_to"]}, {"_id": 0})
+        assignee = await _resolve_assignee(data["assigned_to"])
         if not assignee:
             assignee = await db.users.find_one({"id": data["assigned_to"]}, {"_id": 0})
-        if assignee and assignee.get('phone'):
-            # Reuse ticket notification function
-            ticket_data = {
-                "id": query_id,
-                "subject": data.get("query_type", "Support Query"),
-                "priority": data.get("priority", "normal"),
-                "school_name": data.get("name", "Customer"),
-                "contact_name": data.get("name", "")
-            }
-            await send_support_ticket_notification(ticket_data, assignee)  # noqa: F821
-            print(f"Query notification sent to {assignee.get('name')} at {assignee.get('phone')}")
+        if assignee:
+            assignee_name = assignee.get("name") or assignee.get("username") or "Team Member"
+            notif_result = await send_assignment_notifications(
+                doc,
+                assignee,
+                assignee_name,
+                query_id,
+                data.get("deadline"),
+                assigned_by=user.get("name") or user.get("email"),
+            )
+            print(f"Query creation assignment notifications sent to {assignee_name}: {notif_result}")
     
-    return {"message": "Query created successfully", "id": query_id}
+    resp = {"message": "Query created successfully", "id": query_id, "ticket_number": doc["ticket_number"]}
+    if notif_result is not None:
+        resp["notifications"] = notif_result
+    return resp
 
 # ========================
 # BATCH MANAGEMENT

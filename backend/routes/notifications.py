@@ -1,8 +1,11 @@
 """
 Shared WhatsApp notification helpers - used by all route modules.
 """
+import asyncio
+import html as _html
 import os
 import httpx
+import resend
 
 WHATSAPP_TEMPLATES = {
     # Student templates
@@ -275,24 +278,197 @@ async def send_session_complete_notification(inquiry: dict, educator: dict = Non
 # SUPPORT TICKET NOTIFICATIONS
 # ========================
 
-async def send_support_ticket_notification(ticket: dict, assignee: dict):
-    """Send notification when a support ticket is assigned to a team member"""
-    if not assignee or not assignee.get("phone"):
-        print("Support ticket notification skipped - no assignee phone")
-        return
-    
-    assignee_name = assignee.get("name", "Team Member")
-    ticket_id = ticket.get("id", "N/A")[:8]
-    subject = ticket.get("subject", "Support Request")
-    priority = ticket.get("priority", "medium").upper()
-    school_name = ticket.get("school_name", ticket.get("contact_name", "Customer"))
-    
-    await send_whatsapp_notification(
-        phone=assignee.get("phone"),
-        template_key="support_ticket_added",
-        params=[assignee_name, ticket_id, subject, priority, school_name],
-        user_name=assignee_name
+async def send_support_ticket_assignment_email(
+    ticket: dict,
+    assignee: dict,
+    deadline: str = None,
+    assigned_by: str = None,
+) -> dict:
+    """Send an assignment notification email via Resend when a query/ticket is assigned."""
+    if not assignee:
+        return {"sent": False, "message": "assignee not found"}
+
+    assignee_email = (assignee.get("email") or "").strip()
+    if not assignee_email or "@" not in assignee_email:
+        return {"sent": False, "message": "assignee has no email on file"}
+
+    from .shared import ensure_resend_api_key, SENDER_EMAIL
+
+    resend_ready = await ensure_resend_api_key()
+    if not resend_ready:
+        return {"sent": False, "message": "Resend API key not configured"}
+
+    assignee_name = assignee.get("name") or assignee.get("username") or "Team Member"
+    raw_id = str(ticket.get("id") or "")
+    ticket_no = str(ticket.get("ticket_number") or (raw_id[:8] if raw_id else "N/A")).upper()
+    query_type = (
+        ticket.get("query_type")
+        or ticket.get("subject")
+        or ticket.get("type")
+        or "Support Request"
     )
+    query_type_label = str(query_type).replace("_", " ").title()
+    priority = str(ticket.get("priority") or "normal").upper()
+    customer_name = (
+        ticket.get("name")
+        or ticket.get("contact_name")
+        or ticket.get("school_name")
+        or ticket.get("educator_name")
+        or "Customer"
+    )
+    customer_phone = ticket.get("phone") or ticket.get("contact_phone") or ticket.get("educator_phone") or "N/A"
+    customer_email = ticket.get("email") or ticket.get("contact_email") or ticket.get("educator_email") or ""
+    details_raw = (
+        ticket.get("message")
+        or ticket.get("query_details")
+        or ticket.get("query")
+        or ticket.get("description")
+        or ticket.get("details")
+        or ""
+    ).strip()
+    details_preview = (details_raw[:600] + ("…" if len(details_raw) > 600 else "")) if details_raw else "No additional details provided."
+    deadline_str = deadline or ticket.get("deadline") or "As soon as possible"
+    assigned_by_str = assigned_by or ticket.get("assigned_by") or ""
+
+    priority_colors = {
+        "URGENT": ("#fee2e2", "#b91c1c"),
+        "HIGH": ("#ffedd5", "#c2410c"),
+        "MEDIUM": ("#fef3c7", "#a16207"),
+        "NORMAL": ("#e0f2fe", "#0369a1"),
+        "LOW": ("#f1f5f9", "#475569"),
+    }
+    p_bg, p_fg = priority_colors.get(priority, ("#e0f2fe", "#0369a1"))
+
+    esc = _html.escape
+    customer_contact_line = esc(str(customer_phone))
+    if customer_email:
+        customer_contact_line += f" · {esc(str(customer_email))}"
+
+    assigned_by_row = (
+        f'<p style="margin:6px 0;font-size:14px;color:#334155;"><strong>Assigned By:</strong> {esc(str(assigned_by_str))}</p>'
+        if assigned_by_str
+        else ""
+    )
+
+    subject = f"New Query Assigned — #{ticket_no} ({query_type_label}) [{priority}]"
+    html_body = f"""<!DOCTYPE html>
+<html><body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f6f9;margin:0;padding:0;">
+  <div style="max-width:600px;margin:24px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(15,23,42,0.08);">
+    <div style="background:linear-gradient(135deg,#1E3A5F,#2d5a8e);padding:22px 28px;color:#ffffff;">
+      <p style="margin:0 0 4px;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#93c5fd;font-weight:700;">OLL Support Center</p>
+      <h2 style="margin:0;font-size:20px;">New Query Assigned to You — #{esc(ticket_no)}</h2>
+    </div>
+    <div style="padding:24px 28px;">
+      <p style="margin:0 0 12px;color:#1e293b;font-size:15px;">Hi <strong>{esc(assignee_name)}</strong>,</p>
+      <p style="margin:0 0 16px;color:#475569;font-size:14px;line-height:1.6;">
+        A support query has been assigned to you. Please review the details below and take action before the deadline.
+      </p>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #1E3A5F;border-radius:8px;padding:16px 18px;margin:16px 0;">
+        <p style="margin:6px 0;font-size:14px;color:#334155;">
+          <strong>Ticket #:</strong> {esc(ticket_no)}
+          &nbsp;&nbsp;<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:{p_bg};color:{p_fg};">{esc(priority)}</span>
+        </p>
+        <p style="margin:6px 0;font-size:14px;color:#334155;"><strong>Category:</strong> {esc(query_type_label)}</p>
+        <p style="margin:6px 0;font-size:14px;color:#334155;"><strong>Customer:</strong> {esc(str(customer_name))} ({customer_contact_line})</p>
+        <p style="margin:6px 0;font-size:14px;color:#334155;"><strong>Deadline:</strong> {esc(str(deadline_str))}</p>
+        {assigned_by_row}
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0;">
+          <p style="margin:0 0 4px;font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;">Query Details</p>
+          <p style="margin:0;font-size:14px;color:#1e293b;line-height:1.6;white-space:pre-line;">{esc(details_preview)}</p>
+        </div>
+      </div>
+      <div style="text-align:center;margin:22px 0 8px;">
+        <a href="https://oll.co/admin/support"
+           style="display:inline-block;background:#1E3A5F;color:#ffffff;text-decoration:none;padding:11px 24px;border-radius:8px;font-size:14px;font-weight:600;">
+          Open Support Center
+        </a>
+      </div>
+      <p style="margin:20px 0 0;color:#64748b;font-size:13px;">Best regards,<br><strong style="color:#1e293b;">OLL Team</strong></p>
+    </div>
+  </div>
+</body></html>"""
+
+    plain_body = (
+        f"Hi {assignee_name},\n\n"
+        f"A support query has been assigned to you:\n\n"
+        f"Ticket #: {ticket_no}\n"
+        f"Priority: {priority}\n"
+        f"Category: {query_type_label}\n"
+        f"Customer: {customer_name} ({customer_phone}{', ' + customer_email if customer_email else ''})\n"
+        f"Deadline: {deadline_str}\n"
+        + (f"Assigned By: {assigned_by_str}\n" if assigned_by_str else "")
+        + f"\nDetails:\n{details_preview}\n\n"
+        f"Open Support Center: https://oll.co/admin/support\n\n"
+        f"Best regards,\nOLL Team"
+    )
+
+    try:
+        email_params = {
+            "from": SENDER_EMAIL,
+            "to": [assignee_email],
+            "subject": subject,
+            "html": html_body,
+            "text": plain_body,
+        }
+        await asyncio.to_thread(resend.Emails.send, email_params)
+        print(f"[ASSIGN] Email sent to {assignee_email} for ticket #{ticket_no}")
+        return {"sent": True, "message": "delivered"}
+    except Exception as e:
+        print(f"[ASSIGN] Email failed for {assignee_email}: {e}")
+        return {"sent": False, "message": f"exception: {e}"}
+
+
+async def send_support_ticket_notification(
+    ticket: dict,
+    assignee: dict,
+    deadline: str = None,
+    assigned_by: str = None,
+) -> dict:
+    """Send BOTH WhatsApp and Email notifications when a support ticket/query is assigned."""
+    result = {
+        "whatsapp": {"sent": False, "message": "not attempted"},
+        "email": {"sent": False, "message": "not attempted"},
+    }
+    if not assignee:
+        result["whatsapp"]["message"] = "assignee not found"
+        result["email"]["message"] = "assignee not found"
+        return result
+
+    assignee_name = assignee.get("name", "Team Member")
+    assignee_phone = assignee.get("phone")
+    ticket_id = str(ticket.get("ticket_number") or (ticket.get("id") or "N/A")[:8]).upper()
+    subject = ticket.get("subject") or ticket.get("query_type") or "Support Request"
+    priority = str(ticket.get("priority") or "medium").upper()
+    school_name = ticket.get("school_name") or ticket.get("contact_name") or ticket.get("name") or "Customer"
+
+    # 1. WhatsApp notification (if phone on file)
+    if assignee_phone and str(assignee_phone).strip() not in ("None", "", "null"):
+        try:
+            wa_res = await send_whatsapp_notification(
+                phone=assignee_phone,
+                template_key="support_ticket_added",
+                params=[assignee_name, ticket_id, subject, priority, school_name],
+                user_name=assignee_name,
+            )
+            result["whatsapp"] = {
+                "sent": bool((wa_res or {}).get("success")),
+                "message": (wa_res or {}).get("message", ""),
+            }
+        except Exception as e:
+            result["whatsapp"] = {"sent": False, "message": f"exception: {e}"}
+            print(f"[ASSIGN] Support ticket WhatsApp failed: {e}")
+    else:
+        result["whatsapp"]["message"] = "assignee has no phone number on file"
+        print("Support ticket WhatsApp skipped - no assignee phone")
+
+    # 2. Email notification via Resend (always attempted if email on file)
+    result["email"] = await send_support_ticket_assignment_email(
+        ticket=ticket,
+        assignee=assignee,
+        deadline=deadline,
+        assigned_by=assigned_by,
+    )
+    return result
 
 
 async def send_ticket_overdue_notification(ticket: dict, assignee: dict):

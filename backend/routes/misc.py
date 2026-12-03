@@ -1436,12 +1436,9 @@ async def assign_inquiry_query(query_id: str, data: dict, user: dict = Depends(g
         )
         return {"message": "Query unassigned"}
     
-    # Get the user being assigned
-    assignee = await db.team_users.find_one({"id": assigned_to}, {"_id": 0})
-    if not assignee:
-        assignee = await db.center_users.find_one({"id": assigned_to}, {"_id": 0})
-    if not assignee:
-        assignee = await db.admins.find_one({"id": assigned_to}, {"_id": 0})
+    # Get the user being assigned (supports team_users, center_users, admins, and fs_center_owner)
+    from .support import _resolve_assignee, send_assignment_notifications
+    assignee = await _resolve_assignee(assigned_to)
     
     assignee_name = assignee.get("name", "Team Member") if assignee else "Unknown"
     
@@ -1469,13 +1466,24 @@ async def assign_inquiry_query(query_id: str, data: dict, user: dict = Depends(g
     )
 
     # Fire WhatsApp + Email notifications (shared with /support/queries)
+    notif_result = None
     try:
-        from .support import send_assignment_notifications
-        await send_assignment_notifications(query, assignee, assignee_name, query_id, deadline)
+        notif_result = await send_assignment_notifications(
+            query,
+            assignee,
+            assignee_name,
+            query_id,
+            deadline,
+            assigned_by=user.get("name") or user.get("email"),
+        )
     except Exception as e:
         print(f"[InquiryAssign] notification error: {e}")
 
-    return {"message": "Query assigned successfully", "assigned_to": assignee_name}
+    return {
+        "message": "Query assigned successfully",
+        "assigned_to": assignee_name,
+        "notifications": notif_result or {},
+    }
 
 @router.delete("/inquiry/queries/{query_id}")
 async def delete_inquiry_query(query_id: str, user: dict = Depends(get_current_user)):

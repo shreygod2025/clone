@@ -288,19 +288,24 @@ async def _notify_support_center_queue(
         except Exception as notif_err:
             logger.warning(f"Could not emit in-app notification: {notif_err}")
 
-        # WhatsApp notification if assignee has a phone number
-        if assignee and assignee_phone:
+        # WhatsApp + Email notification to assignee
+        if assignee and (assignee_phone or assignee.get("email")):
             try:
                 ticket_data = {
                     "id": query_id,
+                    "ticket_number": doc.get("ticket_number"),
                     "subject": subject,
+                    "query_type": "franchise_call",
                     "priority": "HIGH",
                     "school_name": lead_name,
                     "contact_name": lead_name,
+                    "phone": doc.get("phone", ""),
+                    "email": doc.get("email", ""),
+                    "message": doc.get("message", ""),
                 }
                 await send_support_ticket_notification(ticket_data, assignee)
-            except Exception as whatsapp_err:
-                logger.warning(f"Could not dispatch ticket WhatsApp notification: {whatsapp_err}")
+            except Exception as notif_dispatch_err:
+                logger.warning(f"Could not dispatch ticket WhatsApp/Email notification: {notif_dispatch_err}")
 
         return doc
     except Exception as e:

@@ -12,6 +12,7 @@ import {
   rewriteBackendUrl,
   rewriteToBackupUrl,
   switchToBackupBackend,
+  verifyPrimaryBeforeFailover,
 } from './backendFailover';
 
 function createInterceptorManager() {
@@ -302,19 +303,35 @@ export function createFetchClient(defaultConfig = {}) {
           throw err;
         }
         if (timedOut) {
-          // If primary backend timed out and a backup URL is configured, fail over and retry once
-          // (skip failover for FormData file uploads — a slow large upload does not mean primary is down)
+          // Only fail over to backup on a request timeout if primary `/health` is
+          // actually unreachable (prevents flapping on a single slow query or 4G/Wi-Fi blip).
+          // Also skip failover for FormData file uploads.
           const isUploadBody = typeof FormData !== 'undefined' && cfg.data instanceof FormData;
           if (!isUploadBody && !cfg._retriedWithBackup && isPrimaryBackendUrl(fullUrl) && !isUsingBackupBackend()) {
-            const switched = switchToBackupBackend(`timeout after ${cfg.timeout}ms`);
-            if (switched) {
-              return executeFetch({
-                ...cfg,
-                baseURL: '',
-                url: rewriteToBackupUrl(fullUrl),
-                params: undefined,
-                _retriedWithBackup: true,
-              });
+            const primaryStillHealthy = await verifyPrimaryBeforeFailover();
+            if (!primaryStillHealthy) {
+              const backupUrl = rewriteToBackupUrl(fullUrl);
+              if (backupUrl && backupUrl !== fullUrl) {
+                try {
+                  const backupResp = await executeFetch({
+                    ...cfg,
+                    baseURL: '',
+                    url: backupUrl,
+                    params: undefined,
+                    _retriedWithBackup: true,
+                  });
+                  switchToBackupBackend(`timeout after ${cfg.timeout}ms`);
+                  return backupResp;
+                } catch (backupErr) {
+                  // Backup returned an actual HTTP response (e.g. 401/400) -> backup IS reachable
+                  if (backupErr && backupErr.response) {
+                    switchToBackupBackend(`timeout after ${cfg.timeout}ms`);
+                    throw backupErr;
+                  }
+                  // Backup also failed with a network/timeout error -> likely client internet drop;
+                  // do not switch global state to Render, let the timeout error propagate.
+                }
+              }
             }
           }
           const timeoutErr = new Error(`timeout of ${cfg.timeout}ms exceeded`);

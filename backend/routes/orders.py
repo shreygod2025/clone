@@ -82,11 +82,8 @@ async def assign_tracking_ticket(ticket_id: str, data: dict, user: dict = Depend
         return {"message": "Ticket unassigned"}
     
     # Get the user being assigned
-    assignee = await db.team_users.find_one({"id": assigned_to}, {"_id": 0})
-    if not assignee:
-        assignee = await db.center_users.find_one({"id": assigned_to}, {"_id": 0})
-    if not assignee:
-        assignee = await db.admins.find_one({"id": assigned_to}, {"_id": 0})
+    from .support import _resolve_assignee, send_assignment_notifications
+    assignee = await _resolve_assignee(assigned_to)
     
     assignee_name = assignee.get("name", "Team Member") if assignee else "Unknown"
     
@@ -102,8 +99,26 @@ async def assign_tracking_ticket(ticket_id: str, data: dict, user: dict = Depend
     }
     
     await db.support_tickets.update_one({"id": ticket_id}, {"$set": update_data})
+
+    # Fire WhatsApp + Email notifications to assignee
+    notif_result = None
+    try:
+        notif_result = await send_assignment_notifications(
+            ticket,
+            assignee,
+            assignee_name,
+            ticket_id,
+            deadline,
+            assigned_by=user.get("name") or user.get("email"),
+        )
+    except Exception as e:
+        print(f"[TrackingAssign] notification error: {e}")
     
-    return {"message": "Ticket assigned successfully", "assigned_to": assignee_name}
+    return {
+        "message": "Ticket assigned successfully",
+        "assigned_to": assignee_name,
+        "notifications": notif_result or {},
+    }
 
 @router.delete("/support/tracking-tickets/{ticket_id}")
 async def delete_tracking_ticket(ticket_id: str, user: dict = Depends(get_current_user)):
