@@ -1762,7 +1762,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     except GeminiConfigError:
         raise HTTPException(
             status_code=503,
-            detail="AI Chat is not configured on the server yet (missing GEMINI_API_KEY).",
+            detail="AI Chat is not configured on the server yet (missing GROQ_API_KEY / GEMINI_API_KEY).",
         )
     except GeminiAPIError as e:
         logging.error("AI Chat Gemini call failed: %s", e)

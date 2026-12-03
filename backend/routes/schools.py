@@ -1769,10 +1769,10 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         if not followup_date:
             raise HTTPException(status_code=400, detail="Followup date is required")
         
-        # Generate AI email content via Gemini
-        from routes.gemini_client import gemini_chat, get_gemini_api_key
-        if not get_gemini_api_key():
-            raise HTTPException(status_code=503, detail="LLM service not configured (missing GEMINI_API_KEY)")
+        # Generate AI email content via Groq / Gemini
+        from routes.gemini_client import gemini_chat, has_llm_api_key
+        if not has_llm_api_key():
+            raise HTTPException(status_code=503, detail="LLM service not configured (missing GROQ_API_KEY / GEMINI_API_KEY)")
         
         programs_str = ", ".join(programs) if programs else "skill education programs"
         

@@ -546,8 +546,8 @@ async def _ai_generate_ack(
     """Generate a personalised acknowledgment email body using Gemini.
     Returns the body string on success, or None to let the caller fall back to
     the static template."""
-    from routes.gemini_client import gemini_chat, get_gemini_api_key
-    if not get_gemini_api_key():
+    from routes.gemini_client import gemini_chat, has_llm_api_key
+    if not has_llm_api_key():
         return None
 
     body_trim = (body or "")[:2500]
@@ -778,9 +778,9 @@ async def _classify_email(subject: str, sender: str, body: str) -> dict:
         "priority": "normal",
         "subject_summary": (subject or "")[:80],
     }
-    from routes.gemini_client import gemini_chat, get_gemini_api_key
-    if not get_gemini_api_key():
-        logger.warning("GEMINI_API_KEY not set — using fallback classification")
+    from routes.gemini_client import gemini_chat, has_llm_api_key
+    if not has_llm_api_key():
+        logger.warning("GROQ_API_KEY / GEMINI_API_KEY not set — using fallback classification")
         return fallback
 
     body_trim = (body or "")[:3000]

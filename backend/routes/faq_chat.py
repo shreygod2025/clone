@@ -900,9 +900,63 @@ async def faq_chat_suggestions():
     return {"suggestions": settings.suggestions, "daily_limit": DAILY_LIMIT}
 
 
+_FAQ_STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "to", "of", "in",
+    "on", "for", "with", "at", "by", "from", "as", "it", "this", "that", "and",
+    "or", "but", "if", "do", "does", "did", "can", "could", "will", "would",
+    "what", "when", "where", "how", "who", "which", "please", "tell", "me",
+    "about", "i", "we", "you", "my", "our", "your", "have", "has", "get",
+}
+
+
+def _meaningful_tokens(norm_q: str) -> set[str]:
+    tokens = set()
+    for t in re.split(r"[^a-z0-9]+", norm_q):
+        if len(t) < 2 or t in _FAQ_STOPWORDS:
+            continue
+        if len(t) > 3 and t.endswith("s") and not t.endswith("ss"):
+            t = t[:-1]
+        tokens.add(t)
+    return tokens
+
+
+async def _find_canonical_answer(nq: str) -> Optional[str]:
+    """Exact match first; falls back to high-confidence token-overlap match
+    against admin-trained `faq_canonical_answers` so minor rephrasings
+    ('techfest dates' vs 'when is techfest?') hit the verified answer for free."""
+    exact = await db.faq_canonical_answers.find_one(
+        {"question_normalised": nq}, {"_id": 0, "answer": 1},
+    )
+    if exact and exact.get("answer"):
+        return exact["answer"]
+
+    q_tokens = _meaningful_tokens(nq)
+    if len(q_tokens) < 2:
+        return None
+
+    best_ans = None
+    best_score = 0.0
+    async for doc in db.faq_canonical_answers.find({}, {"_id": 0, "question_normalised": 1, "answer": 1}).limit(300):
+        cand_q = doc.get("question_normalised") or ""
+        cand_ans = doc.get("answer") or ""
+        if not cand_q or not cand_ans:
+            continue
+        c_tokens = _meaningful_tokens(cand_q)
+        if not c_tokens:
+            continue
+        inter = len(q_tokens & c_tokens)
+        if inter < 2:
+            continue
+        jaccard = inter / len(q_tokens | c_tokens)
+        if jaccard >= 0.72 and jaccard > best_score:
+            best_score = jaccard
+            best_ans = cand_ans
+    return best_ans
+
+
 @router.post("/faq-chat", response_model=FaqChatReply)
 async def faq_chat(req: FaqChatRequest, request: Request):
-    from routes.gemini_client import gemini_chat, get_gemini_api_key
+    from routes.gemini_client import gemini_chat, has_llm_api_key
 
     t0 = _time.time()
 
@@ -930,15 +984,11 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     sess = _get_session(req.session_id)
     nq = _normalise_query(req.message)
 
-    # ─── Fast path 0: admin-trained canonical answer ─────────────────────
-    # If an admin has thumbed-up or hand-corrected a reply for THIS exact
-    # question (normalised), serve that verbatim. Zero LLM cost, instant,
-    # and guarantees the admin's trained answer is what the public sees.
-    canonical = await db.faq_canonical_answers.find_one(
-        {"question_normalised": nq}, {"_id": 0, "answer": 1, "verdict": 1},
-    )
-    if canonical and canonical.get("answer"):
-        trained = canonical["answer"]
+    # ─── Fast path 0: admin-trained canonical answer (exact + fuzzy match) ──
+    # If an admin has thumbed-up or hand-corrected a reply for this question
+    # (or a close rephrasing), serve that verbatim. Zero LLM cost, instant.
+    trained = await _find_canonical_answer(nq)
+    if trained:
         sess["messages"].append({"role": "user", "content": req.message})
         sess["messages"].append({"role": "assistant", "content": trained})
         await _log_chat(identity, req.session_id, req.message, trained, source="pre_canned")
@@ -982,8 +1032,8 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     user_tickets_block = await _fetch_user_tickets_block(request.headers.get("authorization"))
     system = await _build_system_prompt(user_tickets_block=user_tickets_block, topics=topics)
 
-    if not get_gemini_api_key():
-        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable (missing GEMINI_API_KEY)")
+    if not has_llm_api_key():
+        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable (missing GROQ_API_KEY / GEMINI_API_KEY)")
 
     history_msgs = [
         {"role": m["role"], "content": m["content"]}
