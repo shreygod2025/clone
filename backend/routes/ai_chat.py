@@ -610,6 +610,81 @@ def _parse_response(raw: str) -> dict:
     }
 
 
+async def _fetch_assignee_doc(assignee_id: str) -> dict | None:
+    """Fetch full assignee profile (id, name, email, phone, role) for notifications."""
+    if not assignee_id:
+        return None
+    proj = {"_id": 0, "id": 1, "name": 1, "username": 1, "email": 1, "phone": 1, "role": 1}
+    return (
+        await db.team_users.find_one({"id": assignee_id}, proj)
+        or await db.admins.find_one({"id": assignee_id}, proj)
+    )
+
+
+async def _notify_ai_assignment(
+    *,
+    item: dict,
+    assignee: dict | None,
+    assignee_name: str,
+    item_id: str,
+    assigned_by_user: dict,
+    cta_path: str = "/admin/support",
+    inapp_type: str = "ticket_assigned",
+    inapp_title: str = "New Assignment",
+    inapp_message: str = "",
+    deadline: str | None = None,
+) -> tuple[dict, str]:
+    """Fire the exact same Email (Resend) + WhatsApp (AiSensy) + In-App Bell
+    notifications used by Support Center / CRM UI whenever AI Chat assigns a
+    ticket or lead. Never raises — returns (status_dict, short_summary_str)."""
+    status = {
+        "whatsapp": {"sent": False, "message": "not attempted"},
+        "email": {"sent": False, "message": "not attempted"},
+    }
+    if not assignee:
+        return status, ""
+
+    assigned_by_name = assigned_by_user.get("name") or assigned_by_user.get("email") or "Admin"
+    assignee_id = str(assignee.get("id") or "")
+
+    # 1. WhatsApp + Email via shared Support/CRM helper
+    try:
+        from routes.support import send_assignment_notifications
+        status = await send_assignment_notifications(
+            query=item,
+            assignee=assignee,
+            assignee_name=assignee_name,
+            query_id=item_id,
+            deadline=deadline,
+            assigned_by=assigned_by_name,
+        )
+    except Exception as e:
+        logging.warning("[ai_chat] assignment WhatsApp/Email notification failed: %s", e)
+
+    # 2. In-app bell notification
+    if assignee_id:
+        try:
+            from routes.inapp_notifications import create_notification
+            await create_notification(
+                user_id=assignee_id,
+                type_=inapp_type,
+                title=inapp_title,
+                message=inapp_message or f"Assigned to you by {assigned_by_name}",
+                actor_id=str(assigned_by_user.get("id") or ""),
+                cta_path=cta_path,
+            )
+        except Exception as e:
+            logging.warning("[ai_chat] in-app notification failed: %s", e)
+
+    channels = []
+    if (status.get("email") or {}).get("sent"):
+        channels.append("Email ✓")
+    if (status.get("whatsapp") or {}).get("sent"):
+        channels.append("WhatsApp ✓")
+    badge = f" · {', '.join(channels)}" if channels else ""
+    return status, badge
+
+
 async def _resolve_team_user_id(name_or_id: str) -> str | None:
     """Given a fuzzy name (e.g. "Priya", "priya sharma") OR an id, return the
     matching team_users.id or admins.id. None if no match."""
@@ -1003,11 +1078,9 @@ async def _execute(action: dict, user: dict) -> dict:
             if not await can_manage_user(user, assignee_id):
                 return {"status": "error", "detail": "Access denied."}
 
-            assignee_doc = (
-                await db.team_users.find_one({"id": assignee_id}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
-                or await db.admins.find_one({"id": assignee_id}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1})
-                or {"id": assignee_id, "name": str(raw_assignee), "email": "", "role": ""}
-            )
+            assignee_doc = await _fetch_assignee_doc(assignee_id) or {
+                "id": assignee_id, "name": str(raw_assignee), "email": "", "phone": "", "role": "",
+            }
             assignee_name = (assignee_doc.get("name") or str(raw_assignee)).strip()
             crm_hint = (action.get("crm") or "").lower().strip()
             target_name = (action.get("school_name") or action.get("lead_name") or "").strip()
@@ -1039,11 +1112,38 @@ async def _execute(action: dict, user: dict) -> dict:
                         },
                     },
                 )
+                sname = school_target.get("school_name", target_name)
+                notif_payload = {
+                    "id": school_target["id"],
+                    "ticket_number": f"LEAD-{school_target['id'][:6].upper()}",
+                    "subject": f"School Lead Assigned: {sname}",
+                    "query_type": "school_lead",
+                    "inquiry_type": "school",
+                    "related_to": "School CRM Lead",
+                    "priority": "high",
+                    "name": school_target.get("contact_name") or sname,
+                    "school_name": sname,
+                    "phone": school_target.get("phone", ""),
+                    "email": school_target.get("email", ""),
+                    "message": f"School lead {sname} ({school_target.get('city', '')}) assigned to you via AI Chat.",
+                }
+                notif_status, badge = await _notify_ai_assignment(
+                    item=notif_payload,
+                    assignee=assignee_doc,
+                    assignee_name=assignee_name,
+                    item_id=school_target["id"],
+                    assigned_by_user=user,
+                    cta_path="/admin/schools",
+                    inapp_type="lead_assigned",
+                    inapp_title="School Lead Assigned",
+                    inapp_message=f"School lead \"{sname}\" was assigned to you.",
+                )
                 return {
                     "status": "success",
                     "school_id": school_target["id"],
-                    "school_name": school_target.get("school_name", target_name),
-                    "detail": f"Assigned \"{school_target.get('school_name', target_name)}\" to {assignee_name}",
+                    "school_name": sname,
+                    "notifications": notif_status,
+                    "detail": f"Assigned \"{sname}\" to {assignee_name}{badge}",
                 }
 
             # Fallback: Franchise CRM lead
@@ -1074,10 +1174,36 @@ async def _execute(action: dict, user: dict) -> dict:
                             },
                         },
                     )
+                    fname = f_doc.get("name", target_name)
+                    notif_payload = {
+                        "id": f_doc["id"],
+                        "ticket_number": f"FRAN-{f_doc['id'][:6].upper()}",
+                        "subject": f"Franchise Lead Assigned: {fname}",
+                        "query_type": "franchise_lead",
+                        "inquiry_type": "growth_partner",
+                        "related_to": "Franchise CRM Lead",
+                        "priority": "high",
+                        "name": fname,
+                        "phone": f_doc.get("phone", ""),
+                        "email": f_doc.get("email", ""),
+                        "message": f"Franchise lead {fname} ({f_doc.get('city', '')}) assigned to you via AI Chat.",
+                    }
+                    notif_status, badge = await _notify_ai_assignment(
+                        item=notif_payload,
+                        assignee=assignee_doc,
+                        assignee_name=assignee_name,
+                        item_id=f_doc["id"],
+                        assigned_by_user=user,
+                        cta_path="/admin/franchise-crm",
+                        inapp_type="lead_assigned",
+                        inapp_title="Franchise Lead Assigned",
+                        inapp_message=f"Franchise lead \"{fname}\" was assigned to you.",
+                    )
                     return {
                         "status": "success",
                         "lead_id": f_doc["id"],
-                        "detail": f"Assigned franchise lead \"{f_doc.get('name', target_name)}\" to {assignee_name}",
+                        "notifications": notif_status,
+                        "detail": f"Assigned franchise lead \"{fname}\" to {assignee_name}{badge}",
                     }
 
             return {"status": "error", "detail": f"Lead '{target_name or sid}' not found"}
@@ -1142,18 +1268,16 @@ async def _execute(action: dict, user: dict) -> dict:
             new_id = str(uuid.uuid4())
             assigned_to_id = None
             assigned_to_name = ""
+            assigned_doc = None
             raw_assignee = action.get("assigned_to") or action.get("assigned_to_name")
             if raw_assignee:
                 resolved_aid = await _resolve_team_user_id(str(raw_assignee))
                 if resolved_aid:
                     if not await can_manage_user(user, resolved_aid):
                         return {"status": "error", "detail": "Access denied."}
-                    adoc = (
-                        await db.team_users.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
-                        or await db.admins.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
-                    )
+                    assigned_doc = await _fetch_assignee_doc(resolved_aid)
                     assigned_to_id = resolved_aid
-                    assigned_to_name = ((adoc or {}).get("name") or str(raw_assignee)).strip()
+                    assigned_to_name = ((assigned_doc or {}).get("name") or str(raw_assignee)).strip()
 
             lead_doc = {
                 "id": new_id,
@@ -1186,13 +1310,45 @@ async def _execute(action: dict, user: dict) -> dict:
                 except Exception:
                     pass
             await db.school_inquiries.insert_one(lead_doc)
-            extra_txt = f" and assigned to {assigned_to_name}" if assigned_to_name else ""
-            return {
+            badge = ""
+            notif_status = None
+            if assigned_to_id and assigned_doc:
+                sname = action.get("school_name", "")
+                notif_payload = {
+                    "id": new_id,
+                    "ticket_number": f"LEAD-{new_id[:6].upper()}",
+                    "subject": f"New School Lead Assigned: {sname}",
+                    "query_type": "school_lead",
+                    "inquiry_type": "school",
+                    "related_to": "School CRM Lead",
+                    "priority": "high",
+                    "name": action.get("contact_name") or sname,
+                    "school_name": sname,
+                    "phone": action.get("phone", ""),
+                    "email": action.get("email", ""),
+                    "message": f"New school lead {sname} ({action.get('city', '')}) created and assigned to you via AI Chat.",
+                }
+                notif_status, badge = await _notify_ai_assignment(
+                    item=notif_payload,
+                    assignee=assigned_doc,
+                    assignee_name=assigned_to_name,
+                    item_id=new_id,
+                    assigned_by_user=user,
+                    cta_path="/admin/schools",
+                    inapp_type="lead_assigned",
+                    inapp_title="New School Lead Assigned",
+                    inapp_message=f"School lead \"{sname}\" was assigned to you.",
+                )
+            extra_txt = f" and assigned to {assigned_to_name}{badge}" if assigned_to_name else ""
+            out = {
                 "status": "success",
                 "school_id": new_id,
                 "school_name": action.get("school_name", ""),
                 "detail": f"Lead \"{action.get('school_name')}\" created{extra_txt}",
             }
+            if notif_status:
+                out["notifications"] = notif_status
+            return out
 
         # ── UPDATE LEAD ──────────────────────────────────────────────
         elif t == "update_lead":
@@ -1210,6 +1366,7 @@ async def _execute(action: dict, user: dict) -> dict:
             }
             raw_fields = {field_aliases.get(k, k): v for k, v in raw_fields.items()}
 
+            updated_assignee_doc = None
             if "assigned_to" in raw_fields or "assigned_to_name" in raw_fields:
                 raw_assignee = raw_fields.get("assigned_to") or raw_fields.get("assigned_to_name")
                 resolved_aid = await _resolve_team_user_id(str(raw_assignee or ""))
@@ -1217,13 +1374,10 @@ async def _execute(action: dict, user: dict) -> dict:
                     return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
                 if not await can_manage_user(user, resolved_aid):
                     return {"status": "error", "detail": "Access denied."}
-                adoc = (
-                    await db.team_users.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
-                    or await db.admins.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
-                )
+                updated_assignee_doc = await _fetch_assignee_doc(resolved_aid)
                 raw_fields["assigned_to"] = resolved_aid
-                if adoc and adoc.get("name"):
-                    raw_fields["assigned_to_name"] = adoc["name"].strip()
+                if updated_assignee_doc and updated_assignee_doc.get("name"):
+                    raw_fields["assigned_to_name"] = updated_assignee_doc["name"].strip()
 
             fields = {**raw_fields, "updated_at": now}
 
@@ -1243,8 +1397,41 @@ async def _execute(action: dict, user: dict) -> dict:
             )
             if res.matched_count == 0:
                 return {"status": "error", "detail": "School not found"}
-            return {"status": "success",
-                    "detail": f"Updated: {', '.join(k for k in raw_fields)}"}
+
+            badge = ""
+            notif_status = None
+            if updated_assignee_doc and school_doc:
+                sname = school_doc.get("school_name") or action.get("school_name", "")
+                aname = (updated_assignee_doc.get("name") or "").strip()
+                notif_payload = {
+                    "id": sid,
+                    "ticket_number": f"LEAD-{sid[:6].upper()}",
+                    "subject": f"School Lead Assigned: {sname}",
+                    "query_type": "school_lead",
+                    "inquiry_type": "school",
+                    "related_to": "School CRM Lead",
+                    "priority": "high",
+                    "name": school_doc.get("contact_name") or sname,
+                    "school_name": sname,
+                    "phone": school_doc.get("phone", ""),
+                    "email": school_doc.get("email", ""),
+                    "message": f"School lead {sname} ({school_doc.get('city', '')}) assigned to you via AI Chat.",
+                }
+                notif_status, badge = await _notify_ai_assignment(
+                    item=notif_payload,
+                    assignee=updated_assignee_doc,
+                    assignee_name=aname,
+                    item_id=sid,
+                    assigned_by_user=user,
+                    cta_path="/admin/schools",
+                    inapp_type="lead_assigned",
+                    inapp_title="School Lead Assigned",
+                    inapp_message=f"School lead \"{sname}\" was assigned to you.",
+                )
+            out = {"status": "success", "detail": f"Updated: {', '.join(k for k in raw_fields)}{badge}"}
+            if notif_status:
+                out["notifications"] = notif_status
+            return out
 
         # ── DELETE LEAD ──────────────────────────────────────────────
         elif t == "delete_lead":
@@ -1444,6 +1631,7 @@ async def _execute(action: dict, user: dict) -> dict:
             # Resolve explicit assignee if requested (e.g. "assign it to Yash Limbachiya")
             assigned_to_id = school.get("assigned_to") if school else None
             assigned_to_name = (school.get("assigned_to_name") or "") if school else ""
+            assignee_doc = None
             raw_assignee = action.get("assigned_to") or action.get("assigned_to_name")
             if raw_assignee:
                 resolved_aid = await _resolve_team_user_id(str(raw_assignee))
@@ -1451,12 +1639,13 @@ async def _execute(action: dict, user: dict) -> dict:
                     return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
                 if not await can_manage_user(user, resolved_aid):
                     return {"status": "error", "detail": "Access denied."}
-                adoc = (
-                    await db.team_users.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
-                    or await db.admins.find_one({"id": resolved_aid}, {"_id": 0, "name": 1})
-                )
+                assignee_doc = await _fetch_assignee_doc(resolved_aid)
                 assigned_to_id = resolved_aid
-                assigned_to_name = ((adoc or {}).get("name") or str(raw_assignee)).strip()
+                assigned_to_name = ((assignee_doc or {}).get("name") or str(raw_assignee)).strip()
+            elif assigned_to_id:
+                assignee_doc = await _fetch_assignee_doc(str(assigned_to_id))
+                if assignee_doc and not assigned_to_name:
+                    assigned_to_name = (assignee_doc.get("name") or "").strip()
 
             contact_name = (
                 action.get("contact_name")
@@ -1493,13 +1682,31 @@ async def _execute(action: dict, user: dict) -> dict:
                 "updated_at":       now,
             }
             await db.support_queries.insert_one(query_doc)
-            assign_txt = f" (assigned to {assigned_to_name})" if assigned_to_name else ""
-            return {
+            badge = ""
+            notif_status = None
+            if assigned_to_id and assignee_doc:
+                notif_status, badge = await _notify_ai_assignment(
+                    item=query_doc,
+                    assignee=assignee_doc,
+                    assignee_name=assigned_to_name,
+                    item_id=ticket_id,
+                    assigned_by_user=user,
+                    cta_path="/admin/support",
+                    inapp_type="ticket_assigned",
+                    inapp_title=f"Ticket #{ticket_number} Assigned",
+                    inapp_message=f"Ticket #{ticket_number}: {action.get('title', 'Support Request')} assigned to you.",
+                    deadline=action.get("deadline"),
+                )
+            assign_txt = f" (assigned to {assigned_to_name}{badge})" if assigned_to_name else ""
+            out = {
                 "status": "success",
                 "detail": f"Ticket #{ticket_number} raised: \"{action.get('title', 'Support Request')}\"{assign_txt}",
                 "ticket_id": ticket_id,
                 "ticket_number": ticket_number,
             }
+            if notif_status:
+                out["notifications"] = notif_status
+            return out
 
         # ── ASSIGN TICKET ────────────────────────────────────────────
         elif t in ("assign_ticket", "reassign_ticket"):
@@ -1509,11 +1716,8 @@ async def _execute(action: dict, user: dict) -> dict:
                 return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
             if not await can_manage_user(user, assignee_id):
                 return {"status": "error", "detail": "Access denied."}
-            adoc = (
-                await db.team_users.find_one({"id": assignee_id}, {"_id": 0, "name": 1})
-                or await db.admins.find_one({"id": assignee_id}, {"_id": 0, "name": 1})
-            )
-            assignee_name = ((adoc or {}).get("name") or str(raw_assignee)).strip()
+            assignee_doc = await _fetch_assignee_doc(assignee_id)
+            assignee_name = ((assignee_doc or {}).get("name") or str(raw_assignee)).strip()
 
             tk = None
             if action.get("ticket_id"):
@@ -1537,10 +1741,24 @@ async def _execute(action: dict, user: dict) -> dict:
                 {"id": tk["id"]},
                 {"$set": {"assigned_to": assignee_id, "assigned_to_name": assignee_name, "updated_at": now}},
             )
+            tlabel = tk.get("ticket_number") or tk["id"][:8]
+            notif_status, badge = await _notify_ai_assignment(
+                item={**tk, "assigned_to": assignee_id, "assigned_to_name": assignee_name},
+                assignee=assignee_doc,
+                assignee_name=assignee_name,
+                item_id=tk["id"],
+                assigned_by_user=user,
+                cta_path="/admin/support",
+                inapp_type="ticket_assigned",
+                inapp_title=f"Ticket #{tlabel} Assigned",
+                inapp_message=f"Ticket #{tlabel}: {tk.get('subject') or tk.get('name') or 'Support Request'} assigned to you.",
+                deadline=action.get("deadline"),
+            )
             return {
                 "status": "success",
                 "ticket_id": tk["id"],
-                "detail": f"Ticket #{tk.get('ticket_number') or tk['id'][:8]} assigned to {assignee_name}",
+                "notifications": notif_status,
+                "detail": f"Ticket #{tlabel} assigned to {assignee_name}{badge}",
             }
 
         # ── UPDATE TICKET ────────────────────────────────────────────
