@@ -26,6 +26,7 @@ import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
+import { getActiveBackendUrl, BACKUP_BACKEND_URL } from '../../utils/backendFailover';
 
 // ── shared assets ──────────────────────────────────────────────────────────
 const OLL_LOGO_COLOR = 'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
@@ -224,6 +225,14 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
   const [brochureError, setBrochureError] = useState('');
   const [activeBook, setActiveBook] = useState(null);
   const [activeIndexGrade, setActiveIndexGrade] = useState(1);
+  const [fsVideoPlaying, setFsVideoPlaying] = useState(false);
+  const [fsVideoUseBackup, setFsVideoUseBackup] = useState(false);
+
+  const fsMediaBase = (fsVideoUseBackup && BACKUP_BACKEND_URL)
+    ? BACKUP_BACKEND_URL
+    : (getActiveBackendUrl() || process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co').replace(/\/+$/, '');
+  const fsVideoUrl = `${fsMediaBase}/static/future-skills-video.mp4`;
+  const fsPosterUrl = `${fsMediaBase}/static/future-skills-poster.jpg`;
 
   const boardLower = board.toLowerCase();
   // Keyword-rich canonical slug — matches the long-form SEO URL we ship on
@@ -1218,6 +1227,54 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
                 taught in a single weekly period, with a single book per grade, by a single teacher, using a single curriculum.
                 Trusted by 500+ schools across India for both <strong className="text-white">ICSE</strong> and <strong className="text-white">CBSE</strong> boards.
               </p>
+
+              {/* Future Skills explainer video (hosted on backend /static) */}
+              <div className="mt-8 max-w-4xl mx-auto fs-reveal fs-reveal-4" data-testid="fs-explainer-video">
+                <div className="relative rounded-2xl overflow-hidden border border-white/20 shadow-[0_24px_60px_rgba(0,0,0,0.45)] bg-[#060F2A] aspect-video">
+                  {!fsVideoPlaying ? (
+                    <button
+                      type="button"
+                      onClick={() => setFsVideoPlaying(true)}
+                      className="group relative w-full h-full block border-0 p-0 bg-transparent cursor-pointer"
+                      aria-label="Play OLL Future Skills program overview video"
+                      data-testid="fs-explainer-video-play"
+                    >
+                      <img
+                        src={fsPosterUrl}
+                        alt="Planning to bring Future Skills into your school?"
+                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        loading="lazy"
+                        onError={() => {
+                          if (!fsVideoUseBackup && BACKUP_BACKEND_URL) setFsVideoUseBackup(true);
+                        }}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent" />
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white flex items-center justify-center shadow-[0_12px_36px_rgba(220,38,38,0.55)] ring-4 ring-white/25 transition-transform duration-300 group-hover:scale-110">
+                          <Play className="w-7 h-7 sm:w-9 sm:h-9 ml-1" fill="#fff" />
+                        </div>
+                      </div>
+                      <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 text-white text-[11px] uppercase tracking-widest font-bold backdrop-blur-sm border border-white/15">
+                        <Play className="w-3 h-3 text-[#FCA5A5]" fill="#FCA5A5" /> Watch 90-sec Program Overview
+                      </div>
+                    </button>
+                  ) : (
+                    <video
+                      src={fsVideoUrl}
+                      poster={fsPosterUrl}
+                      controls
+                      autoPlay
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-cover bg-black"
+                      data-testid="fs-explainer-video-player"
+                      onError={() => {
+                        if (!fsVideoUseBackup && BACKUP_BACKEND_URL) setFsVideoUseBackup(true);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
 
               {/* Value pills */}
               <div className="mt-8 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-2xl mx-auto fs-reveal fs-reveal-4" data-testid="fs-value-pills">
