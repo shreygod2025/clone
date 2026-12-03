@@ -23,6 +23,7 @@ Persistence:
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -38,6 +39,7 @@ from database import db
 from routes.faq_settings import read_settings
 
 router = APIRouter()
+logger = logging.getLogger("faq_chat")
 
 _JWT_SECRET = os.environ.get("JWT_SECRET", "")
 _JWT_ALGO = "HS256"
@@ -165,6 +167,16 @@ async def _fetch_live_products_block() -> str:
         return ""
 
 
+_SHOP_TOKEN_IGNORE = {
+    "a", "an", "the", "is", "are", "to", "of", "in", "on", "for", "with", "at",
+    "by", "from", "as", "it", "and", "or", "but", "not", "all", "new", "per",
+    "set", "pack", "pcs", "pair", "type", "size", "mini", "pro", "plus", "max",
+    "basic", "advanced", "beginner", "grade", "class", "level", "year",
+    "oll", "school", "student", "teacher", "kids", "child", "techfest",
+    "robotics", "coding", "stem", "ai", "2024", "2025", "2026", "2027",
+}
+
+
 @_ttl_cached
 async def _fetch_product_name_tokens() -> set[str]:
     """Build a set of lowercase tokens drawn from live product names + categories
@@ -192,7 +204,7 @@ async def _fetch_product_name_tokens() -> set[str]:
             tokens.add(name.replace("-", " "))
             tokens.add(name.replace("-", ""))
             for word in re.split(r"[^a-z0-9]+", name):
-                if len(word) >= 2:
+                if len(word) >= 2 and word not in _SHOP_TOKEN_IGNORE:
                     tokens.add(word)
         return tokens
     except Exception:
@@ -867,10 +879,9 @@ async def _detect_topics(question: str) -> set[str]:
         except Exception:
             pass
 
-    # Default fallback: if query is generic (greeting, help, who are you),
-    # pull in a tiny techfest block so the bot can still answer the common case.
-    if topics == {"core"}:
-        topics.add("techfest")
+    # For greetings / general queries, "core" alone already has OLL identity,
+    # sitemap, programs overview, and contact info — don't dump the 35 KB
+    # Techfest rulebook unless the user actually asked about Techfest.
     return topics
 
 
@@ -892,6 +903,17 @@ async def _check_and_increment_rate_limit(identity: str) -> tuple[bool, int]:
         count = 1
     remaining = max(0, DAILY_LIMIT - count)
     return count <= DAILY_LIMIT, remaining
+
+
+@router.get("/faq-chat/health")
+async def faq_chat_health():
+    from routes.groq_client import has_groq_api_key, GROQ_TEXT_MODELS, GROQ_LONG_PROMPT_MODELS
+    return {
+        "provider": "groq",
+        "key_configured": has_groq_api_key(),
+        "models": GROQ_TEXT_MODELS,
+        "long_prompt_models": GROQ_LONG_PROMPT_MODELS,
+    }
 
 
 @router.get("/faq-chat/suggestions")
@@ -1046,10 +1068,11 @@ async def faq_chat(req: FaqChatRequest, request: Request):
             system_message=system,
             history=history_msgs,
             temperature=0.3,
-            max_output_tokens=2048,
+            max_output_tokens=1536,
             timeout=45.0,
         )
-    except Exception:
+    except Exception as e:
+        logger.error("FAQ chat Groq call failed (topics=%s, prompt_chars=%d): %s", sorted(topics), len(system), e)
         return FaqChatReply(
             reply=(
                 "I ran into a technical hiccup. For a quick answer, WhatsApp us at "

@@ -52,7 +52,10 @@ class GroqAPIError(RuntimeError):
 
 
 def get_groq_api_key() -> str:
-    return (os.environ.get("GROQ_API_KEY") or "").strip().strip('"').strip("'")
+    raw = (os.environ.get("GROQ_API_KEY") or "").strip().strip('"').strip("'")
+    if raw.lower().startswith("bearer "):
+        raw = raw[7:].strip()
+    return raw
 
 
 def has_groq_api_key() -> bool:
@@ -71,7 +74,8 @@ def _candidate_groq_models(
         raw = ([override] if override else []) + GROQ_VISION_MODELS
     else:
         override = (os.environ.get("GROQ_MODEL") or "").strip()
-        base = GROQ_LONG_PROMPT_MODELS if prompt_chars > 18000 else GROQ_TEXT_MODELS
+        # Llama 4 Scout has 30k TPM / 500k TPD on free tier vs 12k TPM / 100k TPD on 70B.
+        base = GROQ_LONG_PROMPT_MODELS if prompt_chars > 8000 else GROQ_TEXT_MODELS
         raw = ([override] if override else []) + base
     return list(dict.fromkeys(m for m in raw if m))
 
@@ -202,13 +206,14 @@ async def groq_chat(
             if resp.status_code == 413 or "too large" in err_msg.lower() or "tokens per minute" in err_msg.lower():
                 trimmed_payload = {
                     **payload,
+                    "max_tokens": min(max_output_tokens, 1024),
                     "messages": _build_groq_messages(
                         system_message=system_message,
                         history=(history or [])[-6:],
                         user_text=user_text,
                         images=images,
                         require_json=require_json,
-                        max_system_chars=14000,
+                        max_system_chars=10000,
                     ),
                 }
                 try:
