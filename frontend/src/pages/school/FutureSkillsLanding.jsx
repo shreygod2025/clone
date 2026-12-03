@@ -77,14 +77,14 @@ const SCHOOL_VIDEOS = [
 ];
 
 const BOOK_GRADES = [
-  { grade: 1, tint: '#FEE2E2', spine: '#DC2626', cover: '/books/future-skills/grade-1.jpeg', flip: 'https://online.flippingbook.com/view/938028145/' },
-  { grade: 2, tint: '#DBEAFE', spine: '#2563EB', cover: '/books/future-skills/grade-2.jpeg', flip: 'https://online.flippingbook.com/view/938443226/' },
-  { grade: 3, tint: '#FDE68A', spine: '#D97706', cover: '/books/future-skills/grade-3.jpeg', flip: 'https://online.flippingbook.com/view/938126481/' },
-  { grade: 4, tint: '#FCA5A5', spine: '#DC2626', cover: '/books/future-skills/grade-4.jpeg', flip: 'https://online.flippingbook.com/view/938234158/' },
-  { grade: 5, tint: '#A5F3FC', spine: '#0891B2', cover: '/books/future-skills/grade-5.jpeg', flip: 'https://heyzine.com/flip-book/804ef5c90c.html' },
-  { grade: 6, tint: '#C4B5FD', spine: '#7C3AED', cover: '/books/future-skills/grade-6.jpeg', flip: 'https://heyzine.com/flip-book/804ef5c90c.html' },
-  { grade: 7, tint: '#86EFAC', spine: '#059669', cover: '/books/future-skills/grade-7.jpeg', flip: 'https://online.flippingbook.com/view/938233129/' },
-  { grade: 8, tint: '#FDBA74', spine: '#EA580C', cover: '/books/future-skills/grade-8.jpeg', flip: 'https://heyzine.com/flip-book/def088cd92.html' },
+  { grade: 1, tint: '#FEE2E2', spine: '#DC2626', cover: '/books/future-skills/grade-1.jpeg', flip: 'https://covver.com/magazine/designatoll25/computer-science-grade-1' },
+  { grade: 2, tint: '#DBEAFE', spine: '#2563EB', cover: '/books/future-skills/grade-2.jpeg', flip: 'https://simplebooklet.com/computersciencegrade2' },
+  { grade: 3, tint: '#FDE68A', spine: '#D97706', cover: '/books/future-skills/grade-3.jpeg', flip: 'https://simplebooklet.com/computersciencegrade3' },
+  { grade: 4, tint: '#FCA5A5', spine: '#DC2626', cover: '/books/future-skills/grade-4.jpeg', flip: 'https://heyzine.com/flip-book/0f3b1b8314.html' },
+  { grade: 5, tint: '#A5F3FC', spine: '#0891B2', cover: '/books/future-skills/grade-5.jpeg', flip: 'https://heyzine.com/flip-book/1c47afb276.html' },
+  { grade: 6, tint: '#C4B5FD', spine: '#7C3AED', cover: '/books/future-skills/grade-6.jpeg', flip: 'https://heyzine.com/flip-book/0f01596449.html' },
+  { grade: 7, tint: '#86EFAC', spine: '#059669', cover: '/books/future-skills/grade-7.jpeg', flip: 'https://heyzine.com/flip-book/96d26cf16b.html' },
+  { grade: 8, tint: '#FDBA74', spine: '#EA580C', cover: '/books/future-skills/grade-8.jpeg', flip: 'https://heyzine.com/flip-book/18b68754d5.html' },
 ];
 
 // Grade-wise Robotics "Innovative Projects" — actual project names from the book.
