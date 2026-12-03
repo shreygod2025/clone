@@ -24,6 +24,7 @@ const ACTION_CFG = {
   create_lead:       { label: 'Lead Created',        Icon: Building2,     cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
   update_lead:       { label: 'Lead Updated',        Icon: Building2,     cls: 'bg-blue-50 border-blue-200 text-blue-800' },
   assign_lead:       { label: 'Lead Assigned',       Icon: UserCheck,     cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+  unassign_lead:     { label: 'Lead Unassigned',     Icon: Building2,     cls: 'bg-slate-50 border-slate-300 text-slate-700' },
   delete_lead:       { label: 'Lead Deleted',        Icon: Building2,     cls: 'bg-red-50 border-red-200 text-red-800' },
   change_status:     { label: 'Status Changed',      Icon: Tag,           cls: 'bg-violet-50 border-violet-200 text-violet-800' },
   add_note:          { label: 'Note Added',          Icon: StickyNote,    cls: 'bg-amber-50 border-amber-200 text-amber-800' },
@@ -31,6 +32,7 @@ const ACTION_CFG = {
   send_email:        { label: 'Email Sent',          Icon: Mail,          cls: 'bg-sky-50 border-sky-200 text-sky-800' },
   raise_ticket:      { label: 'Ticket Raised',       Icon: Ticket,        cls: 'bg-orange-50 border-orange-200 text-orange-800' },
   assign_ticket:     { label: 'Ticket Assigned',     Icon: Ticket,        cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
+  unassign_ticket:   { label: 'Ticket Unassigned',   Icon: Ticket,        cls: 'bg-slate-50 border-slate-300 text-slate-700' },
   update_ticket:     { label: 'Ticket Updated',      Icon: Ticket,        cls: 'bg-blue-50 border-blue-200 text-blue-800' },
   generate_proposal: { label: 'Proposal PDF',        Icon: FileText,      cls: 'bg-indigo-50 border-indigo-200 text-indigo-800' },
   generate_mou:      { label: 'MOU PDF',             Icon: FileText,      cls: 'bg-purple-50 border-purple-200 text-purple-800' },
@@ -41,6 +43,7 @@ const ACTION_CFG = {
   create_task:       { label: 'Task Created',        Icon: CheckCircle,   cls: 'bg-emerald-50 border-emerald-200 text-emerald-800' },
   update_task:       { label: 'Task Updated',        Icon: CheckCircle,   cls: 'bg-blue-50 border-blue-200 text-blue-800' },
   assign_task:       { label: 'Task Assigned',       Icon: UserCheck,     cls: 'bg-violet-50 border-violet-200 text-violet-800' },
+  unassign_task:     { label: 'Task Unassigned',     Icon: CheckCircle,   cls: 'bg-slate-50 border-slate-300 text-slate-700' },
   remind_task:       { label: 'Reminder Sent',       Icon: CalendarCheck, cls: 'bg-amber-50 border-amber-200 text-amber-800' },
 };
 

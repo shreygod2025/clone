@@ -14,7 +14,8 @@ from database import db
 from routes.auth import get_current_user
 from routes.shared import (
     get_next_ticket_number, has_school_permission, can_access_school,
-    get_authorized_school_query, can_manage_user, get_assignable_users, get_managed_user_ids
+    get_authorized_school_query, can_manage_user, get_assignable_users,
+    get_managed_user_ids, is_school_admin_or_manager,
 )
 from dotenv import load_dotenv
 
@@ -247,6 +248,10 @@ ALWAYS return a JSON object with BOTH keys:
   → {"message": "Raised a support ticket for Virat Kohli and assigned it to Yash Limbachiya.", "actions": [{"type": "raise_ticket", "title": "Login issue — Virat Kohli", "contact_name": "Virat Kohli", "description": "Login issue reported for Virat Kohli.", "priority": "medium", "assigned_to_name": "Yash Limbachiya"}]}
 - User: "assign ticket #2732 to Yash"
   → {"message": "Assigned ticket #2732 to Yash Limbachiya.", "actions": [{"type": "assign_ticket", "ticket_number": "2732", "assigned_to_name": "Yash Limbachiya"}]}
+- User: "now unassign it" (when referring to ticket #2734 or lead Magnus Carlsen)
+  → {"message": "Unassigned ticket #2734.", "actions": [{"type": "unassign_ticket", "ticket_number": "2734"}]}
+- User: "unassign Magnus Carlsen lead"
+  → {"message": "Unassigned Magnus Carlsen lead.", "actions": [{"type": "unassign_lead", "school_name": "Magnus Carlsen"}]}
 - User: "assign GP Manager role to Ekta"
   → {"message": "Assigned GP Manager role to Ekta Desai.", "actions": [{"type": "assign_role", "user_name": "Ekta Desai", "role_name": "GP Manager"}]}
 
@@ -264,8 +269,9 @@ ALWAYS return a JSON object with BOTH keys:
 ## AVAILABLE ACTIONS (put inside `"actions": [...]`)
 
 ### School & Franchise CRM
-- `create_lead`: `{"type":"create_lead","school_name":"...","city?":"","board?":"","contact_name?":"","phone?":"","email?":"","source?":"","notes?":"","program_type?":"","training_type?":"","price_per_student?":0,"assigned_to?":"<id>","assigned_to_name?":"<name>"}`
-- `assign_lead`: `{"type":"assign_lead","school_id?":"...","school_name?":"...","lead_name?":"...","assigned_to?":"<id>","assigned_to_name?":"<name>","crm?":"school|franchise"}`
+- `create_lead`: `{"type":"create_lead","school_name":"...","city?":"","board?":"","contact_name?":"","phone?":"","email?":"","source?":"","notes?":"","program_type?":"","training_type?":"","price_per_student?":0,"assigned_to?":"<id>","assigned_to_name?":"<name>"}` (ALWAYS include `assigned_to_name` directly inside `create_lead` when user asks to add a lead AND assign it in the same message; put principal/contact name in `contact_name`).
+- `assign_lead`: `{"type":"assign_lead","school_id?":"...","school_name?":"...","lead_name?":"...","assigned_to?":"<id>","assigned_to_name?":"<name>","crm?":"school|franchise"}` (works for both assign and reassign).
+- `unassign_lead`: `{"type":"unassign_lead","school_id?":"...","school_name?":"...","lead_name?":"...","crm?":"school|franchise"}` (removes current assignee from a School or Franchise lead).
 - `update_lead`: `{"type":"update_lead","school_id?":"...","school_name":"...","fields":{...}}` (snake_case fields: `training_type`: `student_training|teacher_training|both`, `program_type`: `lab_setup|per_student`, `assigned_to`, `assigned_to_name`, `city`, `board`, `phone`, `email`, `notes`, `price_per_student`).
 - `delete_lead`: `{"type":"delete_lead","school_id?":"...","school_name":"..."}`
 - `change_status`: `{"type":"change_status","school_id?":"...","school_name":"...","status":"new|meeting_done|converted|active|renewal_meeting|renewed|lost|lost_lead|archived"}`
@@ -279,7 +285,8 @@ ALWAYS return a JSON object with BOTH keys:
 
 ### Support Center Tickets
 - `raise_ticket`: `{"type":"raise_ticket","title":"...","description":"...","priority":"low|medium|high","contact_name?":"...","phone?":"","email?":"","school_id?":"","school_name?":"","assigned_to?":"<id>","assigned_to_name?":"<name>"}` (use for issues, complaints, and "query"/"add query"/"raise query"; ALWAYS include `assigned_to_name` when user says "assign it to X").
-- `assign_ticket`: `{"type":"assign_ticket","ticket_id?":"...","ticket_number?":"2732","title?":"...","assigned_to?":"<id>","assigned_to_name?":"<name>"}`
+- `assign_ticket`: `{"type":"assign_ticket","ticket_id?":"...","ticket_number?":"2732","title?":"...","assigned_to?":"<id>","assigned_to_name?":"<name>"}` (works for assign and reassign).
+- `unassign_ticket`: `{"type":"unassign_ticket","ticket_id?":"...","ticket_number?":"2732","title?":"..."}` (removes current assignee from a ticket).
 - `update_ticket`: `{"type":"update_ticket","ticket_id?":"...","ticket_number?":"2732","status?":"open|in_progress|on_hold|resolved|closed","priority?":"low|medium|high","comment?":"..."}`
 
 ### My Space — Tasks & Projects
@@ -287,6 +294,7 @@ ALWAYS return a JSON object with BOTH keys:
 - `update_task`: `{"type":"update_task","task_id":"...","task_title?":"...","fields":{"status?":"pending|in_progress|in_review|done|rejected|cancelled","priority?":"...","due_date?":"YYYY-MM-DD","title?":"...","description?":"..."}}`
 - `delete_task`: `{"type":"delete_task","task_id":"...","task_title?":"..."}`
 - `assign_task`: `{"type":"assign_task","task_id":"...","task_title?":"...","assigned_to?":"<id>","assigned_to_name?":"..."}`
+- `unassign_task`: `{"type":"unassign_task","task_id":"...","task_title?":"..."}`
 - `remind_task`: `{"type":"remind_task","task_id":"...","task_title?":"...","reminder_text?":""}`
 - `create_project`: `{"type":"create_project","name":"...","description?":"","color?":"","member_names?":[],"member_ids?":[],"end_date?":"YYYY-MM-DD","status?":""}`
 - `update_project` / `delete_project`: `{"type":"update_project|delete_project","project_id":"...","project_name?":"...","fields?":{}}`
@@ -685,27 +693,75 @@ async def _notify_ai_assignment(
     return status, badge
 
 
+_HONORIFICS_RE = re.compile(
+    r"\b(?:ma'?am|maam|mam|madam|sir|mr\.?|ms\.?|mrs\.?|dr\.?|ji)\b",
+    re.IGNORECASE,
+)
+
+
+async def _can_unassign(user: dict, entity_type: str, current_assignee_id: str | None) -> bool:
+    """Strict RBAC check for unassigning or reassigning away from another person.
+    Only admins, domain managers, or the current assignee's direct manager may
+    unassign or take a lead/ticket/task away from someone else."""
+    if not user:
+        return False
+    role = (user.get("role") or "").lower()
+    if role in ("admin", "super_admin"):
+        return True
+    if is_school_admin_or_manager(user):
+        return True
+    perms = user.get("permissions") or []
+    if entity_type == "franchise_lead" and "franchise_crm.full_access" in perms:
+        return True
+    if entity_type == "ticket" and "support.view_all" in perms:
+        return True
+    uid = str(user.get("id") or user.get("user_id") or "")
+    if uid and current_assignee_id:
+        managed_ids = await get_managed_user_ids(uid)
+        if str(current_assignee_id) in set(str(m) for m in managed_ids):
+            return True
+    return False
+
+
 async def _resolve_team_user_id(name_or_id: str) -> str | None:
-    """Given a fuzzy name (e.g. "Priya", "priya sharma") OR an id, return the
-    matching team_users.id or admins.id. None if no match."""
+    """Given a fuzzy name (e.g. 'Priya', 'Ekta Ma'am', 'Yash sir') OR an id/email,
+    return the matching team_users.id or admins.id. None if no match."""
     if not name_or_id:
         return None
-    v = name_or_id.strip()
-    # id match first
+    v = str(name_or_id).strip()
+    if not v:
+        return None
+    # 1. Exact ID match
     for coll in (db.team_users, db.admins):
         doc = await coll.find_one({"id": v}, {"_id": 0, "id": 1})
         if doc:
             return doc["id"]
-    # name / email fuzzy
-    esc = re.escape(v)
-    q = {"$or": [
-        {"name":  {"$regex": esc, "$options": "i"}},
-        {"email": {"$regex": esc, "$options": "i"}},
-    ]}
-    for coll in (db.team_users, db.admins):
-        doc = await coll.find_one(q, {"_id": 0, "id": 1})
-        if doc:
-            return doc["id"]
+    # 2. Strip Indian honorifics ("Ekta Ma'am" -> "Ekta", "Yash sir" -> "Yash")
+    clean = re.sub(r"\s+", " ", _HONORIFICS_RE.sub("", v)).strip(" ,.-") or v
+    for candidate in dict.fromkeys([clean, v]):
+        esc = re.escape(candidate)
+        q = {"$or": [
+            {"name":     {"$regex": esc, "$options": "i"}},
+            {"email":    {"$regex": esc, "$options": "i"}},
+            {"username": {"$regex": f"^{esc}$", "$options": "i"}},
+        ]}
+        for coll in (db.team_users, db.admins):
+            doc = await coll.find_one(q, {"_id": 0, "id": 1})
+            if doc:
+                return doc["id"]
+    # 3. Token-based fallback (all words >= 2 chars match name)
+    toks = [t for t in re.findall(r"[A-Za-z0-9]{2,}", clean)]
+    if len(toks) >= 2:
+        and_rx = [{"name": {"$regex": re.escape(t), "$options": "i"}} for t in toks]
+        for coll in (db.team_users, db.admins):
+            doc = await coll.find_one({"$and": and_rx}, {"_id": 0, "id": 1})
+            if doc:
+                return doc["id"]
+    if toks:
+        for coll in (db.team_users, db.admins):
+            doc = await coll.find_one({"name": {"$regex": re.escape(toks[0]), "$options": "i"}}, {"_id": 0, "id": 1})
+            if doc:
+                return doc["id"]
     return None
 
 
@@ -909,6 +965,23 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
                 logging.warning("ai_chat assign_task notify failed: %s", exc)
         return {"status": "success", "task_id": tid, "detail": "Task reassigned"}
 
+    # ── UNASSIGN TASK ────────────────────────────────────────────
+    if t in ("unassign_task", "remove_task_assignee"):
+        tid = await _resolve_task_id(action.get("task_id"), action.get("task_title"))
+        if not tid:
+            return {"status": "error", "detail": "Task not found"}
+        task = await db.tasks.find_one({"id": tid}, {"_id": 0})
+        if not task:
+            return {"status": "error", "detail": "Task not found"}
+        if not await _can_unassign(user, "task", task.get("assigned_to")):
+            return {"status": "error", "detail": "Access denied."}
+        await db.tasks.update_one(
+            {"id": tid},
+            {"$set": {"assigned_to": "", "updated_at": now},
+             "$push": {"activity_log": log("Task unassigned via AI Chat")}},
+        )
+        return {"status": "success", "task_id": tid, "detail": f"Task \"{task.get('title', tid)}\" unassigned"}
+
     # ── REMIND TASK (WhatsApp + in-app nudge to current assignee) ──
     if t == "remind_task":
         tid = await _resolve_task_id(action.get("task_id"), action.get("task_title"))
@@ -1059,8 +1132,90 @@ async def _execute(action: dict, user: dict) -> dict:
             t = "add_note"
         elif t in ("reassign_lead", "assign_school", "assign_franchise_lead"):
             t = "assign_lead"
+        elif t in ("remove_lead_assignee", "clear_lead_assignee", "unassign_school", "unassign_franchise_lead"):
+            t = "unassign_lead"
+        elif t in ("remove_ticket_assignee", "clear_ticket_assignee"):
+            t = "unassign_ticket"
         elif t in ("update_user_role", "change_role", "set_role"):
             t = "assign_role"
+
+        # ── UNASSIGN LEAD (School CRM or Franchise CRM) ──────────────
+        if t == "unassign_lead":
+            crm_hint = (action.get("crm") or "").lower().strip()
+            target_name = (action.get("school_name") or action.get("lead_name") or "").strip()
+
+            school_target = None
+            if crm_hint != "franchise" and has_school_permission(user):
+                resolved_sid = await _resolve_school_id(sid, target_name)
+                if resolved_sid:
+                    cand = await db.school_inquiries.find_one({"id": resolved_sid}, {"_id": 0})
+                    if cand:
+                        if not await can_access_school(user, cand):
+                            return {"status": "error", "detail": "Access denied."}
+                        school_target = cand
+
+            if school_target:
+                old_uid = school_target.get("assigned_to")
+                old_name = school_target.get("assigned_to_name") or ""
+                if not await _can_unassign(user, "school_lead", old_uid):
+                    return {"status": "error", "detail": "Access denied."}
+                await db.school_inquiries.update_one(
+                    {"id": school_target["id"]},
+                    {
+                        "$set": {
+                            "assigned_to": "",
+                            "assigned_to_name": "",
+                            "updated_at": now,
+                        },
+                        "$push": {
+                            "activity_log": log(f"Lead unassigned (was {old_name or 'assigned'}) via AI Chat"),
+                        },
+                    },
+                )
+                sname = school_target.get("school_name", target_name)
+                was_txt = f" (removed {old_name})" if old_name else ""
+                return {
+                    "status": "success",
+                    "school_id": school_target["id"],
+                    "school_name": sname,
+                    "detail": f"Unassigned \"{sname}\"{was_txt}",
+                }
+
+            perms = user.get("permissions") or []
+            is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
+            if is_admin or "franchise_crm" in perms or "franchise_crm.full_access" in perms:
+                f_doc = None
+                if sid:
+                    f_doc = await db.franchise_leads.find_one({"id": sid}, {"_id": 0})
+                if not f_doc and target_name:
+                    f_doc = await db.franchise_leads.find_one(
+                        {"name": {"$regex": re.escape(target_name), "$options": "i"}},
+                        {"_id": 0},
+                    )
+                if f_doc:
+                    old_uid = f_doc.get("assigned_to")
+                    old_name = f_doc.get("assigned_to_name") or ""
+                    if not await _can_unassign(user, "franchise_lead", old_uid):
+                        return {"status": "error", "detail": "Access denied."}
+                    await db.franchise_leads.update_one(
+                        {"id": f_doc["id"]},
+                        {"$set": {
+                            "assigned_to": "",
+                            "assigned_to_name": "",
+                            "assigned_to_email": "",
+                            "assigned_to_role": "",
+                            "updated_at": now,
+                        }},
+                    )
+                    fname = f_doc.get("name", target_name)
+                    was_txt = f" (removed {old_name})" if old_name else ""
+                    return {
+                        "status": "success",
+                        "lead_id": f_doc["id"],
+                        "detail": f"Unassigned franchise lead \"{fname}\"{was_txt}",
+                    }
+
+            return {"status": "error", "detail": f"Lead '{target_name or sid}' not found"}
 
         # ── ASSIGN LEAD (School CRM or Franchise CRM) ────────────────
         if t == "assign_lead":
@@ -1097,6 +1252,10 @@ async def _execute(action: dict, user: dict) -> dict:
                         school_target = cand
 
             if school_target:
+                old_uid = school_target.get("assigned_to")
+                if old_uid and str(old_uid) != str(assignee_id):
+                    if not await _can_unassign(user, "school_lead", old_uid):
+                        return {"status": "error", "detail": "Access denied."}
                 await db.school_inquiries.update_one(
                     {"id": school_target["id"]},
                     {
@@ -1159,6 +1318,10 @@ async def _execute(action: dict, user: dict) -> dict:
                         {"_id": 0},
                     )
                 if f_doc:
+                    old_uid = f_doc.get("assigned_to")
+                    if old_uid and str(old_uid) != str(assignee_id):
+                        if not await _can_unassign(user, "franchise_lead", old_uid):
+                            return {"status": "error", "detail": "Access denied."}
                     await db.franchise_leads.update_one(
                         {"id": f_doc["id"]},
                         {
@@ -1266,38 +1429,51 @@ async def _execute(action: dict, user: dict) -> dict:
         # ── CREATE LEAD ──────────────────────────────────────────────
         if t == "create_lead":
             new_id = str(uuid.uuid4())
-            assigned_to_id = None
+            assigned_to_id = ""
             assigned_to_name = ""
             assigned_doc = None
-            raw_assignee = action.get("assigned_to") or action.get("assigned_to_name")
+            raw_assignee = (
+                action.get("assigned_to")
+                or action.get("assigned_to_name")
+                or action.get("assignee")
+                or action.get("assign_to")
+                or action.get("owner")
+            )
             if raw_assignee:
                 resolved_aid = await _resolve_team_user_id(str(raw_assignee))
-                if resolved_aid:
-                    if not await can_manage_user(user, resolved_aid):
-                        return {"status": "error", "detail": "Access denied."}
-                    assigned_doc = await _fetch_assignee_doc(resolved_aid)
-                    assigned_to_id = resolved_aid
-                    assigned_to_name = ((assigned_doc or {}).get("name") or str(raw_assignee)).strip()
+                if not resolved_aid:
+                    return {"status": "error", "detail": f"Team member '{raw_assignee}' not found — lead was not created"}
+                if not await can_manage_user(user, resolved_aid):
+                    return {"status": "error", "detail": "Access denied."}
+                assigned_doc = await _fetch_assignee_doc(resolved_aid)
+                assigned_to_id = resolved_aid
+                assigned_to_name = ((assigned_doc or {}).get("name") or str(raw_assignee)).strip()
 
+            contact_name = action.get("contact_name") or action.get("principal_name") or ""
             lead_doc = {
                 "id": new_id,
                 "school_name": action.get("school_name", ""),
                 "city": action.get("city", ""),
                 "board": action.get("board", ""),
-                "contact_name": action.get("contact_name", ""),
+                "contact_name": contact_name,
                 "phone": action.get("phone", ""),
                 "email": action.get("email", ""),
                 "source": action.get("source", "AI Chat"),
                 "status": "new",
                 "notes": action.get("notes", ""),
+                "assigned_to": assigned_to_id,
+                "assigned_to_name": assigned_to_name,
+                "added_by": user.get("id", ""),
+                "added_by_name": user.get("name", "Admin"),
                 "created_at": now,
                 "updated_at": now,
                 "created_by": user.get("id"),
-                "activity_log": [log(f"Lead created via AI Chat by {user.get('name','Admin')}")],
+                "activity_log": [log(
+                    f"Lead created via AI Chat by {user.get('name','Admin')}"
+                    + (f" and assigned to {assigned_to_name}" if assigned_to_name else "")
+                )],
             }
             if assigned_to_id:
-                lead_doc["assigned_to"] = assigned_to_id
-                lead_doc["assigned_to_name"] = assigned_to_name
                 lead_doc["assigned_by"] = user.get("id")
                 lead_doc["assigned_at"] = now
             if action.get("program_type"):
@@ -1710,7 +1886,16 @@ async def _execute(action: dict, user: dict) -> dict:
 
         # ── ASSIGN TICKET ────────────────────────────────────────────
         elif t in ("assign_ticket", "reassign_ticket"):
-            raw_assignee = action.get("assigned_to") or action.get("assigned_to_name") or ""
+            perms = user.get("permissions") or []
+            is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
+            if not (is_admin or is_school_admin_or_manager(user) or "support" in perms or "support.view_all" in perms):
+                return {"status": "error", "detail": "Access denied."}
+            raw_assignee = (
+                action.get("assigned_to")
+                or action.get("assigned_to_name")
+                or action.get("assignee")
+                or ""
+            )
             assignee_id = await _resolve_team_user_id(str(raw_assignee))
             if not assignee_id:
                 return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
@@ -1737,6 +1922,11 @@ async def _execute(action: dict, user: dict) -> dict:
             if not tk:
                 return {"status": "error", "detail": "Ticket not found"}
 
+            old_uid = tk.get("assigned_to")
+            if old_uid and str(old_uid) != str(assignee_id):
+                if not await _can_unassign(user, "ticket", old_uid):
+                    return {"status": "error", "detail": "Access denied."}
+
             await db.support_queries.update_one(
                 {"id": tk["id"]},
                 {"$set": {"assigned_to": assignee_id, "assigned_to_name": assignee_name, "updated_at": now}},
@@ -1757,8 +1947,59 @@ async def _execute(action: dict, user: dict) -> dict:
             return {
                 "status": "success",
                 "ticket_id": tk["id"],
+                "ticket_number": str(tk.get("ticket_number") or ""),
                 "notifications": notif_status,
                 "detail": f"Ticket #{tlabel} assigned to {assignee_name}{badge}",
+            }
+
+        # ── UNASSIGN TICKET ──────────────────────────────────────────
+        elif t == "unassign_ticket":
+            perms = user.get("permissions") or []
+            is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
+            if not (is_admin or is_school_admin_or_manager(user) or "support" in perms or "support.view_all" in perms):
+                return {"status": "error", "detail": "Access denied."}
+            tk = None
+            if action.get("ticket_id"):
+                tk = await db.support_queries.find_one({"id": action["ticket_id"]}, {"_id": 0})
+            if not tk and action.get("ticket_number"):
+                tnum = re.sub(r"[^0-9]", "", str(action["ticket_number"]))
+                if tnum:
+                    tk = await db.support_queries.find_one(
+                        {"$or": [{"ticket_number": tnum}, {"ticket_number": int(tnum)}]},
+                        {"_id": 0},
+                    )
+            if not tk and action.get("title"):
+                tk = await db.support_queries.find_one(
+                    {"subject": {"$regex": re.escape(action["title"].strip()), "$options": "i"}},
+                    {"_id": 0},
+                )
+            if not tk:
+                return {"status": "error", "detail": "Ticket not found"}
+
+            old_uid = tk.get("assigned_to")
+            old_name = tk.get("assigned_to_name") or ""
+            if not await _can_unassign(user, "ticket", old_uid):
+                return {"status": "error", "detail": "Access denied."}
+
+            tlabel = tk.get("ticket_number") or tk["id"][:8]
+            await db.support_queries.update_one(
+                {"id": tk["id"]},
+                {
+                    "$set": {"assigned_to": None, "assigned_to_name": "", "updated_at": now},
+                    "$push": {"comments": {
+                        "id": str(uuid.uuid4()),
+                        "text": f"Ticket unassigned (was {old_name or 'assigned'}) via AI Chat",
+                        "by": user.get("name", "Admin"),
+                        "created_at": now,
+                    }},
+                },
+            )
+            was_txt = f" (removed {old_name})" if old_name else ""
+            return {
+                "status": "success",
+                "ticket_id": tk["id"],
+                "ticket_number": str(tk.get("ticket_number") or ""),
+                "detail": f"Ticket #{tlabel} unassigned{was_txt}",
             }
 
         # ── UPDATE TICKET ────────────────────────────────────────────
@@ -2132,11 +2373,9 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     from routes.groq_client import groq_chat, GroqConfigError, GroqAPIError
 
 
-    # ── Pronoun resolution: inject last-mentioned school into message ──────
-    # When user says "this", "it", "the same", "for this one" etc., look up
-    # the most recently mentioned school from session history and prepend context.
+    # ── Pronoun resolution: inject last-acted entity (ticket/lead/task) ────
     PRONOUN_PATTERNS = re.compile(
-        r'\b(this|it|the same|that school|for this|same school|this one|the lead|this lead|this school|same one)\b',
+        r'\b(this|it|the same|that school|that ticket|this ticket|for this|same school|this one|the lead|this lead|this school|this task|that task|same one)\b',
         re.IGNORECASE
     )
     enriched_text = user_text
@@ -2146,35 +2385,48 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
         )
         messages_hist = (session_doc or {}).get("messages", [])
 
-        # Fetch all known school names for content-matching
-        known_schools = await db.school_inquiries.find(
-            {}, {"_id": 0, "school_name": 1}
-        ).to_list(200)
-        known_names = [s.get("school_name", "") for s in known_schools if s.get("school_name")]
-
-        last_school = None
+        last_ref = None
         for msg in reversed(messages_hist[-20:]):
-            content = msg.get("content", "")
-
-            # 1. Check action cards (most reliable — AI explicitly named the school)
-            for action in (msg.get("actions") or []):
-                sn = action.get("school_name")
+            # 1. Check most recent action cards first (ticket / school lead / franchise lead / task)
+            for action in reversed(msg.get("actions") or []):
+                if not isinstance(action, dict):
+                    continue
+                ex = action.get("execution") or {}
+                tnum = ex.get("ticket_number") or action.get("ticket_number")
+                tid = ex.get("ticket_id") or action.get("ticket_id")
+                if tnum or tid:
+                    last_ref = f"Support Ticket #{tnum}" if tnum else f"Support Ticket (id:{tid})"
+                    break
+                sn = ex.get("school_name") or action.get("school_name")
                 if sn:
-                    last_school = sn
+                    last_ref = f'School CRM lead "{sn}"'
                     break
-            if last_school:
+                ln = action.get("lead_name")
+                if ln:
+                    last_ref = f'Franchise CRM lead "{ln}"'
+                    break
+                tt = action.get("task_title") or action.get("title")
+                task_id = ex.get("task_id") or action.get("task_id")
+                if task_id:
+                    last_ref = f'Task "{tt or ""}" (id:{task_id})'
+                    break
+            if last_ref:
                 break
 
-            # 2. Match against known CRM school names in message content
-            for school_name in known_names:
-                if school_name and school_name.lower() in content.lower():
-                    last_school = school_name
+        if not last_ref:
+            known_schools = await db.school_inquiries.find({}, {"_id": 0, "school_name": 1}).to_list(200)
+            known_names = [s.get("school_name", "") for s in known_schools if s.get("school_name")]
+            for msg in reversed(messages_hist[-20:]):
+                content = msg.get("content", "")
+                for school_name in known_names:
+                    if school_name and school_name.lower() in content.lower():
+                        last_ref = f'School CRM lead "{school_name}"'
+                        break
+                if last_ref:
                     break
-            if last_school:
-                break
 
-        if last_school:
-            enriched_text = f'[Context: the user is referring to "{last_school}" based on conversation history]\n{user_text}'
+        if last_ref:
+            enriched_text = f'[Context: the user is referring to {last_ref} based on conversation history]\n{user_text}'
 
     # ── "query" → raise_ticket hint ──────────────────────────────────────
     # In Indian CRM parlance a "query" IS a support ticket. If the admin
@@ -2331,7 +2583,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     # "completed" text but nothing is written to Mongo. We detect any of
     # these patterns and overwrite the message with a plain warning.
     _entities = r'(?:lead|ticket|task|follow[- ]?up|meeting|note|proposal|invoice|mou|project|role|quer(?:y|ies))s?'
-    _verbs = r'(?:created|raised|scheduled|added|updated|assigned|reassigned|emitted|generated|opened|logged)'
+    _verbs = r'(?:created|raised|scheduled|added|updated|assigned|reassigned|unassigned|emitted|generated|opened|logged)'
     narrative_patterns = [
         r'actions?\s+(?:completed|taken|performed|executed)',
         rf'{_verbs}\s+{_entities}',           # "Created Lead", "Raised Ticket", "Added Query"
@@ -2340,18 +2592,18 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
         r'ticket\s*#\s*[a-z]+-?\d+',          # "Ticket #TECH-002", "#TECH-001" invented IDs
         r'quer(?:y|ies)\s*#\s*[a-z0-9-]+',    # "Query #Q-123" invented IDs
         r'lead\s*id\s*[:#]',
-        r'i\s+(?:have|just|will|can|can\'?t)\s+(?:emit|emitted|create|created|raise|raised|add|added|log|logged|assign|assigned)',
+        r'i\s+(?:have|just|will|can|can\'?t)\s+(?:emit|emitted|create|created|raise|raised|add|added|log|logged|assign|assigned|unassign|unassigned)',
         r'action\s+payload',
-        r'"\s*action\s*"\s*:\s*"(?:create_|raise_|schedule_|update_|generate_|add_|assign_)',  # raw JSON
+        r'"\s*action\s*"\s*:\s*"(?:create_|raise_|schedule_|update_|generate_|add_|assign_|unassign_)',  # raw JSON
     ]
     narrative_regex = re.compile("|".join(narrative_patterns), re.IGNORECASE)
     emitted_types = {a.get("type") for a in actions if isinstance(a, dict)}
     emitted_any_write = bool(emitted_types & {
-        "create_lead", "update_lead", "assign_lead", "reassign_lead", "delete_lead",
+        "create_lead", "update_lead", "assign_lead", "reassign_lead", "unassign_lead", "delete_lead",
         "change_status", "add_note", "convert_lead", "send_email",
-        "raise_ticket", "assign_ticket", "reassign_ticket", "update_ticket", "close_ticket", "resolve_ticket",
+        "raise_ticket", "assign_ticket", "reassign_ticket", "unassign_ticket", "update_ticket", "close_ticket", "resolve_ticket",
         "schedule_meeting", "schedule_followup", "generate_proposal", "generate_mou",
-        "generate_invoice", "create_task", "update_task", "delete_task", "assign_task",
+        "generate_invoice", "create_task", "update_task", "delete_task", "assign_task", "unassign_task",
         "remind_task", "create_project", "update_project", "delete_project", "assign_role",
     })
     if narrative_regex.search(message or "") and not emitted_any_write:
