@@ -115,7 +115,6 @@ class TestLostLeadFeature:
     
     def test_04_mark_school_as_lost_lead(self, authenticated_client):
         """Test marking a school as lost_lead with reason"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school created")
         
@@ -138,7 +137,6 @@ class TestLostLeadFeature:
     
     def test_05_verify_lost_lead_in_list(self, authenticated_client):
         """Verify the lost_lead school appears in inquiries list"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school created")
         
@@ -156,7 +154,6 @@ class TestLostLeadFeature:
     
     def test_06_restore_lost_lead_to_new(self, authenticated_client):
         """Test restoring a lost_lead back to 'new' status"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school created")
         
@@ -177,7 +174,6 @@ class TestLostLeadFeature:
     
     def test_07_mark_school_as_lost_customer(self, authenticated_client):
         """Test marking a school as lost_customer (for active/converted schools)"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school created")
         
@@ -206,7 +202,6 @@ class TestLostLeadFeature:
     
     def test_08_custom_lost_reason(self, authenticated_client):
         """Test custom lost reason (prefixed with 'custom:')"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school created")
         
@@ -228,7 +223,6 @@ class TestLostLeadFeature:
     
     def test_09_lost_status_in_activity_log(self, authenticated_client):
         """Verify status change to lost is tracked in activity log"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school created")
         
@@ -254,7 +248,6 @@ class TestLostLeadFeature:
     
     def test_10_cleanup_test_school(self, authenticated_client):
         """Cleanup: Delete the test school"""
-        global test_school_id
         if not test_school_id:
             pytest.skip("No test school to cleanup")
         

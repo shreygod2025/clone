@@ -85,12 +85,9 @@ RUBRIC_BUCKETS = {
 
 # ── Helper: AI scoring of a single answer ─────────────────────────────────
 async def _score_answer_with_ai(question_text: str, answer_text: str, category: str) -> dict:
-    """Returns {score_0_to_10, reasoning, confidence_signal} via GPT-4o."""
+    """Returns {score_0_to_10, reasoning, confidence_signal} via Groq."""
     try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-        api_key = os.getenv("EMERGENT_LLM_KEY", "")
-        if not api_key:
-            raise RuntimeError("EMERGENT_LLM_KEY missing")
+        from routes.groq_client import groq_chat
         sys_msg = (
             "You are an experienced HR interviewer at OLL — a kids' robotics & coding education company. "
             "Score the candidate's spoken answer to a single interview question. "
@@ -99,14 +96,20 @@ async def _score_answer_with_ai(question_text: str, answer_text: str, category: 
             "Output STRICT JSON only (no markdown, no extra text). Format:\n"
             '{"score": <int 0-10>, "reasoning": "<one short sentence>", "signals": {"confidence": <int 1-5>, "clarity": <int 1-5>, "energy": <int 1-5>, "child_friendly": <int 1-5>}}'
         )
-        chat = LlmChat(api_key=api_key, session_id=f"score-{uuid.uuid4()}", system_message=sys_msg).with_model("openai", "gpt-4o")
         prompt = (
             f"Rubric category: {category}\n"
             f"Question asked: {question_text}\n"
             f"Candidate answer (transcribed from audio): \"\"\"{answer_text}\"\"\"\n\n"
             "Return JSON only."
         )
-        raw = await chat.send_message(UserMessage(text=prompt))
+        raw = await groq_chat(
+            user_text=prompt,
+            system_message=sys_msg,
+            response_mime_type="application/json",
+            temperature=0.2,
+            max_output_tokens=512,
+            timeout=30.0,
+        )
         # Strip code fences if any
         clean = raw.strip()
         if clean.startswith("```"):
@@ -137,21 +140,13 @@ async def _score_answer_with_ai(question_text: str, answer_text: str, category: 
         return {"score": baseline, "reasoning": f"Auto-scored fallback ({words} words)", "signals": {}}
 
 
-# ── Whisper STT helper ─────────────────────────────────────────────────────
+# ── Audio STT helper (via Groq Whisper v3 Turbo) ──────────────────────────
 async def _transcribe_audio(file_bytes: bytes, filename: str) -> str:
     try:
-        from emergentintegrations.llm.openai import OpenAISpeechToText
-        api_key = os.getenv("EMERGENT_LLM_KEY", "")
-        if not api_key:
-            raise RuntimeError("EMERGENT_LLM_KEY missing")
-        stt = OpenAISpeechToText(api_key=api_key)
-        # OpenAI SDK accepts file-like objects; need a name attribute for content-type sniffing
-        buf = io.BytesIO(file_bytes)
-        buf.name = filename or "audio.webm"
-        response = await stt.transcribe(file=buf, model="whisper-1", response_format="json")
-        return (getattr(response, "text", "") or "").strip()
+        from routes.groq_client import groq_transcribe_audio
+        return await groq_transcribe_audio(file_bytes, filename or "audio.webm")
     except Exception as e:
-        logging.error(f"[Interview] Whisper failed: {e}")
+        logging.error(f"[Interview] Groq STT failed: {e}")
         return ""
 
 

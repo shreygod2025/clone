@@ -23,6 +23,7 @@ Persistence:
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -38,6 +39,7 @@ from database import db
 from routes.faq_settings import read_settings
 
 router = APIRouter()
+logger = logging.getLogger("faq_chat")
 
 _JWT_SECRET = os.environ.get("JWT_SECRET", "")
 _JWT_ALGO = "HS256"
@@ -165,6 +167,16 @@ async def _fetch_live_products_block() -> str:
         return ""
 
 
+_SHOP_TOKEN_IGNORE = {
+    "a", "an", "the", "is", "are", "to", "of", "in", "on", "for", "with", "at",
+    "by", "from", "as", "it", "and", "or", "but", "not", "all", "new", "per",
+    "set", "pack", "pcs", "pair", "type", "size", "mini", "pro", "plus", "max",
+    "basic", "advanced", "beginner", "grade", "class", "level", "year",
+    "oll", "school", "student", "teacher", "kids", "child", "techfest",
+    "robotics", "coding", "stem", "ai", "2024", "2025", "2026", "2027",
+}
+
+
 @_ttl_cached
 async def _fetch_product_name_tokens() -> set[str]:
     """Build a set of lowercase tokens drawn from live product names + categories
@@ -192,7 +204,7 @@ async def _fetch_product_name_tokens() -> set[str]:
             tokens.add(name.replace("-", " "))
             tokens.add(name.replace("-", ""))
             for word in re.split(r"[^a-z0-9]+", name):
-                if len(word) >= 2:
+                if len(word) >= 2 and word not in _SHOP_TOKEN_IGNORE:
                     tokens.add(word)
         return tokens
     except Exception:
@@ -867,10 +879,9 @@ async def _detect_topics(question: str) -> set[str]:
         except Exception:
             pass
 
-    # Default fallback: if query is generic (greeting, help, who are you),
-    # pull in a tiny techfest block so the bot can still answer the common case.
-    if topics == {"core"}:
-        topics.add("techfest")
+    # For greetings / general queries, "core" alone already has OLL identity,
+    # sitemap, programs overview, and contact info — don't dump the 35 KB
+    # Techfest rulebook unless the user actually asked about Techfest.
     return topics
 
 
@@ -894,15 +905,87 @@ async def _check_and_increment_rate_limit(identity: str) -> tuple[bool, int]:
     return count <= DAILY_LIMIT, remaining
 
 
+@router.get("/faq-chat/health")
+async def faq_chat_health():
+    from routes.groq_client import (
+        has_groq_api_key,
+        fetch_available_groq_models,
+        _rank_models,
+    )
+    configured = has_groq_api_key()
+    discovered = await fetch_available_groq_models(force_refresh=True) if configured else []
+    ranked_chat = _rank_models(discovered, has_images=False, prompt_chars=12000) if discovered else []
+    return {
+        "provider": "groq",
+        "key_configured": configured,
+        "discovered_total": len(discovered),
+        "available_chat_models": ranked_chat,
+    }
+
+
 @router.get("/faq-chat/suggestions")
 async def faq_chat_suggestions():
     settings = await read_settings()
     return {"suggestions": settings.suggestions, "daily_limit": DAILY_LIMIT}
 
 
+_FAQ_STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "to", "of", "in",
+    "on", "for", "with", "at", "by", "from", "as", "it", "this", "that", "and",
+    "or", "but", "if", "do", "does", "did", "can", "could", "will", "would",
+    "what", "when", "where", "how", "who", "which", "please", "tell", "me",
+    "about", "i", "we", "you", "my", "our", "your", "have", "has", "get",
+}
+
+
+def _meaningful_tokens(norm_q: str) -> set[str]:
+    tokens = set()
+    for t in re.split(r"[^a-z0-9]+", norm_q):
+        if len(t) < 2 or t in _FAQ_STOPWORDS:
+            continue
+        if len(t) > 3 and t.endswith("s") and not t.endswith("ss"):
+            t = t[:-1]
+        tokens.add(t)
+    return tokens
+
+
+async def _find_canonical_answer(nq: str) -> Optional[str]:
+    """Exact match first; falls back to high-confidence token-overlap match
+    against admin-trained `faq_canonical_answers` so minor rephrasings
+    ('techfest dates' vs 'when is techfest?') hit the verified answer for free."""
+    exact = await db.faq_canonical_answers.find_one(
+        {"question_normalised": nq}, {"_id": 0, "answer": 1},
+    )
+    if exact and exact.get("answer"):
+        return exact["answer"]
+
+    q_tokens = _meaningful_tokens(nq)
+    if len(q_tokens) < 2:
+        return None
+
+    best_ans = None
+    best_score = 0.0
+    async for doc in db.faq_canonical_answers.find({}, {"_id": 0, "question_normalised": 1, "answer": 1}).limit(300):
+        cand_q = doc.get("question_normalised") or ""
+        cand_ans = doc.get("answer") or ""
+        if not cand_q or not cand_ans:
+            continue
+        c_tokens = _meaningful_tokens(cand_q)
+        if not c_tokens:
+            continue
+        inter = len(q_tokens & c_tokens)
+        if inter < 2:
+            continue
+        jaccard = inter / len(q_tokens | c_tokens)
+        if jaccard >= 0.72 and jaccard > best_score:
+            best_score = jaccard
+            best_ans = cand_ans
+    return best_ans
+
+
 @router.post("/faq-chat", response_model=FaqChatReply)
 async def faq_chat(req: FaqChatRequest, request: Request):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage  # pre-installed
+    from routes.groq_client import groq_chat, has_groq_api_key
 
     t0 = _time.time()
 
@@ -930,15 +1013,11 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     sess = _get_session(req.session_id)
     nq = _normalise_query(req.message)
 
-    # ─── Fast path 0: admin-trained canonical answer ─────────────────────
-    # If an admin has thumbed-up or hand-corrected a reply for THIS exact
-    # question (normalised), serve that verbatim. Zero LLM cost, instant,
-    # and guarantees the admin's trained answer is what the public sees.
-    canonical = await db.faq_canonical_answers.find_one(
-        {"question_normalised": nq}, {"_id": 0, "answer": 1, "verdict": 1},
-    )
-    if canonical and canonical.get("answer"):
-        trained = canonical["answer"]
+    # ─── Fast path 0: admin-trained canonical answer (exact + fuzzy match) ──
+    # If an admin has thumbed-up or hand-corrected a reply for this question
+    # (or a close rephrasing), serve that verbatim. Zero LLM cost, instant.
+    trained = await _find_canonical_answer(nq)
+    if trained:
         sess["messages"].append({"role": "user", "content": req.message})
         sess["messages"].append({"role": "assistant", "content": trained})
         await _log_chat(identity, req.session_id, req.message, trained, source="pre_canned")
@@ -982,25 +1061,25 @@ async def faq_chat(req: FaqChatRequest, request: Request):
     user_tickets_block = await _fetch_user_tickets_block(request.headers.get("authorization"))
     system = await _build_system_prompt(user_tickets_block=user_tickets_block, topics=topics)
 
-    llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-    if not llm_key:
-        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable")
+    if not has_groq_api_key():
+        raise HTTPException(status_code=503, detail="LLM is temporarily unavailable (missing GROQ_API_KEY)")
 
-    initial_messages = [{"role": "system", "content": system}] + [
+    history_msgs = [
         {"role": m["role"], "content": m["content"]}
         for m in sess["messages"][-20:]
     ]
 
-    chat = LlmChat(
-        api_key=llm_key,
-        session_id=req.session_id,
-        system_message=system,
-        initial_messages=initial_messages,
-    ).with_model("anthropic", "claude-haiku-4-5-20251001")
-
     try:
-        reply = await chat.send_message(UserMessage(text=req.message))
-    except Exception:
+        reply = await groq_chat(
+            user_text=req.message,
+            system_message=system,
+            history=history_msgs,
+            temperature=0.3,
+            max_output_tokens=1536,
+            timeout=45.0,
+        )
+    except Exception as e:
+        logger.error("FAQ chat Groq call failed (topics=%s, prompt_chars=%d): %s", sorted(topics), len(system), e)
         return FaqChatReply(
             reply=(
                 "I ran into a technical hiccup. For a quick answer, WhatsApp us at "

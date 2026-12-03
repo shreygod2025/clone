@@ -283,10 +283,50 @@ async def get_school_inquiries(
     user_email = (user.get("email") or "").strip()
     user_name  = (user.get("name")  or "").strip()
 
-    inquiries = await db.school_inquiries.find(
-        query,
-        {"_id": 0, "activity_log": 0, "onboarding_workflow.timeline": 0}
-    ).sort("created_at", -1).to_list(1000)
+    # Slim `onboarding_workflow` server-side in MongoDB: strips massive nested step
+    # blobs (e.g. `steps.lms_setup.data.students_list`, up to 188 KB/school) while
+    # preserving `tracking_token` and each step's `completed` boolean for the CRM
+    # progress bar. Full workflow is still loaded on demand via GET /schools/{id}/onboarding.
+    pipeline = [
+        {"$match": query},
+        {"$sort": {"created_at": -1}},
+        {"$limit": 1000},
+        {"$project": {"_id": 0, "activity_log": 0}},
+        {"$set": {
+            "onboarding_workflow": {
+                "$cond": [
+                    {"$eq": [{"$type": "$onboarding_workflow"}, "object"]},
+                    {
+                        "tracking_token": "$onboarding_workflow.tracking_token",
+                        "started_at": "$onboarding_workflow.started_at",
+                        "completed_at": "$onboarding_workflow.completed_at",
+                        "current_step": "$onboarding_workflow.current_step",
+                        "is_renewal": "$onboarding_workflow.is_renewal",
+                        "steps": {
+                            "$cond": [
+                                {"$eq": [{"$type": "$onboarding_workflow.steps"}, "object"]},
+                                {
+                                    "$arrayToObject": {
+                                        "$map": {
+                                            "input": {"$objectToArray": "$onboarding_workflow.steps"},
+                                            "as": "st",
+                                            "in": {
+                                                "k": "$$st.k",
+                                                "v": {"completed": {"$ifNull": ["$$st.v.completed", False]}},
+                                            },
+                                        }
+                                    }
+                                },
+                                {},
+                            ]
+                        },
+                    },
+                    "$$REMOVE",
+                ]
+            }
+        }},
+    ]
+    inquiries = await db.school_inquiries.aggregate(pipeline).to_list(1000)
     
     # Add ownership flag for display purposes
     is_admin_or_mgr = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]
@@ -868,26 +908,34 @@ async def raise_school_ticket(
     # Insert into support_queries collection (used by Support Center UI)
     await db.support_queries.insert_one(query_doc)
     
-    # Send WhatsApp notification to assigned team member (if school has assigned_to)
+    # Send WhatsApp + Email notification to assigned team member (if school has assigned_to)
     if school.get('assigned_to'):
-        # Check both users and team_users collections
-        assignee = await db.users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
+        from .notifications import send_support_ticket_notification
+        assignee = await db.team_users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
         if not assignee:
-            assignee = await db.team_users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
-        if assignee and assignee.get('phone'):
-            # Build ticket_data for notification
+            assignee = await db.users.find_one({"id": school.get('assigned_to')}, {"_id": 0})
+        if assignee:
             ticket_data = {
                 "id": query_id,
+                "ticket_number": query_doc.get("ticket_number"),
                 "subject": data.get('subject', data.get('query_type', 'Support Query')),
+                "query_type": data.get('query_type', 'school_support'),
                 "priority": data.get('priority', 'medium'),
                 "school_name": school.get('school_name', ''),
                 "contact_name": data.get('contact_name', school.get('contact_name', '')),
-                "assigned_to_name": assignee.get('name', '')
+                "phone": data.get('contact_phone', school.get('phone', '')),
+                "email": data.get('contact_email', school.get('email', '')),
+                "message": data.get('description', data.get('message', '')),
+                "assigned_to_name": assignee.get('name', ''),
             }
-            await send_support_ticket_notification(ticket_data, assignee)  # noqa: F821
-            print(f"Query notification sent to {assignee.get('name')} at {assignee.get('phone')}")
+            notif_res = await send_support_ticket_notification(
+                ticket_data,
+                assignee,
+                assigned_by=user.get("name") or user.get("email"),
+            )
+            print(f"Query notifications sent to {assignee.get('name')}: {notif_res}")
         else:
-            print(f"Query notification skipped - assignee {school.get('assigned_to')} has no phone number")
+            print(f"Query notification skipped - assignee {school.get('assigned_to')} not found")
     
     return {"message": "Ticket raised successfully", "ticket_id": query_id}
 
@@ -1721,23 +1769,20 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         if not followup_date:
             raise HTTPException(status_code=400, detail="Followup date is required")
         
-        # Generate AI email content
-        llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
-        if not llm_key:
-            raise HTTPException(status_code=500, detail="LLM service not configured")
+        # Generate AI email content via Groq
+        from routes.groq_client import groq_chat, has_groq_api_key
+        if not has_groq_api_key():
+            raise HTTPException(status_code=503, detail="LLM service not configured (missing GROQ_API_KEY)")
         
         programs_str = ", ".join(programs) if programs else "skill education programs"
         
-        # Create AI prompt for email generation
-        chat = LlmChat(  # noqa: F821
-            api_key=llm_key,
-            session_id=f"followup-{school_id}-{followup_date}",
-            system_message="""You are a professional business development representative for OLL (Omni Learning Labs), 
-            a company that provides skill education programs (Robotics, Coding, AI, Entrepreneurship, Financial Literacy) to schools.
-            Write warm, professional, and personalized followup emails that encourage schools to continue the conversation.
-            Keep emails concise (under 200 words), friendly but professional.
-            Do not use generic templates - make each email feel personalized based on the context provided."""
-        ).with_model("gemini", "gemini-3-flash-preview")
+        sys_prompt = (
+            "You are a professional business development representative for OLL (On Learn Learn), "
+            "a company that provides skill education programs (Robotics, Coding, AI, Entrepreneurship, Financial Literacy) to schools. "
+            "Write warm, professional, and personalized followup emails that encourage schools to continue the conversation. "
+            "Keep emails concise (under 200 words), friendly but professional. "
+            "Do not use generic templates - make each email feel personalized based on the context provided."
+        )
         
         prompt = f"""Write a followup email for:
         - School: {school_name}
@@ -1755,8 +1800,13 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         Write ONLY the email body (no subject line, no signature - just the greeting and body text).
         Start with "Dear {contact_name}," and end before the signature."""
         
-        user_message = UserMessage(text=prompt)  # noqa: F821
-        ai_email_content = await chat.send_message(user_message)
+        ai_email_content = await groq_chat(
+            user_text=prompt,
+            system_message=sys_prompt,
+            temperature=0.4,
+            max_output_tokens=1024,
+            timeout=30.0,
+        )
         
         # Store scheduled email in database
         scheduled_email = {

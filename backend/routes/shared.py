@@ -93,24 +93,28 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             stored_role = team_user.get("role") or "team_member"
             effective_role = stored_role
             role_perms: list = []
+            role_name = ""
             if stored_role in ("admin", "super_admin"):
                 effective_role = "admin"
-            elif team_user.get("role_id"):
+            if team_user.get("role_id"):
                 role_doc = await db.roles.find_one(
                     {"id": team_user["role_id"]},
-                    {"_id": 0, "grants_full_access": 1, "is_active": 1, "permissions": 1},
+                    {"_id": 0, "name": 1, "grants_full_access": 1, "is_active": 1, "permissions": 1},
                 )
                 if role_doc and role_doc.get("is_active", True):
-                    if role_doc.get("grants_full_access"):
+                    role_name = role_doc.get("name") or ""
+                    if stored_role not in ("admin", "super_admin") and role_doc.get("grants_full_access"):
                         effective_role = "admin"
                     role_perms = list(role_doc.get("permissions") or [])
             team_user["role"] = effective_role
+            team_user["role_name"] = role_name
             # Merge role-level permissions onto the user so every route +
             # /auth/me sees the effective permission set on each request.
             # Without this the sidebar and ProtectedRoute both fail to reflect
             # role assignments made after the user first logged in.
             merged_perms = list(dict.fromkeys((team_user.get("permissions") or []) + role_perms))
             team_user["permissions"] = merged_perms
+            team_user["is_accountant"] = is_accountant_user(team_user)
             return team_user
         
         # Check center_users collection
@@ -161,6 +165,30 @@ def has_permission(user: dict, perm: str) -> bool:
     if user.get("role") in ("admin", "super_admin"):
         return True
     return perm in (user.get("permissions") or [])
+
+
+def is_accountant_user(user: dict) -> bool:
+    """Return True if user is an Accountant / Accounts & Finance team member."""
+    if not user:
+        return False
+    if user.get("is_accountant") is True:
+        return True
+    user_type = (user.get("user_type") or "").strip().lower()
+    role = (user.get("role") or "").strip().lower()
+    role_name = (user.get("role_name") or "").strip().lower()
+    designation = (user.get("designation") or "").strip().lower()
+    department = (user.get("department") or "").strip().lower()
+    email = (user.get("email") or "").strip().lower()
+
+    if user_type == "accountant" or role == "accountant":
+        return True
+    keywords = ("accountant", "accounts", "finance")
+    for field in (role, role_name, designation, department):
+        if any(k in field for k in keywords):
+            return True
+    if email.startswith("accounts@"):
+        return True
+    return False
 
 
 def is_school_admin_or_manager(user: dict) -> bool:

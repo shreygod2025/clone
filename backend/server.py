@@ -150,6 +150,7 @@ security = HTTPBearer()
 async def ping():
     return {"ok": True}
 
+@app.get("/health", tags=["Health"])
 @app.get("/api/health", tags=["Health"])
 async def health_check():
     return {
@@ -161,6 +162,22 @@ async def health_check():
 # ── Security middleware ───────────────────────────────────────────────────
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """Ensure unhandled 500 errors still return CORS headers instead of surfacing as CORS errors."""
+    logging.getLogger("server").exception("Unhandled exception on %s %s", request.method, request.url.path)
+    headers = {}
+    origin = request.headers.get("origin")
+    if origin:
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers=headers,
+    )
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
@@ -426,22 +443,8 @@ async def send_session_complete_notification(inquiry: dict, educator: dict = Non
 
 async def send_support_ticket_notification(ticket: dict, assignee: dict):
     """Send notification when a support ticket is assigned to a team member"""
-    if not assignee or not assignee.get("phone"):
-        print("Support ticket notification skipped - no assignee phone")
-        return
-    
-    assignee_name = assignee.get("name", "Team Member")
-    ticket_id = ticket.get("id", "N/A")[:8]
-    subject = ticket.get("subject", "Support Request")
-    priority = ticket.get("priority", "medium").upper()
-    school_name = ticket.get("school_name", ticket.get("contact_name", "Customer"))
-    
-    await send_whatsapp_notification(
-        phone=assignee.get("phone"),
-        template_key="support_ticket_added",
-        params=[assignee_name, ticket_id, subject, priority, school_name],
-        user_name=assignee_name
-    )
+    from routes.notifications import send_support_ticket_notification as _notify_ticket
+    return await _notify_ticket(ticket, assignee)
 
 
 async def send_ticket_overdue_notification(ticket: dict, assignee: dict):
@@ -4131,6 +4134,7 @@ from routes.educator_salary_sync import router as educator_salary_sync_router
 from routes.admin_keys import router as admin_keys_router
 from routes.daily_report import router as daily_report_router, send_daily_reports
 from routes.school_emails import router as school_emails_router
+from routes.school_brochures import router as school_brochures_router
 from routes.checkin_api import router as checkin_router
 from routes.ai_chat import router as ai_chat_router
 from routes.faq_chat import router as faq_chat_router
@@ -4189,6 +4193,7 @@ api_router.include_router(db_backup_router)
 api_router.include_router(gp_onboarding_router)
 api_router.include_router(daily_report_router)
 api_router.include_router(school_emails_router)
+api_router.include_router(school_brochures_router)
 api_router.include_router(checkin_router)
 api_router.include_router(ai_chat_router)
 api_router.include_router(faq_chat_router)
@@ -4261,12 +4266,14 @@ from routes.educator_reports import router as educator_reports_router
 from routes.team_reports import router as team_reports_router
 from routes.team_reports_cron import router as team_reports_cron_router
 from routes.telecalling import router as telecalling_router
+from routes.file_management import router as file_management_router
 api_router.include_router(field_reports_router)
 api_router.include_router(live_dashboard_router)
 api_router.include_router(educator_reports_router)
 api_router.include_router(team_reports_router)
 api_router.include_router(team_reports_cron_router)
 api_router.include_router(telecalling_router)
+api_router.include_router(file_management_router)
 
 app.include_router(api_router)
 
@@ -4286,6 +4293,9 @@ if _cors_origins_raw and _cors_origins_raw != '*':
     _allow_origins = [o.strip() for o in _cors_origins_raw.split(',') if o.strip()]
 else:
     _allow_origins = []
+
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 app.add_middleware(
     CORSMiddleware,
@@ -4415,6 +4425,38 @@ async def _create_db_indexes():
         await db.school_payments.create_index("id", unique=True)
         await db.school_payments.create_index("school_id")
         await db.school_payments.create_index([("school_id", 1), ("created_at", -1)])
+
+        # Franchise CRM indexes (critical for fast lead listing, stage counts & tracksheet)
+        await db.franchise_leads.create_index("id", unique=True)
+        await db.franchise_leads.create_index("status")
+        await db.franchise_leads.create_index("assigned_to")
+        await db.franchise_leads.create_index("phone")
+        await db.franchise_leads.create_index([("created_at", -1)])
+        await db.franchise_leads.create_index([("status", 1), ("created_at", -1)])
+        await db.franchise_leads.create_index([("assigned_to", 1), ("created_at", -1)])
+        await db.franchise_crm_activities.create_index("lead_id")
+        await db.franchise_crm_activities.create_index([("day", 1), ("user_id", 1)])
+        await db.franchise_crm_activities.create_index([("timestamp", -1)])
+
+        # Users collection indexes (org chart & active user lookups)
+        await db.users.create_index("id")
+        await db.users.create_index("email")
+        await db.users.create_index("is_active")
+        await db.users.create_index("reports_to")
+
+        # Telecalling Contacts indexes
+        await db.telecalling_contacts.create_index("id")
+        await db.telecalling_contacts.create_index("call_type")
+        await db.telecalling_contacts.create_index([("call_type", 1), ("created_at", -1)])
+        await db.telecalling_contacts.create_index([("assigned_to", 1), ("status", 1)])
+
+        # File Management (Drive) & Audit Logs indexes
+        await db.file_management_items.create_index("id", unique=True)
+        await db.file_management_items.create_index([("parent_id", 1), ("type", -1), ("updated_at", -1)])
+        await db.file_management_items.create_index("owner_id")
+        await db.file_management_logs.create_index([("timestamp", -1)])
+        await db.file_management_logs.create_index([("item_id", 1), ("timestamp", -1)])
+        await db.file_management_logs.create_index([("action", 1), ("timestamp", -1)])
 
         # Notifications In-App indexes
         await db.notifications_inapp.create_index([("user_id", 1), ("created_at", -1)])

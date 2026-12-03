@@ -35,17 +35,97 @@ async def ensure_resend_api_key():
     return bool(key)
 
 
+ALLOWED_EXTERNAL_PERMISSIONS = {
+    "schools:read",
+    "schools:write",
+    "tickets:read",
+    "tickets:write",
+}
+
+_EXTERNAL_SCHOOL_PROJECTION = {
+    "_id": 0,
+    "id": 1,
+    "school_name": 1,
+    "status": 1,
+    "contact_name": 1,
+    "phone": 1,
+    "email": 1,
+    "designation": 1,
+    "location": 1,
+    "state": 1,
+    "address": 1,
+    "city": 1,
+    "latitude": 1,
+    "longitude": 1,
+    "geofence_radius": 1,
+    "assigned_to": 1,
+    "relationship_manager": 1,
+    "relationship_manager_name": 1,
+    "board": 1,
+    "student_count": 1,
+    "school_type": 1,
+    "created_at": 1,
+    "updated_at": 1,
+    "converted_at": 1,
+}
+
+_EXTERNAL_ACTIVE_SCHOOL_PROJECTION = {
+    "_id": 0,
+    "school_name": 1,
+    "address": 1,
+    "location": 1,
+    "city": 1,
+    "state": 1,
+    "latitude": 1,
+    "longitude": 1,
+    "contact_name": 1,
+    "phone": 1,
+    "email": 1,
+    "board": 1,
+    "status": 1,
+}
+
+_EXTERNAL_TICKET_PROJECTION = {
+    "_id": 0,
+    "id": 1,
+    "subject": 1,
+    "status": 1,
+    "priority": 1,
+    "query_type": 1,
+    "related_to": 1,
+    "query_details": 1,
+    "message": 1,
+    "school_id": 1,
+    "school_name": 1,
+    "name": 1,
+    "email": 1,
+    "phone": 1,
+    "assigned_to_name": 1,
+    "comments": 1,
+    "created_at": 1,
+    "updated_at": 1,
+}
+
+
+async def _record_external_key_usage(api_key: str):
+    try:
+        await db.external_api_keys.update_one(
+            {"key": api_key},
+            {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}, "$inc": {"usage_count": 1}},
+        )
+    except Exception:
+        pass
+
+
 async def verify_external_api_key(api_key: str = Header(None, alias="X-API-Key")):
     """Verify external API key from header"""
+    api_key = (api_key or "").strip()
     if not api_key:
         raise HTTPException(status_code=401, detail="API key required. Use X-API-Key header.")
     key_doc = await db.external_api_keys.find_one({"key": api_key, "is_active": True}, {"_id": 0})
     if not key_doc:
         raise HTTPException(status_code=401, detail="Invalid or inactive API key")
-    await db.external_api_keys.update_one(
-        {"key": api_key},
-        {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}, "$inc": {"usage_count": 1}}
-    )
+    asyncio.create_task(_record_external_key_usage(api_key))
     return key_doc
 
 
@@ -113,24 +193,36 @@ async def list_external_api_keys(user: dict = Depends(get_current_user)):
 
 @router.patch("/admin/api-keys/{key_id}")
 async def update_external_api_key(key_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Update an external API key (activate/deactivate, update name, etc.)"""
+    """Update an external API key (activate/deactivate, permissions, name, etc.)"""
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
     
     update_data = {}
     if "is_active" in data:
-        update_data["is_active"] = data["is_active"]
+        update_data["is_active"] = bool(data["is_active"])
     if "name" in data:
         update_data["name"] = data["name"]
     if "description" in data:
         update_data["description"] = data["description"]
     if "rate_limit" in data:
         update_data["rate_limit"] = data["rate_limit"]
+    if "permissions" in data:
+        raw_perms = data["permissions"]
+        if not isinstance(raw_perms, list) or len(raw_perms) == 0:
+            raise HTTPException(status_code=400, detail="permissions must be a non-empty list")
+        valid_perms = [p for p in raw_perms if p in ALLOWED_EXTERNAL_PERMISSIONS]
+        if not valid_perms:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid permissions. Allowed: {sorted(ALLOWED_EXTERNAL_PERMISSIONS)}",
+            )
+        # Preserve order while deduplicating
+        update_data["permissions"] = list(dict.fromkeys(valid_perms))
     
     if update_data:
         await db.external_api_keys.update_one({"id": key_id}, {"$set": update_data})
     
-    return {"message": "API key updated successfully"}
+    return {"message": "API key updated successfully", "updated": update_data}
 
 
 @router.get("/admin/api-keys/{key_id}/test")
@@ -345,8 +437,12 @@ async def external_get_schools(
     # Limit max results
     limit = min(limit, 500)
     
-    # Get schools
-    schools = await db.school_inquiries.find(query, {"_id": 0}).skip(offset).limit(limit).to_list(limit)
+    # Fetch only lightweight school fields (excludes massive onboarding_workflow blobs)
+    # and run count in parallel to keep latency well under 1s.
+    schools, total = await asyncio.gather(
+        db.school_inquiries.find(query, _EXTERNAL_SCHOOL_PROJECTION).skip(offset).limit(limit).to_list(limit),
+        db.school_inquiries.count_documents(query),
+    )
     
     # Get relationship managers info
     rm_ids = list(set([s.get("assigned_to") or s.get("relationship_manager") for s in schools if s.get("assigned_to") or s.get("relationship_manager")]))
@@ -406,9 +502,6 @@ async def external_get_schools(
             "updated_at": school.get("updated_at"),
             "converted_at": school.get("converted_at"),
         })
-    
-    # Get total count
-    total = await db.school_inquiries.count_documents(query)
     
     return {
         "data": result,
@@ -482,7 +575,7 @@ async def external_get_active_schools_flat(
         query["location"] = {"$regex": city, "$options": "i"}
 
     limit = min(limit, 1000)
-    schools = await db.school_inquiries.find(query, {"_id": 0}).limit(limit).to_list(limit)
+    schools = await db.school_inquiries.find(query, _EXTERNAL_ACTIVE_SCHOOL_PROJECTION).limit(limit).to_list(limit)
 
     result = []
     for s in schools:
@@ -513,7 +606,8 @@ async def external_get_school_by_id(
     api_key_data: dict = Depends(verify_external_api_key)
 ):
     """Get a single school by ID"""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+    school_proj = {**_EXTERNAL_SCHOOL_PROJECTION, "school_contacts": 1}
+    school = await db.school_inquiries.find_one({"id": school_id}, school_proj)
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     
@@ -724,10 +818,11 @@ async def external_list_tickets(
     if school_id:
         q["school_id"] = school_id
 
-    total = await db.support_queries.count_documents(q)
     skip = (page - 1) * per_page
-    cursor = db.support_queries.find(q, {"_id": 0}).sort("created_at", -1).skip(skip).limit(per_page)
-    docs = await cursor.to_list(per_page)
+    total, docs = await asyncio.gather(
+        db.support_queries.count_documents(q),
+        db.support_queries.find(q, _EXTERNAL_TICKET_PROJECTION).sort("created_at", -1).skip(skip).limit(per_page).to_list(per_page),
+    )
     return {
         "page": page,
         "per_page": per_page,

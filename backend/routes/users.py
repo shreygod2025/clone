@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-from .shared import db, get_current_user, hash_password, verify_password, create_access_token
+from .shared import db, get_current_user, hash_password, verify_password, create_access_token, is_accountant_user
 from auth_utils import (
     create_portal_token,
     get_portal_phone,
@@ -29,6 +29,9 @@ class AdminUser(BaseModel):
     email: EmailStr
     name: str
     role: str = "admin"  # admin, team_member, fs_center_owner
+    role_name: str = ""
+    user_type: str = ""
+    is_accountant: bool = False
     username: str = ""  # unique username for /add/{username} routes
     is_active: bool = True
     permissions: List[str] = []  # ['students', 'schools', 'educators', 'support', 'growth_partners', 'team_applications']
@@ -188,25 +191,31 @@ async def login_admin(data: AdminLogin):
             #   else stored role or team_member
             stored_role = team_user.get("role") or "team_member"
             effective_role = stored_role
+            role_name = ""
             merged_perms = list(team_user.get("permissions") or [])
             if stored_role in ("admin", "super_admin"):
                 effective_role = "admin"
-            elif team_user.get("role_id"):
+            if team_user.get("role_id"):
                 role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
                 if role_doc and role_doc.get("is_active", True):
-                    if role_doc.get("grants_full_access"):
+                    role_name = role_doc.get("name") or ""
+                    if stored_role not in ("admin", "super_admin") and role_doc.get("grants_full_access"):
                         effective_role = "admin"
                     # Merge role-level permissions so the sidebar reflects
                     # the assigned role immediately on login.
                     for p in (role_doc.get("permissions") or []):
                         if p not in merged_perms:
                             merged_perms.append(p)
+            acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
             token = create_access_token({"sub": data.email, "role": effective_role, "user_id": team_user["id"]})
             user = AdminUser(
                 id=team_user["id"],
                 email=team_user["email"],
                 name=team_user["name"],
                 role=effective_role,
+                role_name=role_name,
+                user_type=team_user.get("user_type", "team_user"),
+                is_accountant=acct_flag,
                 username=team_user.get("username", ""),
                 permissions=merged_perms,
             )
@@ -312,8 +321,163 @@ async def create_team_user(data: TeamUserCreate, user: dict = Depends(get_curren
 
 @router.get("/team-users")
 async def get_team_users(user: dict = Depends(get_current_user)):
-    users = await db.team_users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(100)
+    users = await db.team_users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(1000)
     return users
+
+
+_INACTIVE_USER_STATUSES = {"inactive", "disabled", "deactivated", "archived", "terminated", "past"}
+
+
+def _is_user_active(doc: dict) -> bool:
+    if not doc:
+        return False
+    if doc.get("is_active") is False:
+        return False
+    status_val = str(doc.get("status") or "").strip().lower()
+    if status_val in _INACTIVE_USER_STATUSES:
+        return False
+    if doc.get("deactivated_at"):
+        return False
+    return True
+
+
+def _normalize_user_doc(doc: dict) -> dict:
+    item = dict(doc)
+    raw_oid = item.pop("_id", None)
+    item.pop("password_hash", None)
+    item.pop("password", None)
+    item.pop("hashed_password", None)
+    if not item.get("id") and raw_oid is not None:
+        item["id"] = str(raw_oid)
+    if not item.get("name"):
+        item["name"] = item.get("full_name") or item.get("username") or item.get("email") or ""
+    if not item.get("reports_to"):
+        item["reports_to"] = item.get("manager_id") or item.get("reporting_manager_id") or None
+    item["is_active"] = _is_user_active(item)
+    return item
+
+
+_DUMMY_EMAIL_DOMAINS = (
+    "@test.com", "@example.com", "@example.org", "@dummy.com",
+    "@fake.com", "@mailinator.com", "@temp.com",
+)
+_DUMMY_PREFIXES = (
+    "test_", "testuser", "testonboard", "shreytest",
+    "dummy", "fake_", "sample_", "demo_user", "demo_",
+)
+
+
+def _is_dummy_user(doc: dict) -> bool:
+    if not doc:
+        return True
+    if doc.get("is_dummy") is True or doc.get("is_test") is True:
+        return True
+    email = (doc.get("email") or "").strip().lower()
+    username = (doc.get("username") or "").strip().lower()
+    name = (doc.get("name") or doc.get("full_name") or "").strip().lower()
+
+    if any(email.endswith(dom) for dom in _DUMMY_EMAIL_DOMAINS):
+        return True
+    local = email.split("@")[0] if "@" in email else email
+    if any(local.startswith(p) or username.startswith(p) for p in _DUMMY_PREFIXES):
+        return True
+    if any(k in email for k in ("test_gp", "test_hire", "test_workflow", "test_onboard", "testuser", "dummy")):
+        return True
+    if name in ("test", "test user", "dummy", "dummy user", "sample user", "fake user") or name.startswith(("test ", "dummy ", "fake ", "sample ")):
+        return True
+    return False
+
+
+@router.get("/users")
+async def get_users_collection(
+    active_only: bool = False,
+    exclude_dummy: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    """List users from the new `users` collection (falling back/merging any non-duplicate
+    records from `team_users` if present). Supports `active_only=true` and `exclude_dummy=true`.
+    """
+    raw_users = await db.users.find({}).sort("created_at", -1).to_list(1000)
+    normalized: List[dict] = []
+    seen_ids = set()
+    seen_emails = set()
+
+    for doc in raw_users:
+        u = _normalize_user_doc(doc)
+        if active_only and not u["is_active"]:
+            continue
+        if exclude_dummy and _is_dummy_user(u):
+            continue
+        uid = u.get("id")
+        email_key = (u.get("email") or "").strip().lower()
+        if uid:
+            seen_ids.add(uid)
+        if email_key:
+            seen_emails.add(email_key)
+        normalized.append(u)
+
+    # Include any non-duplicate legacy team_users so nothing is lost during migration
+    raw_team_users = await db.team_users.find({}).sort("created_at", -1).to_list(1000)
+    for doc in raw_team_users:
+        u = _normalize_user_doc(doc)
+        uid = u.get("id")
+        email_key = (u.get("email") or "").strip().lower()
+        if (uid and uid in seen_ids) or (email_key and email_key in seen_emails):
+            continue
+        if active_only and not u["is_active"]:
+            continue
+        if exclude_dummy and _is_dummy_user(u):
+            continue
+        if uid:
+            seen_ids.add(uid)
+        if email_key:
+            seen_emails.add(email_key)
+        normalized.append(u)
+
+    return normalized
+
+
+@router.post("/users")
+async def create_user_in_users_collection(
+    data: TeamUserCreate,
+    user: dict = Depends(get_current_user),
+):
+    """Create a new active user in the `users` collection so they appear in the org chart."""
+    if user.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Only admins can create users")
+
+    existing_username = await db.users.find_one({"username": data.username})
+    if existing_username:
+        raise HTTPException(status_code=400, detail="Username already exists")
+
+    existing_email = await db.users.find_one({"email": data.email})
+    if existing_email:
+        raise HTTPException(status_code=400, detail="Email already exists")
+
+    team_user = TeamUser(
+        email=data.email,
+        name=data.name,
+        phone=data.phone,
+        username=data.username,
+        password_hash=bcrypt.hashpw(data.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8'),
+        role_id=data.role_id,
+        city=data.city,
+        reports_to=data.reports_to,
+        permissions=data.permissions,
+        date_of_birth=data.date_of_birth,
+        marital_status=data.marital_status,
+        anniversary_date=data.anniversary_date,
+        joining_date=data.joining_date,
+        work_mode=data.work_mode,
+        is_active=True,
+    )
+    doc = team_user.model_dump()
+    doc["full_name"] = data.name
+    doc["status"] = "active"
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.users.insert_one(doc)
+
+    return _normalize_user_doc(doc)
 
 @router.get("/team-users/{user_id}")
 async def get_team_user(user_id: str, user: dict = Depends(get_current_user)):
@@ -551,16 +715,19 @@ async def team_user_login(data: AdminLogin):
     # Merge permissions from the linked role_id so the frontend sees the
     # effective set immediately on login (mirrors /auth/login above).
     effective_role = "team_member"
+    role_name = ""
     merged_perms = list(team_user.get("permissions") or [])
     if team_user.get("role_id"):
         role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
         if role_doc and role_doc.get("is_active", True):
+            role_name = role_doc.get("name") or ""
             if role_doc.get("grants_full_access"):
                 effective_role = "admin"
             for p in (role_doc.get("permissions") or []):
                 if p not in merged_perms:
                     merged_perms.append(p)
 
+    acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
     access_token = create_access_token(data={"sub": team_user["email"], "role": effective_role, "user_id": team_user["id"]})
     
     return {
@@ -572,6 +739,9 @@ async def team_user_login(data: AdminLogin):
             "name": team_user["name"],
             "username": team_user["username"],
             "role": effective_role,
+            "role_name": role_name,
+            "user_type": team_user.get("user_type", "team_user"),
+            "is_accountant": acct_flag,
             "permissions": merged_perms,
         }
     }

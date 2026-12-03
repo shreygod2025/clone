@@ -7,14 +7,20 @@ import logging
 import resend
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
 from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number
-from .notifications import send_whatsapp_notification, send_ticket_overdue_notification, send_ticket_overdue_admin_notification
+from .notifications import (
+    send_whatsapp_notification,
+    send_support_ticket_assignment_email,
+    send_ticket_overdue_notification,
+    send_ticket_overdue_admin_notification,
+)
 from .expenses import transform_tracking_url, VENDOR_PUBLIC_API, fetch_vendor_products
 import httpx
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -114,23 +120,141 @@ async def create_support_query(data: dict):
     await db.support_queries.insert_one(data)
     return {"message": "Query submitted successfully", "id": data['id'], "ticket_number": data['ticket_number']}
 
+# Lightweight projection for Support Center list endpoints: excludes heavy nested
+# arrays (`activity_history`, `comments`, `replies`, `notes`) that are fetched
+# on-demand via GET /support/queries/{id} and /history when opening a ticket modal.
+_SUPPORT_LIST_PROJECTION = {
+    "_id": 0,
+    "activity_history": 0,
+    "comments": 0,
+    "replies": 0,
+    "notes": 0,
+    "gmail.raw_html": 0,
+    "gmail.body_html": 0,
+    "gmail.raw": 0,
+}
+
+
+def _trim_ticket_for_list(doc: dict) -> dict:
+    """Keep Support Center list payloads compact so page loads finish in <2s."""
+    for field in ("message", "query_details", "details", "description"):
+        val = doc.get(field)
+        if isinstance(val, str) and len(val) > 500:
+            doc[field] = val[:500] + "…"
+            doc["_truncated"] = True
+    return doc
+
+
+def has_full_support_access(user: dict) -> bool:
+    """Admins, super_admins, and dedicated Support roles (e.g. Customer Support)
+    see the entire Support Center queue (including unassigned & all team queries).
+    Other team members (Growth Partners, RMs, Sales, etc.) remain scoped to their own tickets."""
+    role = (user.get("role") or "").strip().lower()
+    if role in ("admin", "super_admin"):
+        return True
+    role_name = (user.get("role_name") or "").strip().lower()
+    if "support" in role_name:
+        return True
+    perms = user.get("permissions") or []
+    if "support.view_all" in perms:
+        return True
+    return False
+
+
+def _mongo_truncate_expr(field: str, max_len: int = 500) -> dict:
+    """Truncate long string fields inside MongoDB BEFORE sending over the wire."""
+    ref = f"${field}"
+    return {
+        "$cond": [
+            {"$and": [{"$eq": [{"$type": ref}, "string"]}, {"$gt": [{"$strLenCP": ref}, max_len]}]},
+            {"$concat": [{"$substrCP": [ref, 0, max_len]}, "…"]},
+            ref,
+        ]
+    }
+
+
+def build_support_list_pipeline(query: dict, limit: int) -> list:
+    """Shared indexed aggregation pipeline for Support Center list endpoints.
+    Uses `src_created_idx` ($match -> $sort -> $limit), excludes heavy nested arrays
+    and full Gmail bodies (keeping only `gmail.gmail_url`), and truncates long text
+    fields inside MongoDB before wire transfer."""
+    return [
+        {"$match": query},
+        {"$sort": {"created_at": -1}},
+        {"$limit": limit},
+        {"$project": {
+            "_id": 0,
+            "activity_history": 0,
+            "comments": 0,
+            "replies": 0,
+            "notes": 0,
+            "transcript": 0,
+            "gmail.raw_html": 0,
+            "gmail.body_html": 0,
+            "gmail.raw": 0,
+            "gmail.body_text": 0,
+            "gmail.text": 0,
+            "gmail.headers": 0,
+            "gmail.snippet": 0,
+            "gmail.attachments": 0,
+        }},
+        {"$set": {
+            "message": _mongo_truncate_expr("message", 400),
+            "query_details": _mongo_truncate_expr("query_details", 400),
+            "details": _mongo_truncate_expr("details", 400),
+            "description": _mongo_truncate_expr("description", 400),
+            "gmail": {
+                "$cond": [
+                    {"$eq": [{"$type": "$gmail"}, "object"]},
+                    {"gmail_url": "$gmail.gmail_url"},
+                    "$$REMOVE",
+                ]
+            },
+        }},
+    ]
+
+
+async def fetch_support_collection_for_list(collection, base_query: dict, status: Optional[str], limit: int) -> list:
+    """Fetch Support Center list items without EVER dropping open/in_progress/on_hold/overdue tickets.
+    When no explicit `status` filter is supplied, fetches ALL active tickets in parallel with
+    the most recent `limit` closed/resolved tickets (so high recent closed volume can never
+    push older active/on-hold tickets out of the response)."""
+    if status:
+        q = dict(base_query)
+        q["status"] = status
+        return await collection.aggregate(build_support_list_pipeline(q, limit)).to_list(limit)
+
+    active_filter = {"status": {"$nin": ["resolved", "closed"]}}
+    closed_filter = {"status": {"$in": ["resolved", "closed"]}}
+    if base_query:
+        active_q = {"$and": [base_query, active_filter]}
+        closed_q = {"$and": [base_query, closed_filter]}
+    else:
+        active_q = active_filter
+        closed_q = closed_filter
+
+    active_docs, closed_docs = await asyncio.gather(
+        collection.aggregate(build_support_list_pipeline(active_q, 500)).to_list(500),
+        collection.aggregate(build_support_list_pipeline(closed_q, limit)).to_list(limit),
+    )
+    return active_docs + closed_docs
+
+
 @router.get("/support/queries")
 async def get_support_queries(
     status: Optional[str] = None,
     assigned_to: Optional[str] = None,
     my_tickets: bool = False,
+    limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
-    """Get support queries - filters by assigned_to OR viewers for non-admin users"""
+    """Get support queries - filters by assigned_to OR viewers for non-admin/non-support users"""
     query = {}
-    if status:
-        query["status"] = status
     
-    # If my_tickets is true or user is not admin, filter by assigned_to OR viewers
-    user_role = user.get("role", "")
+    # If my_tickets is true or user lacks full support queue access, scope to their own tickets
     user_id = user.get("id") or user.get("email")
     
-    if my_tickets or (user_role not in ["admin", "super_admin"]):
+    if my_tickets or not has_full_support_access(user):
         # For center users, team users, etc. - show tickets assigned to them OR where they are viewers OR created by them
         query["$or"] = [
             {"assigned_to": user_id},
@@ -141,26 +265,27 @@ async def get_support_queries(
     elif assigned_to:
         query["assigned_to"] = assigned_to
         
-    queries = await db.support_queries.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return queries
+    return await fetch_support_collection_for_list(db.support_queries, query, status, limit)
 
 @router.patch("/support/queries/{query_id}")
 async def update_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Update a support query status"""
+    """Update a support query status (works across support_queries, inquiry_queries, and legacy support_tickets)."""
     update_data = {k: v for k, v in data.items() if v is not None}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     update_data["updated_by"] = user.get("email", "admin")
 
-    # Pre-fetch the doc once so we can both manage the hold timer AND fire
-    # the customer-facing status-change email below.
+    # Pre-fetch the doc once across the unified support_tickets collection so
+    # tickets from any source (support_queries / inquiry_queries / legacy) always update.
     new_status = data.get("status")
-    existing = await db.support_queries.find_one({"id": query_id}, {"_id": 0}) if new_status is not None else None
-    prev_status = (existing or {}).get("status")
+    existing = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Query not found")
+    prev_status = existing.get("status")
 
     # ── Hold lifecycle: pause resolution timer ─────────────────────────────
     # When status → on_hold: stamp hold_started_at + hold_reason.
     # When status → away from on_hold: accumulate (now - hold_started_at) into paused_seconds.
-    if new_status is not None and existing is not None:
+    if new_status is not None:
         now_iso = datetime.now(timezone.utc).isoformat()
 
         if new_status == "on_hold" and prev_status != "on_hold":
@@ -177,7 +302,7 @@ async def update_support_query(query_id: str, data: dict, user: dict = Depends(g
 
     # Auto-set resolved_at when status → resolved/closed (if not already set)
     if data.get("status") in ("resolved", "closed"):
-        if not (existing or {}).get("resolved_at"):
+        if not existing.get("resolved_at"):
             update_data["resolved_at"] = datetime.now(timezone.utc).isoformat()
     elif data.get("status") in ("new", "open", "in_progress"):
         # Re-opened — clear resolved_at so resolution-time recalculates on next close
@@ -193,12 +318,12 @@ async def update_support_query(query_id: str, data: dict, user: dict = Depends(g
         }
         if data.get("status") == "on_hold" and data.get("hold_reason"):
             activity["hold_reason"] = data["hold_reason"]
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id},
             {"$set": update_data, "$push": {"activity_history": activity}}
         )
     else:
-        await db.support_queries.update_one({"id": query_id}, {"$set": update_data})
+        await db.support_tickets.update_one({"id": query_id}, {"$set": update_data})
 
     # ── Customer status-change email ────────────────────────────────────────
     # Fires ONLY on actual transitions (prev != new) into one of:
@@ -390,14 +515,14 @@ async def assign_support_query(query_id: str, data: dict, user: dict = Depends(g
     assigned_to = data.get("assigned_to")
     deadline = data.get("deadline")  # ISO format datetime string
     
-    # Get the query
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    # Get the query (across support_queries, inquiry_queries, or legacy support_tickets)
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
     # Handle unassign case
     if not assigned_to or assigned_to == "":
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id}, 
             {"$set": {"assigned_to": None, "deadline": None}}
         )
@@ -421,12 +546,15 @@ async def assign_support_query(query_id: str, data: dict, user: dict = Depends(g
         "by": user.get("name", user.get("email", "admin")),
         "date": datetime.now(timezone.utc).isoformat()
     }
-    await db.support_queries.update_one(
+    await db.support_tickets.update_one(
         {"id": query_id}, 
         {"$set": update_data, "$push": {"activity_history": activity}}
     )
 
-    notif_result = await send_assignment_notifications(query, assignee, assignee_name, query_id, deadline)
+    notif_result = await send_assignment_notifications(
+        query, assignee, assignee_name, query_id, deadline,
+        assigned_by=user.get("name") or user.get("email"),
+    )
     return {
         "message": "Query assigned successfully",
         "assigned_to": assigned_to,
@@ -499,11 +627,20 @@ async def get_support_assignees(user: dict = Depends(get_current_user)):
     return out
 
 
-async def send_assignment_notifications(query: dict, assignee: dict, assignee_name: str, query_id: str, deadline):
+async def send_assignment_notifications(
+    query: dict,
+    assignee: dict,
+    assignee_name: str,
+    query_id: str,
+    deadline,
+    assigned_by: str = None,
+):
     """Shared helper — fires WhatsApp + Email when a query is assigned.
 
-    Used by both /support/queries/{id}/assign and /inquiry/queries/{id}/assign so
-    the Need Help popup queries also notify the assignee.
+    Used by /support/queries/{id}/assign, /inquiry/queries/{id}/assign,
+    /support/tracking-tickets/{id}/assign, /support/tickets/{id}, and
+    /support/queries/create so every assignment path notifies via both
+    WhatsApp and Email.
 
     Returns a status dict so callers can surface delivery problems to the admin
     UI (e.g. AiSensy credit exhausted, missing phone, Resend failure):
@@ -521,23 +658,20 @@ async def send_assignment_notifications(query: dict, assignee: dict, assignee_na
 
     assignee_phone = assignee.get("phone", "")
     assignee_email = assignee.get("email", "")
-    query_type = query.get("query_type", query.get("type", "Support Request"))
-    query_details = (query.get("message") or query.get("query") or query.get("query_details") or "")[:100]
-    deadline_str = deadline if deadline else "As soon as possible"
 
     print(f"[ASSIGN] Notify {assignee_name} (phone={assignee_phone}, email={assignee_email})")
 
-    # WhatsApp notification (template: ticket_assigned)
+    # WhatsApp notification (template: ticket_assigned → AiSensy `support_ticket_added`)
+    # Template order: [{{1}} ID, {{2}} Priority, {{3}} User_type, {{4}} Ticket related to, {{5}} Details]
+    from .notifications import build_support_ticket_whatsapp_params
+    wa_params = build_support_ticket_whatsapp_params(query, fallback_id=query_id)
+
     if assignee_phone and str(assignee_phone).strip() not in ['None', '', 'null']:
         try:
-            ticket_id = (query.get("ticket_number") or query_id[:8]).upper()
-            subject = query.get("query_type", "Support Request")
-            priority = (query.get("priority") or "normal").upper()
-            customer_name = query.get("name", "Customer")
             wa_result = await send_whatsapp_notification(
                 assignee_phone, "ticket_assigned",
-                params=[assignee_name, ticket_id, subject, priority, customer_name],
-                user_name="Clone Futura Live Solutions Ltd"
+                params=wa_params,
+                user_name=assignee_name or "Clone Futura Live Solutions Ltd"
             )
             result["whatsapp"] = {
                 "sent": bool(wa_result.get("success")),
@@ -553,55 +687,28 @@ async def send_assignment_notifications(query: dict, assignee: dict, assignee_na
         try:
             admin_phones_doc = await db.settings.find_one({"key": "admin_notification_phones"})
             admin_phones = admin_phones_doc.get("value", []) if admin_phones_doc else []
-            ticket_id_short = (query.get("ticket_number") or query_id[:8]).upper()
-            subject = query.get("query_type", "Support Request")
-            priority = (query.get("priority") or "normal").upper()
-            customer_name = query.get("name", "Customer")
             for phone in admin_phones:
                 await send_whatsapp_notification(
                     phone, "ticket_assigned",
-                    params=[assignee_name, ticket_id_short, subject, priority, customer_name],
-                    user_name="Clone Futura Live Solutions Ltd"
+                    params=wa_params,
+                    user_name=assignee_name or "Clone Futura Live Solutions Ltd"
                 )
         except Exception as e:
             print(f"[ASSIGN] Admin fallback WhatsApp failed: {e}")
 
-    # Email via Resend
-    resend_ready = await ensure_resend_api_key()
-    if assignee_email and resend_ready:
-        try:
-            ticket_id_full = (query.get("ticket_number") or query_id[:8]).upper()
-            email_params = {
-                "from": SENDER_EMAIL,
-                "to": [assignee_email],
-                "subject": f"New Support Ticket Assigned — #{ticket_id_full} ({query_type})",
-                "html": f"""
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-                    <h2 style="color: #1E3A5F;">New Support Ticket Assigned</h2>
-                    <p>Hi {assignee_name},</p>
-                    <p>A new support ticket has been assigned to you:</p>
-                    <div style="background: #f5f5f5; padding: 15px; border-radius: 8px; margin: 20px 0;">
-                        <p><strong>Ticket #:</strong> {ticket_id_full}</p>
-                        <p><strong>Type:</strong> {query_type}</p>
-                        <p><strong>Details:</strong> {query_details}...</p>
-                        <p><strong>Customer:</strong> {query.get("name", "Customer")} ({query.get("phone", "N/A")})</p>
-                        <p><strong>Deadline:</strong> {deadline_str}</p>
-                    </div>
-                    <p>Please resolve this ticket before the deadline.</p>
-                    <p>Best regards,<br>OLL Team</p>
-                </div>
-                """
-            }
-            await asyncio.to_thread(resend.Emails.send, email_params)
-            result["email"] = {"sent": True, "message": "delivered"}
-            print(f"[ASSIGN] Email sent to {assignee_email}")
-        except Exception as e:
-            result["email"] = {"sent": False, "message": f"exception: {e}"}
-            print(f"[ASSIGN] Email failed: {e}")
-    elif not assignee_email:
-        result["email"]["message"] = "assignee has no email on file"
-    elif not resend_ready:
-        result["email"]["message"] = "Resend API key not configured"
+    # Email notification via Resend (shared rich template)
+    ticket_for_email = dict(query)
+    if not ticket_for_email.get("id"):
+        ticket_for_email["id"] = query_id
+    assignee_for_email = dict(assignee)
+    if not assignee_for_email.get("name"):
+        assignee_for_email["name"] = assignee_name
+    result["email"] = await send_support_ticket_assignment_email(
+        ticket=ticket_for_email,
+        assignee=assignee_for_email,
+        deadline=deadline,
+        assigned_by=assigned_by,
+    )
 
     return result
 
@@ -625,19 +732,21 @@ async def add_query_note(query_id: str, data: dict, user: dict = Depends(get_cur
         "date": datetime.now(timezone.utc).isoformat()
     }
     
-    await db.support_queries.update_one(
+    result = await db.support_tickets.update_one(
         {"id": query_id},
         {
             "$push": {"notes": note, "activity_history": activity},
             "$set": {"updated_at": datetime.now(timezone.utc).isoformat(), "latest_note": note["text"]}
         }
     )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Query not found")
     return {"message": "Note added successfully", "note": note}
 
 @router.delete("/support/queries/{query_id}/notes/{note_id}")
 async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(get_current_user)):
     """Delete a note from a support query"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -649,7 +758,7 @@ async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(ge
         "date": datetime.now(timezone.utc).isoformat()
     }
     
-    await db.support_queries.update_one(
+    await db.support_tickets.update_one(
         {"id": query_id},
         {
             "$pull": {"notes": {"id": note_id}},
@@ -661,8 +770,8 @@ async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(ge
 
 @router.get("/support/queries/{query_id}")
 async def get_query_by_id(query_id: str, user: dict = Depends(get_current_user)):
-    """Get a single support query with all its data including replies"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    """Get a single support query with all its data including replies (works for all ticket sources)."""
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     return query
@@ -696,11 +805,13 @@ async def add_query_reply(query_id: str, data: dict, user: dict = Depends(get_cu
         "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}
     }
     
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
-    if query and query.get("status") == "new":
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
+    if not query:
+        raise HTTPException(status_code=404, detail="Query not found")
+    if query.get("status") in ("new", "open"):
         update["$set"]["status"] = "in_progress"
     
-    await db.support_queries.update_one({"id": query_id}, update)
+    await db.support_tickets.update_one({"id": query_id}, update)
     
     # Send email notifications to assignee and viewers (fire-and-forget)
     if query:
@@ -825,8 +936,8 @@ async def _send_reply_notifications(query: dict, reply: dict, replier: dict):
 
 @router.get("/support/queries/{query_id}/history")
 async def get_query_history(query_id: str, user: dict = Depends(get_current_user)):
-    """Get activity history for a support query"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    """Get activity history for a support query (works across all ticket sources)."""
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -885,8 +996,8 @@ async def get_query_history(query_id: str, user: dict = Depends(get_current_user
 
 @router.put("/support/queries/{query_id}")
 async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Edit/update a support query"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    """Edit/update a support query (works across support_queries, inquiry_queries, and legacy tickets)."""
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -894,11 +1005,28 @@ async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get
     changes = []
     update_data = {}
     
-    editable_fields = ["name", "phone", "email", "query_type", "inquiry_type", "message", "priority", "source"]
+    editable_fields = [
+        "name", "phone", "email", "query_type", "related_to", "inquiry_type",
+        "message", "query_details", "priority", "source", "status",
+        "subject_summary", "deadline",
+    ]
     for field in editable_fields:
-        if field in data and data[field] != query.get(field):
+        if field in data and data[field] is not None and data[field] != query.get(field):
             changes.append(f"{field}: '{query.get(field, '')}' -> '{data[field]}'")
             update_data[field] = data[field]
+
+    # Keep message and query_details in sync so both inquiry_queries and support_queries reflect edits
+    if "message" in update_data and "query_details" not in update_data:
+        update_data["query_details"] = update_data["message"]
+    elif "query_details" in update_data and "message" not in update_data:
+        update_data["message"] = update_data["query_details"]
+
+    # Handle resolution timestamp when status is updated from the Edit modal
+    if "status" in update_data:
+        if update_data["status"] in ("resolved", "closed") and not query.get("resolved_at"):
+            update_data["resolved_at"] = datetime.now(timezone.utc).isoformat()
+        elif update_data["status"] in ("new", "open", "in_progress"):
+            update_data["resolved_at"] = None
     
     if not update_data:
         return {"message": "No changes detected"}
@@ -914,7 +1042,7 @@ async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get
         "date": datetime.now(timezone.utc).isoformat()
     }
     
-    await db.support_queries.update_one(
+    await db.support_tickets.update_one(
         {"id": query_id},
         {"$set": update_data, "$push": {"activity_history": activity}}
     )
@@ -924,11 +1052,11 @@ async def edit_support_query(query_id: str, data: dict, user: dict = Depends(get
 @router.delete("/support/queries/{query_id}")
 async def delete_support_query(query_id: str, user: dict = Depends(get_current_user)):
     """Delete a support query"""
-    # Only admin can delete
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Only admins can delete queries")
+    # Allow admins and full-support-access users (e.g. Operations Head / Customer Support / support.view_all)
+    if not has_full_support_access(user):
+        raise HTTPException(status_code=403, detail="Only admins or support managers can delete queries")
     
-    result = await db.support_queries.delete_one({"id": query_id})
+    result = await db.support_tickets.delete_one({"id": query_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -943,7 +1071,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
     if not viewer_id:
         raise HTTPException(status_code=400, detail="viewer_id is required")
     
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -962,7 +1090,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
     }
     
     if action == "add":
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id},
             {
                 "$addToSet": {"viewers": viewer_id},
@@ -972,7 +1100,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
         )
         return {"message": f"Viewer {viewer_name} added successfully"}
     else:
-        await db.support_queries.update_one(
+        await db.support_tickets.update_one(
             {"id": query_id},
             {
                 "$pull": {"viewers": viewer_id},
@@ -985,7 +1113,7 @@ async def manage_query_viewers(query_id: str, data: dict, user: dict = Depends(g
 @router.get("/support/queries/{query_id}/viewers")
 async def get_query_viewers(query_id: str, user: dict = Depends(get_current_user)):
     """Get list of viewers for a support query with their details"""
-    query = await db.support_queries.find_one({"id": query_id}, {"_id": 0})
+    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
     if not query:
         raise HTTPException(status_code=404, detail="Query not found")
     
@@ -1008,15 +1136,19 @@ async def get_query_viewers(query_id: str, user: dict = Depends(get_current_user
 
 @router.get("/support/school-queries")
 async def get_school_support_queries(user: dict = Depends(get_current_user)):
-    queries = await db.school_support_queries.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return queries
+    queries = await db.school_support_queries.find({}, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(250).to_list(250)
+    return [_trim_ticket_for_list(q) for q in queries]
 
 @router.get("/support/tickets")
 async def get_support_tickets(status: Optional[str] = None, user: dict = Depends(get_current_user)):
-    query = {"source": {"$ne": "tracking_page"}}  # Exclude tracking page tickets
+    """Return ONLY legacy support_tickets (excluding docs already served by /support/queries and /inquiry/queries)."""
+    query: dict = {
+        "source": {"$ne": "tracking_page"},
+        "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
+    }
     if status:
         query["status"] = status
-    tickets = await db.support_tickets.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    tickets = await db.support_tickets.find(query, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(100).to_list(100)
     for ticket in tickets:
         if isinstance(ticket.get('created_at'), str):
             try:
@@ -1064,19 +1196,29 @@ async def update_support_ticket(ticket_id: str, data: dict, user: dict = Depends
     else:
         await db.support_tickets.update_one({"id": ticket_id}, {"$set": update_data})
     
-    # Send notification if ticket is being assigned to someone
+    # Send WhatsApp + Email notification if ticket is being assigned to someone
+    notif_result = None
     if "assigned_to" in data and data.get("assigned_to"):
-        # Get the updated ticket
         ticket = await db.support_tickets.find_one({"id": ticket_id}, {"_id": 0})
-        # Get assignee from team_users or users
-        assignee = await db.team_users.find_one({"id": data["assigned_to"]}, {"_id": 0})
+        assignee = await _resolve_assignee(data["assigned_to"])
         if not assignee:
             assignee = await db.users.find_one({"id": data["assigned_to"]}, {"_id": 0})
-        if assignee and assignee.get('phone') and ticket:
-            await send_support_ticket_notification(ticket, assignee)  # noqa: F821
-            print(f"Ticket assignment notification sent to {assignee.get('name')} at {assignee.get('phone')}")
+        if assignee and ticket:
+            assignee_name = assignee.get("name") or assignee.get("username") or "Team Member"
+            notif_result = await send_assignment_notifications(
+                ticket,
+                assignee,
+                assignee_name,
+                ticket_id,
+                data.get("deadline") or ticket.get("deadline"),
+                assigned_by=user.get("name") or user.get("email"),
+            )
+            print(f"Ticket assignment notifications sent to {assignee_name}: {notif_result}")
     
-    return {"message": "Updated successfully"}
+    resp = {"message": "Updated successfully"}
+    if notif_result is not None:
+        resp["notifications"] = notif_result
+    return resp
 
 # ========================
 # ADMIN CREATE SUPPORT TICKET
@@ -1246,24 +1388,28 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
                 {"$set": {"ack_error": str(e)[:200]}},
             )
 
-    # Send notification if assigned to someone
+    # Send WhatsApp + Email notification if assigned to someone on creation
+    notif_result = None
     if data.get("assigned_to"):
-        assignee = await db.team_users.find_one({"id": data["assigned_to"]}, {"_id": 0})
+        assignee = await _resolve_assignee(data["assigned_to"])
         if not assignee:
             assignee = await db.users.find_one({"id": data["assigned_to"]}, {"_id": 0})
-        if assignee and assignee.get('phone'):
-            # Reuse ticket notification function
-            ticket_data = {
-                "id": query_id,
-                "subject": data.get("query_type", "Support Query"),
-                "priority": data.get("priority", "normal"),
-                "school_name": data.get("name", "Customer"),
-                "contact_name": data.get("name", "")
-            }
-            await send_support_ticket_notification(ticket_data, assignee)  # noqa: F821
-            print(f"Query notification sent to {assignee.get('name')} at {assignee.get('phone')}")
+        if assignee:
+            assignee_name = assignee.get("name") or assignee.get("username") or "Team Member"
+            notif_result = await send_assignment_notifications(
+                doc,
+                assignee,
+                assignee_name,
+                query_id,
+                data.get("deadline"),
+                assigned_by=user.get("name") or user.get("email"),
+            )
+            print(f"Query creation assignment notifications sent to {assignee_name}: {notif_result}")
     
-    return {"message": "Query created successfully", "id": query_id}
+    resp = {"message": "Query created successfully", "id": query_id, "ticket_number": doc["ticket_number"]}
+    if notif_result is not None:
+        resp["notifications"] = notif_result
+    return resp
 
 # ========================
 # BATCH MANAGEMENT
@@ -1516,8 +1662,8 @@ async def raise_po_for_support_query(query_id: str, data: dict, user: dict = Dep
     Used when a kit component is missing / damaged / delayed and needs replacement.
     Looks up the query across support_queries / support_tickets / inquiry_queries.
     """
-    if user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin only")
+    if not has_full_support_access(user):
+        raise HTTPException(status_code=403, detail="Admin or support access required")
 
     delivery_date = data.get("delivery_date")
     products = data.get("products") or []

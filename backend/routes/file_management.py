@@ -1,0 +1,1329 @@
+"""
+File Management (Drive) Module with Cloudflare R2 Storage & MongoDB Read/Write Audit Logs.
+
+Features:
+- Google Drive-like folder and file hierarchy stored in `db.file_management_items`
+- Binary & text file storage on Cloudflare R2 (via S3-compatible boto3 client using env vars)
+  with graceful local fallback until R2 credentials are configured in `.env`
+- Per-user granular access control (`read` or `write`) on files & folders
+- Admins (`admin` / `super_admin`) automatically have full `read` and `write` access to all items
+- Every read and write operation is logged in `db.file_management_logs`
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import mimetypes
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from .shared import db, get_current_user
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/file-management", tags=["File Management"])
+
+# ── Cloudflare R2 Configuration (loaded from .env via os.getenv) ───────
+# Supports both STORAGE_* (STORAGE_ENDPOINT, STORAGE_ACCESS_KEY_ID,
+# STORAGE_SECRET_ACCESS_KEY, STORAGE_TOKEN, STORAGE_BUCKET, STORAGE_PUBLIC_URL)
+# and legacy CLOUDFLARE_R2_* environment variable names.
+DEFAULT_R2_BUCKET = "oll-admin"
+
+CLOUDFLARE_R2_ACCOUNT_ID = os.getenv("CLOUDFLARE_R2_ACCOUNT_ID", "")
+CLOUDFLARE_R2_ACCESS_KEY_ID = os.getenv("STORAGE_ACCESS_KEY_ID") or os.getenv("CLOUDFLARE_R2_ACCESS_KEY_ID", "")
+CLOUDFLARE_R2_SECRET_ACCESS_KEY = os.getenv("STORAGE_SECRET_ACCESS_KEY") or os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "")
+CLOUDFLARE_R2_BUCKET_NAME = os.getenv("STORAGE_BUCKET") or os.getenv("CLOUDFLARE_R2_BUCKET_NAME", "")
+CLOUDFLARE_R2_ENDPOINT_URL = os.getenv("STORAGE_ENDPOINT") or os.getenv("CLOUDFLARE_R2_ENDPOINT_URL", "")
+CLOUDFLARE_R2_PUBLIC_URL = os.getenv("STORAGE_PUBLIC_URL") or os.getenv("CLOUDFLARE_R2_PUBLIC_URL", "")
+CLOUDFLARE_R2_API_TOKEN = os.getenv("STORAGE_TOKEN") or os.getenv("CLOUDFLARE_R2_API_TOKEN", "")
+
+LOCAL_FALLBACK_DIR = Path(__file__).resolve().parent.parent / "uploads" / "file_management"
+LOCAL_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
+
+_r2_client_cache: Dict[str, Any] = {"key": None, "client": None}
+_r2_health_cache: Dict[str, Any] = {"ts": 0.0, "result": None}
+
+
+def _r2_config() -> Dict[str, str]:
+    """Read R2 env vars dynamically so changes to environment are picked up."""
+    endpoint = (
+        os.getenv("STORAGE_ENDPOINT")
+        or os.getenv("CLOUDFLARE_R2_ENDPOINT_URL")
+        or ""
+    ).strip().rstrip("/")
+    account_id = os.getenv("CLOUDFLARE_R2_ACCOUNT_ID", "").strip()
+    if not account_id and ".r2.cloudflarestorage.com" in endpoint:
+        host = urlparse(endpoint).hostname or ""
+        if host.endswith(".r2.cloudflarestorage.com"):
+            account_id = host.split(".")[0]
+    if not endpoint and account_id:
+        endpoint = f"https://{account_id}.r2.cloudflarestorage.com"
+
+    access_key = (
+        os.getenv("STORAGE_ACCESS_KEY_ID")
+        or os.getenv("CLOUDFLARE_R2_ACCESS_KEY_ID")
+        or ""
+    ).strip()
+    secret_key = (
+        os.getenv("STORAGE_SECRET_ACCESS_KEY")
+        or os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY")
+        or ""
+    ).strip()
+    api_token = (
+        os.getenv("STORAGE_TOKEN")
+        or os.getenv("CLOUDFLARE_R2_API_TOKEN")
+        or ""
+    ).strip()
+    bucket = (
+        os.getenv("STORAGE_BUCKET")
+        or os.getenv("CLOUDFLARE_R2_BUCKET_NAME")
+        or ""
+    ).strip()
+    if not bucket and endpoint and access_key and secret_key:
+        bucket = DEFAULT_R2_BUCKET
+    public_url = (
+        os.getenv("STORAGE_PUBLIC_URL")
+        or os.getenv("CLOUDFLARE_R2_PUBLIC_URL")
+        or ""
+    ).strip().rstrip("/")
+
+    return {
+        "account_id": account_id,
+        "access_key": access_key,
+        "secret_key": secret_key,
+        "bucket": bucket,
+        "endpoint": endpoint,
+        "public_url": public_url,
+        "api_token": api_token,
+    }
+
+
+def _is_r2_configured() -> bool:
+    cfg = _r2_config()
+    return bool(cfg["endpoint"] and cfg["access_key"] and cfg["secret_key"] and cfg["bucket"])
+
+
+def _get_r2_client():
+    """Return a cached boto3 S3 client configured for Cloudflare R2, or None if not configured."""
+    if not _is_r2_configured():
+        return None
+
+    cfg = _r2_config()
+    cache_key = (cfg["endpoint"], cfg["access_key"], cfg["secret_key"])
+    if _r2_client_cache["key"] == cache_key and _r2_client_cache["client"] is not None:
+        return _r2_client_cache["client"]
+
+    import boto3
+    from botocore.config import Config
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=cfg["endpoint"],
+        aws_access_key_id=cfg["access_key"],
+        aws_secret_access_key=cfg["secret_key"],
+        region_name="auto",
+        config=Config(
+            signature_version="s3v4",
+            connect_timeout=15,
+            read_timeout=300,
+            retries={"max_attempts": 3, "mode": "standard"},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        ),
+    )
+    _r2_client_cache["key"] = cache_key
+    _r2_client_cache["client"] = client
+    return client
+
+
+def _check_r2_health(force: bool = False) -> Dict[str, Any]:
+    """Verify Cloudflare R2 bucket reachability (cached for 60 seconds)."""
+    if not _is_r2_configured():
+        return {"r2_configured": False, "r2_connected": False, "r2_error": None}
+
+    now = time.monotonic()
+    if not force and _r2_health_cache["result"] is not None and (now - _r2_health_cache["ts"]) < 60:
+        return _r2_health_cache["result"]
+
+    cfg = _r2_config()
+    try:
+        client = _get_r2_client()
+        client.head_bucket(Bucket=cfg["bucket"])
+        result = {"r2_configured": True, "r2_connected": True, "r2_error": None}
+    except Exception as exc:
+        logger.warning("Cloudflare R2 head_bucket failed for %s: %s", cfg["bucket"], exc)
+        result = {"r2_configured": True, "r2_connected": False, "r2_error": str(exc)}
+
+    _r2_health_cache["ts"] = now
+    _r2_health_cache["result"] = result
+    return result
+
+
+def _sanitize_segment(name: str, fallback: str = "item") -> str:
+    """Clean a filename so it is safe as a flat object key in R2 and local storage."""
+    cleaned = re.sub(r"[\\/\x00-\x1f]+", "_", (name or "").strip()).strip(".")
+    return cleaned[:180] if cleaned else fallback
+
+
+def _build_r2_file_key(file_id: str, filename: str) -> str:
+    """Build a flat top-level R2 object key (no nested subfolders) for fast direct uploads."""
+    safe_name = _sanitize_segment(filename, fallback="file")
+    return f"{file_id[:8]}_{safe_name}"
+
+
+def _build_file_url(r2_key: str, storage_backend: str) -> str:
+    """Build the direct storage URL saved in MongoDB for an uploaded file."""
+    if storage_backend != "cloudflare_r2" or not r2_key:
+        return ""
+    cfg = _r2_config()
+    if cfg["public_url"]:
+        return f"{cfg['public_url']}/{r2_key}"
+    if cfg["endpoint"] and cfg["bucket"]:
+        return f"{cfg['endpoint']}/{cfg['bucket']}/{r2_key}"
+    return ""
+
+
+def _handle_r2_upload_error(exc: Exception, bucket: str, r2_key: str) -> None:
+    err_resp = getattr(exc, "response", {}) or {}
+    err_info = err_resp.get("Error", {}) if isinstance(err_resp, dict) else {}
+    err_code = err_info.get("Code", type(exc).__name__)
+    err_msg = err_info.get("Message", str(exc))
+    logger.error(
+        "Cloudflare R2 upload failed for bucket=%s key=%s (%s: %s)",
+        bucket,
+        r2_key,
+        err_code,
+        err_msg,
+    )
+    if err_code in ("AccessDenied", "403"):
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"Cloudflare R2 write denied (AccessDenied) for bucket '{bucket}'. "
+                "Please ensure the R2 API token has 'Object Read & Write' permissions."
+            ),
+        )
+    raise HTTPException(
+        status_code=502,
+        detail=f"Cloudflare R2 upload failed ({err_code}): {err_msg}",
+    )
+
+
+def _upload_bytes(r2_key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
+    """Upload bytes to Cloudflare R2 if configured, otherwise save locally as fallback.
+    Returns storage backend string ('cloudflare_r2' or 'local').
+    """
+    client = _get_r2_client()
+    if client is not None:
+        cfg = _r2_config()
+        try:
+            client.put_object(
+                Bucket=cfg["bucket"],
+                Key=r2_key,
+                Body=data,
+                ContentType=content_type or "application/octet-stream",
+            )
+            return "cloudflare_r2"
+        except Exception as exc:
+            _handle_r2_upload_error(exc, cfg["bucket"], r2_key)
+
+    # Local fallback while Cloudflare R2 credentials are pending in .env
+    target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return "local"
+
+
+def _upload_fileobj(r2_key: str, file_obj: Any, content_type: str = "application/octet-stream") -> str:
+    """Stream a file-like object directly to Cloudflare R2 using parallel multipart chunks
+    for large files (low RAM usage and faster uploads), or fall back to local storage.
+    """
+    file_obj.seek(0)
+    client = _get_r2_client()
+    if client is not None:
+        cfg = _r2_config()
+        from boto3.s3.transfer import TransferConfig
+
+        transfer_cfg = TransferConfig(
+            multipart_threshold=8 * 1024 * 1024,
+            multipart_chunksize=8 * 1024 * 1024,
+            max_concurrency=4,
+            use_threads=True,
+        )
+        try:
+            client.upload_fileobj(
+                Fileobj=file_obj,
+                Bucket=cfg["bucket"],
+                Key=r2_key,
+                ExtraArgs={"ContentType": content_type or "application/octet-stream"},
+                Config=transfer_cfg,
+            )
+            return "cloudflare_r2"
+        except Exception as exc:
+            # Abort any partial multipart upload left for this key so R2 doesn't retain phantom MBs
+            try:
+                mpus = client.list_multipart_uploads(Bucket=cfg["bucket"], Prefix=r2_key)
+                for u in mpus.get("Uploads") or []:
+                    if u.get("Key") == r2_key:
+                        client.abort_multipart_upload(
+                            Bucket=cfg["bucket"], Key=r2_key, UploadId=u["UploadId"]
+                        )
+            except Exception:
+                pass
+            _handle_r2_upload_error(exc, cfg["bucket"], r2_key)
+
+    target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "wb") as out_f:
+        while True:
+            chunk = file_obj.read(1024 * 1024)
+            if not chunk:
+                break
+            out_f.write(chunk)
+    return "local"
+
+
+def _download_bytes(r2_key: str, storage_backend: str) -> bytes:
+    """Fetch bytes from Cloudflare R2 or local fallback."""
+    if storage_backend == "cloudflare_r2":
+        client = _get_r2_client()
+        if client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Cloudflare R2 credentials are not configured in environment",
+            )
+        cfg = _r2_config()
+        try:
+            obj = client.get_object(Bucket=cfg["bucket"], Key=r2_key)
+            return obj["Body"].read()
+        except Exception as exc:
+            logger.error("Failed to download %s from Cloudflare R2: %s", r2_key, exc)
+            raise HTTPException(status_code=404, detail="File object not found in Cloudflare R2")
+
+    target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="File not found in storage")
+    return target.read_bytes()
+
+
+def _delete_object(r2_key: Optional[str], storage_backend: Optional[str]) -> None:
+    if not r2_key:
+        return
+    if storage_backend == "cloudflare_r2":
+        client = _get_r2_client()
+        if client is not None:
+            try:
+                cfg = _r2_config()
+                client.delete_object(Bucket=cfg["bucket"], Key=r2_key)
+            except Exception as exc:
+                logger.warning("Failed to delete %s from Cloudflare R2: %s", r2_key, exc)
+    else:
+        target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
+        if target.exists():
+            try:
+                target.unlink()
+            except Exception as exc:
+                logger.warning("Failed to delete local file %s: %s", target, exc)
+
+
+# ── Helpers: Identity, Permissions & Audit Logging ─────────────────────
+
+def _is_admin(user: dict) -> bool:
+    if not user:
+        return False
+    return (user.get("role") or "").lower() in ("admin", "super_admin")
+
+
+def _uid(user: dict) -> str:
+    return str(user.get("id") or user.get("_id") or "")
+
+
+def _direct_access(item: dict, user: dict) -> Optional[str]:
+    """Return direct access level ('write' | 'read' | None) for a single item."""
+    if _is_admin(user):
+        return "write"
+    uid = _uid(user)
+    email = (user.get("email") or "").strip().lower()
+    if item.get("owner_id") == uid:
+        return "write"
+    for perm in item.get("permissions") or []:
+        p_uid = str(perm.get("user_id") or "")
+        p_email = (perm.get("user_email") or "").strip().lower()
+        if (uid and p_uid == uid) or (email and p_email == email):
+            lvl = (perm.get("access") or "read").lower()
+            return "write" if lvl in ("write", "edit") else "read"
+    return None
+
+
+async def _effective_access(item: dict, user: dict) -> Optional[str]:
+    """Resolve effective access ('write' | 'read' | None) including parent folder inheritance."""
+    if _is_admin(user):
+        return "write"
+
+    best = _direct_access(item, user)
+    if best == "write":
+        return "write"
+
+    # Walk up parent folders to inherit shared folder access
+    visited = set()
+    parent_id = item.get("parent_id")
+    while parent_id and parent_id not in visited:
+        visited.add(parent_id)
+        parent = await db.file_management_items.find_one({"id": parent_id}, {"_id": 0})
+        if not parent:
+            break
+        p_access = _direct_access(parent, user)
+        if p_access == "write":
+            return "write"
+        if p_access == "read" and best is None:
+            best = "read"
+        parent_id = parent.get("parent_id")
+
+    return best
+
+
+async def _log_file_event(
+    *,
+    item_id: str,
+    item_name: str,
+    item_type: str,
+    action: str,  # "read" | "write"
+    operation: str,
+    user: dict,
+    storage_backend: str = "",
+    details: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Persist every read/write operation into MongoDB (`db.file_management_logs`)."""
+    log_doc = {
+        "id": str(uuid.uuid4()),
+        "item_id": item_id,
+        "item_name": item_name,
+        "item_type": item_type,
+        "action": action,
+        "operation": operation,
+        "user_id": _uid(user),
+        "user_name": user.get("name") or user.get("username") or user.get("email") or "User",
+        "user_email": user.get("email") or "",
+        "user_role": user.get("role") or "",
+        "storage_backend": storage_backend or ("cloudflare_r2" if _is_r2_configured() else "local"),
+        "details": details or {},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        await db.file_management_logs.insert_one(log_doc)
+    except Exception as exc:
+        logger.error("Failed to write file_management_logs entry: %s", exc)
+
+
+# ── Pydantic Schemas ───────────────────────────────────────────────────
+
+class CreateFolderRequest(BaseModel):
+    name: str
+    parent_id: Optional[str] = None
+
+
+class CreateTextFileRequest(BaseModel):
+    name: str
+    parent_id: Optional[str] = None
+    content: str = ""
+    mime_type: str = "text/plain"
+
+
+class CreateLinkRequest(BaseModel):
+    name: str
+    url: str
+    parent_id: Optional[str] = None
+    description: Optional[str] = ""
+
+
+class UpdateItemRequest(BaseModel):
+    name: Optional[str] = None
+    content: Optional[str] = None
+    external_url: Optional[str] = None
+    description: Optional[str] = None
+
+
+class PermissionEntry(BaseModel):
+    user_id: str
+    user_name: Optional[str] = ""
+    user_email: Optional[str] = ""
+    access: str = "read"  # "read" | "write"
+
+
+class UpdatePermissionsRequest(BaseModel):
+    permissions: List[PermissionEntry]
+
+
+# ── Endpoints ──────────────────────────────────────────────────────────
+
+@router.get("/status")
+async def get_file_management_status(
+    refresh: bool = Query(False),
+    user: dict = Depends(get_current_user),
+):
+    cfg = _r2_config()
+    health = await asyncio.to_thread(_check_r2_health, refresh)
+    endpoint_host = urlparse(cfg["endpoint"]).hostname if cfg["endpoint"] else None
+    return {
+        "r2_configured": health["r2_configured"],
+        "r2_connected": health["r2_connected"],
+        "r2_error": health["r2_error"],
+        "bucket_name": cfg["bucket"] or None,
+        "endpoint": endpoint_host,
+        "storage_backend": "cloudflare_r2" if health["r2_configured"] else "local",
+        "is_admin": _is_admin(user),
+    }
+
+
+@router.get("/items")
+async def list_items(
+    parent_id: Optional[str] = None,
+    search: Optional[str] = None,
+    scope: str = Query("all", pattern="^(all|my_drive|shared)$"),
+    user: dict = Depends(get_current_user),
+):
+    """List folders and files accessible to the current user.
+    Admins see all files & folders with full read/write access.
+    """
+    uid = _uid(user)
+    admin = _is_admin(user)
+
+    query: Dict[str, Any] = {}
+    if search and search.strip():
+        query["name"] = {"$regex": search.strip(), "$options": "i"}
+    else:
+        if scope == "shared" and not parent_id:
+            # Show all items shared directly with this user at top-level of "Shared With Me"
+            pass
+        else:
+            query["parent_id"] = parent_id if parent_id else None
+
+    if scope == "my_drive":
+        query["owner_id"] = uid
+
+    raw_items = await db.file_management_items.find(
+        query, {"_id": 0, "text_content": 0}
+    ).sort([("type", -1), ("updated_at", -1)]).to_list(1000)
+
+    visible: List[dict] = []
+    for item in raw_items:
+        access = "write" if admin else await _effective_access(item, user)
+        if not access:
+            continue
+        if scope == "shared" and not parent_id:
+            # Exclude items the user owns themselves from "Shared With Me"
+            if item.get("owner_id") == uid:
+                continue
+        item["effective_access"] = access
+        item["can_edit"] = access == "write"
+        item["can_manage_access"] = admin or item.get("owner_id") == uid
+        visible.append(item)
+
+    # Build breadcrumb trail if inside a folder
+    breadcrumbs: List[dict] = []
+    if parent_id:
+        visited = set()
+        curr_id = parent_id
+        while curr_id and curr_id not in visited:
+            visited.add(curr_id)
+            folder = await db.file_management_items.find_one(
+                {"id": curr_id}, {"_id": 0, "id": 1, "name": 1, "parent_id": 1}
+            )
+            if not folder:
+                break
+            breadcrumbs.insert(0, {"id": folder["id"], "name": folder["name"]})
+            curr_id = folder.get("parent_id")
+
+    return {
+        "items": visible,
+        "breadcrumbs": breadcrumbs,
+        "is_admin": admin,
+        "r2_configured": _is_r2_configured(),
+    }
+
+
+async def _ensure_folder_chain(
+    base_parent_id: Optional[str],
+    folder_parts: List[str],
+    user: dict,
+) -> Optional[str]:
+    """Ensure every folder in `folder_parts` exists under `base_parent_id`.
+    Reuses existing folders with the same name & parent if accessible with write permission.
+    Returns the leaf folder's ID.
+    """
+    curr_parent = base_parent_id
+    for raw_part in folder_parts:
+        part = (raw_part or "").strip()
+        if not part or part in (".", ".."):
+            continue
+
+        existing = await db.file_management_items.find_one(
+            {"type": "folder", "parent_id": curr_parent, "name": part},
+            {"_id": 0},
+        )
+        if existing:
+            if await _effective_access(existing, user) != "write":
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Write access required for folder '{part}'",
+                )
+            curr_parent = existing["id"]
+            continue
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        folder_id = str(uuid.uuid4())
+        storage_backend = "cloudflare_r2" if _is_r2_configured() else "local"
+
+        doc = {
+            "id": folder_id,
+            "name": part,
+            "type": "folder",
+            "parent_id": curr_parent,
+            "owner_id": _uid(user),
+            "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
+            "owner_email": user.get("email") or "",
+            "permissions": [],
+            "storage_backend": storage_backend,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "updated_by": _uid(user),
+            "updated_by_name": user.get("name") or user.get("email") or "User",
+        }
+        await db.file_management_items.insert_one(doc)
+        await _log_file_event(
+            item_id=folder_id,
+            item_name=part,
+            item_type="folder",
+            action="write",
+            operation="create_folder",
+            user=user,
+            storage_backend=storage_backend,
+            details={"parent_id": curr_parent, "auto_created": True},
+        )
+        curr_parent = folder_id
+
+    return curr_parent
+
+
+@router.post("/folders")
+async def create_folder(
+    payload: CreateFolderRequest,
+    user: dict = Depends(get_current_user),
+):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Folder name is required")
+
+    parent_id = payload.parent_id or None
+    if parent_id:
+        parent = await db.file_management_items.find_one({"id": parent_id, "type": "folder"}, {"_id": 0})
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent folder not found")
+        if await _effective_access(parent, user) != "write":
+            raise HTTPException(status_code=403, detail="Write access required to create a folder here")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    folder_id = str(uuid.uuid4())
+    storage_backend = "cloudflare_r2" if _is_r2_configured() else "local"
+
+    doc = {
+        "id": folder_id,
+        "name": name,
+        "type": "folder",
+        "parent_id": parent_id,
+        "owner_id": _uid(user),
+        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
+        "owner_email": user.get("email") or "",
+        "permissions": [],
+        "storage_backend": storage_backend,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "updated_by": _uid(user),
+        "updated_by_name": user.get("name") or user.get("email") or "User",
+    }
+    await db.file_management_items.insert_one(doc)
+    doc.pop("_id", None)
+
+    await _log_file_event(
+        item_id=folder_id,
+        item_name=name,
+        item_type="folder",
+        action="write",
+        operation="create_folder",
+        user=user,
+        storage_backend=doc["storage_backend"],
+        details={"parent_id": parent_id},
+    )
+    doc["effective_access"] = "write"
+    doc["can_edit"] = True
+    doc["can_manage_access"] = True
+    return doc
+
+
+@router.post("/files/create")
+async def create_text_file(
+    payload: CreateTextFileRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Create a new text/document file directly in the Drive and persist flat to Cloudflare R2."""
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="File name is required")
+
+    parent_id = payload.parent_id or None
+    if parent_id:
+        parent = await db.file_management_items.find_one({"id": parent_id, "type": "folder"}, {"_id": 0})
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent folder not found")
+        if await _effective_access(parent, user) != "write":
+            raise HTTPException(status_code=403, detail="Write access required to create a file here")
+
+    file_id = str(uuid.uuid4())
+    owner_id = _uid(user)
+    raw_bytes = (payload.content or "").encode("utf-8")
+    mime_type = payload.mime_type or mimetypes.guess_type(name)[0] or "text/plain"
+    r2_key = _build_r2_file_key(file_id, name)
+    storage_backend = await asyncio.to_thread(_upload_bytes, r2_key, raw_bytes, mime_type)
+    file_url = _build_file_url(r2_key, storage_backend)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": file_id,
+        "name": name,
+        "type": "file",
+        "parent_id": parent_id,
+        "owner_id": owner_id,
+        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
+        "owner_email": user.get("email") or "",
+        "r2_key": r2_key,
+        "file_url": file_url,
+        "storage_backend": storage_backend,
+        "mime_type": mime_type,
+        "size_bytes": len(raw_bytes),
+        "is_editable_text": True,
+        "text_content": payload.content or "",
+        "permissions": [],
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "updated_by": owner_id,
+        "updated_by_name": user.get("name") or user.get("email") or "User",
+    }
+    await db.file_management_items.insert_one(doc)
+    doc.pop("_id", None)
+
+    await _log_file_event(
+        item_id=file_id,
+        item_name=name,
+        item_type="file",
+        action="write",
+        operation="create_file",
+        user=user,
+        storage_backend=storage_backend,
+        details={"parent_id": parent_id, "size_bytes": len(raw_bytes), "r2_key": r2_key},
+    )
+    doc["effective_access"] = "write"
+    doc["can_edit"] = True
+    doc["can_manage_access"] = True
+    return doc
+
+
+@router.post("/links")
+async def create_drive_link(
+    payload: CreateLinkRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Add an external / Google Drive link item without uploading a file. Logs a `write` event."""
+    name = (payload.name or "").strip()
+    url = (payload.url or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Link title is required")
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Valid URL starting with http:// or https:// is required")
+
+    parent_id = payload.parent_id or None
+    if parent_id:
+        parent = await db.file_management_items.find_one({"id": parent_id, "type": "folder"}, {"_id": 0})
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent folder not found")
+        if await _effective_access(parent, user) != "write":
+            raise HTTPException(status_code=403, detail="Write access required to add a link here")
+
+    link_id = str(uuid.uuid4())
+    owner_id = _uid(user)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": link_id,
+        "name": name,
+        "type": "link",
+        "is_external_link": True,
+        "external_url": url,
+        "description": (payload.description or "").strip(),
+        "parent_id": parent_id,
+        "owner_id": owner_id,
+        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
+        "owner_email": user.get("email") or "",
+        "storage_backend": "external_link",
+        "permissions": [],
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "updated_by": owner_id,
+        "updated_by_name": user.get("name") or user.get("email") or "User",
+    }
+    await db.file_management_items.insert_one(doc)
+    doc.pop("_id", None)
+
+    await _log_file_event(
+        item_id=link_id,
+        item_name=name,
+        item_type="link",
+        action="write",
+        operation="add_link",
+        user=user,
+        storage_backend="external_link",
+        details={"parent_id": parent_id, "external_url": url},
+    )
+    doc["effective_access"] = "write"
+    doc["can_edit"] = True
+    doc["can_manage_access"] = True
+    return doc
+
+
+@router.post("/files/upload")
+async def upload_file(
+    file: UploadFile = File(...),
+    parent_id: Optional[str] = Form(None),
+    relative_path: Optional[str] = Form(None),
+    user: dict = Depends(get_current_user),
+):
+    """Upload a file (or a file within a nested folder via `relative_path`) to Cloudflare R2 and MongoDB."""
+    clean_parent_id = (parent_id or "").strip() or None
+    if clean_parent_id:
+        parent = await db.file_management_items.find_one(
+            {"id": clean_parent_id, "type": "folder"}, {"_id": 0}
+        )
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent folder not found")
+        if await _effective_access(parent, user) != "write":
+            raise HTTPException(status_code=403, detail="Write access required to upload here")
+
+    raw_rel = (relative_path or "").replace("\\", "/").strip("/")
+    raw_filename = (file.filename or "").replace("\\", "/").strip("/")
+
+    # If relative_path (or nested filename from webkitdirectory) contains folders, create/reuse them
+    path_source = raw_rel if "/" in raw_rel else (raw_filename if "/" in raw_filename else "")
+    if path_source:
+        parts = [p.strip() for p in path_source.split("/") if p.strip()]
+        folder_parts = parts[:-1]
+        filename = parts[-1] if parts else f"file-{uuid.uuid4().hex[:8]}"
+        if folder_parts:
+            clean_parent_id = await _ensure_folder_chain(clean_parent_id, folder_parts, user)
+    else:
+        filename = raw_filename or f"file-{uuid.uuid4().hex[:8]}"
+
+    # Determine file size without reading large binary files into RAM
+    file.file.seek(0, os.SEEK_END)
+    size_bytes = file.file.tell()
+    file.file.seek(0)
+
+    mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    file_id = str(uuid.uuid4())
+    owner_id = _uid(user)
+    r2_key = _build_r2_file_key(file_id, filename)
+
+    is_text = mime_type.startswith("text/") or filename.lower().endswith(
+        (".txt", ".md", ".csv", ".json", ".xml", ".html", ".js", ".py")
+    )
+    text_content = None
+    if is_text and size_bytes <= 2_000_000:
+        sample_bytes = file.file.read()
+        file.file.seek(0)
+        try:
+            text_content = sample_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            is_text = False
+    elif size_bytes > 2_000_000:
+        is_text = False
+
+    storage_backend = await asyncio.to_thread(_upload_fileobj, r2_key, file.file, mime_type)
+    file_url = _build_file_url(r2_key, storage_backend)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": file_id,
+        "name": filename,
+        "type": "file",
+        "parent_id": clean_parent_id,
+        "owner_id": owner_id,
+        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
+        "owner_email": user.get("email") or "",
+        "r2_key": r2_key,
+        "file_url": file_url,
+        "storage_backend": storage_backend,
+        "mime_type": mime_type,
+        "size_bytes": size_bytes,
+        "is_editable_text": is_text,
+        "text_content": text_content,
+        "permissions": [],
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "updated_by": owner_id,
+        "updated_by_name": user.get("name") or user.get("email") or "User",
+    }
+    await db.file_management_items.insert_one(doc)
+    doc.pop("_id", None)
+
+    await _log_file_event(
+        item_id=file_id,
+        item_name=filename,
+        item_type="file",
+        action="write",
+        operation="upload_file",
+        user=user,
+        storage_backend=storage_backend,
+        details={"parent_id": clean_parent_id, "size_bytes": size_bytes, "mime_type": mime_type, "r2_key": r2_key},
+    )
+    doc["effective_access"] = "write"
+    doc["can_edit"] = True
+    doc["can_manage_access"] = True
+    return doc
+
+
+@router.get("/items/{item_id}")
+async def get_item(item_id: str, user: dict = Depends(get_current_user)):
+    """Read a file or folder's details (and text content if editable). Logs a `read` event."""
+    item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    access = await _effective_access(item, user)
+    if not access:
+        raise HTTPException(status_code=403, detail="You do not have access to this item")
+
+    # If it's an editable text file and text_content wasn't cached, load from R2
+    if item.get("type") == "file" and item.get("is_editable_text") and item.get("text_content") is None:
+        try:
+            raw = await asyncio.to_thread(
+                _download_bytes, item["r2_key"], item.get("storage_backend", "local")
+            )
+            item["text_content"] = raw.decode("utf-8", errors="replace")
+        except HTTPException:
+            item["text_content"] = ""
+
+    await _log_file_event(
+        item_id=item["id"],
+        item_name=item["name"],
+        item_type=item["type"],
+        action="read",
+        operation="view",
+        user=user,
+        storage_backend=item.get("storage_backend", ""),
+        details={"access_level": access},
+    )
+
+    item["effective_access"] = access
+    item["can_edit"] = access == "write"
+    item["can_manage_access"] = _is_admin(user) or item.get("owner_id") == _uid(user)
+    return item
+
+
+def _parse_office_preview(filename: str, data: bytes) -> Dict[str, Any]:
+    """Extract structured preview content for DOCX / XLSX / CSV files."""
+    import io
+    lower = (filename or "").lower()
+
+    if lower.endswith(".docx"):
+        from docx import Document
+
+        doc = Document(io.BytesIO(data))
+        paragraphs = [p.text for p in doc.paragraphs if p.text and p.text.strip()]
+        tables = []
+        for tbl in doc.tables[:20]:
+            rows = []
+            for row in tbl.rows[:200]:
+                rows.append([cell.text.strip() for cell in row.cells[:30]])
+            if rows:
+                tables.append(rows)
+        return {"preview_type": "docx", "paragraphs": paragraphs[:2000], "tables": tables}
+
+    if lower.endswith(".xlsx") or lower.endswith(".xlsm"):
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        sheets = []
+        try:
+            for sheet_name in wb.sheetnames[:15]:
+                ws = wb[sheet_name]
+                rows = []
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
+                    if r_idx >= 300:
+                        break
+                    cells = ["" if v is None else str(v) for v in row[:40]]
+                    if any(cells):
+                        rows.append(cells)
+                sheets.append({"name": sheet_name, "rows": rows})
+        finally:
+            wb.close()
+        return {"preview_type": "spreadsheet", "sheets": sheets}
+
+    if lower.endswith(".csv"):
+        import csv
+
+        text = data.decode("utf-8", errors="replace")
+        reader = csv.reader(io.StringIO(text))
+        rows = []
+        for r_idx, row in enumerate(reader):
+            if r_idx >= 300:
+                break
+            rows.append([str(c) for c in row[:40]])
+        return {"preview_type": "spreadsheet", "sheets": [{"name": "Sheet 1", "rows": rows}]}
+
+    return {"preview_type": "unsupported"}
+
+
+@router.get("/items/{item_id}/download")
+async def download_item(
+    item_id: str,
+    inline: bool = Query(False),
+    user: dict = Depends(get_current_user),
+):
+    """Download or inline-preview file contents from Cloudflare R2 (or local fallback). Logs a `read` event."""
+    item = await db.file_management_items.find_one({"id": item_id, "type": "file"}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    access = await _effective_access(item, user)
+    if not access:
+        raise HTTPException(status_code=403, detail="You do not have read access to this file")
+
+    data = await asyncio.to_thread(
+        _download_bytes, item["r2_key"], item.get("storage_backend", "local")
+    )
+
+    await _log_file_event(
+        item_id=item["id"],
+        item_name=item["name"],
+        item_type="file",
+        action="read",
+        operation="preview" if inline else "download",
+        user=user,
+        storage_backend=item.get("storage_backend", ""),
+        details={"size_bytes": len(data), "inline": inline},
+    )
+
+    filename = item["name"].replace('"', "")
+    media_type = item.get("mime_type") or ""
+    if not media_type or media_type == "application/octet-stream":
+        media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    disposition = "inline" if inline else "attachment"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+    )
+
+
+@router.get("/items/{item_id}/preview-doc")
+async def preview_office_item(item_id: str, user: dict = Depends(get_current_user)):
+    """Return structured inline preview JSON for Word (.docx) and Excel/CSV (.xlsx/.csv) files."""
+    item = await db.file_management_items.find_one({"id": item_id, "type": "file"}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    access = await _effective_access(item, user)
+    if not access:
+        raise HTTPException(status_code=403, detail="You do not have read access to this file")
+
+    data = await asyncio.to_thread(
+        _download_bytes, item["r2_key"], item.get("storage_backend", "local")
+    )
+
+    try:
+        parsed = await asyncio.to_thread(_parse_office_preview, item["name"], data)
+    except Exception as exc:
+        logger.warning("Failed to parse office preview for %s: %s", item["name"], exc)
+        raise HTTPException(status_code=422, detail=f"Could not generate preview for {item['name']}")
+
+    await _log_file_event(
+        item_id=item["id"],
+        item_name=item["name"],
+        item_type="file",
+        action="read",
+        operation="preview",
+        user=user,
+        storage_backend=item.get("storage_backend", ""),
+        details={"preview_type": parsed.get("preview_type")},
+    )
+    return parsed
+
+
+@router.put("/items/{item_id}")
+async def update_item(
+    item_id: str,
+    payload: UpdateItemRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Rename a file/folder or edit a text file's content (re-uploaded to R2). Logs a `write` event."""
+    item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    access = await _effective_access(item, user)
+    if access != "write":
+        raise HTTPException(status_code=403, detail="Write access required to edit this item")
+
+    updates: Dict[str, Any] = {
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_by": _uid(user),
+        "updated_by_name": user.get("name") or user.get("email") or "User",
+    }
+    details: Dict[str, Any] = {}
+    operation = "edit_file"
+
+    if payload.name is not None and payload.name.strip() and payload.name.strip() != item["name"]:
+        details["old_name"] = item["name"]
+        details["new_name"] = payload.name.strip()
+        updates["name"] = payload.name.strip()
+        operation = "rename"
+
+    if payload.content is not None and item.get("type") == "file":
+        raw_bytes = payload.content.encode("utf-8")
+        r2_key = item.get("r2_key") or _build_r2_file_key(
+            item["id"],
+            updates.get("name", item["name"]),
+        )
+        storage_backend = await asyncio.to_thread(
+            _upload_bytes, r2_key, raw_bytes, item.get("mime_type") or "text/plain"
+        )
+        updates["text_content"] = payload.content
+        updates["size_bytes"] = len(raw_bytes)
+        updates["r2_key"] = r2_key
+        updates["file_url"] = _build_file_url(r2_key, storage_backend)
+        updates["storage_backend"] = storage_backend
+        updates["is_editable_text"] = True
+        details["size_bytes"] = len(raw_bytes)
+        operation = "edit_file"
+
+    if payload.external_url is not None and item.get("type") == "link":
+        clean_url = payload.external_url.strip()
+        if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
+            raise HTTPException(status_code=400, detail="Valid URL starting with http:// or https:// is required")
+        updates["external_url"] = clean_url
+        details["external_url"] = clean_url
+        operation = "edit_link"
+
+    if payload.description is not None and item.get("type") == "link":
+        updates["description"] = payload.description.strip()
+        operation = "edit_link"
+
+    await db.file_management_items.update_one({"id": item_id}, {"$set": updates})
+    updated = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
+
+    await _log_file_event(
+        item_id=item_id,
+        item_name=updated["name"],
+        item_type=updated["type"],
+        action="write",
+        operation=operation,
+        user=user,
+        storage_backend=updated.get("storage_backend", ""),
+        details=details,
+    )
+
+    updated["effective_access"] = "write"
+    updated["can_edit"] = True
+    updated["can_manage_access"] = _is_admin(user) or updated.get("owner_id") == _uid(user)
+    return updated
+
+
+@router.put("/items/{item_id}/permissions")
+async def update_item_permissions(
+    item_id: str,
+    payload: UpdatePermissionsRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Grant, update, or revoke user read/write access on a file or folder.
+    Only the item owner or an Admin can modify permissions. Logs a `write` event.
+    """
+    item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    if not _is_admin(user) and item.get("owner_id") != _uid(user):
+        raise HTTPException(status_code=403, detail="Only the owner or an admin can manage access")
+
+    cleaned: List[dict] = []
+    seen = set()
+    for p in payload.permissions:
+        if not p.user_id or p.user_id in seen or p.user_id == item.get("owner_id"):
+            continue
+        seen.add(p.user_id)
+        access_val = "write" if (p.access or "").lower() in ("write", "edit") else "read"
+        cleaned.append({
+            "user_id": p.user_id,
+            "user_name": p.user_name or "",
+            "user_email": p.user_email or "",
+            "access": access_val,
+        })
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    await db.file_management_items.update_one(
+        {"id": item_id},
+        {"$set": {"permissions": cleaned, "updated_at": now_iso}},
+    )
+
+    await _log_file_event(
+        item_id=item_id,
+        item_name=item["name"],
+        item_type=item["type"],
+        action="write",
+        operation="update_permissions",
+        user=user,
+        storage_backend=item.get("storage_backend", ""),
+        details={"shared_with_count": len(cleaned), "permissions": cleaned},
+    )
+
+    return {"id": item_id, "permissions": cleaned}
+
+
+@router.delete("/items/{item_id}")
+async def delete_item(item_id: str, user: dict = Depends(get_current_user)):
+    """Delete a file or folder (recursively deleting children and R2 objects). Logs a `write` event."""
+    item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    if not _is_admin(user) and item.get("owner_id") != _uid(user):
+        raise HTTPException(status_code=403, detail="Only the owner or an admin can delete this item")
+
+    to_delete = [item]
+    if item.get("type") == "folder":
+        queue = [item["id"]]
+        while queue:
+            curr = queue.pop(0)
+            children = await db.file_management_items.find({"parent_id": curr}, {"_id": 0}).to_list(500)
+            for child in children:
+                to_delete.append(child)
+                if child.get("type") == "folder":
+                    queue.append(child["id"])
+
+    for target in to_delete:
+        if target.get("type") in ("file", "folder") and target.get("r2_key"):
+            await asyncio.to_thread(
+                _delete_object, target.get("r2_key"), target.get("storage_backend")
+            )
+        await db.file_management_items.delete_one({"id": target["id"]})
+
+    await _log_file_event(
+        item_id=item["id"],
+        item_name=item["name"],
+        item_type=item["type"],
+        action="write",
+        operation="delete",
+        user=user,
+        storage_backend=item.get("storage_backend", ""),
+        details={"deleted_count": len(to_delete)},
+    )
+
+    return {"deleted": True, "deleted_count": len(to_delete)}
+
+
+@router.get("/logs")
+async def list_file_management_logs(
+    item_id: Optional[str] = None,
+    action: Optional[str] = Query(None, pattern="^(read|write)$"),
+    limit: int = Query(100, ge=1, le=500),
+    user: dict = Depends(get_current_user),
+):
+    """Fetch MongoDB read/write audit logs for File Management.
+    Admins see all logs; non-admins see logs for their own actions or items they own.
+    """
+    query: Dict[str, Any] = {}
+    if item_id:
+        query["item_id"] = item_id
+    if action:
+        query["action"] = action
+
+    if not _is_admin(user):
+        uid = _uid(user)
+        owned_items = await db.file_management_items.find(
+            {"owner_id": uid}, {"_id": 0, "id": 1}
+        ).to_list(500)
+        owned_ids = [i["id"] for i in owned_items]
+        query["$or"] = [
+            {"user_id": uid},
+            {"item_id": {"$in": owned_ids}},
+        ]
+
+    logs = await db.file_management_logs.find(query, {"_id": 0}).sort("timestamp", -1).to_list(limit)
+    return {"logs": logs, "total": len(logs)}
+
+
+def _cleanup_r2_bucket_sync(active_keys: set[str], purge_all: bool = False) -> Dict[str, Any]:
+    """Abort incomplete multipart uploads and delete orphaned (or all) R2 objects."""
+    client = _get_r2_client()
+    if client is None:
+        return {"r2_configured": False, "deleted_objects": 0, "aborted_multiparts": 0, "remaining_objects": 0}
+
+    cfg = _r2_config()
+    bucket = cfg["bucket"]
+    aborted_mpus = 0
+    deleted_objs = 0
+    remaining_objs = 0
+    remaining_bytes = 0
+
+    try:
+        mpus = client.list_multipart_uploads(Bucket=bucket)
+        for u in mpus.get("Uploads") or []:
+            client.abort_multipart_upload(Bucket=bucket, Key=u["Key"], UploadId=u["UploadId"])
+            aborted_mpus += 1
+    except Exception as exc:
+        logger.warning("R2 multipart cleanup warning: %s", exc)
+
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket):
+        for obj in page.get("Contents") or []:
+            key = obj["Key"]
+            if purge_all or key not in active_keys:
+                client.delete_object(Bucket=bucket, Key=key)
+                deleted_objs += 1
+            else:
+                remaining_objs += 1
+                remaining_bytes += int(obj.get("Size") or 0)
+
+    return {
+        "r2_configured": True,
+        "bucket": bucket,
+        "deleted_objects": deleted_objs,
+        "aborted_multiparts": aborted_mpus,
+        "remaining_objects": remaining_objs,
+        "remaining_bytes": remaining_bytes,
+    }
+
+
+@router.post("/storage/cleanup")
+async def cleanup_r2_storage(
+    purge_all: bool = Query(False),
+    user: dict = Depends(get_current_user),
+):
+    """Admin-only cleanup: aborts incomplete multipart uploads and deletes orphaned (or all) R2 objects."""
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    docs = await db.file_management_items.find(
+        {"r2_key": {"$exists": True, "$ne": ""}}, {"_id": 0, "r2_key": 1}
+    ).to_list(10000)
+    active_keys = {d["r2_key"] for d in docs if d.get("r2_key")}
+
+    result = await asyncio.to_thread(_cleanup_r2_bucket_sync, active_keys, purge_all)
+    if purge_all:
+        await db.file_management_items.delete_many({"type": "file", "storage_backend": "cloudflare_r2"})
+    return result
