@@ -97,7 +97,24 @@ def _normalize_contents(
     else:
         contents.append({"role": "user", "parts": user_parts})
 
+    # Gemini API requires the conversation to begin with a 'user' turn
+    while len(contents) > 1 and contents[0]["role"] != "user":
+        contents.pop(0)
+
     return contents
+
+
+def _parse_gemini_error(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            msg = err.get("message") or err.get("status") or ""
+            if msg:
+                return " ".join(str(msg).split())[:220]
+    except Exception:
+        pass
+    return " ".join((resp.text or "").split())[:220]
 
 
 def _extract_text(resp_json: dict) -> str:
@@ -175,8 +192,18 @@ async def gemini_chat(
             if resp.status_code == 200:
                 return _extract_text(resp.json())
 
-            body_preview = (resp.text or "")[:300]
-            last_error = f"{model}: HTTP {resp.status_code} — {body_preview}"
+            err_msg = _parse_gemini_error(resp)
+            # If a model rejects thinkingConfig, retry the same model once without it
+            if resp.status_code == 400 and "thinking" in err_msg.lower() and req_payload is not payload:
+                try:
+                    retry_resp = await client.post(url, headers=headers, json=payload)
+                    if retry_resp.status_code == 200:
+                        return _extract_text(retry_resp.json())
+                    err_msg = _parse_gemini_error(retry_resp)
+                except Exception as e:
+                    err_msg = f"retry network error ({e})"
+
+            last_error = f"{model}: HTTP {resp.status_code} — {err_msg}"
             # Fall back to next model on rate-limit, overload, or model-not-found
             if resp.status_code in (429, 500, 502, 503, 504, 404):
                 logger.warning("Gemini fallback triggered (%s)", last_error)
@@ -239,7 +266,7 @@ async def gemini_transcribe_audio(
                 continue
             if resp.status_code == 200:
                 return _extract_text(resp.json())
-            last_error = f"{model}: HTTP {resp.status_code} — {(resp.text or '')[:200]}"
+            last_error = f"{model}: HTTP {resp.status_code} — {_parse_gemini_error(resp)}"
             if resp.status_code in (429, 500, 502, 503, 504, 404):
                 continue
             raise GeminiAPIError(last_error)
