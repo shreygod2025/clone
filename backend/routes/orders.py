@@ -45,6 +45,11 @@ async def update_tracking_ticket(ticket_id: str, data: dict, user: dict = Depend
     
     if "status" in data:
         update_data["status"] = data["status"]
+        if data["status"] in ("resolved", "closed"):
+            if not ticket.get("resolved_at"):
+                update_data["resolved_at"] = datetime.now(timezone.utc).isoformat()
+        elif data["status"] in ("new", "open", "in_progress"):
+            update_data["resolved_at"] = None
     
     if "response" in data:
         responses = ticket.get("responses", [])

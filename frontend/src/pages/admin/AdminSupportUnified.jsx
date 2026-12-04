@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { toast } from 'sonner';
 import { format, differenceInHours } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
-import { getCachedData, hasCachedData } from '../../utils/apiCache';
+import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
 import GmailReplyModal from './GmailReplyModal';
 import LmsCredentialsModal from './LmsCredentialsModal';
 
@@ -315,6 +315,7 @@ const AdminSupportUnified = () => {
     const cached = getCachedData('/support/assignees');
     return Array.isArray(cached) ? cached.map(u => ({ ...u, is_active: u.is_active !== false })) : [];
   });
+  const [serverCounts, setServerCounts] = useState(() => getCachedData('/support/counts') || null);
   const [loading, setLoading] = useState(!hasWarmSupportCache);
   const loadedOnceRef = useRef(hasWarmSupportCache);
   const [searchQuery, setSearchQuery] = useState('');
@@ -439,7 +440,7 @@ const AdminSupportUnified = () => {
       // Patch the query in state so the Raise PO button turns into the tracking link
       setShowReplyModal(prev => prev ? { ...prev, po_info: res.data.po_info } : prev);
       setShowPOModal(null);
-      fetchAllQueries?.();
+      invalidateSupportAndRefresh();
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to raise PO');
     } finally {
@@ -477,7 +478,7 @@ const AdminSupportUnified = () => {
   const [schoolContacts, setSchoolContacts] = useState([]);
 
   useEffect(() => {
-    fetchAllQueries();
+    fetchAllQueries(true);
     fetchTeamUsers();
     fetchNotificationSettings();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -525,7 +526,7 @@ const AdminSupportUnified = () => {
     try {
       const res = await fetchClient.post(`${API}/support/backfill-ticket-numbers`, {}, { headers: getAuthHeaders() });
       setBackfillResult(res.data);
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (err) {
       const detail = err.response?.data?.detail
         || err.response?.data?.message
@@ -734,19 +735,61 @@ const AdminSupportUnified = () => {
 
   // Initial effect handled above
 
-  const fetchAllQueries = async () => {
+  const getTicketBucket = (q) => {
+    if (!q) return null;
+    if (['resolved', 'closed'].includes(q.status)) return 'closed';
+    if (q.status === 'on_hold') return 'on_hold';
+    if (isOverdue(q)) return 'overdue';
+    if (['new', 'open', 'in_progress'].includes(q.status)) return 'new';
+    return null;
+  };
+
+  const shiftServerCountsOptimistic = (prevTicket, nextTicket) => {
+    const prevBucket = getTicketBucket(prevTicket);
+    const nextBucket = getTicketBucket(nextTicket);
+    if (!prevBucket && !nextBucket) return;
+    if (prevBucket === nextBucket) return;
+    const keyMap = {
+      new: 'new_count',
+      overdue: 'overdue_count',
+      on_hold: 'on_hold_count',
+      closed: 'closed_count',
+    };
+    setServerCounts((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      if (prevBucket && keyMap[prevBucket]) {
+        next[keyMap[prevBucket]] = Math.max(0, (next[keyMap[prevBucket]] || 0) - 1);
+      }
+      if (nextBucket && keyMap[nextBucket]) {
+        next[keyMap[nextBucket]] = (next[keyMap[nextBucket]] || 0) + 1;
+      }
+      return next;
+    });
+  };
+
+  const invalidateSupportAndRefresh = () => {
+    invalidateCache(['/support', '/inquiry', '/dashboard/stats', '/live-dashboard']);
+    return fetchAllQueries(true);
+  };
+
+  const fetchAllQueries = async (forceRefresh = false) => {
     // Only show the full-page loader on first load — refreshes after an action
     // (close/assign/reply) must keep the list mounted so scroll + page stay put.
     if (!loadedOnceRef.current) setLoading(true);
     try {
-      // Fetch all sources: inquiry queries, user support queries, legacy tickets, and tracking page tickets
-      const reqConfig = { headers: getAuthHeaders(), timeout: 60000 };
-      const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse] = await Promise.all([
+      // Fetch all sources + authoritative tab counts
+      const reqConfig = { headers: getAuthHeaders(), timeout: 60000, ...(forceRefresh ? { skipCache: true } : {}) };
+      const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse, countsResponse] = await Promise.all([
         fetchClient.get(`${API}/inquiry/queries`, { ...reqConfig, params: { limit: 250 } }).catch(() => ({ data: [] })),
         fetchClient.get(`${API}/support/queries`, { ...reqConfig, params: { limit: 250 } }).catch(() => ({ data: [] })),
         fetchClient.get(`${API}/support/tickets`, reqConfig).catch(() => ({ data: [] })),
-        fetchClient.get(`${API}/support/tracking-tickets`, reqConfig).catch(() => ({ data: { tickets: [] } }))
+        fetchClient.get(`${API}/support/tracking-tickets`, reqConfig).catch(() => ({ data: { tickets: [] } })),
+        fetchClient.get(`${API}/support/counts`, reqConfig).catch(() => ({ data: null }))
       ]);
+      if (countsResponse?.data && typeof countsResponse.data.closed_count === 'number') {
+        setServerCounts(countsResponse.data);
+      }
       
       // Add source identifier
       const inquiryQueries = (inquiryResponse.data || []).map(q => ({ ...q, _source: 'inquiry' }));
@@ -830,17 +873,24 @@ const AdminSupportUnified = () => {
         });
       }
       toast.success(newStatus === 'on_hold' ? `Query put on hold — ${holdReason}` : 'Status updated');
-      // Optimistically update local state so UI reflects immediately without waiting for re-fetch
+      const nowIso = new Date().toISOString();
+      const updatedPatch = {
+        status: newStatus,
+        ...(newStatus === 'on_hold' ? { hold_reason: holdReason } : {}),
+        ...(['resolved', 'closed'].includes(newStatus)
+          ? { resolved_at: query.resolved_at || nowIso }
+          : ['new', 'open', 'in_progress'].includes(newStatus)
+          ? { resolved_at: null }
+          : {}),
+      };
+      // Optimistically update local state & counts immediately
+      shiftServerCountsOptimistic(query, { ...query, ...updatedPatch });
       const patchLocal = (list) =>
-        list.map((item) =>
-          item.id === query.id
-            ? { ...item, status: newStatus, ...(newStatus === 'on_hold' ? { hold_reason: holdReason } : {}) }
-            : item
-        );
+        list.map((item) => (item.id === query.id ? { ...item, ...updatedPatch } : item));
       setQueries(patchLocal);
       setLegacyTickets(patchLocal);
       setShowHoldModal(null);
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       toast.error(error?.response?.data?.detail || 'Failed to update status');
     }
@@ -878,7 +928,7 @@ const AdminSupportUnified = () => {
         // Refresh replies list
         fetchQueryReplies(showReplyModal.id);
       }
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       console.error('Reply error:', error);
       toast.error('Failed to send reply');
@@ -1029,7 +1079,7 @@ const AdminSupportUnified = () => {
       setAssigneeFilter('all');
       setQueryTypeFilter('');
       setUserTypeFilter('all');
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       toast.error('Failed to create ticket');
     } finally {
@@ -1092,7 +1142,7 @@ const AdminSupportUnified = () => {
       setShowAssignModal(null);
       setAssignDeadline('');
       setAssignSearch('');
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       console.error('Assign error:', error.response?.data || error);
       toast.error(error.response?.data?.detail || 'Failed to assign query');
@@ -1151,7 +1201,7 @@ const AdminSupportUnified = () => {
       }, { headers: getAuthHeaders() });
       toast.success('Note added successfully');
       setNoteText('');
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
       // Refresh notes
       if (showNotesModal) {
         fetchQueryHistory(showNotesModal.id);
@@ -1172,7 +1222,7 @@ const AdminSupportUnified = () => {
         headers: getAuthHeaders()
       });
       toast.success('Note deleted');
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
       // Refresh notes
       fetchQueryHistory(showNotesModal.id);
     } catch (error) {
@@ -1242,7 +1292,7 @@ const AdminSupportUnified = () => {
       toast.success('Viewer added successfully');
       setSelectedViewerToAdd('');
       fetchQueryViewers(showViewersModal);
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       toast.error('Failed to add viewer');
     }
@@ -1266,7 +1316,7 @@ const AdminSupportUnified = () => {
       
       toast.success('Viewer removed successfully');
       fetchQueryViewers(showViewersModal);
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       toast.error('Failed to remove viewer');
     }
@@ -1292,9 +1342,10 @@ const AdminSupportUnified = () => {
         );
       setQueries(patchLocal);
       setLegacyTickets(patchLocal);
+      shiftServerCountsOptimistic(showEditModal, { ...showEditModal, ...editForm });
       setShowEditModal(null);
       setEditForm({});
-      fetchAllQueries();
+      invalidateSupportAndRefresh();
     } catch (error) {
       toast.error(error?.response?.data?.detail || 'Failed to update query');
     }
@@ -1320,7 +1371,10 @@ const AdminSupportUnified = () => {
         headers: getAuthHeaders()
       });
       toast.success('Query deleted successfully');
-      fetchAllQueries();
+      shiftServerCountsOptimistic(query, null);
+      setQueries((list) => list.filter((item) => item.id !== query.id));
+      setLegacyTickets((list) => list.filter((item) => item.id !== query.id));
+      invalidateSupportAndRefresh();
     } catch (error) {
       console.error('Delete error:', error.response?.data || error);
       toast.error(error.response?.data?.detail || 'Failed to delete query');
@@ -1356,11 +1410,11 @@ const AdminSupportUnified = () => {
       )
     : allQueriesRaw;
   
-  // Calculate tab counts
-  const newCount = allQueries.filter(q => ['new', 'open', 'in_progress'].includes(q.status) && !isOverdue(q)).length;
-  const overdueCount = allQueries.filter(q => isOverdue(q)).length;
-  const onHoldCount = allQueries.filter(q => q.status === 'on_hold').length;
-  const closedCount = allQueries.filter(q => ['resolved', 'closed'].includes(q.status)).length;
+  // Calculate tab counts (prefer exact server totals across all records; fall back to local list)
+  const newCount = serverCounts?.new_count ?? allQueries.filter(q => ['new', 'open', 'in_progress'].includes(q.status) && !isOverdue(q)).length;
+  const overdueCount = serverCounts?.overdue_count ?? allQueries.filter(q => isOverdue(q)).length;
+  const onHoldCount = serverCounts?.on_hold_count ?? allQueries.filter(q => q.status === 'on_hold').length;
+  const closedCount = serverCounts?.closed_count ?? allQueries.filter(q => ['resolved', 'closed'].includes(q.status)).length;
   
   const filteredQueries = allQueries.filter(query => {
     // Tab filter
@@ -3473,7 +3527,7 @@ const AdminSupportUnified = () => {
         <GmailReplyModal
           ticket={showGmailReply}
           onClose={() => setShowGmailReply(null)}
-          onSent={() => fetchAllQueries()}
+          onSent={() => invalidateSupportAndRefresh()}
           getAuthHeaders={getAuthHeaders}
         />
       )}

@@ -173,14 +173,14 @@ def _mongo_truncate_expr(field: str, max_len: int = 500) -> dict:
     }
 
 
-def build_support_list_pipeline(query: dict, limit: int) -> list:
+def build_support_list_pipeline(query: dict, limit: int, sort_spec: Optional[dict] = None) -> list:
     """Shared indexed aggregation pipeline for Support Center list endpoints.
     Uses `src_created_idx` ($match -> $sort -> $limit), excludes heavy nested arrays
     and full Gmail bodies (keeping only `gmail.gmail_url`), and truncates long text
     fields inside MongoDB before wire transfer."""
     return [
         {"$match": query},
-        {"$sort": {"created_at": -1}},
+        {"$sort": sort_spec or {"created_at": -1}},
         {"$limit": limit},
         {"$project": {
             "_id": 0,
@@ -233,11 +233,123 @@ async def fetch_support_collection_for_list(collection, base_query: dict, status
         active_q = active_filter
         closed_q = closed_filter
 
+    closed_sort = {"resolved_at": -1, "updated_at": -1, "created_at": -1}
     active_docs, closed_docs = await asyncio.gather(
         collection.aggregate(build_support_list_pipeline(active_q, 500)).to_list(500),
-        collection.aggregate(build_support_list_pipeline(closed_q, limit)).to_list(limit),
+        collection.aggregate(build_support_list_pipeline(closed_q, limit, sort_spec=closed_sort)).to_list(limit),
     )
     return active_docs + closed_docs
+
+
+def _parse_dt_utc(val) -> Optional[datetime]:
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str) and val:
+        try:
+            s = val[:-1] + "+00:00" if val.endswith("Z") else val
+            dt = datetime.fromisoformat(s)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            return None
+    return None
+
+
+@router.get("/support/counts")
+async def get_support_counts(user: dict = Depends(get_current_user)):
+    """Return exact live Support Center tab counts across all 4 ticket sources
+    so counts never cap at the list pagination limit and update immediately on close."""
+    full_access = has_full_support_access(user)
+    user_id = user.get("id") or user.get("email")
+    email = user.get("email")
+
+    def _scope_filter(extra: Optional[dict] = None) -> dict:
+        clauses = []
+        if extra:
+            clauses.append(extra)
+        if not full_access:
+            or_list = [
+                {"assigned_to": user_id},
+                {"viewers": user_id},
+                {"created_by": user_id},
+                {"added_by": user_id},
+            ]
+            if email:
+                or_list.extend([
+                    {"assigned_to": email},
+                    {"viewers": email},
+                    {"created_by": email},
+                    {"added_by": email},
+                ])
+            clauses.append({"$or": or_list})
+        if not clauses:
+            return {}
+        return clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
+    def _with_status(base: dict, status_expr: dict) -> dict:
+        return {"$and": [base, status_expr]} if base else dict(status_expr)
+
+    sq_base = _scope_filter()
+    iq_base = _scope_filter()
+    legacy_base = _scope_filter({
+        "source": {"$ne": "tracking_page"},
+        "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
+    })
+    tracking_base = _scope_filter({
+        "source": "tracking_page",
+        "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
+    })
+
+    active_proj = {"_id": 0, "id": 1, "status": 1, "created_at": 1, "paused_seconds": 1}
+    active_expr = {"status": {"$in": ["new", "open", "in_progress"]}}
+    hold_expr = {"status": "on_hold"}
+    closed_expr = {"status": {"$in": ["resolved", "closed"]}}
+
+    (
+        sq_active, iq_active, leg_active, trk_active,
+        sq_hold, iq_hold, leg_hold, trk_hold,
+        sq_closed, iq_closed, leg_closed, trk_closed,
+    ) = await asyncio.gather(
+        db.support_queries.find(_with_status(sq_base, active_expr), active_proj).to_list(1000),
+        db.inquiry_queries.find(_with_status(iq_base, active_expr), active_proj).to_list(1000),
+        db.support_tickets.find(_with_status(legacy_base, active_expr), active_proj).to_list(1000),
+        db.support_tickets.find(_with_status(tracking_base, active_expr), active_proj).to_list(1000),
+        db.support_queries.count_documents(_with_status(sq_base, hold_expr)),
+        db.inquiry_queries.count_documents(_with_status(iq_base, hold_expr)),
+        db.support_tickets.count_documents(_with_status(legacy_base, hold_expr)),
+        db.support_tickets.count_documents(_with_status(tracking_base, hold_expr)),
+        db.support_queries.count_documents(_with_status(sq_base, closed_expr)),
+        db.inquiry_queries.count_documents(_with_status(iq_base, closed_expr)),
+        db.support_tickets.count_documents(_with_status(legacy_base, closed_expr)),
+        db.support_tickets.count_documents(_with_status(tracking_base, closed_expr)),
+    )
+
+    seen_ids = set()
+    now_utc = datetime.now(timezone.utc)
+    new_count = 0
+    overdue_count = 0
+    for doc in sq_active + iq_active + leg_active + trk_active:
+        doc_id = doc.get("id")
+        if doc_id and doc_id in seen_ids:
+            continue
+        if doc_id:
+            seen_ids.add(doc_id)
+        created_dt = _parse_dt_utc(doc.get("created_at"))
+        is_overdue = False
+        if created_dt:
+            paused_sec = float(doc.get("paused_seconds") or 0)
+            elapsed_sec = (now_utc - created_dt).total_seconds() - paused_sec
+            is_overdue = elapsed_sec > 86400
+        if is_overdue:
+            overdue_count += 1
+        else:
+            new_count += 1
+
+    return {
+        "new_count": new_count,
+        "overdue_count": overdue_count,
+        "on_hold_count": sq_hold + iq_hold + leg_hold + trk_hold,
+        "closed_count": sq_closed + iq_closed + leg_closed + trk_closed,
+    }
 
 
 @router.get("/support/queries")
