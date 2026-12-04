@@ -6,7 +6,7 @@ Features:
 - Binary & text file storage on Cloudflare R2 (via S3-compatible boto3 client using env vars)
   with graceful local fallback until R2 credentials are configured in `.env`
 - Per-user granular access control (`read` or `write`) on files & folders
-- Admins (`admin` / `super_admin`) automatically have full `read` and `write` access to all items
+- Admins (`admin` / `super_admin`) automatically have `read` access to view all items (and `write` only on items they own)
 - Every read and write operation is logged in `db.file_management_logs`
 """
 from __future__ import annotations
@@ -349,8 +349,6 @@ def _uid(user: dict) -> str:
 
 def _direct_access(item: dict, user: dict) -> Optional[str]:
     """Return direct access level ('write' | 'read' | None) for a single item."""
-    if _is_admin(user):
-        return "write"
     uid = _uid(user)
     email = (user.get("email") or "").strip().lower()
     if item.get("owner_id") == uid:
@@ -366,8 +364,10 @@ def _direct_access(item: dict, user: dict) -> Optional[str]:
 
 async def _effective_access(item: dict, user: dict) -> Optional[str]:
     """Resolve effective access ('write' | 'read' | None) including parent folder inheritance."""
-    if _is_admin(user):
+    if item.get("owner_id") == _uid(user):
         return "write"
+    if _is_admin(user):
+        return "read"
 
     best = _direct_access(item, user)
     if best == "write":
@@ -492,7 +492,7 @@ async def list_items(
     user: dict = Depends(get_current_user),
 ):
     """List folders and files accessible to the current user.
-    Admins see all files & folders with full read/write access.
+    Admins see all files & folders (read-only for non-owned items, full read/write for their own).
     """
     uid = _uid(user)
     admin = _is_admin(user)
@@ -516,7 +516,7 @@ async def list_items(
 
     visible: List[dict] = []
     for item in raw_items:
-        access = "write" if admin else await _effective_access(item, user)
+        access = await _effective_access(item, user)
         if not access:
             continue
         if scope == "shared" and not parent_id:
@@ -525,7 +525,7 @@ async def list_items(
                 continue
         item["effective_access"] = access
         item["can_edit"] = access == "write"
-        item["can_manage_access"] = admin or item.get("owner_id") == uid
+        item["can_manage_access"] = item.get("owner_id") == uid
         visible.append(item)
 
     # Build breadcrumb trail if inside a folder
@@ -931,7 +931,7 @@ async def get_item(item_id: str, user: dict = Depends(get_current_user)):
 
     item["effective_access"] = access
     item["can_edit"] = access == "write"
-    item["can_manage_access"] = _is_admin(user) or item.get("owner_id") == _uid(user)
+    item["can_manage_access"] = item.get("owner_id") == _uid(user)
     return item
 
 
@@ -1140,7 +1140,7 @@ async def update_item(
 
     updated["effective_access"] = "write"
     updated["can_edit"] = True
-    updated["can_manage_access"] = _is_admin(user) or updated.get("owner_id") == _uid(user)
+    updated["can_manage_access"] = updated.get("owner_id") == _uid(user)
     return updated
 
 
@@ -1151,14 +1151,14 @@ async def update_item_permissions(
     user: dict = Depends(get_current_user),
 ):
     """Grant, update, or revoke user read/write access on a file or folder.
-    Only the item owner or an Admin can modify permissions. Logs a `write` event.
+    Only the item owner can modify permissions. Logs a `write` event.
     """
     item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    if not _is_admin(user) and item.get("owner_id") != _uid(user):
-        raise HTTPException(status_code=403, detail="Only the owner or an admin can manage access")
+    if item.get("owner_id") != _uid(user):
+        raise HTTPException(status_code=403, detail="Only the owner can manage access")
 
     cleaned: List[dict] = []
     seen = set()
@@ -1201,8 +1201,8 @@ async def delete_item(item_id: str, user: dict = Depends(get_current_user)):
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    if not _is_admin(user) and item.get("owner_id") != _uid(user):
-        raise HTTPException(status_code=403, detail="Only the owner or an admin can delete this item")
+    if item.get("owner_id") != _uid(user):
+        raise HTTPException(status_code=403, detail="Only the owner can delete this item")
 
     to_delete = [item]
     if item.get("type") == "folder":

@@ -23,6 +23,8 @@ Persistence:
 """
 from __future__ import annotations
 
+import asyncio
+import html as _html
 import logging
 import os
 import re
@@ -34,9 +36,11 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import jwt as pyjwt
+import resend
 
 from database import db
 from routes.faq_settings import read_settings
+from routes.shared import SENDER_EMAIL, ensure_resend_api_key, get_next_ticket_number
 
 router = APIRouter()
 logger = logging.getLogger("faq_chat")
@@ -1187,11 +1191,15 @@ async def faq_chat_raise_ticket(payload: dict, request: Request):
     import uuid
     from datetime import datetime, timezone
 
+    ticket_number = await get_next_ticket_number()
+    now_iso = datetime.now(timezone.utc).isoformat()
     subject_bits = [b for b in (category, subcategory) if b]
     subject_prefix = " · ".join(subject_bits) or "FAQ Bot escalation"
+    subject = f"[{subject_prefix}] {message[:60]}"
     doc = {
         "id": str(uuid.uuid4()),
-        "subject": f"[{subject_prefix}] {message[:60]}",
+        "ticket_number": ticket_number,
+        "subject": subject,
         "message": message,
         "transcript": transcript,
         "name": name,
@@ -1205,11 +1213,53 @@ async def faq_chat_raise_ticket(payload: dict, request: Request):
         "priority": "normal",
         "assigned_to": None,
         "replies": [],
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_iso,
+        "updated_at": now_iso,
     }
     await db.support_queries.insert_one(doc)
-    return {"ok": True, "ticket_id": doc["id"]}
+
+    # Always send customer ticket acknowledgement from SENDER_EMAIL (OLL Team <welcome@oll.co>)
+    try:
+        if await ensure_resend_api_key():
+            safe_name = _html.escape(name or "there")
+            safe_subject = _html.escape(subject)
+            safe_msg = _html.escape(message).replace("\n", "<br/>")
+            ack_html = f"""
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b;">
+              <div style="background: #1e3a5f; color: white; padding: 18px 24px; border-radius: 10px 10px 0 0;">
+                <h2 style="margin: 0; font-size: 18px;">Support Ticket #{ticket_number} Received</h2>
+              </div>
+              <div style="background: #ffffff; border: 1px solid #e2e8f0; border-top: none; padding: 24px; border-radius: 0 0 10px 10px;">
+                <p>Hi {safe_name},</p>
+                <p>Thank you for reaching out to OLL! We have received your query and created support ticket <strong>#{ticket_number}</strong>.</p>
+                <p style="margin: 12px 0;"><strong>Subject:</strong> {safe_subject}</p>
+                <div style="background: #f8fafc; border-left: 3px solid #1e3a5f; padding: 10px 14px; margin: 14px 0; font-size: 13px; color: #475569;">
+                  {safe_msg}
+                </div>
+                <p>Our team will review your request and get back to you shortly.</p>
+                <p style="margin-top: 20px; font-size: 13px; color: #64748b;">Warm regards,<br/><strong>OLL Support Team</strong></p>
+              </div>
+            </div>
+            """
+            await asyncio.to_thread(resend.Emails.send, {
+                "from": SENDER_EMAIL,
+                "to": [email],
+                "reply_to": ["welcome@oll.co"],
+                "subject": f"Re: [Ticket #{ticket_number}] {subject}",
+                "html": ack_html,
+            })
+            await db.support_queries.update_one(
+                {"id": doc["id"]},
+                {"$set": {
+                    "ack_sent": True,
+                    "ack_sent_at": datetime.now(timezone.utc).isoformat(),
+                    "ack_channel": "resend_email",
+                }},
+            )
+    except Exception as e:
+        logger.warning(f"FAQ bot ticket #{ticket_number} ack email failed: {e}")
+
+    return {"ok": True, "ticket_id": doc["id"], "ticket_number": ticket_number}
 
 
 

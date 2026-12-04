@@ -76,6 +76,8 @@ export default function AdminFileManagement() {
   // Navigation & view state
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my_drive' | 'shared' | 'logs'
   const [currentFolderId, setCurrentFolderId] = useState(null);
+  const [folderCanEditMap, setFolderCanEditMap] = useState({});
+  const currentFolderCanEdit = !currentFolderId || folderCanEditMap[currentFolderId] !== false;
   const initialFilesCache = getCachedData('/file-management/items', { scope: 'all' });
   const [breadcrumbs, setBreadcrumbs] = useState(() => initialFilesCache?.breadcrumbs || []);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
@@ -385,6 +387,7 @@ export default function AdminFileManagement() {
   // Open Folder, Drive Link, or File
   const handleOpenItem = async (item) => {
     if (item.type === 'folder') {
+      setFolderCanEditMap((prev) => ({ ...prev, [item.id]: item.can_edit !== false }));
       setCurrentFolderId(item.id);
       return;
     }
@@ -616,10 +619,17 @@ export default function AdminFileManagement() {
   };
 
   const renderAccessBadge = (item) => {
-    if (isAdmin) {
+    if (isAdmin && !item.can_edit) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+          <Lock className="w-2.5 h-2.5" /> Admin (Read Only)
+        </span>
+      );
+    }
+    if (isAdmin && item.can_edit) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-          <Shield className="w-2.5 h-2.5" /> Admin (R/W)
+          <Shield className="w-2.5 h-2.5" /> Owner (R/W)
         </span>
       );
     }
@@ -815,64 +825,72 @@ export default function AdminFileManagement() {
                   />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowNewFolderModal(true)}
-                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
-                >
-                  <FolderPlus className="w-3.5 h-3.5 text-amber-500" /> New Folder
-                </button>
+                {currentFolderCanEdit ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewFolderModal(true)}
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 text-amber-500" /> New Folder
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowNewFileModal(true)}
-                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
-                >
-                  <FilePlus className="w-3.5 h-3.5 text-blue-600" /> New File
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewFileModal(true)}
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    >
+                      <FilePlus className="w-3.5 h-3.5 text-blue-600" /> New File
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowAddLinkModal(true)}
-                  className="h-8 px-3 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-xs font-semibold text-purple-700 inline-flex items-center gap-1.5"
-                  data-testid="fm-add-drive-link-btn"
-                >
-                  <Link2 className="w-3.5 h-3.5 text-purple-600" /> Add Drive Link
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddLinkModal(true)}
+                      className="h-8 px-3 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-xs font-semibold text-purple-700 inline-flex items-center gap-1.5"
+                      data-testid="fm-add-drive-link-btn"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-purple-600" /> Add Drive Link
+                    </button>
 
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  onChange={handleUploadFile}
-                  className="hidden"
-                />
-                <input
-                  ref={folderInputRef}
-                  type="file"
-                  webkitdirectory=""
-                  directory=""
-                  multiple
-                  onChange={handleUploadFolder}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() => folderInputRef.current?.click()}
-                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
-                  title="Upload an entire folder with its files & subfolders to Cloudflare R2"
-                >
-                  <FolderUp className="w-3.5 h-3.5 text-emerald-600" /> Upload Folder
-                </button>
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-8 px-3.5 rounded-lg bg-[#D63031] hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Upload className="w-3.5 h-3.5" /> {uploading ? (uploadProgressText || 'Uploading...') : 'Upload File'}
-                </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      onChange={handleUploadFile}
+                      className="hidden"
+                    />
+                    <input
+                      ref={folderInputRef}
+                      type="file"
+                      webkitdirectory=""
+                      directory=""
+                      multiple
+                      onChange={handleUploadFolder}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => folderInputRef.current?.click()}
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
+                      title="Upload an entire folder with its files & subfolders to Cloudflare R2"
+                    >
+                      <FolderUp className="w-3.5 h-3.5 text-emerald-600" /> Upload Folder
+                    </button>
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="h-8 px-3.5 rounded-lg bg-[#D63031] hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5" /> {uploading ? (uploadProgressText || 'Uploading...') : 'Upload File'}
+                    </button>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
+                    <Lock className="w-3.5 h-3.5" /> Read-only folder
+                  </span>
+                )}
 
                 <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden">
                   <button
@@ -1557,7 +1575,7 @@ export default function AdminFileManagement() {
           <div className="space-y-4">
             <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 flex items-center gap-2">
               <Shield className="w-4 h-4 shrink-0" />
-              <span>Admins automatically have full <strong>Read &amp; Write</strong> access to all files and folders.</span>
+              <span>Admins automatically have <strong>Read-Only</strong> access to view all files and folders.</span>
             </div>
 
             {/* Add User Row */}
@@ -1595,7 +1613,7 @@ export default function AdminFileManagement() {
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {sharePermissions.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-4">
-                  Not shared with any other users yet (Owner &amp; Admins only).
+                  Not shared with any other users yet (Owner full access; Admins read-only).
                 </p>
               ) : (
                 sharePermissions.map((perm) => (

@@ -27,10 +27,12 @@ import json
 import base64
 import logging
 import asyncio
+import html as _html
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
 from urllib.parse import urlencode
 
+import resend
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, UploadFile, File
 from fastapi.responses import RedirectResponse, StreamingResponse
 
@@ -40,7 +42,7 @@ from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from .shared import db, get_current_user, get_next_ticket_number
+from .shared import SENDER_EMAIL, db, ensure_resend_api_key, get_current_user, get_next_ticket_number
 
 # GridFS bucket for support email attachments. Lazily initialised so test
 # environments without a Mongo client at import-time still load this module.
@@ -1227,26 +1229,43 @@ async def _sync_account(acc_doc: dict, max_messages: int = 150) -> dict:
                     else:
                         ack_text = ack_text + RECEIPT_PORTAL_NOTICE_TEXT
                 try:
-                    sent = await _send_gmail_reply(
-                        account_email=email_addr,
-                        to_email=sender_email,
-                        to_name=customer_name,
-                        subject=subject,
-                        body_text=ack_text,
-                        thread_id=thread_id,
-                        in_reply_to_msg_id=rfc_message_id,
-                        references=existing_references or rfc_message_id,
+                    if not await ensure_resend_api_key():
+                        raise RuntimeError("RESEND_API_KEY is not configured")
+                    re_subject = subject if (subject or "").lower().startswith("re:") else f"Re: {subject}"
+                    body_html = _html.escape(ack_text).replace("\n", "<br/>")
+                    ack_html = (
+                        "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; "
+                        "max-width: 600px; color: #1e293b; line-height: 1.55;\">"
+                        f"{body_html}"
+                        "</div>"
                     )
+                    email_payload = {
+                        "from": SENDER_EMAIL,
+                        "to": [sender_email],
+                        "reply_to": ["welcome@oll.co"],
+                        "subject": re_subject,
+                        "html": ack_html,
+                        "text": ack_text,
+                    }
+                    if rfc_message_id:
+                        refs = f"{existing_references} {rfc_message_id}".strip() if existing_references else rfc_message_id
+                        email_payload["headers"] = {
+                            "In-Reply-To": rfc_message_id,
+                            "References": refs,
+                        }
+                    sent = await asyncio.to_thread(resend.Emails.send, email_payload)
+                    sent_id = sent.get("id") if isinstance(sent, dict) else getattr(sent, "id", None)
                     await db.support_queries.update_one(
                         {"id": ticket_id},
                         {"$set": {
-                            "gmail.ack_message_id": sent.get("id"),
+                            "gmail.ack_message_id": sent_id,
                             "gmail.ack_is_ai": bool(ai_body),
+                            "gmail.ack_channel": "resend_email",
                             # Also set top-level ack_sent so the support panel
                             # shows the same indicator that resend-acked tickets do.
                             "ack_sent": True,
                             "ack_sent_at": datetime.now(timezone.utc).isoformat(),
-                            "ack_channel": "gmail_thread",
+                            "ack_channel": "resend_email",
                         }},
                     )
                 except Exception as ack_err:
