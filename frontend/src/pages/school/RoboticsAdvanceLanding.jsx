@@ -34,6 +34,7 @@ import {
 
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
+import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -1646,7 +1647,12 @@ export default function RoboticsAdvanceLanding() {
       {/* 11. LMS SECTION */}
       <LMSSection theme="light" />
 
+      <SchoolTeacherEmpowerment />
+      <SchoolProofSections />
+
       {/* 12. RELATED PROGRAMS CROSS-LINKING */}
+      <SchoolGrowthPath />
+      <SchoolDemoCta />
       <SchoolRelatedPrograms current="advance-robotics" theme="light" />
 
       {/* 13.5 HIGH-RESOLUTION ZOOM LIGHTBOX MODAL */}

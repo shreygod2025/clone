@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
+import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 
@@ -1104,6 +1105,9 @@ export default function RoboticsICSE910Landing() {
         testid="icse-lms"
       />
 
+      <SchoolTeacherEmpowerment />
+      <SchoolProofSections />
+
       {/* ── Why OLL / Trust ───────────────────────────────────────────── */}
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="icse-why-oll">
         <div className="bg-white rounded-[36px] border border-slate-100 shadow-lg p-6 sm:p-10 grid md:grid-cols-3 gap-8 relative overflow-hidden">
@@ -1126,6 +1130,7 @@ export default function RoboticsICSE910Landing() {
       </section>
 
       {/* ── Final CTA (single dark panel — used sparingly for contrast) ── */}
+      <SchoolGrowthPath />
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="icse-final-cta">
         <div className="relative rounded-[36px] overflow-hidden p-8 sm:p-14 text-center" style={{
           background: 'linear-gradient(135deg,#0A1F44 0%, #1E3A5F 100%)',

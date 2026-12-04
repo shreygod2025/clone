@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
+import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import { getActiveBackendUrl, BACKUP_BACKEND_URL } from '../../utils/backendFailover';
@@ -1856,7 +1857,11 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
           </p>
         </div>
         <LMSSection scriptClass="icse-script" displayClass="icse-display" lightClass="icse-light" testid="fs-lms" hideHeading />
+
       </section>
+
+      <SchoolTeacherEmpowerment />
+      <SchoolProofSections />
 
       {/* ══════════ FAQ ══════════ */}
       <section className="relative overflow-hidden" data-testid="fs-faq-wrap"
@@ -1881,6 +1886,7 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
       </section>
 
       {/* ══════════ FINAL CTA ══════════ */}
+      <SchoolGrowthPath />
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="fs-final-cta">
         <div className="relative rounded-[36px] overflow-hidden p-8 sm:p-14 text-center" style={{ background: 'linear-gradient(135deg,#0A1F44 0%, #1E3A5F 100%)' }}>
           <div className="absolute -top-16 -right-16 w-64 h-64 rounded-full bg-[#DC2626]/40 blur-3xl" />

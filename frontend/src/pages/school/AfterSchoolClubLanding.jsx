@@ -17,6 +17,7 @@ import {
 
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
+import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -1317,6 +1318,12 @@ export default function AfterSchoolClubLanding() {
 
       {/* LMS & Operational Backbone */}
       <LMSSection scriptClass="icse-script" />
+
+      <SchoolTeacherEmpowerment />
+      <SchoolProofSections />
+
+      <SchoolGrowthPath />
+      <SchoolDemoCta />
 
       {/* Cross-linking to related school programs */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">

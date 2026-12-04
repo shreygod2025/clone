@@ -15,6 +15,7 @@ import {
 
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
+import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -975,6 +976,11 @@ export default function CompositeSkillLabLanding() {
 
       {/* LMS & CROSS-LINKS */}
       <LMSSection theme="light" scriptClass="icse-script" />
+
+      <SchoolTeacherEmpowerment />
+      <SchoolProofSections />
+      <SchoolGrowthPath />
+      <SchoolDemoCta />
       <SchoolRelatedPrograms current="composite-skill-lab" theme="light" />
       <Footer />
 

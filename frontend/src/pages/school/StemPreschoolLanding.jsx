@@ -16,6 +16,7 @@
  * into the module entry and hot-reload does the rest.
  */
 import LMSSection from '../../components/school/LMSSection';
+import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import { RbAboutOLL, RbRealSchools } from '../../components/school/RbTrustSections';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -383,11 +384,14 @@ export default function StemPreschoolLanding() {
         />
       </div>
 
+      <SchoolTeacherEmpowerment />
+
       {/* ═══════ ABOUT OLL + SCHOOLS WE WORK WITH · shared with Robotics & AI Program ═══════ */}
       <div id="about" className="scroll-mt-24" data-testid="stem-about"><RbAboutOLL /></div>
       <div id="schools" className="scroll-mt-24" data-testid="stem-schools"><RbRealSchools /></div>
 
       {/* ═══════ FINAL CTA ═══════ */}
+      <SchoolGrowthPath />
       <section className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-20" data-testid="stem-final-cta">
         <div className="rounded-3xl p-6 sm:p-8 relative overflow-hidden bg-gradient-to-br from-white via-rose-50 to-blue-50 border border-slate-100">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
