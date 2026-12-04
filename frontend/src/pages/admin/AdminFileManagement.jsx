@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import fetchClient from '@/utils/fetchClient';
 import { getCachedData } from '../../utils/apiCache';
 import { toast } from 'sonner';
+import UserPicker from '../../components/UserPicker';
 import {
   Folder, FileText, Upload, FolderPlus, FilePlus, Search,
   Download, Share2, Trash2, Edit3, Eye, ChevronRight, Home,
@@ -1580,20 +1581,16 @@ export default function AdminFileManagement() {
 
             {/* Add User Row */}
             <div className="flex flex-wrap gap-2">
-              <select
+              <UserPicker
+                users={allUsers.filter((u) => u.id !== shareTarget?.owner_id)}
                 value={selectedShareUserId}
-                onChange={(e) => setSelectedShareUserId(e.target.value)}
-                className="flex-1 min-w-[180px] h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white"
-              >
-                <option value="">Select a user to share with...</option>
-                {allUsers
-                  .filter((u) => u.id !== shareTarget?.owner_id)
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} ({u.email})
-                    </option>
-                  ))}
-              </select>
+                onChange={setSelectedShareUserId}
+                showSelfShortcut={false}
+                placeholder="Select or type user name/email..."
+                compact
+                className="flex-1 min-w-[200px]"
+                testid="fm-share-user-picker"
+              />
 
               <select
                 value={selectedShareAccess}

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
+import UserPicker, { filterAndSortUsers } from '../UserPicker';
 import {
   Calendar, User as UserIcon, Flag, X, Search, ChevronDown, Check,
   Repeat, Link2, Tag as TagIcon, FolderKanban as FolderIcon,
@@ -71,14 +72,10 @@ const Popover = ({ anchor, onClose, children, testid, width = 260 }) => {
   );
 };
 
-// ── Searchable Assignee ──────────────────────────────────────────────────────
+// ── Searchable Assignee (sorted by match relevance) ─────────────────────────
 const AssigneeList = ({ value, onChange, users, currentUserId }) => {
   const [q, setQ] = useState('');
-  const filtered = useMemo(() => {
-    if (!q.trim()) return users;
-    const s = q.toLowerCase();
-    return users.filter(u => u.name?.toLowerCase().includes(s) || u.email?.toLowerCase().includes(s));
-  }, [q, users]);
+  const filtered = useMemo(() => filterAndSortUsers(users, q), [q, users]);
 
   return (
     <div>
@@ -86,7 +83,13 @@ const AssigneeList = ({ value, onChange, users, currentUserId }) => {
         <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
         <input
           autoFocus value={q} onChange={e => setQ(e.target.value)}
-          placeholder="Search name or email…"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && filtered.length > 0) {
+              e.preventDefault();
+              onChange(filtered[0].id);
+            }
+          }}
+          placeholder="Type name or email…"
           className="w-full pl-8 pr-3 py-1.5 border rounded-md text-sm outline-none focus:ring-1 focus:ring-slate-400"
           data-testid="assignee-search"
         />
@@ -651,20 +654,18 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
                           data-testid={`task-bulk-desc-${idx}`}
                         />
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <label className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-500">
                             <span className="block mb-0.5 font-semibold uppercase tracking-wider">Assignee</span>
-                            <select
+                            <UserPicker
+                              users={users}
                               value={row.overrides.assigned_to}
-                              onChange={e => setRows(rs => rs.map(r => r.id === row.id ? { ...r, overrides: { ...r.overrides, assigned_to: e.target.value } } : r))}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded text-xs bg-white"
-                              data-testid={`task-bulk-assignee-${idx}`}
-                            >
-                              <option value="">Use shared</option>
-                              {users.map(u => (
-                                <option key={u.id} value={u.id}>{u.name}{u.id === currentUser?.id ? ' (you)' : ''}</option>
-                              ))}
-                            </select>
-                          </label>
+                              onChange={(id) => setRows(rs => rs.map(r => r.id === row.id ? { ...r, overrides: { ...r.overrides, assigned_to: id } } : r))}
+                              currentUser={currentUser}
+                              placeholder="Use shared"
+                              compact
+                              testid={`task-bulk-assignee-${idx}`}
+                            />
+                          </div>
                           <label className="text-[11px] text-slate-500">
                             <span className="block mb-0.5 font-semibold uppercase tracking-wider">Priority</span>
                             <select
