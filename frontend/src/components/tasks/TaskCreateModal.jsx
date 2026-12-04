@@ -375,13 +375,13 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
     setOpenPanel(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load team-users + projects once when the modal opens — independent of the
-  // reset effect, and NOT wired to `currentUser` reference changes.
+  // Load all active team members + admins so anybody can assign tasks to anybody.
   useEffect(() => {
     if (!open) return;
-    fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
+    fetchClient.get(`${API}/tasks/assignable-users`, { headers: getAuthHeaders() })
+      .catch(() => fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() }))
       .then(r => {
-        const list = r.data || [];
+        const list = (r?.data || []).slice();
         if (currentUser?.id && !list.find(u => u.id === currentUser.id)) {
           list.unshift({ id: currentUser.id, name: currentUser.name || 'Me (Admin)', email: currentUser.email || '' });
         }

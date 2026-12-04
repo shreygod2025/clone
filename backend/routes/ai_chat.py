@@ -304,7 +304,8 @@ ALWAYS return a JSON object with BOTH keys:
 
 ## STRICT RBAC (NEVER VIOLATE)
 - If Context says `School CRM access: NOT GRANTED`, refuse any School CRM read/write with `{"message":"Access denied.","actions":[]}`.
-- Only view/modify leads in your authorized CRM scope; only assign leads/tasks/tickets to people in `Team members (assignable)`; only admins can run `assign_role`.
+- Anybody can create or assign/reassign tasks to ANY active team member in `## Team members`.
+- Only view/modify CRM leads in your authorized scope; CRM lead/ticket assignment & unassignment still follow manager/admin permissions; only admins can run `assign_role`.
 - On any permission violation, reply with EXACTLY `{"message":"Access denied.","actions":[]}`.
 """
 
@@ -544,7 +545,7 @@ async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
             seen_tids.add(tid)
         tasks.append(t)
 
-    lines = ["\n\n## Team members (assignable — ONLY assign leads/tasks to these people)"]
+    lines = ["\n\n## Team members (anyone can assign tasks to anyone here; CRM lead/ticket assignment still checks permissions)"]
     lines.append("; ".join(
         f"{p['name']} ({p['role']}, id:{p['id']}{', MYSELF' if p.get('is_self') else ''})"
         for p in people[:55]
@@ -808,9 +809,7 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
         if target_assignee_input:
             assignee = await _resolve_team_user_id(target_assignee_input)
             if not assignee:
-                assignee = target_assignee_input
-            if not await can_manage_user(user, assignee):
-                return {"status": "error", "detail": "Access denied."}
+                return {"status": "error", "detail": f"Team member '{target_assignee_input}' not found"}
         else:
             assignee = uid
         project_id = await _resolve_project_id(action.get("project_id"), action.get("project_name"))
@@ -879,12 +878,11 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
         raw_fields = action.get("fields") or {}
         allowed = {"title", "description", "status", "priority", "due_date", "project_id", "tags", "assigned_to"}
         set_fields = {k: v for k, v in raw_fields.items() if k in allowed and v is not None}
-        if "assigned_to" in set_fields:
-            new_assignee = await _resolve_team_user_id(set_fields["assigned_to"])
+        if "assigned_to" in set_fields or raw_fields.get("assigned_to_name"):
+            raw_new = set_fields.get("assigned_to") or raw_fields.get("assigned_to_name")
+            new_assignee = await _resolve_team_user_id(str(raw_new or ""))
             if not new_assignee:
-                return {"status": "error", "detail": "Assignee not found"}
-            if not await can_manage_user(user, new_assignee):
-                return {"status": "error", "detail": "Access denied."}
+                return {"status": "error", "detail": f"Team member '{raw_new}' not found"}
             set_fields["assigned_to"] = new_assignee
         if "project_id" not in set_fields and raw_fields.get("project_name"):
             resolved = await _resolve_project_id(None, raw_fields.get("project_name"))
@@ -942,15 +940,15 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
             can_mod = (
                 task.get("created_by") == uid
                 or task.get("assigned_to") == uid
+                or not task.get("assigned_to")
                 or await can_manage_user(user, task.get("assigned_to"))
             )
             if not can_mod:
                 return {"status": "error", "detail": "Access denied."}
-        assignee = await _resolve_team_user_id(action.get("assigned_to") or action.get("assigned_to_name") or "")
+        raw_assignee = action.get("assigned_to") or action.get("assigned_to_name") or ""
+        assignee = await _resolve_team_user_id(raw_assignee)
         if not assignee:
-            return {"status": "error", "detail": "Assignee not found"}
-        if not await can_manage_user(user, assignee):
-            return {"status": "error", "detail": "Access denied."}
+            return {"status": "error", "detail": f"Team member '{raw_assignee}' not found"}
         await db.tasks.update_one(
             {"id": tid},
             {"$set": {"assigned_to": assignee, "updated_at": now},

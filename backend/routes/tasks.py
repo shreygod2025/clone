@@ -358,7 +358,7 @@ async def _list_reports_of(manager_id: str) -> List[str]:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 @router.get("/assignable-users")
 async def list_assignable_users(user: dict = Depends(get_current_user)):
-    """Return list of users that the current user is authorized to assign tasks to."""
+    """Return list of all active users that anyone can assign tasks to."""
     return await get_assignable_users(user)
 
 
@@ -375,9 +375,6 @@ async def create_task(data: TaskCreate, user: dict = Depends(get_current_user)):
 
     if not await _user_exists(data.assigned_to):
         raise HTTPException(status_code=404, detail="Assignee not found")
-
-    if not await can_manage_user(user, data.assigned_to):
-        raise HTTPException(status_code=403, detail="Access denied.")
 
     if data.project_id:
         if not await db.projects.find_one({"id": data.project_id}, {"_id": 0, "id": 1}):
@@ -463,9 +460,6 @@ async def create_tasks_bulk(payload: BulkTaskCreate, user: dict = Depends(get_cu
                 continue
             if not await _user_exists(row.assigned_to):
                 errors.append({"index": idx, "detail": "Assignee not found"})
-                continue
-            if not await can_manage_user(user, row.assigned_to):
-                errors.append({"index": idx, "detail": "Access denied."})
                 continue
             if row.project_id and not await db.projects.find_one({"id": row.project_id}, {"_id": 0, "id": 1}):
                 errors.append({"index": idx, "detail": "Project not found"})
@@ -669,11 +663,7 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
         if t.get("assigned_to") not in allowed and t.get("assigned_by") not in allowed:
             raise HTTPException(status_code=403, detail="Access denied.")
 
-    # Reassignment check: user must be eligible to assign to the new assignee
-    if data.assigned_to is not None and data.assigned_to != t.get("assigned_to"):
-        if data.assigned_to and not await can_manage_user(user, data.assigned_to):
-            raise HTTPException(status_code=403, detail="Access denied.")
-
+    # Any authorized task editor (creator/assignee/manager/admin) can reassign to anyone valid.
     updates: dict = {}
     for field in ("title", "description", "priority", "due_date", "project_id", "tags", "gdrive_link", "attachments", "assigned_to"):
         v = getattr(data, field)

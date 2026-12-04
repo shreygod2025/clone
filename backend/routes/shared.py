@@ -285,72 +285,40 @@ async def can_manage_user(manager: dict, target_user_id: str) -> bool:
 
 
 async def get_assignable_users(user: dict) -> list:
-    """
-    Returns list of eligible users the given user can assign tasks to:
-    - If admin or manager: all active team users + admins
-    - If manager: self + managed team users
-    - If regular: only self
-    """
+    """Returns all active team users + admins so anybody can assign tasks to anybody."""
     uid = user.get("id") or user.get("user_id")
-    is_admin = is_school_admin_or_manager(user) or user.get("role") in ("admin", "super_admin")
-
-    if is_admin:
-        team_users = await db.team_users.find(
-            {"is_active": {"$ne": False}},
-            {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "department": 1}
-        ).sort("name", 1).to_list(1000)
-        admins = await db.admins.find(
-            {},
-            {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
-        ).sort("name", 1).to_list(100)
-
-        seen = set()
-        result = []
-        for u in team_users:
-            if u.get("id") and u["id"] not in seen:
-                seen.add(u["id"])
-                result.append({
-                    "id": u["id"],
-                    "name": u.get("name") or u.get("email"),
-                    "email": u.get("email", ""),
-                    "role": u.get("role") or u.get("department") or "Team Member",
-                    "is_self": u["id"] == uid,
-                })
-        for a in admins:
-            if a.get("id") and a["id"] not in seen:
-                seen.add(a["id"])
-                result.append({
-                    "id": a["id"],
-                    "name": a.get("name") or a.get("email"),
-                    "email": a.get("email", ""),
-                    "role": a.get("role") or "Admin",
-                    "is_self": a["id"] == uid,
-                })
-        return result
-
-    managed_ids = await get_managed_user_ids(uid)
-    allowed_ids = list(set([uid] + managed_ids))
-
-    docs = await db.team_users.find(
-        {"id": {"$in": allowed_ids}, "is_active": {"$ne": False}},
+    team_users = await db.team_users.find(
+        {"is_active": {"$ne": False}},
         {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "department": 1}
-    ).sort("name", 1).to_list(500)
+    ).sort("name", 1).to_list(1000)
+    admins = await db.admins.find(
+        {},
+        {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
+    ).sort("name", 1).to_list(100)
 
+    seen = set()
     result = []
-    self_found = False
-    for u in docs:
-        is_self = (u["id"] == uid)
-        if is_self:
-            self_found = True
-        result.append({
-            "id": u["id"],
-            "name": u.get("name") or u.get("email"),
-            "email": u.get("email", ""),
-            "role": u.get("role") or u.get("department") or "Team Member",
-            "is_self": is_self,
-        })
-
-    if not self_found:
+    for u in team_users:
+        if u.get("id") and u["id"] not in seen:
+            seen.add(u["id"])
+            result.append({
+                "id": u["id"],
+                "name": u.get("name") or u.get("email"),
+                "email": u.get("email", ""),
+                "role": u.get("role") or u.get("department") or "Team Member",
+                "is_self": u["id"] == uid,
+            })
+    for a in admins:
+        if a.get("id") and a["id"] not in seen:
+            seen.add(a["id"])
+            result.append({
+                "id": a["id"],
+                "name": a.get("name") or a.get("email"),
+                "email": a.get("email", ""),
+                "role": a.get("role") or "Admin",
+                "is_self": a["id"] == uid,
+            })
+    if uid and uid not in seen:
         result.insert(0, {
             "id": uid,
             "name": user.get("name") or user.get("email") or "Myself",
@@ -358,7 +326,6 @@ async def get_assignable_users(user: dict) -> list:
             "role": user.get("role") or "Team Member",
             "is_self": True,
         })
-
     return result
 
 
