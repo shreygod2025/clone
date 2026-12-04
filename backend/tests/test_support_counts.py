@@ -145,6 +145,65 @@ def test_support_counts_scopes_non_admin_team_members():
         }
 
 
+def test_support_counts_filter_by_assignee_source_type_and_search():
+    mock_db = _make_mock_db()
+    admin_user = {"id": "admin-1", "name": "Admin", "email": "admin@oll.co", "role": "admin"}
+
+    app = FastAPI()
+    app.include_router(support.router, prefix="/api")
+    app.dependency_overrides[support.get_current_user] = lambda: admin_user
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    old_iso = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+    import asyncio
+
+    asyncio.run(mock_db.support_queries.insert_many([
+        {"id": "q-alice-open", "assigned_to": "alice", "status": "open", "category": "lms", "inquiry_type": "student", "name": "Rohan Verma", "created_at": now_iso},
+        {"id": "q-alice-closed", "assigned_to": "alice", "status": "closed", "category": "lms", "inquiry_type": "student", "name": "Meera", "created_at": old_iso},
+        {"id": "q-unassigned", "assigned_to": None, "status": "in_progress", "category": "kit_related", "inquiry_type": "school", "name": "Beacon School", "created_at": old_iso},
+    ]))
+    asyncio.run(mock_db.inquiry_queries.insert_many([
+        {"id": "iq-bob-hold", "assigned_to": "bob", "status": "on_hold", "query_type": "course_info", "inquiry_type": "educator", "name": "Kiran", "created_at": now_iso},
+    ]))
+
+    with patch.object(support, "db", mock_db):
+        client = TestClient(app)
+
+        # Unfiltered
+        assert client.get("/api/support/counts").json() == {
+            "new_count": 1, "overdue_count": 1, "on_hold_count": 1, "closed_count": 1,
+        }
+        # Assigned to alice
+        assert client.get("/api/support/counts", params={"assigned_to": "alice"}).json() == {
+            "new_count": 1, "overdue_count": 0, "on_hold_count": 0, "closed_count": 1,
+        }
+        # Unassigned
+        assert client.get("/api/support/counts", params={"assigned_to": "unassigned"}).json() == {
+            "new_count": 0, "overdue_count": 1, "on_hold_count": 0, "closed_count": 0,
+        }
+        # Source = inquiry
+        assert client.get("/api/support/counts", params={"source": "inquiry"}).json() == {
+            "new_count": 0, "overdue_count": 0, "on_hold_count": 1, "closed_count": 0,
+        }
+        # User type = school
+        assert client.get("/api/support/counts", params={"user_type": "school"}).json() == {
+            "new_count": 0, "overdue_count": 1, "on_hold_count": 0, "closed_count": 0,
+        }
+        # Search = Rohan
+        assert client.get("/api/support/counts", params={"search": "rohan"}).json() == {
+            "new_count": 1, "overdue_count": 0, "on_hold_count": 0, "closed_count": 0,
+        }
+
+        # Reassign q-unassigned -> alice; unassigned drops to 0, alice overdue increments to 1
+        asyncio.run(mock_db.support_queries.update_one({"id": "q-unassigned"}, {"$set": {"assigned_to": "alice"}}))
+        assert client.get("/api/support/counts", params={"assigned_to": "unassigned"}).json() == {
+            "new_count": 0, "overdue_count": 0, "on_hold_count": 0, "closed_count": 0,
+        }
+        assert client.get("/api/support/counts", params={"assigned_to": "alice"}).json() == {
+            "new_count": 1, "overdue_count": 1, "on_hold_count": 0, "closed_count": 1,
+        }
+
+
 def test_tracking_ticket_sets_and_clears_resolved_at():
     mock_db = _make_mock_db()
     admin_user = {"id": "admin-1", "name": "Admin", "email": "admin@oll.co", "role": "admin"}

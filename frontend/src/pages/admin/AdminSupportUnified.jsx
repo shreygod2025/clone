@@ -315,7 +315,13 @@ const AdminSupportUnified = () => {
     const cached = getCachedData('/support/assignees');
     return Array.isArray(cached) ? cached.map(u => ({ ...u, is_active: u.is_active !== false })) : [];
   });
-  const [serverCounts, setServerCounts] = useState(() => getCachedData('/support/counts') || null);
+  const [serverCounts, setServerCounts] = useState(() => {
+    const cached = getCachedData('/support/counts');
+    return cached && typeof cached.closed_count === 'number' ? { filterKey: '{}', counts: cached } : null;
+  });
+  const countsReqIdRef = useRef(0);
+  const assigneeMountRef = useRef(true);
+  const filterMountRef = useRef(true);
   const [loading, setLoading] = useState(!hasWarmSupportCache);
   const loadedOnceRef = useRef(hasWarmSupportCache);
   const [searchQuery, setSearchQuery] = useState('');
@@ -744,6 +750,19 @@ const AdminSupportUnified = () => {
     return null;
   };
 
+  const getFilterParams = () => {
+    const p = {};
+    if (assigneeFilter && assigneeFilter !== 'all') p.assigned_to = assigneeFilter;
+    if (sourceFilter && sourceFilter !== 'all') p.source = sourceFilter;
+    if (queryTypeFilter) p.query_type = queryTypeFilter;
+    if (userTypeFilter && userTypeFilter !== 'all') p.user_type = userTypeFilter;
+    if (searchQuery && searchQuery.trim()) p.search = searchQuery.trim();
+    return p;
+  };
+
+  const currentFilterParams = getFilterParams();
+  const currentFilterKey = JSON.stringify(currentFilterParams);
+
   const shiftServerCountsOptimistic = (prevTicket, nextTicket) => {
     const prevBucket = getTicketBucket(prevTicket);
     const nextBucket = getTicketBucket(nextTicket);
@@ -756,16 +775,34 @@ const AdminSupportUnified = () => {
       closed: 'closed_count',
     };
     setServerCounts((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev };
+      if (!prev || prev.filterKey !== currentFilterKey) return prev;
+      const nextCounts = { ...prev.counts };
       if (prevBucket && keyMap[prevBucket]) {
-        next[keyMap[prevBucket]] = Math.max(0, (next[keyMap[prevBucket]] || 0) - 1);
+        nextCounts[keyMap[prevBucket]] = Math.max(0, (nextCounts[keyMap[prevBucket]] || 0) - 1);
       }
       if (nextBucket && keyMap[nextBucket]) {
-        next[keyMap[nextBucket]] = (next[keyMap[nextBucket]] || 0) + 1;
+        nextCounts[keyMap[nextBucket]] = (nextCounts[keyMap[nextBucket]] || 0) + 1;
       }
-      return next;
+      return { filterKey: prev.filterKey, counts: nextCounts };
     });
+  };
+
+  const fetchCountsOnly = async (forceRefresh = false) => {
+    const filterParams = getFilterParams();
+    const filterKey = JSON.stringify(filterParams);
+    const reqId = ++countsReqIdRef.current;
+    try {
+      const res = await fetchClient.get(`${API}/support/counts`, {
+        headers: getAuthHeaders(),
+        params: filterParams,
+        ...(forceRefresh ? { skipCache: true } : {}),
+      });
+      if (reqId === countsReqIdRef.current && res?.data && typeof res.data.closed_count === 'number') {
+        setServerCounts({ filterKey, counts: res.data });
+      }
+    } catch {
+      // keep fallback scoped counts on transient failure
+    }
   };
 
   const invalidateSupportAndRefresh = () => {
@@ -778,17 +815,22 @@ const AdminSupportUnified = () => {
     // (close/assign/reply) must keep the list mounted so scroll + page stay put.
     if (!loadedOnceRef.current) setLoading(true);
     try {
-      // Fetch all sources + authoritative tab counts
+      const filterParams = getFilterParams();
+      const filterKey = JSON.stringify(filterParams);
+      const countsReqId = ++countsReqIdRef.current;
+      const listAssignee = filterParams.assigned_to;
+      // Fetch all sources + authoritative filtered tab counts
       const reqConfig = { headers: getAuthHeaders(), timeout: 60000, ...(forceRefresh ? { skipCache: true } : {}) };
+      const listQueryParams = { limit: 250, ...(listAssignee ? { assigned_to: listAssignee } : {}) };
       const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse, countsResponse] = await Promise.all([
-        fetchClient.get(`${API}/inquiry/queries`, { ...reqConfig, params: { limit: 250 } }).catch(() => ({ data: [] })),
-        fetchClient.get(`${API}/support/queries`, { ...reqConfig, params: { limit: 250 } }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/inquiry/queries`, { ...reqConfig, params: listQueryParams }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/support/queries`, { ...reqConfig, params: listQueryParams }).catch(() => ({ data: [] })),
         fetchClient.get(`${API}/support/tickets`, reqConfig).catch(() => ({ data: [] })),
         fetchClient.get(`${API}/support/tracking-tickets`, reqConfig).catch(() => ({ data: { tickets: [] } })),
-        fetchClient.get(`${API}/support/counts`, reqConfig).catch(() => ({ data: null }))
+        fetchClient.get(`${API}/support/counts`, { ...reqConfig, params: filterParams }).catch(() => ({ data: null }))
       ]);
-      if (countsResponse?.data && typeof countsResponse.data.closed_count === 'number') {
-        setServerCounts(countsResponse.data);
+      if (countsReqId === countsReqIdRef.current && countsResponse?.data && typeof countsResponse.data.closed_count === 'number') {
+        setServerCounts({ filterKey, counts: countsResponse.data });
       }
       
       // Add source identifier
@@ -1139,6 +1181,23 @@ const AdminSupportUnified = () => {
       } else {
         toast.success('Query assigned');
       }
+      const assignedTicket = {
+        ...showAssignModal,
+        assigned_to: userId || null,
+        assigned_to_name: userId ? (getAssignedUserName(userId) || showAssignModal.assigned_to_name || '') : '',
+      };
+      const wasVisible = matchesQueryFilters(showAssignModal);
+      const nowVisible = matchesQueryFilters(assignedTicket);
+      if (wasVisible && !nowVisible) {
+        shiftServerCountsOptimistic(showAssignModal, null);
+      } else if (!wasVisible && nowVisible) {
+        shiftServerCountsOptimistic(null, assignedTicket);
+      }
+      const patchAssigned = (list) =>
+        list.map((item) => (item.id === showAssignModal.id ? { ...item, ...assignedTicket } : item));
+      setQueries(patchAssigned);
+      setLegacyTickets(patchAssigned);
+
       setShowAssignModal(null);
       setAssignDeadline('');
       setAssignSearch('');
@@ -1410,13 +1469,72 @@ const AdminSupportUnified = () => {
       )
     : allQueriesRaw;
   
-  // Calculate tab counts (prefer exact server totals across all records; fall back to local list)
-  const newCount = serverCounts?.new_count ?? allQueries.filter(q => ['new', 'open', 'in_progress'].includes(q.status) && !isOverdue(q)).length;
-  const overdueCount = serverCounts?.overdue_count ?? allQueries.filter(q => isOverdue(q)).length;
-  const onHoldCount = serverCounts?.on_hold_count ?? allQueries.filter(q => q.status === 'on_hold').length;
-  const closedCount = serverCounts?.closed_count ?? allQueries.filter(q => ['resolved', 'closed'].includes(q.status)).length;
-  
-  const filteredQueries = allQueries.filter(query => {
+  // Shared filter predicate used by both filteredQueries list and top tab counts
+  const matchesQueryFilters = (query) => {
+    if (!query) return false;
+    // Source filter
+    if (sourceFilter === 'inquiry' && query._source !== 'inquiry') return false;
+    if (sourceFilter === 'user_support' && query._source !== 'user_support') return false;
+    if (sourceFilter === 'tracking_page' && query._source !== 'tracking_page') return false;
+    if (sourceFilter === 'legacy' && query._source !== 'legacy') return false;
+
+    // Assignee filter
+    if (assigneeFilter !== 'all') {
+      if (assigneeFilter === 'unassigned' && query.assigned_to) return false;
+      if (assigneeFilter !== 'unassigned' && query.assigned_to !== assigneeFilter) return false;
+    }
+
+    // Query type filter
+    if (queryTypeFilter && query.query_type !== queryTypeFilter) return false;
+
+    // User type (inquiry_type) filter
+    if (userTypeFilter !== 'all' && query.inquiry_type !== userTypeFilter) return false;
+
+    // Search filter
+    if (!searchQuery || !searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
+    const tNum = query.ticket_number !== undefined && query.ticket_number !== null ? String(query.ticket_number) : '';
+    return (
+      query.name?.toLowerCase().includes(q) ||
+      query.phone?.includes(q) ||
+      query.email?.toLowerCase().includes(q) ||
+      query.query_details?.toLowerCase().includes(q) ||
+      (tNum && (`#${tNum}`.toLowerCase().includes(q) || tNum.toLowerCase().includes(q.replace('#', ''))))
+    );
+  };
+
+  // Re-fetch authoritative filtered counts when filters change; re-fetch lists when assignee changes
+  useEffect(() => {
+    if (assigneeMountRef.current) {
+      assigneeMountRef.current = false;
+      return;
+    }
+    fetchAllQueries(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assigneeFilter]);
+
+  useEffect(() => {
+    if (filterMountRef.current) {
+      filterMountRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      fetchCountsOnly(true);
+    }, searchQuery ? 250 : 0);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceFilter, queryTypeFilter, userTypeFilter, searchQuery]);
+
+  const scopedQueries = allQueries.filter(matchesQueryFilters);
+  const activeServerCounts = serverCounts?.filterKey === currentFilterKey ? serverCounts.counts : null;
+
+  // Calculate tab counts (prefer exact server totals matching current filters; fall back to scopedQueries)
+  const newCount = activeServerCounts?.new_count ?? scopedQueries.filter(q => ['new', 'open', 'in_progress'].includes(q.status) && !isOverdue(q)).length;
+  const overdueCount = activeServerCounts?.overdue_count ?? scopedQueries.filter(q => isOverdue(q)).length;
+  const onHoldCount = activeServerCounts?.on_hold_count ?? scopedQueries.filter(q => q.status === 'on_hold').length;
+  const closedCount = activeServerCounts?.closed_count ?? scopedQueries.filter(q => ['resolved', 'closed'].includes(q.status)).length;
+
+  const filteredQueries = scopedQueries.filter(query => {
     // Tab filter
     if (activeTab === 'new') {
       if (!['new', 'open', 'in_progress'].includes(query.status)) return false;
@@ -1428,35 +1546,7 @@ const AdminSupportUnified = () => {
     } else if (activeTab === 'closed') {
       if (!['resolved', 'closed'].includes(query.status)) return false;
     }
-    
-    // Source filter
-    if (sourceFilter === 'inquiry' && query._source !== 'inquiry') return false;
-    if (sourceFilter === 'user_support' && query._source !== 'user_support') return false;
-    if (sourceFilter === 'tracking_page' && query._source !== 'tracking_page') return false;
-    if (sourceFilter === 'legacy' && query._source !== 'legacy') return false;
-    
-    // Assignee filter
-    if (assigneeFilter !== 'all') {
-      if (assigneeFilter === 'unassigned' && query.assigned_to) return false;
-      if (assigneeFilter !== 'unassigned' && query.assigned_to !== assigneeFilter) return false;
-    }
-    
-    // Query type filter
-    if (queryTypeFilter && query.query_type !== queryTypeFilter) return false;
-    
-    // User type (inquiry_type) filter
-    if (userTypeFilter !== 'all' && query.inquiry_type !== userTypeFilter) return false;
-    
-    // Search filter
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      query.name?.toLowerCase().includes(q) ||
-      query.phone?.includes(q) ||
-      query.email?.toLowerCase().includes(q) ||
-      query.query_details?.toLowerCase().includes(q) ||
-      (query.ticket_number && (`#${query.ticket_number}`.includes(q) || query.ticket_number.includes(q.replace('#', ''))))
-    );
+    return true;
   }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
   return (

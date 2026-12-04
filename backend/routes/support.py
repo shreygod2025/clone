@@ -4,6 +4,7 @@ Support Queries, Support Tickets, Batches, and Sessions routes.
 import uuid
 import asyncio
 import logging
+import re
 import resend
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
@@ -254,18 +255,154 @@ def _parse_dt_utc(val) -> Optional[datetime]:
     return None
 
 
+def _unassigned_clause() -> dict:
+    return {"$or": [{"assigned_to": None}, {"assigned_to": ""}, {"assigned_to": {"$exists": False}}]}
+
+
+def _assigned_to_clause(assigned_to: Optional[str]) -> Optional[dict]:
+    val = (assigned_to or "").strip()
+    if not val or val == "all":
+        return None
+    if val == "unassigned":
+        return _unassigned_clause()
+    return {"assigned_to": val}
+
+
+@router.get("/support/queries")
+async def get_support_queries(
+    status: Optional[str] = None,
+    assigned_to: Optional[str] = None,
+    my_tickets: bool = False,
+    limit: int = Query(250, ge=1, le=500),
+    user: dict = Depends(get_current_user)
+):
+    """Get support queries - filters by assigned_to OR viewers for non-admin/non-support users"""
+    clauses = []
+
+    # If my_tickets is true or user lacks full support queue access, scope to their own tickets
+    user_id = user.get("id") or user.get("email")
+
+    if my_tickets or not has_full_support_access(user):
+        # For center users, team users, etc. - show tickets assigned to them OR where they are viewers OR created by them
+        clauses.append({
+            "$or": [
+                {"assigned_to": user_id},
+                {"viewers": user_id},
+                {"created_by": user_id},
+                {"created_by": user.get("email")},
+            ]
+        })
+    else:
+        assignee_clause = _assigned_to_clause(assigned_to)
+        if assignee_clause:
+            clauses.append(assignee_clause)
+
+    query = clauses[0] if len(clauses) == 1 else ({"$and": clauses} if clauses else {})
+    return await fetch_support_collection_for_list(db.support_queries, query, status, limit)
+
+
+def _source_extra_filter(source: str, src_filter: Optional[str]) -> tuple[bool, Optional[dict]]:
+    """Return (include_this_source, extra_match_dict) for a Support Center source filter."""
+    sf = (src_filter or "").strip()
+    if not sf or sf == "all":
+        return True, None
+    mapping = {
+        "inquiry": ("inquiry", None),
+        "user_support": ("support_queries", {"type": {"$ne": "educator_query"}}),
+        "educator": ("support_queries", {"type": "educator_query"}),
+        "tracking_page": ("tracking_page", None),
+        "legacy": ("legacy", None),
+    }
+    target, extra = mapping.get(sf, (None, None))
+    if not target:
+        return True, None
+    return (source == target), extra
+
+
+def _user_type_clause(source: str, user_type: Optional[str]) -> Optional[dict]:
+    ut = (user_type or "").strip()
+    if not ut or ut == "all":
+        return None
+    if source == "tracking_page":
+        return None if ut == "school" else {"_id": None}
+    if source == "legacy":
+        if ut == "student":
+            return {"$or": [{"user_type": "student"}, {"user_type": None}, {"user_type": ""}, {"user_type": {"$exists": False}}]}
+        return {"user_type": ut}
+    if source == "support_queries":
+        if ut == "educator":
+            return {"$or": [{"inquiry_type": "educator"}, {"type": "educator_query"}]}
+        if ut == "student":
+            return {
+                "$and": [
+                    {"type": {"$ne": "educator_query"}},
+                    {"$or": [{"inquiry_type": "student"}, {"inquiry_type": None}, {"inquiry_type": ""}, {"inquiry_type": {"$exists": False}}]},
+                ]
+            }
+        return {"inquiry_type": ut}
+    # inquiry_queries
+    return {"inquiry_type": ut}
+
+
+def _query_type_clause(source: str, query_type: Optional[str]) -> Optional[dict]:
+    qt = (query_type or "").strip()
+    if not qt:
+        return None
+    if source == "legacy":
+        return {"type": qt} if qt != "other" else {"$or": [{"type": "other"}, {"type": None}, {"type": ""}, {"type": {"$exists": False}}]}
+    if source == "tracking_page":
+        return {"query_type": qt} if qt != "other" else {"$or": [{"query_type": "other"}, {"query_type": None}, {"query_type": ""}, {"query_type": {"$exists": False}}]}
+    if source == "support_queries":
+        return {"$or": [{"category": qt}, {"main_category": qt}, {"query_type": qt}]}
+    return {"query_type": qt}
+
+
+def _search_clause(search: Optional[str]) -> Optional[dict]:
+    q = (search or "").strip()
+    if not q:
+        return None
+    esc = re.escape(q)
+    rx = {"$regex": esc, "$options": "i"}
+    fields = [
+        "name", "educator_name", "contact_name", "school_name",
+        "phone", "educator_phone", "contact_phone",
+        "email", "educator_email", "contact_email",
+        "query_details", "message", "details", "description", "query",
+        "ticket_number",
+    ]
+    ors = [{f: rx} for f in fields]
+    if q.lstrip("#").isdigit():
+        ors.append({"ticket_number": int(q.lstrip("#"))})
+    return {"$or": ors}
+
+
 @router.get("/support/counts")
-async def get_support_counts(user: dict = Depends(get_current_user)):
-    """Return exact live Support Center tab counts across all 4 ticket sources
-    so counts never cap at the list pagination limit and update immediately on close."""
+async def get_support_counts(
+    assigned_to: Optional[str] = None,
+    source: Optional[str] = None,
+    query_type: Optional[str] = None,
+    user_type: Optional[str] = None,
+    search: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Return exact live Support Center tab counts across all 4 ticket sources,
+    honoring active filters (assignee, source, query_type, user_type, search)."""
     full_access = has_full_support_access(user)
     user_id = user.get("id") or user.get("email")
     email = user.get("email")
 
-    def _scope_filter(extra: Optional[dict] = None) -> dict:
+    assignee_clause = _assigned_to_clause(assigned_to)
+    search_clause = _search_clause(search)
+
+    def _build_source_query(source_key: str, base_extra: Optional[dict] = None) -> Optional[dict]:
+        include, src_extra = _source_extra_filter(source_key, source)
+        if not include:
+            return None
         clauses = []
-        if extra:
-            clauses.append(extra)
+        if base_extra:
+            clauses.append(base_extra)
+        if src_extra:
+            clauses.append(src_extra)
         if not full_access:
             or_list = [
                 {"assigned_to": user_id},
@@ -281,6 +418,16 @@ async def get_support_counts(user: dict = Depends(get_current_user)):
                     {"added_by": email},
                 ])
             clauses.append({"$or": or_list})
+        if assignee_clause:
+            clauses.append(assignee_clause)
+        qt_clause = _query_type_clause(source_key, query_type)
+        if qt_clause:
+            clauses.append(qt_clause)
+        ut_clause = _user_type_clause(source_key, user_type)
+        if ut_clause:
+            clauses.append(ut_clause)
+        if search_clause:
+            clauses.append(search_clause)
         if not clauses:
             return {}
         return clauses[0] if len(clauses) == 1 else {"$and": clauses}
@@ -288,96 +435,72 @@ async def get_support_counts(user: dict = Depends(get_current_user)):
     def _with_status(base: dict, status_expr: dict) -> dict:
         return {"$and": [base, status_expr]} if base else dict(status_expr)
 
-    sq_base = _scope_filter()
-    iq_base = _scope_filter()
-    legacy_base = _scope_filter({
-        "source": {"$ne": "tracking_page"},
-        "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
-    })
-    tracking_base = _scope_filter({
-        "source": "tracking_page",
-        "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
-    })
+    source_specs = [
+        ("support_queries", db.support_queries, None),
+        ("inquiry", db.inquiry_queries, None),
+        ("legacy", db.support_tickets, {
+            "source": {"$ne": "tracking_page"},
+            "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
+        }),
+        ("tracking_page", db.support_tickets, {
+            "source": "tracking_page",
+            "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
+        }),
+    ]
 
     active_proj = {"_id": 0, "id": 1, "status": 1, "created_at": 1, "paused_seconds": 1}
     active_expr = {"status": {"$in": ["new", "open", "in_progress"]}}
     hold_expr = {"status": "on_hold"}
     closed_expr = {"status": {"$in": ["resolved", "closed"]}}
 
-    (
-        sq_active, iq_active, leg_active, trk_active,
-        sq_hold, iq_hold, leg_hold, trk_hold,
-        sq_closed, iq_closed, leg_closed, trk_closed,
-    ) = await asyncio.gather(
-        db.support_queries.find(_with_status(sq_base, active_expr), active_proj).to_list(1000),
-        db.inquiry_queries.find(_with_status(iq_base, active_expr), active_proj).to_list(1000),
-        db.support_tickets.find(_with_status(legacy_base, active_expr), active_proj).to_list(1000),
-        db.support_tickets.find(_with_status(tracking_base, active_expr), active_proj).to_list(1000),
-        db.support_queries.count_documents(_with_status(sq_base, hold_expr)),
-        db.inquiry_queries.count_documents(_with_status(iq_base, hold_expr)),
-        db.support_tickets.count_documents(_with_status(legacy_base, hold_expr)),
-        db.support_tickets.count_documents(_with_status(tracking_base, hold_expr)),
-        db.support_queries.count_documents(_with_status(sq_base, closed_expr)),
-        db.inquiry_queries.count_documents(_with_status(iq_base, closed_expr)),
-        db.support_tickets.count_documents(_with_status(legacy_base, closed_expr)),
-        db.support_tickets.count_documents(_with_status(tracking_base, closed_expr)),
-    )
+    active_tasks = []
+    hold_tasks = []
+    closed_tasks = []
+    for src_key, coll, extra in source_specs:
+        q = _build_source_query(src_key, extra)
+        if q is None:
+            continue
+        active_tasks.append(coll.find(_with_status(q, active_expr), active_proj).to_list(1000))
+        hold_tasks.append(coll.count_documents(_with_status(q, hold_expr)))
+        closed_tasks.append(coll.count_documents(_with_status(q, closed_expr)))
+
+    n = len(active_tasks)
+    if n == 0:
+        return {"new_count": 0, "overdue_count": 0, "on_hold_count": 0, "closed_count": 0}
+
+    results = await asyncio.gather(*(active_tasks + hold_tasks + closed_tasks))
+    active_lists = results[:n]
+    hold_counts = results[n : 2 * n]
+    closed_counts = results[2 * n : 3 * n]
 
     seen_ids = set()
     now_utc = datetime.now(timezone.utc)
     new_count = 0
     overdue_count = 0
-    for doc in sq_active + iq_active + leg_active + trk_active:
-        doc_id = doc.get("id")
-        if doc_id and doc_id in seen_ids:
-            continue
-        if doc_id:
-            seen_ids.add(doc_id)
-        created_dt = _parse_dt_utc(doc.get("created_at"))
-        is_overdue = False
-        if created_dt:
-            paused_sec = float(doc.get("paused_seconds") or 0)
-            elapsed_sec = (now_utc - created_dt).total_seconds() - paused_sec
-            is_overdue = elapsed_sec > 86400
-        if is_overdue:
-            overdue_count += 1
-        else:
-            new_count += 1
+    for doc_list in active_lists:
+        for doc in doc_list:
+            doc_id = doc.get("id")
+            if doc_id and doc_id in seen_ids:
+                continue
+            if doc_id:
+                seen_ids.add(doc_id)
+            created_dt = _parse_dt_utc(doc.get("created_at"))
+            is_overdue = False
+            if created_dt:
+                paused_sec = float(doc.get("paused_seconds") or 0)
+                elapsed_sec = (now_utc - created_dt).total_seconds() - paused_sec
+                is_overdue = elapsed_sec > 86400
+            if is_overdue:
+                overdue_count += 1
+            else:
+                new_count += 1
 
     return {
         "new_count": new_count,
         "overdue_count": overdue_count,
-        "on_hold_count": sq_hold + iq_hold + leg_hold + trk_hold,
-        "closed_count": sq_closed + iq_closed + leg_closed + trk_closed,
+        "on_hold_count": sum(hold_counts),
+        "closed_count": sum(closed_counts),
     }
-
-
-@router.get("/support/queries")
-async def get_support_queries(
-    status: Optional[str] = None,
-    assigned_to: Optional[str] = None,
-    my_tickets: bool = False,
-    limit: int = Query(250, ge=1, le=500),
-    user: dict = Depends(get_current_user)
-):
-    """Get support queries - filters by assigned_to OR viewers for non-admin/non-support users"""
-    query = {}
-    
-    # If my_tickets is true or user lacks full support queue access, scope to their own tickets
-    user_id = user.get("id") or user.get("email")
-    
-    if my_tickets or not has_full_support_access(user):
-        # For center users, team users, etc. - show tickets assigned to them OR where they are viewers OR created by them
-        query["$or"] = [
-            {"assigned_to": user_id},
-            {"viewers": user_id},
-            {"created_by": user_id},
-            {"created_by": user.get("email")}
-        ]
-    elif assigned_to:
-        query["assigned_to"] = assigned_to
-        
-    return await fetch_support_collection_for_list(db.support_queries, query, status, limit)
 
 @router.patch("/support/queries/{query_id}")
 async def update_support_query(query_id: str, data: dict, user: dict = Depends(get_current_user)):

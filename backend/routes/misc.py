@@ -1312,19 +1312,20 @@ async def get_inquiry_leads(
 async def get_inquiry_queries(
     inquiry_type: Optional[str] = None,
     status: Optional[str] = None,
+    assigned_to: Optional[str] = None,
     limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
-    query = {}
+    clauses = []
     if inquiry_type:
-        query["inquiry_type"] = inquiry_type
-    
+        clauses.append({"inquiry_type": inquiry_type})
+
     # Non-admin / non-support users can only see queries assigned to them, where they are viewers, or created by them
-    from .support import has_full_support_access, fetch_support_collection_for_list
+    from .support import _assigned_to_clause, has_full_support_access, fetch_support_collection_for_list
     user_id = user.get("id") or user.get("email")
-    
+
     if not has_full_support_access(user):
-        user_filter = {
+        clauses.append({
             "$or": [
                 {"assigned_to": user_id},
                 {"viewers": user_id},
@@ -1333,12 +1334,13 @@ async def get_inquiry_queries(
                 {"created_by": user_id},
                 {"created_by": user.get("email")},
             ]
-        }
-        if query:
-            query = {"$and": [query, user_filter]}
-        else:
-            query = user_filter
-    
+        })
+    else:
+        assignee_clause = _assigned_to_clause(assigned_to)
+        if assignee_clause:
+            clauses.append(assignee_clause)
+
+    query = clauses[0] if len(clauses) == 1 else ({"$and": clauses} if clauses else {})
     return await fetch_support_collection_for_list(db.inquiry_queries, query, status, limit)
 
 @router.patch("/inquiry/leads/{lead_id}")
