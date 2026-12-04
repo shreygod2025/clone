@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
-import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
+import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 
@@ -1106,7 +1106,6 @@ export default function RoboticsICSE910Landing() {
       />
 
       <SchoolTeacherEmpowerment />
-      <SchoolProofSections />
 
       {/* ── Why OLL / Trust ───────────────────────────────────────────── */}
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="icse-why-oll">

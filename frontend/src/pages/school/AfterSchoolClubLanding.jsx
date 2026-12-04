@@ -208,6 +208,7 @@ export default function AfterSchoolClubLanding() {
   const navigate = useNavigate();
   const [gateOpen, setGateOpen] = useState(false);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [activeSlide, setActiveSlide] = useState(1);
   const [previewImage, setPreviewImage] = useState(null);
 
   // Auto-rotate hero slider

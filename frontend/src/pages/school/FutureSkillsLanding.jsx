@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
-import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
+import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import { getActiveBackendUrl, BACKUP_BACKEND_URL } from '../../utils/backendFailover';
@@ -1861,7 +1861,6 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
       </section>
 
       <SchoolTeacherEmpowerment />
-      <SchoolProofSections />
 
       {/* ══════════ FAQ ══════════ */}
       <section className="relative overflow-hidden" data-testid="fs-faq-wrap"
