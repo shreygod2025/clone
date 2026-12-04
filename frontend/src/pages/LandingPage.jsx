@@ -235,7 +235,7 @@ const LandingPage = () => {
         {/* Tagline */}
         <div className="text-center mb-6 md:mb-10">
           <h1 className="home-hero-h1" style={{ color: '#1E3A5F' }}>
-            Learn Future Skills for a Brighter Future
+            Creating Next-Gen Leaders
           </h1>
           <p className="text-base md:text-lg text-slate-500 mt-2">
             Robotics • AI • Coding • Entrepreneurship • Financial Literacy

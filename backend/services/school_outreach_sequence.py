@@ -49,8 +49,10 @@ OUTREACH_SEQUENCE: List[Dict[str, Any]] = [
         "day_offset": 0,
         "key": "email_1",
         "purpose": "Pain-point hook",
+        "headline": "Robotics, AI & Coding — Zero Extra Timetable Pressure",
+        "cta_label": "Request a Free Sample Book Set",
         "subject": "Robotics without Timetable, Teacher & Fee Pressure",
-        "body": """Dear Leader,
+        "body": """Dear [Principal Name],
 
 Want to introduce Robotics to your students, but don't want to add another period to the timetable, hire a new teacher or ask parents to pay extra?
 
@@ -65,7 +67,7 @@ One program brings:
 - LMS with learning resources and a structured curriculum
 
 We help schools introduce future skills without the complexity of managing multiple programs.
-We'd love to show you what this could look like at your school.
+We'd love to show you what this could look like at [School Name].
 
 Can we send across a sample book set for your review?
 
@@ -80,6 +82,8 @@ OLL has been featured on Shark Tank India and Kaun Banega Crorepati (KBC) and cu
         "day_offset": 3,
         "key": "followup_1",
         "purpose": "Reminder",
+        "headline": "Quick Follow-Up · Future Skills Program",
+        "cta_label": "Yes, Send a Sample Book Set",
         "subject": "Gentle reminder - Please reply on the earlier message",
         "body": """Dear [Principal Name],
 
@@ -97,10 +101,12 @@ Team OLL""",
         "day_offset": 5,
         "key": "email_2",
         "purpose": "Challenge status quo",
-        "subject": "Are students still learning yesterday's MS Office in the age of Ai & Robotics ?",
-        "body": """Dear Leader,
+        "headline": "Upgrade Computer Education Beyond Traditional ICT",
+        "cta_label": "Explore Curriculum & Request Sample",
+        "subject": "Are students still learning yesterday's MS Office in the age of AI & Robotics?",
+        "body": """Dear [Principal Name],
 
-The world has moved to AI, Robotics and Coding. Has your school's ICT curriculum moved with it?
+The world has moved to AI, Robotics and Coding. Has [School Name]'s ICT curriculum moved with it?
 
 Computer Education today needs to go beyond traditional computer fundamentals and prepare students for the technologies shaping their future.
 
@@ -130,7 +136,9 @@ OLL has been featured on Shark Tank India and Kaun Banega Crorepati (KBC) and cu
         "day_offset": 9,
         "key": "followup_2",
         "purpose": "Value",
-        "subject": "Important, Followup on the earlier message",
+        "headline": "What Makes OLL Future Skills Different",
+        "cta_label": "Request a Sample Book Set",
+        "subject": "Important: Follow-up on our earlier message",
         "body": """Dear [Principal Name],
 
 I wanted to follow up and share what makes our Future Skills Program different from a traditional ICT curriculum.
@@ -151,8 +159,10 @@ Team OLL""",
         "day_offset": 12,
         "key": "email_3",
         "purpose": "Curiosity",
+        "headline": "Upgrade the Learning. Not the Timetable.",
+        "cta_label": "Request Your Sample Book Set",
         "subject": "Your ICT textbook can teach AI & Robotics too. No extra subject, teacher or fee",
-        "body": """Dear Leader,
+        "body": """Dear [Principal Name],
 
 What if your existing Computer Education period could teach students ICT, Coding, AI and Robotics all through one program?
 
@@ -179,14 +189,16 @@ OLL has been featured on Shark Tank India and Kaun Banega Crorepati (KBC) and cu
         "day_offset": 16,
         "key": "followup_3",
         "purpose": "Get a response",
-        "subject": "Tried reaching you a couple times, please Let us know",
+        "headline": "Quick Check-In for the Upcoming Academic Year",
+        "cta_label": "Explore Future Skills",
+        "subject": "Tried reaching you a couple times, please let us know",
         "body": """Dear [Principal Name],
 
 I've reached out a couple of times regarding OLL's Future Skills Program, and I understand you may be occupied.
 
 We're helping schools move beyond traditional ICT textbooks by bringing Coding, AI and Robotics into their existing Computer Education program.
 
-Would this be relevant for your School for the upcoming academic year?
+Would this be relevant for [School Name] for the upcoming academic year?
 Can we send across a sample book set for your review?
 
 Even a quick yes/no would help me know whether to follow up further.
@@ -199,8 +211,10 @@ Team OLL""",
         "day_offset": 19,
         "key": "email_4",
         "purpose": "Strong sales pitch",
-        "subject": "Replace your traditional ICT textbook with OLL's Future Skills Program - ICT, Coding, Ai & Robotics",
-        "body": """Dear Leader,
+        "headline": "Students Learn to Create with Technology, Not Just Use It",
+        "cta_label": "Get a Free Sample Book Set",
+        "subject": "Replace your traditional ICT textbook with OLL's Future Skills Program - ICT, Coding, AI & Robotics",
+        "body": """Dear [Principal Name],
 
 It's time to rethink what students learn in Computer Education.
 
@@ -214,7 +228,7 @@ Designed for Grades 1–8, the program includes:
 - LMS with learning resources and a structured curriculum
 
 Students don't just learn how to use technology — they learn to create with it.
-A simple upgrade to your school's existing Computer Education program.
+A simple upgrade to [School Name]'s existing Computer Education program.
 
 Can we send across a sample book set for your review?
 
@@ -229,6 +243,8 @@ OLL has been featured on Shark Tank India and Kaun Banega Crorepati (KBC) and cu
         "day_offset": 23,
         "key": "followup_4",
         "purpose": "Close the loop",
+        "headline": "Closing the Loop · Future Skills Program",
+        "cta_label": "View Program Details",
         "subject": "I won't message again, Last message",
         "body": """Dear [Principal Name],
 
@@ -326,8 +342,236 @@ def _plain_to_html(text: str) -> str:
     )
 
 
+OLL_FUTURE_SKILLS_URL = os.getenv("OLL_FUTURE_SKILLS_URL", "https://oll.co/future-skills")
+OLL_REPLY_MAILTO = os.getenv("AWS_SES_REPLY_TO", "schools@oll.co").strip() or "schools@oll.co"
+
+
+def _render_feature_card(heading: Optional[str], bullets: List[str]) -> str:
+    rows = "".join(
+        f"""
+        <tr>
+          <td style="width:24px;vertical-align:top;padding:5px 8px 5px 0;color:#D63031;font-weight:800;font-size:15px;">&#10003;</td>
+          <td style="vertical-align:top;padding:5px 0;color:#1e293b;font-size:14px;line-height:1.55;font-weight:500;">{html.escape(item)}</td>
+        </tr>
+        """
+        for item in bullets
+    )
+    heading_html = (
+        f'<p style="margin:0 0 10px 0;color:#1E3A5F;font-size:14px;font-weight:700;letter-spacing:0.2px;">{html.escape(heading)}</p>'
+        if heading
+        else ""
+    )
+    return f"""
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #D63031;border-radius:0 12px 12px 0;padding:18px 20px;margin:20px 0;">
+      {heading_html}
+      <table role="presentation" style="width:100%;border-collapse:collapse;">
+        {rows}
+      </table>
+    </div>
+    """
+
+
+def _render_oll_about_and_badges() -> str:
+    return """
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #1E3A5F;border-radius:0 12px 12px 0;padding:18px 20px;margin:24px 0 18px 0;">
+      <p style="margin:0 0 8px 0;color:#1E3A5F;font-size:14px;font-weight:700;">About OLL &mdash; Creating Next Gen Leaders</p>
+      <p style="margin:0;color:#475569;font-size:13px;line-height:1.65;">
+        OLL is India's leading skill-education partner, working with <strong>400+ schools across 35+ cities</strong> and delivering hands-on Robotics, AI &amp; Coding to <strong>1.55 lakh+ students</strong>.
+      </p>
+    </div>
+    <table role="presentation" style="width:100%;border-collapse:collapse;margin:14px 0 6px 0;">
+      <tr>
+        <td style="width:50%;padding:0 6px 0 0;vertical-align:top;">
+          <div style="background:#fff3e0;border:1px solid #ffcc80;border-radius:10px;padding:11px 12px;text-align:center;">
+            <p style="margin:0;font-size:12px;font-weight:800;color:#e65100;letter-spacing:0.4px;">SHARK TANK INDIA</p>
+            <p style="margin:3px 0 0 0;font-size:11px;color:#bf360c;">As Seen On National TV</p>
+          </div>
+        </td>
+        <td style="width:50%;padding:0 0 0 6px;vertical-align:top;">
+          <a href="https://youtu.be/8M3A_InpVKw?si=Q9G3s9gWPFMLuHI6&amp;t=872" style="text-decoration:none;display:block;">
+            <div style="background:#fce4ec;border:1px solid #f48fb1;border-radius:10px;padding:11px 12px;text-align:center;">
+              <p style="margin:0;font-size:12px;font-weight:800;color:#880e4f;letter-spacing:0.4px;">KBC &mdash; WATCH CLIP</p>
+              <p style="margin:3px 0 0 0;font-size:11px;color:#ad1457;">&#9654; Featured on KBC</p>
+            </div>
+          </a>
+        </td>
+      </tr>
+    </table>
+    """
+
+
+def _render_branded_html(tpl: Dict[str, Any], text_body: str, subject: str) -> str:
+    """Render an OLL-branded responsive HTML email matching Web-Admin CSS palette."""
+    is_followup = str(tpl.get("key") or "").startswith("followup_")
+    headline = tpl.get("headline") or subject
+    cta_label = tpl.get("cta_label") or "Explore Future Skills"
+
+    # Strip trailing signature + About OLL section from main prose so they render as dedicated cards
+    main_text = re.split(r"\n\s*Regards,\s*\n", text_body.strip(), maxsplit=1)[0].strip()
+    paragraphs = [p for p in main_text.split("\n\n") if p.strip()]
+
+    body_sections: List[str] = []
+    preheader = ""
+
+    for idx, block in enumerate(paragraphs):
+        lines = [line.rstrip() for line in block.split("\n") if line.strip()]
+        if not lines:
+            continue
+
+        # Greeting line
+        if idx == 0 and lines[0].lower().startswith("dear "):
+            body_sections.append(
+                f'<h2 style="margin:0 0 16px 0;color:#1E3A5F;font-size:19px;font-weight:700;line-height:1.35;">{html.escape(lines[0])}</h2>'
+            )
+            continue
+
+        if not preheader:
+            preheader = " ".join(l.lstrip("- ") for l in lines)[:140]
+
+        has_bullets = any(line.lstrip().startswith("- ") for line in lines)
+        if has_bullets:
+            intro_lines = []
+            bullets = []
+            trailing_lines = []
+            seen_bullet = False
+            for line in lines:
+                if line.lstrip().startswith("- "):
+                    seen_bullet = True
+                    bullets.append(line.lstrip()[2:])
+                elif not seen_bullet:
+                    intro_lines.append(line)
+                else:
+                    trailing_lines.append(line)
+            heading = " ".join(intro_lines) if intro_lines else None
+            body_sections.append(_render_feature_card(heading, bullets))
+            for tl in trailing_lines:
+                body_sections.append(
+                    f'<p style="margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.7;">{html.escape(tl)}</p>'
+                )
+        else:
+            joined = "<br/>".join(html.escape(l) for l in lines)
+            is_sample_cta_line = "sample book set" in block.lower() and block.strip().endswith("?")
+            if is_sample_cta_line:
+                body_sections.append(
+                    f"""
+                    <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:16px 20px;margin:20px 0 8px 0;">
+                      <p style="margin:0;color:#1E3A5F;font-size:15px;font-weight:600;line-height:1.55;">{joined}</p>
+                    </div>
+                    """
+                )
+            else:
+                body_sections.append(
+                    f'<p style="margin:0 0 15px 0;color:#334155;font-size:15px;line-height:1.72;">{joined}</p>'
+                )
+
+    cta_url = OLL_FUTURE_SKILLS_URL
+    cta_block = f"""
+    <table role="presentation" style="width:100%;border-collapse:collapse;margin:22px 0 24px 0;">
+      <tr>
+        <td style="text-align:center;">
+          <a href="{html.escape(cta_url)}"
+             style="display:inline-block;background:#D63031;color:#ffffff;text-decoration:none;padding:13px 28px;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:0.3px;">
+            {html.escape(cta_label)} &rarr;
+          </a>
+          <p style="margin:10px 0 0 0;font-size:12px;color:#64748b;">
+            Or simply reply to this email &middot; <a href="mailto:{html.escape(OLL_REPLY_MAILTO)}" style="color:#1E3A5F;text-decoration:underline;">{html.escape(OLL_REPLY_MAILTO)}</a>
+          </p>
+        </td>
+      </tr>
+    </table>
+    """
+
+    signature_block = """
+    <p style="margin:22px 0 0 0;color:#475569;font-size:14px;line-height:1.65;">
+      Warm regards,<br/>
+      <strong style="color:#1E3A5F;font-size:15px;">Team OLL</strong><br/>
+      <span style="color:#64748b;font-size:12px;">School Partnerships &middot; Future Skills Program</span>
+    </p>
+    """
+
+    if is_followup:
+        header_html = f"""
+        <div style="background:linear-gradient(135deg,#1E3A5F 0%,#2C5282 100%);padding:18px 32px;">
+          <table role="presentation" style="width:100%;border-collapse:collapse;">
+            <tr>
+              <td style="vertical-align:middle;">
+                <span style="display:inline-block;background:rgba(255,255,255,0.16);color:#ffffff;font-size:16px;font-weight:900;letter-spacing:1.5px;padding:5px 12px;border-radius:8px;">OLL</span>
+              </td>
+              <td style="text-align:right;vertical-align:middle;">
+                <span style="display:inline-block;background:rgba(255,255,255,0.14);color:#e2e8f0;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;letter-spacing:0.4px;">
+                  Future Skills &middot; Grades 1&ndash;8
+                </span>
+              </td>
+            </tr>
+          </table>
+        </div>
+        """
+        about_block = """
+        <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;line-height:1.6;">
+          <strong style="color:#1E3A5F;">OLL</strong> &middot; Featured on Shark Tank India &amp; KBC &middot; Empowering <strong>1.55L+ students</strong> across <strong>400+ partner schools</strong>.
+        </div>
+        """
+    else:
+        header_html = f"""
+        <div style="background:linear-gradient(135deg,#1E3A5F 0%,#2C5282 100%);padding:30px 32px 26px 32px;text-align:center;">
+          <div style="display:inline-block;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.22);border-radius:12px;padding:7px 18px;margin-bottom:12px;">
+            <span style="color:#ffffff;font-size:24px;font-weight:900;letter-spacing:2px;">OLL</span>
+          </div>
+          <div style="margin-bottom:10px;">
+            <span style="display:inline-block;background:#D63031;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.7px;text-transform:uppercase;padding:4px 12px;border-radius:999px;">
+              Future Skills Program &middot; Grades 1&ndash;8
+            </span>
+          </div>
+          <h1 style="margin:0;color:#ffffff;font-size:20px;font-weight:700;line-height:1.35;">{html.escape(headline)}</h1>
+        </div>
+        """
+        about_block = _render_oll_about_and_badges()
+
+    footer_html = """
+    <div style="background:#1E3A5F;padding:20px 32px;text-align:center;">
+      <p style="color:#ffffff;margin:0 0 6px 0;font-size:13px;font-weight:700;letter-spacing:1px;">OLL &middot; One Life Learning</p>
+      <p style="color:rgba(255,255,255,0.78);margin:0;font-size:12px;line-height:1.6;">
+        <a href="tel:+919920188188" style="color:rgba(255,255,255,0.9);text-decoration:none;">+91 9920188188</a>
+        &nbsp;&bull;&nbsp;
+        <a href="mailto:info@oll.co" style="color:rgba(255,255,255,0.9);text-decoration:none;">info@oll.co</a>
+        &nbsp;&bull;&nbsp;
+        <a href="https://oll.co" style="color:rgba(255,255,255,0.9);text-decoration:none;">www.oll.co</a>
+      </p>
+    </div>
+    """
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{html.escape(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f0f4f8;font-family:'Segoe UI',Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{html.escape(preheader)}</div>
+  <table role="presentation" style="width:100%;border-collapse:collapse;background-color:#f0f4f8;">
+    <tr>
+      <td style="padding:24px 12px;">
+        <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 6px 24px rgba(30,58,95,0.09);">
+          <div style="height:4px;background:#D63031;line-height:4px;font-size:4px;">&nbsp;</div>
+          {header_html}
+          <div style="padding:32px 32px 28px 32px;">
+            {''.join(body_sections)}
+            {cta_block}
+            {signature_block}
+            {about_block}
+          </div>
+          {footer_html}
+        </div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
 def render_outreach_email(step_number: int, lead: dict) -> Dict[str, Any]:
-    """Render subject, plain-text body, and HTML body for a given sequence step (1–8)."""
+    """Render subject, plain-text body, and branded HTML body for a given sequence step (1–8)."""
     tpl = OUTREACH_BY_STEP.get(step_number)
     if not tpl:
         raise ValueError(f"Unknown outreach step_number: {step_number}")
@@ -352,7 +596,7 @@ def render_outreach_email(step_number: int, lead: dict) -> Dict[str, Any]:
         "purpose": tpl["purpose"],
         "subject": subject,
         "text_body": text_body,
-        "html_body": _plain_to_html(text_body),
+        "html_body": _render_branded_html(tpl, text_body, subject),
     }
 
 
