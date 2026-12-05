@@ -2,23 +2,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  DollarSign,
+  Edit,
   Eye,
   FileText,
   Layers,
   Mail,
-  Plus,
   RefreshCw,
   Send,
-  X,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import fetchClient from '@/utils/fetchClient';
-
-const GRADES_OPTIONS = ['Jr. Kg', 'Sr. Kg', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th'];
 
 function formatOrdinalToday() {
   const now = new Date();
@@ -37,7 +33,6 @@ function formatOrdinalToday() {
 export default function SchoolProposalModal({
   open,
   school,
-  initialData,
   onClose,
   API,
   getAuthHeaders,
@@ -59,29 +54,9 @@ export default function SchoolProposalModal({
   const [activeLeftTab, setActiveLeftTab] = useState('offerings'); // 'offerings' | 'edit_pdf' | 'email'
   const [sending, setSending] = useState(false);
 
-  // Editable PDF & Proposal state
-  const [pdfForm, setPdfForm] = useState({
-    school_name: '',
-    date: '',
-    contact_name: '',
-    contact_email: '',
-    contact_phone: '',
-    include_custom_sheet: true,
-    custom_title: '',
-    grades_from: 'Jr. Kg',
-    grades_to: '10th',
-    training_type: 'both',
-    program_type: 'lab_setup',
-    lab_kit_count: 30,
-    kit_ratio: '1:2',
-    book_type: 'individual',
-    model: 'compulsory',
-    pricing_type: 'per_student',
-    fixed_price: '',
-    min_students: 800,
-    grade_pricing: [{ grade: '', students: '', price_per_student: '' }],
-    notes: '',
-  });
+  // Editable in-PDF fields (replaces school name & date inside the brochure PDF pages)
+  const [pdfSchoolName, setPdfSchoolName] = useState('');
+  const [pdfDate, setPdfDate] = useState('');
 
   // Editable Email state
   const [toEmail, setToEmail] = useState('');
@@ -110,30 +85,7 @@ export default function SchoolProposalModal({
     };
   }, []);
 
-  const buildProposalPayload = (form) => ({
-    school_name: form.school_name,
-    date: form.date,
-    contact_name: form.contact_name,
-    contact_email: form.contact_email,
-    contact_phone: form.contact_phone,
-    include_custom_sheet: form.include_custom_sheet,
-    custom_title: form.custom_title,
-    grades_from: form.grades_from,
-    grades_to: form.grades_to,
-    training_type: form.training_type,
-    program_type: form.program_type,
-    lab_kit_count: Number(form.lab_kit_count) || 30,
-    kit_ratio: form.kit_ratio || '1:2',
-    book_type: form.book_type || 'individual',
-    model: form.model || 'compulsory',
-    pricing_type: form.pricing_type || 'per_student',
-    fixed_price: form.fixed_price,
-    min_students: Number(form.min_students) || 800,
-    grade_pricing: form.grade_pricing || [],
-    notes: form.notes || '',
-  });
-
-  const fetchPdfPreview = async (schoolObj, brochureId, formSnapshot) => {
+  const fetchPdfPreview = async (schoolObj, brochureId, nameVal, dateVal) => {
     if (!schoolObj?.id || !brochureId) return;
     setLoadingPdfPreview(true);
     setPdfPreviewError('');
@@ -141,9 +93,8 @@ export default function SchoolProposalModal({
       const res = await fetchClient.post(
         `${API}/schools/${schoolObj.id}/brochures/${brochureId}/preview`,
         {
-          school_name_override: formSnapshot.school_name,
-          date_override: formSnapshot.date,
-          proposal_details: buildProposalPayload(formSnapshot),
+          school_name_override: nameVal,
+          date_override: dateVal,
         },
         {
           headers: getAuthHeaders(),
@@ -159,14 +110,16 @@ export default function SchoolProposalModal({
       previewUrlRef.current = nextUrl;
       setPreviewBlobUrl(nextUrl);
     } catch (err) {
-      const msg = err?.response?.data?.detail || 'Failed to render PDF preview (make sure the PDF file is uploaded on the AWS server)';
+      const msg =
+        err?.response?.data?.detail ||
+        'Failed to render PDF preview (make sure the PDF file is uploaded on the AWS server)';
       setPdfPreviewError(typeof msg === 'string' ? msg : 'Failed to render PDF preview');
     } finally {
       setLoadingPdfPreview(false);
     }
   };
 
-  const refreshEmailPreview = async (schoolObj, ids, toAddr, note, formSnapshot) => {
+  const refreshEmailPreview = async (schoolObj, ids, toAddr, note, nameVal, dateVal) => {
     if (!schoolObj?.id) return;
     setLoadingEmailPreview(true);
     try {
@@ -177,9 +130,8 @@ export default function SchoolProposalModal({
           brochure_ids: ids,
           to_email: toAddr || schoolObj.email || '',
           custom_message: note,
-          school_name_override: formSnapshot.school_name,
-          date_override: formSnapshot.date,
-          proposal_details: buildProposalPayload(formSnapshot),
+          school_name_override: nameVal,
+          date_override: dateVal,
         },
         { headers: getAuthHeaders() }
       );
@@ -204,42 +156,13 @@ export default function SchoolProposalModal({
       return;
     }
 
-    const srcData = initialData || school.proposal_data || school.onboarding_data || {};
-    const gpRaw = Array.isArray(srcData.grade_pricing) && srcData.grade_pricing.length > 0
-      ? srcData.grade_pricing.map((g) => ({
-          grade: g.grade || '',
-          students: g.students || '',
-          price_per_student: g.price_per_student || g.price || '',
-        }))
-      : [{ grade: '', students: '', price_per_student: '' }];
-
-    const initialForm = {
-      school_name: school.school_name || school.name || '',
-      date: formatOrdinalToday(),
-      contact_name: school.contact_name || '',
-      contact_email: (school.email && !school.email.endsWith('@school.oll')) ? school.email : '',
-      contact_phone: school.phone || '',
-      include_custom_sheet: true,
-      custom_title: '',
-      grades_from: srcData.grades_from || 'Jr. Kg',
-      grades_to: srcData.grades_to || '10th',
-      training_type: srcData.training_type || 'both',
-      program_type: srcData.program_type || srcData.kit_type || 'lab_setup',
-      lab_kit_count: srcData.lab_kit_count || 30,
-      kit_ratio: srcData.kit_ratio || '1:2',
-      book_type: srcData.book_type === 'no_books' ? 'shared' : (srcData.book_type || 'individual'),
-      model: srcData.model || 'compulsory',
-      pricing_type: srcData.pricing_type || 'per_student',
-      fixed_price: srcData.fixed_price || '',
-      min_students: srcData.min_students || 800,
-      grade_pricing: gpRaw,
-      notes: srcData.notes || school.notes || '',
-    };
-
+    const initName = school.school_name || school.name || '';
+    const initDate = formatOrdinalToday();
     const meEmail = user?.email || '';
-    const initialTo = (school.email && !school.email.endsWith('@school.oll')) ? school.email : '';
+    const initialTo = school.email && !school.email.endsWith('@school.oll') ? school.email : '';
 
-    setPdfForm(initialForm);
+    setPdfSchoolName(initName);
+    setPdfDate(initDate);
     setToEmail(initialTo);
     setAdditionalTo('');
     setCcEmails(meEmail);
@@ -274,9 +197,9 @@ export default function SchoolProposalModal({
           null;
         setActivePreviewId(firstPreview);
 
-        await refreshEmailPreview(school, picked, initialTo, '', initialForm);
+        await refreshEmailPreview(school, picked, initialTo, '', initName, initDate);
         if (firstPreview) {
-          await fetchPdfPreview(school, firstPreview, initialForm);
+          await fetchPdfPreview(school, firstPreview, initName, initDate);
         }
       } catch (err) {
         toast?.error(err?.response?.data?.detail || 'Failed to load offering proposal PDFs');
@@ -313,20 +236,20 @@ export default function SchoolProposalModal({
     setSelectedIds(next);
     if (!selectedIds.includes(id)) {
       setActivePreviewId(id);
-      fetchPdfPreview(school, id, pdfForm);
+      fetchPdfPreview(school, id, pdfSchoolName, pdfDate);
     }
-    refreshEmailPreview(school, next, toEmail, customMessage, pdfForm);
+    refreshEmailPreview(school, next, toEmail, customMessage, pdfSchoolName, pdfDate);
   };
 
   const handleSelectForPreview = (id) => {
     setActivePreviewId(id);
-    fetchPdfPreview(school, id, pdfForm);
+    fetchPdfPreview(school, id, pdfSchoolName, pdfDate);
   };
 
   const handleApplyAndRefreshPreview = async () => {
-    await refreshEmailPreview(school, selectedIds, toEmail, customMessage, pdfForm);
+    await refreshEmailPreview(school, selectedIds, toEmail, customMessage, pdfSchoolName, pdfDate);
     if (activePreviewId) {
-      await fetchPdfPreview(school, activePreviewId, pdfForm);
+      await fetchPdfPreview(school, activePreviewId, pdfSchoolName, pdfDate);
     }
   };
 
@@ -356,10 +279,8 @@ export default function SchoolProposalModal({
           subject_override: subject.trim() || undefined,
           body_override: bodyHtml.trim() || undefined,
           custom_message: customMessage.trim() || undefined,
-          school_name_override: pdfForm.school_name.trim(),
-          date_override: pdfForm.date.trim(),
-          proposal_details: buildProposalPayload(pdfForm),
-          save_proposal_data: true,
+          school_name_override: pdfSchoolName.trim(),
+          date_override: pdfDate.trim(),
         },
         { headers: getAuthHeaders(), timeout: 120000 }
       );
@@ -382,7 +303,7 @@ export default function SchoolProposalModal({
           <DialogTitle className="flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-2.5">
               <FileText className="w-5 h-5 text-amber-600" />
-              <span>Generate &amp; Send Proposal — {pdfForm.school_name || school.school_name}</span>
+              <span>Generate &amp; Send Proposal — {pdfSchoolName || school.school_name}</span>
             </div>
             <div className="flex items-center gap-2 text-xs font-normal">
               <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-medium">
@@ -403,7 +324,7 @@ export default function SchoolProposalModal({
 
         {/* Main Two-Column Workspace */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-          {/* Left Panel: Offering Selector + Full PDF Editor + Email Config */}
+          {/* Left Panel: Offering Selector + Edit PDF Fields + Mail Config */}
           <div className="lg:col-span-5 border-r flex flex-col min-h-0 bg-white">
             {/* Section Tabs */}
             <div className="grid grid-cols-3 border-b bg-slate-50/70 shrink-0">
@@ -430,8 +351,8 @@ export default function SchoolProposalModal({
                 }`}
                 data-testid="proposal-tab-edit-pdf"
               >
-                <DollarSign className="w-3.5 h-3.5" />
-                Edit PDF &amp; Pricing
+                <Edit className="w-3.5 h-3.5" />
+                Edit PDF Text
               </button>
               <button
                 type="button"
@@ -465,7 +386,7 @@ export default function SchoolProposalModal({
                   ) : (
                     <div className="space-y-2">
                       <p className="text-[11px] text-slate-500">
-                        Check the proposal PDFs to mail. Click any row&apos;s Preview button to view &amp; edit it live.
+                        Select the offering PDFs to send. Click View on any row to preview &amp; edit the school name / date inside it.
                       </p>
                       {catalog.map((b) => {
                         const checked = selectedIds.includes(b.id);
@@ -535,303 +456,33 @@ export default function SchoolProposalModal({
 
               {activeLeftTab === 'edit_pdf' && (
                 <div className="space-y-4 text-xs">
-                  {/* Cover Sheet Toggle */}
-                  <label className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200 bg-amber-50/70 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pdfForm.include_custom_sheet}
-                      onChange={(e) => setPdfForm((p) => ({ ...p, include_custom_sheet: e.target.checked }))}
-                      className="mt-0.5 rounded border-amber-400 text-amber-600"
-                    />
-                    <div>
-                      <div className="font-semibold text-amber-900">
-                        Include Editable Program &amp; Fee Sheet (Page 1)
-                      </div>
-                      <div className="text-[11px] text-amber-800 mt-0.5">
-                        Embeds your edited School Name, Date, Email, Grade Details &amp; Pricing directly as Page 1 of every selected PDF.
-                      </div>
-                    </div>
-                  </label>
-
-                  {/* School & Contact Info */}
-                  <div className="space-y-2.5 p-3 rounded-lg border bg-slate-50/70">
-                    <h4 className="font-semibold text-slate-800 text-xs">School, Date &amp; Contact</h4>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="col-span-2">
-                        <label className="block text-[11px] text-slate-600 mb-1">School Name (stamped in PDF)</label>
-                        <Input
-                          value={pdfForm.school_name}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, school_name: e.target.value }))}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Proposal Date</label>
-                        <Input
-                          value={pdfForm.date}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, date: e.target.value }))}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Contact Person</label>
-                        <Input
-                          value={pdfForm.contact_name}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, contact_name: e.target.value }))}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Contact Email (shown in PDF)</label>
-                        <Input
-                          value={pdfForm.contact_email}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, contact_email: e.target.value }))}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Contact Phone</label>
-                        <Input
-                          value={pdfForm.contact_phone}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, contact_phone: e.target.value }))}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div className="col-span-2">
-                        <label className="block text-[11px] text-slate-600 mb-1">Custom Proposal Title (optional)</label>
-                        <Input
-                          value={pdfForm.custom_title}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, custom_title: e.target.value }))}
-                          placeholder={activeBrochure?.label || 'Uses selected offering title'}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                    </div>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-[11px] text-amber-900">
+                    Edits below replace the <strong>School Name</strong> and <strong>Proposal Date</strong> directly inside the offering PDF pages (no extra cover page is added).
                   </div>
 
-                  {/* Grades & Program Configuration */}
-                  <div className="space-y-2.5 p-3 rounded-lg border bg-slate-50/70">
-                    <h4 className="font-semibold text-slate-800 text-xs">Grades &amp; Program Setup</h4>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Grades From</label>
-                        <select
-                          value={pdfForm.grades_from}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, grades_from: e.target.value }))}
-                          className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                        >
-                          {GRADES_OPTIONS.map((g) => <option key={g} value={g}>{g}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Grades To</label>
-                        <select
-                          value={pdfForm.grades_to}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, grades_to: e.target.value }))}
-                          className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                        >
-                          {GRADES_OPTIONS.map((g) => <option key={g} value={g}>{g}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Training Type</label>
-                        <select
-                          value={pdfForm.training_type}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, training_type: e.target.value }))}
-                          className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                        >
-                          <option value="both">Both (Teacher + Student)</option>
-                          <option value="teacher_training">Teacher Training</option>
-                          <option value="student_training">Student Training</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Model</label>
-                        <select
-                          value={pdfForm.model}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, model: e.target.value }))}
-                          className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                        >
-                          <option value="compulsory">Compulsory</option>
-                          <option value="optional">Optional</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Program Delivery</label>
-                        <select
-                          value={pdfForm.program_type}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, program_type: e.target.value }))}
-                          className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                        >
-                          <option value="lab_setup">Lab Setup</option>
-                          <option value="per_student">Per Student Kit</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Book Type</label>
-                        <select
-                          value={pdfForm.book_type}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, book_type: e.target.value }))}
-                          className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                        >
-                          <option value="individual">Individual Books</option>
-                          <option value="shared">Shared / No Books</option>
-                        </select>
-                      </div>
-                      {pdfForm.program_type === 'lab_setup' && (
-                        <>
-                          <div>
-                            <label className="block text-[11px] text-slate-600 mb-1">No. of Lab Kits</label>
-                            <Input
-                              type="number"
-                              value={pdfForm.lab_kit_count}
-                              onChange={(e) => setPdfForm((p) => ({ ...p, lab_kit_count: e.target.value }))}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-600 mb-1">Kit Ratio</label>
-                            <select
-                              value={pdfForm.kit_ratio}
-                              onChange={(e) => setPdfForm((p) => ({ ...p, kit_ratio: e.target.value }))}
-                              className="w-full h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
-                            >
-                              <option value="1:1">1:1</option>
-                              <option value="1:2">1:2</option>
-                              <option value="1:3">1:3</option>
-                            </select>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Fees & Grade Pricing */}
-                  <div className="space-y-2.5 p-3 rounded-lg border border-emerald-200 bg-emerald-50/40">
-                    <h4 className="font-semibold text-emerald-900 text-xs">Pricing &amp; Grade Fees</h4>
-                    <div className="flex gap-4">
-                      {[
-                        { v: 'per_student', l: 'Per Student' },
-                        { v: 'fixed', l: 'Fixed Price' },
-                        { v: 'both', l: 'Both' },
-                      ].map((opt) => (
-                        <label key={opt.v} className="flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="proposal_pricing_type"
-                            value={opt.v}
-                            checked={pdfForm.pricing_type === opt.v}
-                            onChange={(e) => setPdfForm((p) => ({ ...p, pricing_type: e.target.value }))}
-                          />
-                          <span>{opt.l}</span>
-                        </label>
-                      ))}
-                    </div>
-
-                    {(pdfForm.pricing_type === 'fixed' || pdfForm.pricing_type === 'both') && (
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Fixed Annual Fee (₹)</label>
-                        <Input
-                          type="number"
-                          value={pdfForm.fixed_price}
-                          onChange={(e) => setPdfForm((p) => ({ ...p, fixed_price: e.target.value }))}
-                          placeholder="e.g. 250000"
-                          className="h-8 text-xs bg-white"
-                        />
-                      </div>
-                    )}
-
-                    {(pdfForm.pricing_type === 'per_student' || pdfForm.pricing_type === 'both') && (
-                      <div className="space-y-2">
-                        <div>
-                          <label className="block text-[11px] text-slate-600 mb-1">Minimum Students</label>
-                          <Input
-                            type="number"
-                            value={pdfForm.min_students}
-                            onChange={(e) => setPdfForm((p) => ({ ...p, min_students: e.target.value }))}
-                            className="h-8 text-xs bg-white"
-                          />
-                        </div>
-                        <div className="bg-white rounded border border-emerald-200 overflow-hidden">
-                          <div className="grid grid-cols-12 gap-1.5 px-2 py-1.5 bg-emerald-100/80 text-[10px] font-semibold text-emerald-900">
-                            <div className="col-span-5">Grade (e.g. 1-5)</div>
-                            <div className="col-span-3">Students</div>
-                            <div className="col-span-3">₹/Student</div>
-                            <div className="col-span-1"></div>
-                          </div>
-                          {pdfForm.grade_pricing.map((gp, idx) => (
-                            <div key={idx} className="grid grid-cols-12 gap-1.5 p-1.5 border-t items-center">
-                              <Input
-                                value={gp.grade}
-                                onChange={(e) => {
-                                  const next = [...pdfForm.grade_pricing];
-                                  next[idx] = { ...next[idx], grade: e.target.value };
-                                  setPdfForm((p) => ({ ...p, grade_pricing: next }));
-                                }}
-                                placeholder="1-5"
-                                className="col-span-5 h-7 text-xs"
-                              />
-                              <Input
-                                type="number"
-                                value={gp.students || ''}
-                                onChange={(e) => {
-                                  const next = [...pdfForm.grade_pricing];
-                                  next[idx] = { ...next[idx], students: e.target.value };
-                                  setPdfForm((p) => ({ ...p, grade_pricing: next }));
-                                }}
-                                placeholder="Qty"
-                                className="col-span-3 h-7 text-xs"
-                              />
-                              <Input
-                                type="number"
-                                value={gp.price_per_student}
-                                onChange={(e) => {
-                                  const next = [...pdfForm.grade_pricing];
-                                  next[idx] = { ...next[idx], price_per_student: e.target.value };
-                                  setPdfForm((p) => ({ ...p, grade_pricing: next }));
-                                }}
-                                placeholder="₹"
-                                className="col-span-3 h-7 text-xs"
-                              />
-                              <div className="col-span-1 text-center">
-                                {pdfForm.grade_pricing.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPdfForm((p) => ({
-                                      ...p,
-                                      grade_pricing: p.grade_pricing.filter((_, i) => i !== idx),
-                                    }))}
-                                    className="text-red-500 hover:text-red-700"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                          <div className="p-1.5 border-t">
-                            <button
-                              type="button"
-                              onClick={() => setPdfForm((p) => ({
-                                ...p,
-                                grade_pricing: [...p.grade_pricing, { grade: '', students: '', price_per_student: '' }],
-                              }))}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-900"
-                            >
-                              <Plus className="w-3 h-3" /> Add Grade Row
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
+                  <div className="space-y-3 p-3 rounded-lg border bg-slate-50/70">
                     <div>
-                      <label className="block text-[11px] text-slate-600 mb-1">Special Notes / Terms (shown in PDF)</label>
-                      <Textarea
-                        value={pdfForm.notes}
-                        onChange={(e) => setPdfForm((p) => ({ ...p, notes: e.target.value }))}
-                        placeholder="Add custom pricing notes, deliverables, or payment terms..."
-                        className="h-16 text-xs bg-white"
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        School Name (inside PDF)
+                      </label>
+                      <Input
+                        value={pdfSchoolName}
+                        onChange={(e) => setPdfSchoolName(e.target.value)}
+                        placeholder="Enter school name to write inside the PDF"
+                        className="h-9 text-xs bg-white"
+                        data-testid="proposal-pdf-school-name"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Proposal Date (inside PDF)
+                      </label>
+                      <Input
+                        value={pdfDate}
+                        onChange={(e) => setPdfDate(e.target.value)}
+                        placeholder="e.g. 5th December 2026"
+                        className="h-9 text-xs bg-white"
+                        data-testid="proposal-pdf-date"
                       />
                     </div>
                   </div>
@@ -842,9 +493,10 @@ export default function SchoolProposalModal({
                     disabled={loadingPdfPreview || !activePreviewId}
                     className="w-full bg-amber-500 hover:bg-amber-600 text-white"
                     size="sm"
+                    data-testid="proposal-refresh-preview-btn"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loadingPdfPreview ? 'animate-spin' : ''}`} />
-                    Apply Edits &amp; Refresh Live PDF Preview
+                    Update PDF &amp; Refresh Live Preview
                   </Button>
                 </div>
               )}
@@ -905,7 +557,7 @@ export default function SchoolProposalModal({
                     <Textarea
                       value={customMessage}
                       onChange={(e) => setCustomMessage(e.target.value)}
-                      onBlur={() => refreshEmailPreview(school, selectedIds, toEmail, customMessage, pdfForm)}
+                      onBlur={() => refreshEmailPreview(school, selectedIds, toEmail, customMessage, pdfSchoolName, pdfDate)}
                       placeholder="Add a personalized note for the school..."
                       className="h-16 text-xs"
                     />
@@ -967,7 +619,7 @@ export default function SchoolProposalModal({
               {loadingPdfPreview ? (
                 <div className="h-full flex flex-col items-center justify-center text-slate-500 gap-2 bg-white rounded-lg border">
                   <RefreshCw className="w-6 h-6 animate-spin text-amber-600" />
-                  <p className="text-xs font-medium">Rendering editable proposal PDF from AWS server…</p>
+                  <p className="text-xs font-medium">Rendering PDF from AWS server…</p>
                 </div>
               ) : pdfPreviewError ? (
                 <div className="h-full flex flex-col items-center justify-center text-center p-6 bg-white rounded-lg border text-slate-600 gap-2">
@@ -990,7 +642,7 @@ export default function SchoolProposalModal({
           </div>
         </div>
 
-        {/* Footer: Cancel + Send Mail ONLY (no download) */}
+        {/* Footer: Cancel + Send Mail ONLY */}
         <div className="px-6 py-3.5 border-t bg-slate-50 flex items-center justify-between gap-3 flex-wrap shrink-0">
           <div className="text-xs text-slate-600 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />

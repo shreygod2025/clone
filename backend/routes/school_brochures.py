@@ -1,10 +1,9 @@
 """
-School CRM Offering Brochures — Personalization, Editable Proposal Sheet & Email Delivery
+School CRM Offering Brochures — In-Place Personalization & Email Delivery
 - Stores offering brochure templates in backend/uploads/school_brochures/
 - Supports both canonical slug filenames and raw Desktop upload filenames (AWS Lightsail)
-- Dynamically stamps the lead's school name & date onto brochure pages using pypdf + reportlab
-- Optionally prepends an editable OLL Program & Fees Proposal page (school name, date,
-  contact email/phone, grade range, program configuration, fee structure, notes)
+- Dynamically replaces the school name & date directly inside the existing brochure PDF pages
+  (auto-stripping any old sample school/date placeholders in raw Canva PDFs before stamping)
 - Provides live inline PDF preview (GET & POST) and Resend email delivery with either
   direct PDF attachments (<= 22 MB) or signed AWS-hosted download links (> 22 MB)
 """
@@ -27,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject
-from reportlab.lib.colors import HexColor, black, white
+from reportlab.lib.colors import HexColor
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
@@ -51,14 +50,6 @@ PROPOSAL_LINK_SECRET = (
     or "oll-proposal-share-secret-change-me"
 )
 
-BRAND_NAVY = HexColor("#1E3A5F")
-BRAND_NAVY_DARK = HexColor("#0F2647")
-BRAND_SLATE = HexColor("#475569")
-BRAND_MUTED = HexColor("#64748B")
-BRAND_LIGHT_BG = HexColor("#F8FAFC")
-BRAND_BORDER = HexColor("#CBD5E1")
-BRAND_ACCENT = HexColor("#D97706")
-
 
 def _ordinal_date(dt: Optional[datetime] = None) -> str:
     """Format date like '5th December 2026' matching the brochure templates."""
@@ -72,8 +63,6 @@ def _ordinal_date(dt: Optional[datetime] = None) -> str:
 
 
 # ── Brochure Registry & Stamp Coordinates (top-down PDF points, 595.5 x 842.2) ──
-# `alt_filenames` prioritizes raw Desktop filenames uploaded directly to AWS Lightsail,
-# then falls back to compressed canonical filenames in git.
 _INDIVIDUAL_KIT_STAMPS = [
     {
         "page": 1,
@@ -105,7 +94,7 @@ _INDIVIDUAL_KIT_STAMPS = [
     },
 ]
 
-_ROBO_LAB_STAMPS = [
+_ROBO_LAB_LEGACY_STAMPS = [
     {
         "page": 0,
         "kind": "template",
@@ -166,6 +155,37 @@ _ROBO_LAB_STAMPS = [
     },
 ]
 
+_BEGINNER_LEGACY_STAMPS = [
+    {
+        "page": 0,
+        "kind": "school_name",
+        "x": 127.6,
+        "y_top": 709.0,
+        "y_bottom": 733.3,
+        "max_width": 146.0,
+        "font": "Helvetica-BoldOblique",
+        "size": 17.5,
+        "min_size": 9.5,
+        "color": "#e6e8eb",
+        "uppercase": True,
+        "max_lines": 2,
+    },
+    {
+        "page": 0,
+        "kind": "date",
+        "x": 368.9,
+        "y_top": 781.8,
+        "y_bottom": 798.8,
+        "max_width": 155.0,
+        "font": "Helvetica-BoldOblique",
+        "size": 13.0,
+        "min_size": 9.5,
+        "color": "#ffffff",
+        "uppercase": True,
+        "max_lines": 1,
+    },
+]
+
 BROCHURE_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "robotics_individual_kit",
@@ -208,7 +228,10 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
         "offerings": [
             "Robotics Foundations - Lab + Book with Teacher",
         ],
-        "stamps": _ROBO_LAB_STAMPS,
+        "stamps": _INDIVIDUAL_KIT_STAMPS,
+        "legacy_filename_stamps": {
+            "robotics_lab_book_teacher.pdf": _ROBO_LAB_LEGACY_STAMPS,
+        },
     },
     {
         "id": "robotics_only_lab",
@@ -222,7 +245,10 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
         "offerings": [
             "Robotics Foundations - Only Lab Kit",
         ],
-        "stamps": _ROBO_LAB_STAMPS,
+        "stamps": _INDIVIDUAL_KIT_STAMPS,
+        "legacy_filename_stamps": {
+            "robotics_only_lab.pdf": _ROBO_LAB_LEGACY_STAMPS,
+        },
     },
     {
         "id": "beginner_package",
@@ -237,36 +263,10 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
             "Robotics Foundations - Package Lab + Book",
             "Robotics Foundations",
         ],
-        "stamps": [
-            {
-                "page": 0,
-                "kind": "school_name",
-                "x": 127.6,
-                "y_top": 709.0,
-                "y_bottom": 733.3,
-                "max_width": 146.0,
-                "font": "Helvetica-BoldOblique",
-                "size": 17.5,
-                "min_size": 9.5,
-                "color": "#e6e8eb",
-                "uppercase": True,
-                "max_lines": 2,
-            },
-            {
-                "page": 0,
-                "kind": "date",
-                "x": 368.9,
-                "y_top": 781.8,
-                "y_bottom": 798.8,
-                "max_width": 155.0,
-                "font": "Helvetica-BoldOblique",
-                "size": 13.0,
-                "min_size": 9.5,
-                "color": "#ffffff",
-                "uppercase": True,
-                "max_lines": 1,
-            },
-        ],
+        "stamps": _INDIVIDUAL_KIT_STAMPS,
+        "legacy_filename_stamps": {
+            "beginner_package.pdf": _BEGINNER_LEGACY_STAMPS,
+        },
     },
     {
         "id": "future_skills_ict",
@@ -285,8 +285,8 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
                 "page": 1,
                 "kind": "school_name",
                 "x": 28.0,
-                "y_top": 184.0,
-                "y_bottom": 210.0,
+                "y_top": 160.6,
+                "y_bottom": 193.6,
                 "max_width": 232.0,
                 "font": "Helvetica-BoldOblique",
                 "size": 17.5,
@@ -299,8 +299,8 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
                 "page": 1,
                 "kind": "date",
                 "x": 59.7,
-                "y_top": 114.0,
-                "y_bottom": 125.5,
+                "y_top": 111.1,
+                "y_bottom": 122.6,
                 "max_width": 118.0,
                 "font": "Helvetica-Bold",
                 "size": 10.5,
@@ -310,6 +310,38 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
                 "max_lines": 1,
             },
         ],
+        "legacy_filename_stamps": {
+            "future_skills_ict.pdf": [
+                {
+                    "page": 1,
+                    "kind": "school_name",
+                    "x": 28.0,
+                    "y_top": 184.0,
+                    "y_bottom": 210.0,
+                    "max_width": 232.0,
+                    "font": "Helvetica-BoldOblique",
+                    "size": 17.5,
+                    "min_size": 11.0,
+                    "color": "#131746",
+                    "uppercase": True,
+                    "max_lines": 2,
+                },
+                {
+                    "page": 1,
+                    "kind": "date",
+                    "x": 59.7,
+                    "y_top": 114.0,
+                    "y_bottom": 125.5,
+                    "max_width": 118.0,
+                    "font": "Helvetica-Bold",
+                    "size": 10.5,
+                    "min_size": 8.5,
+                    "color": "#1a1e66",
+                    "uppercase": False,
+                    "max_lines": 1,
+                },
+            ],
+        },
     },
     {
         "id": "financial_literacy_entrepreneurship",
@@ -428,8 +460,8 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
                 "page": 1,
                 "kind": "school_name",
                 "x": 22.1,
-                "y_top": 168.0,
-                "y_bottom": 186.0,
+                "y_top": 151.7,
+                "y_bottom": 182.0,
                 "max_width": 238.0,
                 "font": "Helvetica-BoldOblique",
                 "size": 14.5,
@@ -453,6 +485,38 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
                 "max_lines": 1,
             },
         ],
+        "legacy_filename_stamps": {
+            "computational_thinking_ai.pdf": [
+                {
+                    "page": 1,
+                    "kind": "school_name",
+                    "x": 22.1,
+                    "y_top": 168.0,
+                    "y_bottom": 186.0,
+                    "max_width": 238.0,
+                    "font": "Helvetica-BoldOblique",
+                    "size": 14.5,
+                    "min_size": 10.0,
+                    "color": "#131746",
+                    "uppercase": True,
+                    "max_lines": 2,
+                },
+                {
+                    "page": 1,
+                    "kind": "date",
+                    "x": 59.7,
+                    "y_top": 114.0,
+                    "y_bottom": 125.5,
+                    "max_width": 118.0,
+                    "font": "Helvetica-Bold",
+                    "size": 10.5,
+                    "min_size": 8.5,
+                    "color": "#1a1e66",
+                    "uppercase": False,
+                    "max_lines": 1,
+                },
+            ],
+        },
     },
     {
         "id": "composite_lab",
@@ -510,7 +574,10 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
         "offerings": [
             "Advance Robotics",
         ],
-        "stamps": [],
+        "stamps": _INDIVIDUAL_KIT_STAMPS,
+        "legacy_filename_stamps": {
+            "robotics_lab_design.pdf": [],
+        },
     },
     {
         "id": "school_managed_robo_club",
@@ -526,7 +593,7 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
             "School Managed Robo Club",
             "After school",
         ],
-        "stamps": [],
+        "stamps": _INDIVIDUAL_KIT_STAMPS,
     },
     {
         "id": "oll_managed_robo_club",
@@ -542,7 +609,7 @@ BROCHURE_CATALOG: List[Dict[str, Any]] = [
             "OLL Managed Robo Club",
             "After school",
         ],
-        "stamps": [],
+        "stamps": _INDIVIDUAL_KIT_STAMPS,
     },
 ]
 
@@ -561,11 +628,17 @@ def _resolve_brochure_path(spec: Dict[str, Any]) -> Optional[Path]:
     return None
 
 
+def _stamps_for_file(spec: Dict[str, Any], template_path: Path) -> List[Dict[str, Any]]:
+    legacy_map = spec.get("legacy_filename_stamps") or {}
+    if template_path.name in legacy_map:
+        return legacy_map[template_path.name]
+    return spec.get("stamps") or []
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
 
-# Exact + normalized lookup table from School CRM offering id/name -> list of brochure ids
 _OFFERING_EXACT_MAP: Dict[str, List[str]] = {}
 for _b in BROCHURE_CATALOG:
     for _off in _b["offerings"]:
@@ -573,12 +646,7 @@ for _b in BROCHURE_CATALOG:
 
 
 def resolve_brochure_ids_for_offerings(raw_offerings: List[str]) -> List[str]:
-    """Map a school's selected offering strings to deduplicated brochure IDs.
-
-    Handles the School CRM parent+child pattern: if a specific sub-option under
-    'Robotics Foundations - ...' is selected alongside the parent 'Robotics Foundations',
-    avoid redundantly adding the generic 'beginner_package' unless explicitly chosen.
-    """
+    """Map a school's selected offering strings to deduplicated brochure IDs."""
     cleaned = [o.strip() for o in (raw_offerings or []) if isinstance(o, str) and o.strip()]
     if not cleaned:
         return []
@@ -716,244 +784,123 @@ def _wrap_and_fit_text(
     return lines[:max_lines], min_size
 
 
-def _wrap_lines_simple(text: str, font: str, size: float, max_width: float) -> List[str]:
-    words = (text or "").split()
-    lines: List[str] = []
-    cur = ""
-    for w in words:
-        trial = f"{cur} {w}".strip()
-        if stringWidth(trial, font, size) <= max_width:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines or [""]
-
-
-def _fmt_inr(val: Any) -> str:
+def _page_outer_scale(page) -> float:
+    """Detect Canva's outer page scale (typically ~0.24 on 595.5pt pages)."""
     try:
-        num = float(str(val).replace(",", "").strip() or 0)
-        return f"Rs. {int(round(num)):,}"
+        raw_contents = page.raw_get("/Contents")
+        if raw_contents is None:
+            return 1.0
+        resolved = raw_contents.get_object()
+        if isinstance(resolved, ArrayObject):
+            raw = b"\n".join(item.get_object().get_data() for item in resolved)
+        else:
+            raw = resolved.get_data()
+        txt = raw.decode("latin1", "ignore")
+        m = re.search(r"([0-9.-]+)\s+0\s+0\s+([0-9.-]+)\s+[0-9.-]+\s+[0-9.-]+\s+cm", txt)
+        if m:
+            sx = abs(float(m.group(1)))
+            if 0.05 < sx < 1.0:
+                return sx
     except Exception:
-        return f"Rs. {val}"
+        pass
+    return 1.0
 
 
-def _build_custom_proposal_sheet_pdf(
-    page_w: float,
-    page_h: float,
-    brochure_label: str,
-    school_name: str,
-    date_str: str,
-    proposal_details: Dict[str, Any],
-) -> bytes:
-    """Render an editable OLL Program & Fee Summary page (Page 1) using ReportLab."""
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=(page_w, page_h))
-    margin = 40.0
-    cw = page_w - 2 * margin
+def _strip_placeholder_in_page_xobjects(
+    writer: PdfWriter,
+    page,
+    page_stamps: List[Dict[str, Any]],
+) -> None:
+    """Remove existing school-name BT..ET or small date/name Form XObject invocations
+    that sit at the exact stamp coordinates inside raw Canva PDFs, so the new name
+    and date replace the old ones cleanly without overlapping.
+    """
+    if not page_stamps:
+        return
+    try:
+        res = page.get("/Resources")
+        if not res:
+            return
+        res_obj = res.get_object()
+        xobj_dict = res_obj.get("/XObject")
+        if not xobj_dict:
+            return
+        xobj_map = xobj_dict.get_object()
+        scale = _page_outer_scale(page)
 
-    # Top Navy Banner
-    header_h = 82.0
-    c.setFillColor(BRAND_NAVY_DARK)
-    c.rect(0, page_h - header_h, page_w, header_h, stroke=0, fill=1)
-    c.setFillColor(HexColor("#F59E0B"))
-    c.rect(0, page_h - header_h, page_w, 4.0, stroke=0, fill=1)
+        # Identify which nested XObject names are Images vs Forms
+        def _is_form_xobj(parent_xobj, name_str: str) -> bool:
+            try:
+                sub_res = parent_xobj.get("/Resources")
+                if not sub_res:
+                    return False
+                sub_x = sub_res.get_object().get("/XObject")
+                if not sub_x:
+                    return False
+                target = sub_x.get_object().get(NameObject("/" + name_str))
+                if not target:
+                    return False
+                return target.get_object().get("/Subtype") == NameObject("/Form")
+            except Exception:
+                return False
 
-    c.setFillColor(HexColor("#93C5FD"))
-    c.setFont("Helvetica-Bold", 9)
-    c.drawString(margin, page_h - 24.0, "OLL · SKILLS FOR ALL  |  CUSTOMIZED PROGRAM PROPOSAL")
+        def _matches_stamp(px: float, py_top: float, is_bt: bool) -> bool:
+            for st in page_stamps:
+                if abs(px - float(st["x"])) <= 12.0 and abs(py_top - float(st["y_top"])) <= 14.0:
+                    return True
+            return False
 
-    title_txt = (proposal_details.get("custom_title") or brochure_label or "Program Proposal").strip()
-    title_lines, title_sz = _wrap_and_fit_text(title_txt, "Helvetica-Bold", 16.5, 11.5, cw - 120.0, max_lines=2)
-    c.setFillColor(white)
-    c.setFont("Helvetica-Bold", title_sz)
-    for i, ln in enumerate(title_lines):
-        c.drawString(margin, page_h - 46.0 - i * (title_sz * 1.15), ln)
+        for xkey in list(xobj_map.keys()):
+            xobj = xobj_map[xkey].get_object()
+            if xobj.get("/Subtype") != NameObject("/Form"):
+                continue
+            try:
+                stream_txt = xobj.get_data().decode("latin1", "ignore")
+            except Exception:
+                continue
 
-    c.setFillColor(HexColor("#E2E8F0"))
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawRightString(page_w - margin, page_h - 24.0, f"Date: {date_str}")
+            changed = False
 
-    y = page_h - header_h - 26.0
+            def _repl_cm_bt(m):
+                nonlocal changed
+                a, d, tx, ty = float(m.group(1)), float(m.group(4)), float(m.group(5)), float(m.group(6))
+                if abs(a) > 500 or abs(d) > 500:
+                    return m.group(0)
+                if _matches_stamp(tx * scale, ty * scale, is_bt=True):
+                    changed = True
+                    # Preserve the cm + graphics state setup, strip only BT...ET
+                    return m.group(0)[: m.start(8) - m.start(0)] + m.group(0)[m.end(8) - m.start(0) :]
+                return m.group(0)
 
-    # Prepared For Box
-    contact_name = (proposal_details.get("contact_name") or "").strip()
-    contact_email = (proposal_details.get("contact_email") or "").strip()
-    contact_phone = (proposal_details.get("contact_phone") or "").strip()
+            new_txt = re.sub(
+                r"([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+cm(.*?)(BT.*?ET)",
+                _repl_cm_bt,
+                stream_txt,
+                flags=re.S,
+            )
 
-    prep_h = 68.0
-    c.setFillColor(BRAND_LIGHT_BG)
-    c.setStrokeColor(BRAND_BORDER)
-    c.setLineWidth(0.7)
-    c.roundRect(margin, y - prep_h, cw, prep_h, 6, stroke=1, fill=1)
+            def _repl_cm_do(m):
+                nonlocal changed
+                a, d, tx, ty = float(m.group(1)), float(m.group(4)), float(m.group(5)), float(m.group(6))
+                xname = m.group(9)
+                if abs(a) > 50 or abs(d) > 50:
+                    return m.group(0)
+                if _matches_stamp(tx * scale, ty * scale, is_bt=False) and _is_form_xobj(xobj, xname):
+                    changed = True
+                    return m.group(0)[: m.start(8) - m.start(0)] + m.group(0)[m.end(8) - m.start(0) :]
+                return m.group(0)
 
-    c.setFillColor(BRAND_NAVY)
-    c.setFont("Helvetica-Bold", 8.5)
-    c.drawString(margin + 14.0, y - 16.0, "PREPARED FOR")
+            new_txt = re.sub(
+                r"([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+cm(.*?)(/([A-Za-z0-9_.-]+)\s+Do)",
+                _repl_cm_do,
+                new_txt,
+                flags=re.S,
+            )
 
-    school_lines, sch_sz = _wrap_and_fit_text(school_name, "Helvetica-Bold", 14.0, 10.5, cw - 28.0, max_lines=1)
-    c.setFillColor(black)
-    c.setFont("Helvetica-Bold", sch_sz)
-    c.drawString(margin + 14.0, y - 34.0, school_lines[0])
-
-    contact_parts = []
-    if contact_name:
-        contact_parts.append(f"Attn: {contact_name}")
-    if contact_email:
-        contact_parts.append(f"Email: {contact_email}")
-    if contact_phone:
-        contact_parts.append(f"Phone: {contact_phone}")
-    c.setFillColor(BRAND_SLATE)
-    c.setFont("Helvetica", 9.5)
-    c.drawString(margin + 14.0, y - 52.0, ("   |   ".join(contact_parts) or "School Leadership Team")[:95])
-    y -= prep_h + 18.0
-
-    # Program & Grade Details Section
-    c.setFillColor(BRAND_NAVY)
-    c.setFont("Helvetica-Bold", 11.5)
-    c.drawString(margin, y, "Program & Grade Configuration")
-    y -= 10.0
-
-    grades_from = (proposal_details.get("grades_from") or "1st").strip()
-    grades_to = (proposal_details.get("grades_to") or "10th").strip()
-    training_map = {
-        "teacher_training": "Teacher Training",
-        "student_training": "Student Training",
-        "both": "Both (Teacher + Student)",
-    }
-    training_display = training_map.get((proposal_details.get("training_type") or "both").lower(), "Both (Teacher + Student)")
-    prog_type = (proposal_details.get("program_type") or "lab_setup").lower()
-    if prog_type == "lab_setup":
-        kits = proposal_details.get("lab_kit_count") or 30
-        ratio = proposal_details.get("kit_ratio") or "1:2"
-        prog_display = f"Lab Setup ({kits} Kits · Ratio {ratio})"
-    else:
-        prog_display = "Per-Student Individual Kits"
-    model_display = "Optional" if (proposal_details.get("model") or "").lower() == "optional" else "Compulsory"
-    book_display = "Shared / No Books" if (proposal_details.get("book_type") or "").lower() == "shared" else "Individual Books (Per Child)"
-    min_students = proposal_details.get("min_students") or 800
-
-    cfg_h = 64.0
-    c.setFillColor(white)
-    c.setStrokeColor(BRAND_BORDER)
-    c.roundRect(margin, y - cfg_h, cw, cfg_h, 6, stroke=1, fill=1)
-    c.setFont("Helvetica-Bold", 9.5)
-    c.setFillColor(black)
-    col2_x = margin + cw * 0.52
-    c.drawString(margin + 14.0, y - 18.0, f"Grades Covered: {grades_from} to {grades_to}")
-    c.drawString(col2_x, y - 18.0, f"Model: {model_display}")
-    c.drawString(margin + 14.0, y - 36.0, f"Training: {training_display}")
-    c.drawString(col2_x, y - 36.0, f"Books: {book_display}")
-    c.drawString(margin + 14.0, y - 54.0, f"Delivery: {prog_display}")
-    c.drawString(col2_x, y - 54.0, f"Minimum Students: {min_students}")
-    y -= cfg_h + 22.0
-
-    # Fees & Grade Pricing Table
-    c.setFillColor(BRAND_NAVY)
-    c.setFont("Helvetica-Bold", 11.5)
-    c.drawString(margin, y, "Commercials & Fee Structure")
-    y -= 10.0
-
-    pricing_type = (proposal_details.get("pricing_type") or "per_student").lower()
-    fixed_price = proposal_details.get("fixed_price") or 0
-    grade_pricing = proposal_details.get("grade_pricing") or []
-
-    rows: List[tuple[str, str, str]] = []
-    if pricing_type in ("fixed", "both") and str(fixed_price).strip() not in ("", "0", "None"):
-        rows.append(("Annual Fixed Program Fee", "School-wide", f"{_fmt_inr(fixed_price)} / year"))
-
-    if pricing_type in ("per_student", "both"):
-        for gp in grade_pricing:
-            g = str(gp.get("grade") or "").strip()
-            p = gp.get("price_per_student") or gp.get("price") or ""
-            st_cnt = str(gp.get("students") or "").strip()
-            if g or str(p).strip():
-                g_lbl = f"Grade {g}" if g and not g.lower().startswith("grade") else (g or "Program Fee")
-                st_lbl = f"{st_cnt} students" if st_cnt else "Per student"
-                p_lbl = f"{_fmt_inr(p)} / student / year" if str(p).strip() else "To be discussed"
-                rows.append((g_lbl, st_lbl, p_lbl))
-
-    if not rows:
-        rows.append((brochure_label or "Program Fees", f"Min {min_students} students", "Custom quote (attached)"))
-
-    row_h = 22.0
-    col_w1 = cw * 0.42
-    col_w2 = cw * 0.24
-    # Table Header
-    c.setFillColor(BRAND_NAVY)
-    c.rect(margin, y - row_h, cw, row_h, stroke=0, fill=1)
-    c.setFillColor(white)
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(margin + 10.0, y - 15.0, "Program / Grade")
-    c.drawString(margin + col_w1 + 10.0, y - 15.0, "Scope")
-    c.drawString(margin + col_w1 + col_w2 + 10.0, y - 15.0, "Fee")
-    y -= row_h
-
-    for idx, (r1, r2, r3) in enumerate(rows[:10]):
-        c.setFillColor(BRAND_LIGHT_BG if idx % 2 == 0 else white)
-        c.rect(margin, y - row_h, cw, row_h, stroke=0, fill=1)
-        c.setStrokeColor(BRAND_BORDER)
-        c.setLineWidth(0.4)
-        c.rect(margin, y - row_h, cw, row_h, stroke=1, fill=0)
-        c.setFillColor(black)
-        c.setFont("Helvetica", 9.5)
-        c.drawString(margin + 10.0, y - 15.0, r1[:34])
-        c.drawString(margin + col_w1 + 10.0, y - 15.0, r2[:20])
-        c.setFont("Helvetica-Bold", 9.5)
-        c.drawString(margin + col_w1 + col_w2 + 10.0, y - 15.0, r3[:28])
-        y -= row_h
-
-    y -= 20.0
-
-    # Custom Notes / Deliverables
-    notes_txt = (proposal_details.get("notes") or proposal_details.get("custom_notes") or "").strip()
-    if notes_txt:
-        c.setFillColor(BRAND_NAVY)
-        c.setFont("Helvetica-Bold", 11.0)
-        c.drawString(margin, y, "Special Notes & Terms")
-        y -= 12.0
-        note_lines: List[str] = []
-        for para in notes_txt.splitlines():
-            if para.strip():
-                note_lines.extend(_wrap_lines_simple(para.strip(), "Helvetica", 9.5, cw - 24.0))
-        note_lines = note_lines[:10]
-        box_h = max(36.0, len(note_lines) * 14.0 + 18.0)
-        if y - box_h > 65.0:
-            c.setFillColor(HexColor("#FFFBEB"))
-            c.setStrokeColor(HexColor("#FCD34D"))
-            c.roundRect(margin, y - box_h, cw, box_h, 6, stroke=1, fill=1)
-            c.setFillColor(HexColor("#1E293B"))
-            c.setFont("Helvetica", 9.5)
-            ty = y - 16.0
-            for ln in note_lines:
-                c.drawString(margin + 12.0, ty, ln)
-                ty -= 14.0
-            y -= box_h + 14.0
-
-    # Footer
-    c.setFillColor(BRAND_LIGHT_BG)
-    c.rect(0, 0, page_w, 48.0, stroke=0, fill=1)
-    c.setStrokeColor(BRAND_BORDER)
-    c.line(0, 48.0, page_w, 48.0)
-    c.setFillColor(BRAND_MUTED)
-    c.setFont("Helvetica", 8.5)
-    c.drawCentredString(
-        page_w / 2.0,
-        28.0,
-        "OLL (One Life Learning)  |  www.oll.co  |  info@oll.co  |  +91 9699188188",
-    )
-    c.drawCentredString(
-        page_w / 2.0,
-        15.0,
-        "Detailed curriculum, hardware kits & program roadmap follow on the next pages.",
-    )
-
-    c.showPage()
-    c.save()
-    return buf.getvalue()
+            if changed:
+                xobj.set_data(new_txt.encode("latin1"))
+    except Exception as exc:
+        logger.debug("Placeholder strip skipped: %s", exc)
 
 
 def _build_overlay_pdf(
@@ -1021,10 +968,8 @@ def generate_personalized_brochure_pdf(
     brochure_id: str,
     school_name: str,
     date_str: Optional[str] = None,
-    proposal_details: Optional[Dict[str, Any]] = None,
 ) -> tuple[bytes, str]:
-    """Stamp `school_name` (and date) onto the requested brochure PDF template,
-    and optionally prepend an editable Program & Fee Summary sheet.
+    """Replace the school name and date directly inside the requested brochure PDF.
 
     Returns `(pdf_bytes, safe_download_filename)`.
     """
@@ -1039,74 +984,55 @@ def generate_personalized_brochure_pdf(
     clean_school = (school_name or "Your School").strip()
     formatted_date = (date_str or "").strip() or _ordinal_date()
 
-    stamps = spec.get("stamps") or []
+    stamps = _stamps_for_file(spec, template_path)
     safe_school_slug = re.sub(r"[^A-Za-z0-9]+", "_", clean_school).strip("_")[:40] or "School"
     out_filename = f"{spec['download_prefix']}_{safe_school_slug}.pdf"
 
-    include_sheet = bool((proposal_details or {}).get("include_custom_sheet"))
-
-    if not stamps and not include_sheet:
+    if not stamps:
         return template_path.read_bytes(), out_filename
 
     writer = PdfWriter(clone_from=str(template_path))
 
-    if stamps:
-        stamps_by_page: Dict[int, List[Dict[str, Any]]] = {}
-        for st in stamps:
-            stamps_by_page.setdefault(int(st["page"]), []).append(st)
+    stamps_by_page: Dict[int, List[Dict[str, Any]]] = {}
+    for st in stamps:
+        stamps_by_page.setdefault(int(st["page"]), []).append(st)
 
-        # Detach /Contents on every page we plan to stamp BEFORE merge_page()
-        for page_idx in stamps_by_page:
-            if page_idx >= len(writer.pages):
-                continue
-            page = writer.pages[page_idx]
-            raw_contents = page.raw_get("/Contents")
-            if raw_contents is not None:
-                resolved = raw_contents.get_object()
-                if isinstance(resolved, ArrayObject):
-                    raw_bytes = b"\n".join(item.get_object().get_data() for item in resolved)
-                else:
-                    raw_bytes = resolved.get_data()
-                fresh_stream = DecodedStreamObject()
-                fresh_stream.set_data(raw_bytes)
-                page[NameObject("/Contents")] = writer._add_object(fresh_stream)
+    # Detach /Contents on every page we plan to stamp BEFORE merge_page()
+    for page_idx in stamps_by_page:
+        if page_idx >= len(writer.pages):
+            continue
+        page = writer.pages[page_idx]
+        raw_contents = page.raw_get("/Contents")
+        if raw_contents is not None:
+            resolved = raw_contents.get_object()
+            if isinstance(resolved, ArrayObject):
+                raw_bytes = b"\n".join(item.get_object().get_data() for item in resolved)
+            else:
+                raw_bytes = resolved.get_data()
+            fresh_stream = DecodedStreamObject()
+            fresh_stream.set_data(raw_bytes)
+            page[NameObject("/Contents")] = writer._add_object(fresh_stream)
 
-        overlay_readers: List[PdfReader] = []
-        for page_idx, page_stamps in stamps_by_page.items():
-            if page_idx >= len(writer.pages):
-                continue
-            page = writer.pages[page_idx]
-            page_w = float(page.mediabox.width)
-            page_h = float(page.mediabox.height)
-            overlay_bytes = _build_overlay_pdf(
-                page_w, page_h, page_stamps, clean_school, formatted_date
-            )
-            overlay_reader = PdfReader(io.BytesIO(overlay_bytes))
-            overlay_readers.append(overlay_reader)
-            page.merge_page(overlay_reader.pages[0])
+    overlay_readers: List[PdfReader] = []
+    for page_idx, page_stamps in stamps_by_page.items():
+        if page_idx >= len(writer.pages):
+            continue
+        page = writer.pages[page_idx]
+        # Cleanly erase any old hardcoded school name / date placeholders at those positions
+        _strip_placeholder_in_page_xobjects(writer, page, page_stamps)
 
-    if include_sheet:
-        first_w = float(writer.pages[0].mediabox.width) if len(writer.pages) else 595.5
-        first_h = float(writer.pages[0].mediabox.height) if len(writer.pages) else 842.25
-        sheet_bytes = _build_custom_proposal_sheet_pdf(
-            first_w,
-            first_h,
-            spec["label"],
-            clean_school,
-            formatted_date,
-            proposal_details or {},
+        page_w = float(page.mediabox.width)
+        page_h = float(page.mediabox.height)
+        overlay_bytes = _build_overlay_pdf(
+            page_w, page_h, page_stamps, clean_school, formatted_date
         )
-        sheet_reader = PdfReader(io.BytesIO(sheet_bytes))
-        combined = PdfWriter()
-        combined.add_page(sheet_reader.pages[0])
-        for pg in writer.pages:
-            combined.add_page(pg)
-        out_buf = io.BytesIO()
-        combined.write(out_buf)
-        return out_buf.getvalue(), out_filename
+        overlay_reader = PdfReader(io.BytesIO(overlay_bytes))
+        overlay_readers.append(overlay_reader)
+        page.merge_page(overlay_reader.pages[0])
 
     out_buf = io.BytesIO()
     writer.write(out_buf)
+    del overlay_readers
     return out_buf.getvalue(), out_filename
 
 
@@ -1245,6 +1171,7 @@ def _catalog_summary() -> List[Dict[str, Any]]:
         fpath = _resolve_brochure_path(b)
         exists = fpath is not None
         size_mb = round(fpath.stat().st_size / (1024 * 1024), 2) if fpath else 0.0
+        stamps = _stamps_for_file(b, fpath) if fpath else (b.get("stamps") or [])
         items.append({
             "id": b["id"],
             "label": b["label"],
@@ -1252,7 +1179,7 @@ def _catalog_summary() -> List[Dict[str, Any]]:
             "offerings": b["offerings"],
             "available": exists,
             "size_mb": size_mb,
-            "personalizes_school_name": len(b.get("stamps") or []) > 0,
+            "personalizes_school_name": len(stamps) > 0,
         })
     return items
 
@@ -1291,8 +1218,8 @@ async def preview_personalized_brochure(
     date_override: Optional[str] = Query(default=None),
     user: dict = Depends(get_current_user),
 ):
-    """Stream a live personalized brochure PDF stamped with the school's name."""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+    """Stream a live personalized brochure PDF with the school name & date edited inside."""
+    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "school_name": 1})
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
@@ -1303,7 +1230,6 @@ async def preview_personalized_brochure(
             brochure_id,
             target_name,
             date_override,
-            None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1330,14 +1256,13 @@ async def preview_editable_brochure_post(
     data: dict,
     user: dict = Depends(get_current_user),
 ):
-    """Render and stream an editable personalized proposal PDF (including custom cover/pricing sheet)."""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+    """Render and stream an offering PDF with edited school name & date inside."""
+    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "school_name": 1})
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
     target_name = (data.get("school_name_override") or school.get("school_name") or "Your School").strip()
     date_override = (data.get("date_override") or "").strip() or None
-    proposal_details = data.get("proposal_details") or {}
 
     try:
         pdf_bytes, out_filename = await asyncio.to_thread(
@@ -1345,7 +1270,6 @@ async def preview_editable_brochure_post(
             brochure_id,
             target_name,
             date_override,
-            proposal_details,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1412,22 +1336,12 @@ async def send_brochure_email(
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
-    proposal_details = data.get("proposal_details") or {}
-    school_name = (
-        data.get("school_name_override")
-        or proposal_details.get("school_name")
-        or school.get("school_name")
-        or ""
-    ).strip()
-    date_override = (data.get("date_override") or proposal_details.get("date") or "").strip() or None
-    contact_name = (
-        proposal_details.get("contact_name")
-        or school.get("contact_name")
-        or ""
-    ).strip()
+    school_name = (data.get("school_name_override") or school.get("school_name") or "").strip()
+    date_override = (data.get("date_override") or "").strip() or None
+    contact_name = (school.get("contact_name") or "").strip()
     sender_name = user.get("name") or "OLL Team"
 
-    to_email = (data.get("to_email") or proposal_details.get("contact_email") or school.get("email") or "").strip()
+    to_email = (data.get("to_email") or school.get("email") or "").strip()
     is_preview = bool(data.get("preview"))
 
     if not is_preview and (not to_email or "@" not in to_email or to_email.endswith("@school.oll")):
@@ -1457,7 +1371,6 @@ async def send_brochure_email(
     )
     subject = (data.get("subject_override") or "").strip() or default_subject
 
-    # Estimate size from catalog files for preview mode
     estimated_mb = 0.0
     for bid in brochure_ids:
         fp = _resolve_brochure_path(BROCHURE_BY_ID[bid])
@@ -1523,25 +1436,6 @@ async def send_brochure_email(
         )
     resend.api_key = api_key
 
-    # Persist edited proposal_details if requested
-    if data.get("save_proposal_data") and isinstance(proposal_details, dict):
-        update_fields: Dict[str, Any] = {
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-        persisted_proposal = dict(school.get("proposal_data") or {})
-        for k in (
-            "offering", "training_type", "grades_from", "grades_to",
-            "program_type", "lab_kit_count", "kit_ratio", "min_students",
-            "grade_pricing", "book_type", "course_type", "model",
-            "pricing_type", "fixed_price", "notes",
-        ):
-            if k in proposal_details:
-                persisted_proposal[k] = proposal_details[k]
-        update_fields["proposal_data"] = persisted_proposal
-        if school_name and school_name != school.get("school_name"):
-            update_fields["school_name"] = school_name
-        await db.school_inquiries.update_one({"id": school_id}, {"$set": update_fields})
-
     # Generate all personalized proposal PDFs off the event loop
     generated_pdfs: List[Dict[str, Any]] = []
     total_raw_bytes = 0
@@ -1553,7 +1447,6 @@ async def send_brochure_email(
                 bid,
                 school_name,
                 date_override,
-                proposal_details,
             )
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
