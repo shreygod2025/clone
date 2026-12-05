@@ -191,9 +191,7 @@ export default function SchoolProposalModal({
 
         const firstPreview =
           picked.find((id) => availableIds.has(id)) ||
-          list.find((b) => b.available)?.id ||
           picked[0] ||
-          list[0]?.id ||
           null;
         setActivePreviewId(firstPreview);
 
@@ -211,6 +209,11 @@ export default function SchoolProposalModal({
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, school?.id]);
+
+  const visibleCatalog = useMemo(
+    () => catalog.filter((b) => matchedIds.includes(b.id)),
+    [catalog, matchedIds]
+  );
 
   const selectedBrochures = useMemo(
     () => catalog.filter((b) => selectedIds.includes(b.id)),
@@ -383,12 +386,19 @@ export default function SchoolProposalModal({
                     <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                       <RefreshCw className="w-4 h-4 animate-spin" /> Loading offering PDFs from AWS server…
                     </div>
+                  ) : visibleCatalog.length === 0 ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1">
+                      <p className="font-semibold">No offerings selected for this lead</p>
+                      <p className="text-amber-800">
+                        Only offerings selected when adding or editing this lead appear here. Please select at least one offering on the lead first.
+                      </p>
+                    </div>
                   ) : (
                     <div className="space-y-2">
                       <p className="text-[11px] text-slate-500">
-                        Select the offering PDFs to send. Click View on any row to preview &amp; edit the school name / date inside it.
+                        Showing only this lead&apos;s selected offering PDF(s). Click View on any row to preview &amp; edit the school name / date inside it.
                       </p>
-                      {catalog.map((b) => {
+                      {visibleCatalog.map((b) => {
                         const checked = selectedIds.includes(b.id);
                         const isMatched = matchedIds.includes(b.id);
                         const isActivePreview = activePreviewId === b.id;

@@ -711,11 +711,12 @@ def resolve_brochure_ids_for_offerings(raw_offerings: List[str]) -> List[str]:
 
 
 def extract_school_offerings(school: Dict[str, Any]) -> List[str]:
-    """Collect offering strings from selected_offerings, proposal_data, and onboarding_data."""
+    """Collect offering strings from selected_offerings, programs_interested, proposal_data, and onboarding_data."""
     out: List[str] = []
-    for val in (school.get("selected_offerings") or []):
-        if isinstance(val, str) and val.strip() and val.strip() not in out:
-            out.append(val.strip())
+    for field in ("selected_offerings", "programs_interested"):
+        for val in (school.get(field) or []):
+            if isinstance(val, str) and val.strip() and val.strip() not in out:
+                out.append(val.strip())
     for nested_key in ("proposal_data", "onboarding_data"):
         nested = school.get(nested_key) or {}
         off = nested.get("offering")
