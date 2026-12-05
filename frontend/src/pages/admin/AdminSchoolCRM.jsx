@@ -18,6 +18,7 @@ import Papa from 'papaparse';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { generateProposalDocument } from '../../utils/proposalPdfGenerator';
+import SchoolProposalModal from '../../components/admin/SchoolProposalModal';
 import { generateMOUDocument } from '../../utils/mouPdfGenerator';
 import BulkEmailModal from '../../components/BulkEmailModal';
 import { generateParentCircularDocument } from '../../utils/parentCircularGenerator';
@@ -741,7 +742,14 @@ const SCHOOL_CRM_OFFERINGS = [
   { id: 'Future Skills - ICT Books', title: 'Future Skills - ICT Books' },
   { id: 'Entrepreneurship & Financial Literacy Bootcamp', title: 'Entrepreneurship & Financial Literacy Bootcamp' },
   { id: 'Atal', title: 'Atal' },
-  { id: 'After school', title: 'After school' },
+  {
+    id: 'After school',
+    title: 'After school',
+    subOptions: [
+      { id: 'After school - School Managed Robo Club', title: 'School Managed - Robo Club' },
+      { id: 'After school - OLL Managed Robo Club', title: 'OLL Managed - Robo Club' },
+    ],
+  },
   { id: 'Advance Robotics', title: 'Advance Robotics' },
   { id: 'Grade 9&10 ICSE', title: 'Grade 9&10 ICSE' },
   { id: 'Computational Thinking & AI', title: 'Computational Thinking & AI' },
@@ -835,7 +843,7 @@ const AdminSchoolCRM = () => {
   const [lostLeadValue, setLostLeadValue] = useState('');
   const [lostTargetStatus, setLostTargetStatus] = useState('lost'); // 'lost_lead' or 'lost_customer'
   const [showEditLeadModal, setShowEditLeadModal] = useState(null);
-  const [generatingProposal, setGeneratingProposal] = useState(false);
+  const [showProposalModal, setShowProposalModal] = useState(null); // { school, initialData }
   const [lastProposalPDF, setLastProposalPDF] = useState(null); // { base64, filename, schoolId }
   const [expandedFollowups, setExpandedFollowups] = useState(new Set()); // Set of school IDs with expanded followup section
   const [editingFollowupDate, setEditingFollowupDate] = useState(null); // { schoolId, taskId }
@@ -1532,23 +1540,13 @@ const AdminSchoolCRM = () => {
     setShowEditLeadModal(inquiry);
   };
 
-  // Generate Proposal PDF using jsPDF
-  const generateProposalPDF = async (overrideSchool = null, overrideData = null) => {
-    const school = overrideSchool || showEditLeadModal;
-    const data = overrideData || editLeadData;
+  // Helper to open the interactive Offering Proposal Studio modal
+  const openGenerateProposalModal = (school, overrideData = null) => {
     if (!school) return;
-    if (!overrideSchool && showEditLeadModal?.id) {
-      await autoSaveProposalData(showEditLeadModal.id, editLeadData);
-    }
-    setGeneratingProposal(true);
-    try {
-      await generateProposalDocument(school, data, { API, getAuthHeaders, user, toast, fetchInquiries, setLastProposalPDF });
-    } catch (err) {
-      console.error('Proposal generation error:', err);
-      toast.error('Failed to generate Proposal: ' + (err.message || 'Unknown error'));
-    } finally {
-      setGeneratingProposal(false);
-    }
+    setShowProposalModal({
+      school,
+      initialData: overrideData || school.proposal_data || school.onboarding_data || {},
+    });
   };
 
   // Save Edit Lead data and optionally continue to Meeting Done
@@ -5062,6 +5060,15 @@ ${FOOTER}</div></body></html>`
           Mail
         </button>
         <button
+          onClick={() => openGenerateProposalModal(inquiry)}
+          className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
+          title="View, edit & send offering proposal PDFs via mail"
+          data-testid={`generate-proposal-${inquiry.id}`}
+        >
+          <FileText className="w-3 h-3" />
+          Generate Proposal
+        </button>
+        <button
           onClick={() => {
             setShowEmailModal(inquiry);
             setEmailModalType('brochure');
@@ -7485,15 +7492,16 @@ ${FOOTER}</div></body></html>`
                 <Save className="w-4 h-4 mr-1" /> Save Details
               </Button>
               <Button
-                onClick={() => generateProposalPDF()}
-                disabled={generatingProposal}
+                onClick={async () => {
+                  if (showEditLeadModal?.id) {
+                    await autoSaveProposalData(showEditLeadModal.id, editLeadData);
+                  }
+                  openGenerateProposalModal(showEditLeadModal, { ...editLeadData });
+                }}
                 className="flex-1 bg-amber-500 hover:bg-amber-600 text-white"
+                data-testid="edit-lead-generate-proposal-btn"
               >
-                {generatingProposal ? (
-                  <><RefreshCw className="w-4 h-4 mr-1 animate-spin" /> Generating...</>
-                ) : (
-                  <><FileText className="w-4 h-4 mr-1" /> Generate Proposal</>
-                )}
+                <FileText className="w-4 h-4 mr-1" /> Generate Proposal
               </Button>
               <Button
                 variant="outline"
@@ -8782,7 +8790,7 @@ ${FOOTER}</div></body></html>`
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => generateProposalPDF(showRenewalConvertModal, renewalConvertData)}
+                  onClick={() => openGenerateProposalModal(showRenewalConvertModal, { ...renewalConvertData })}
                   className="text-blue-600 border-blue-200 hover:bg-blue-50"
                   data-testid="renewal-generate-proposal"
                 >
@@ -10106,6 +10114,19 @@ ${FOOTER}</div></body></html>`
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Interactive Offering Proposal Studio Modal (Generate Proposal -> View, Edit & Send Mail) */}
+      <SchoolProposalModal
+        open={!!showProposalModal}
+        school={showProposalModal?.school || null}
+        initialData={showProposalModal?.initialData || null}
+        onClose={() => setShowProposalModal(null)}
+        API={API}
+        getAuthHeaders={getAuthHeaders}
+        user={user}
+        toast={toast}
+        onSent={() => fetchInquiries()}
+      />
 
       {/* Comment Modal */}
       <Dialog open={!!showCommentModal} onOpenChange={() => setShowCommentModal(null)}>

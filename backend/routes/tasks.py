@@ -17,6 +17,7 @@ from typing import Optional, List
 from datetime import datetime, timezone, timedelta
 import uuid
 import os
+import re
 import asyncio
 
 from routes.shared import (
@@ -77,6 +78,21 @@ class RejectPayload(BaseModel):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def _current_user_id(user: dict) -> str:
     return user.get("id") or user.get("user_id") or ""
+
+
+async def _user_id_aliases(user: dict) -> List[str]:
+    """Return all user IDs belonging to `user` (team_users + legacy admins with same email)."""
+    uid = _current_user_id(user)
+    aliases = [uid] if uid else []
+    email = (user.get("email") or "").strip()
+    if email:
+        rx = {"$regex": f"^{re.escape(email)}$", "$options": "i"}
+        for coll in (db.team_users, db.admins):
+            async for doc in coll.find({"email": rx}, {"_id": 0, "id": 1}):
+                did = doc.get("id")
+                if did and did not in aliases:
+                    aliases.append(did)
+    return aliases
 
 
 async def _next_task_code() -> str:
@@ -520,7 +536,8 @@ async def list_tasks(
     user: dict = Depends(get_current_user),
 ):
     uid = _current_user_id(user)
-    is_admin = user.get("role") == "admin"
+    self_ids = await _user_id_aliases(user)
+    is_admin = user.get("role") in ("admin", "super_admin")
 
     # Materialize any due recurring tasks for this user before listing
     if run_materializer:
@@ -535,19 +552,23 @@ async def list_tasks(
     project_scope_unlocked = False
     if project_id and not is_admin:
         proj = await db.projects.find_one({"id": project_id}, {"_id": 0, "lead_id": 1, "member_ids": 1, "created_by": 1})
-        if proj and (uid == proj.get("lead_id") or uid == proj.get("created_by") or uid in (proj.get("member_ids") or [])):
+        if proj and (
+            any(s in (proj.get("lead_id"), proj.get("created_by")) for s in self_ids)
+            or any(s in (proj.get("member_ids") or []) for s in self_ids)
+        ):
             project_scope_unlocked = True
 
     managed_ids = await get_managed_user_ids(uid)
-    allowed_ids = list(set([uid] + managed_ids))
+    allowed_ids = list(set(self_ids + managed_ids))
 
-    query: dict = {}
+    # Exclude virtual task_comments / milestones stored in the physical `tasks` collection
+    query: dict = {"_source_collection": {"$nin": ["task_comments", "milestones"]}}
     if project_scope_unlocked:
         pass  # no per-user restriction — the project_id filter below does the scoping
     elif filter == "my":
-        query["assigned_to"] = uid
+        query["assigned_to"] = {"$in": self_ids}
     elif filter == "by_me":
-        query["assigned_by"] = uid
+        query["assigned_by"] = {"$in": self_ids}
     elif filter == "team":
         if is_admin:
             pass
@@ -559,7 +580,7 @@ async def list_tasks(
 
     # Explicit assignee filter (admins & managers can drill into one user's tasks)
     if assignee:
-        if is_admin or assignee == uid or assignee in managed_ids:
+        if is_admin or assignee in self_ids or assignee in managed_ids:
             query["assigned_to"] = assignee
         else:
             raise HTTPException(status_code=403, detail="Access denied.")
@@ -569,13 +590,21 @@ async def list_tasks(
     if project_id:
         query["project_id"] = project_id
 
-    # Sub-task scoping: default hide sub-tasks; if parent_task_id set, list only subtasks of that parent
+    # Sub-task scoping:
+    # - When parent_task_id is set, return only subtasks of that parent.
+    # - Otherwise, return all top-level tasks PLUS any matching sub-task whose parent
+    #   is NOT in the returned top-level set (so assigned sub-tasks are never hidden
+    #   when the parent task belongs to someone else).
     if parent_task_id:
         query["parent_task_id"] = parent_task_id
-    elif not include_subtasks:
-        query["$and"] = query.get("$and", []) + [{"$or": [{"parent_task_id": None}, {"parent_task_id": {"$exists": False}}]}]
+        docs = await db.tasks.find(query).sort("created_at", -1).to_list(2000)
+    elif include_subtasks:
+        docs = await db.tasks.find(query).sort("created_at", -1).to_list(2000)
+    else:
+        all_docs = await db.tasks.find(query).sort("created_at", -1).to_list(2000)
+        top_ids = {d.get("id") for d in all_docs if not d.get("parent_task_id")}
+        docs = [d for d in all_docs if not d.get("parent_task_id") or d.get("parent_task_id") not in top_ids]
 
-    docs = await db.tasks.find(query).sort("created_at", -1).to_list(1000)
     return await _batch_enrich_tasks(docs)
 
 
@@ -588,7 +617,7 @@ async def list_todays_tasks(user: dict = Depends(get_current_user)):
       - this_week:  due after today but within this ISO week (Mon–Sun)
       - overdue:    due < today AND not completed
     """
-    uid = _current_user_id(user)
+    self_ids = await _user_id_aliases(user)
     now = datetime.now(timezone.utc)
     today = now.date()
     start_today = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc).isoformat()
@@ -603,18 +632,22 @@ async def list_todays_tasks(user: dict = Depends(get_current_user)):
     start_week = datetime.combine(tomorrow, datetime.min.time(), tzinfo=timezone.utc).isoformat()
     end_week = datetime.combine(week_end, datetime.max.time(), tzinfo=timezone.utc).isoformat()
 
+    base_filter = {
+        "assigned_to": {"$in": self_ids},
+        "_source_collection": {"$nin": ["task_comments", "milestones"]},
+    }
     due_today, this_week, overdue = await asyncio.gather(
         db.tasks.find({
-            "assigned_to": uid,
+            **base_filter,
             "due_date": {"$gte": start_today, "$lte": end_today},
         }).sort("priority", -1).to_list(500),
         db.tasks.find({
-            "assigned_to": uid,
+            **base_filter,
             "status": {"$ne": "completed"},
             "due_date": {"$gte": start_week, "$lte": end_week},
         }).sort("due_date", 1).to_list(500),
         db.tasks.find({
-            "assigned_to": uid,
+            **base_filter,
             "due_date": {"$lt": start_today},
             "status": {"$ne": "completed"},
         }).sort("due_date", 1).to_list(500),
@@ -638,10 +671,11 @@ async def get_task(task_id: str, user: dict = Depends(get_current_user)):
     if not t:
         raise HTTPException(status_code=404, detail="Task not found")
     uid = _current_user_id(user)
+    self_ids = await _user_id_aliases(user)
     is_admin = user.get("role") in ("admin", "super_admin")
     if not is_admin:
         managed = await get_managed_user_ids(uid)
-        allowed = set([uid] + managed)
+        allowed = set(self_ids + managed)
         if t.get("assigned_to") not in allowed and t.get("assigned_by") not in allowed:
             raise HTTPException(status_code=403, detail="Access denied.")
     return await _enrich_task(t)
@@ -654,12 +688,13 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
         raise HTTPException(status_code=404, detail="Task not found")
 
     uid = _current_user_id(user)
+    self_ids = await _user_id_aliases(user)
     is_admin = user.get("role") in ("admin", "super_admin")
 
     # Authorize task edit: must be admin, task creator, assignee, or manager of assignee/creator
     if not is_admin:
         managed = await get_managed_user_ids(uid)
-        allowed = set([uid] + managed)
+        allowed = set(self_ids + managed)
         if t.get("assigned_to") not in allowed and t.get("assigned_by") not in allowed:
             raise HTTPException(status_code=403, detail="Access denied.")
 
@@ -773,8 +808,9 @@ async def submit_task(task_id: str, user: dict = Depends(get_current_user)):
     t = await db.tasks.find_one({"id": task_id})
     if not t:
         raise HTTPException(status_code=404, detail="Task not found")
-    uid = _current_user_id(user)
-    if uid != t.get("assigned_to") and user.get("role") != "admin":
+    self_ids = await _user_id_aliases(user)
+    is_admin = user.get("role") in ("admin", "super_admin")
+    if t.get("assigned_to") not in self_ids and not is_admin:
         raise HTTPException(status_code=403, detail="Only the assignee can submit this task")
     await db.tasks.update_one({"id": task_id}, {"$set": {"status": "pending_approval"}})
     t = await db.tasks.find_one({"id": task_id})
@@ -796,9 +832,9 @@ async def approve_task(task_id: str, user: dict = Depends(get_current_user)):
     t = await db.tasks.find_one({"id": task_id})
     if not t:
         raise HTTPException(status_code=404, detail="Task not found")
-    uid = _current_user_id(user)
-    is_admin = user.get("role") == "admin"
-    if not is_admin and uid != t.get("assigned_by"):
+    self_ids = await _user_id_aliases(user)
+    is_admin = user.get("role") in ("admin", "super_admin")
+    if not is_admin and t.get("assigned_by") not in self_ids:
         raise HTTPException(status_code=403, detail="Only the assigner or an admin can approve")
     await db.tasks.update_one(
         {"id": task_id},
@@ -825,9 +861,9 @@ async def reject_task(task_id: str, payload: RejectPayload, user: dict = Depends
     t = await db.tasks.find_one({"id": task_id})
     if not t:
         raise HTTPException(status_code=404, detail="Task not found")
-    uid = _current_user_id(user)
-    is_admin = user.get("role") == "admin"
-    if not is_admin and uid != t.get("assigned_by"):
+    self_ids = await _user_id_aliases(user)
+    is_admin = user.get("role") in ("admin", "super_admin")
+    if not is_admin and t.get("assigned_by") not in self_ids:
         raise HTTPException(status_code=403, detail="Only the assigner or an admin can reject")
     await db.tasks.update_one(
         {"id": task_id},

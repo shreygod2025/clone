@@ -68,7 +68,7 @@ const Avatar = ({ name, size = 'sm' }) => {
 // ── Main page ────────────────────────────────────────────────────────────────
 const AdminTasks = ({ embedded = false }) => {
   const { user, getAuthHeaders } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
   const currentUserId = user?.id;
 
   const [tasks, setTasks] = useState([]);
@@ -108,6 +108,34 @@ const AdminTasks = ({ embedded = false }) => {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Support deep-links from WhatsApp / notifications: /admin/tasks?open=<task_id>
+  useEffect(() => {
+    const openId = searchParams.get('open');
+    if (!openId) return;
+    let cancelled = false;
+    const existing = tasks.find(t => t.id === openId);
+    if (existing) {
+      setDetailTask(existing);
+      const next = new URLSearchParams(searchParams);
+      next.delete('open');
+      setSearchParams(next, { replace: true });
+      return;
+    }
+    fetchClient.get(`${API}/tasks/${encodeURIComponent(openId)}`, { headers: getAuthHeaders() })
+      .then((res) => {
+        if (cancelled || !res?.data) return;
+        setDetailTask(res.data);
+        const next = new URLSearchParams(searchParams);
+        next.delete('open');
+        setSearchParams(next, { replace: true });
+      })
+      .catch(() => {
+        if (!cancelled) toast.error('Could not open linked task');
+      });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, tasks]);
 
   const openCreate = (parent = null) => {
     setSubTaskParent(parent);
@@ -629,6 +657,11 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
               <span className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
                 {task.title}
               </span>
+              {task.parent_task_id && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-medium">
+                  Sub-task
+                </span>
+              )}
               {task.project_name && (
                 <span
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium"

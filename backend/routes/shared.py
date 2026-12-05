@@ -297,26 +297,35 @@ async def get_assignable_users(user: dict) -> list:
     ).sort("name", 1).to_list(100)
 
     seen = set()
+    seen_emails = set()
     result = []
     for u in team_users:
-        if u.get("id") and u["id"] not in seen:
-            seen.add(u["id"])
+        uid_val = u.get("id")
+        em = (u.get("email") or "").strip().lower()
+        if uid_val and uid_val not in seen:
+            seen.add(uid_val)
+            if em:
+                seen_emails.add(em)
             result.append({
-                "id": u["id"],
+                "id": uid_val,
                 "name": u.get("name") or u.get("email"),
                 "email": u.get("email", ""),
                 "role": u.get("role") or u.get("department") or "Team Member",
-                "is_self": u["id"] == uid,
+                "is_self": uid_val == uid,
             })
     for a in admins:
-        if a.get("id") and a["id"] not in seen:
-            seen.add(a["id"])
+        aid_val = a.get("id")
+        em = (a.get("email") or "").strip().lower()
+        if aid_val and aid_val not in seen and (not em or em not in seen_emails):
+            seen.add(aid_val)
+            if em:
+                seen_emails.add(em)
             result.append({
-                "id": a["id"],
+                "id": aid_val,
                 "name": a.get("name") or a.get("email"),
                 "email": a.get("email", ""),
                 "role": a.get("role") or "Admin",
-                "is_self": a["id"] == uid,
+                "is_self": aid_val == uid,
             })
     if uid and uid not in seen:
         result.insert(0, {
