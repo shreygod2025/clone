@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import { ArrowLeft, RefreshCw, GraduationCap, Share2, Copy, Check, Trash2 } from 'lucide-react';
-import { LMSReportBody } from '../../components/LMSReportBody';
+import { LMSReportBody, LmsDownloadControls } from '../../components/LMSReportBody';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
@@ -37,12 +37,18 @@ const LMSSchoolReport = () => {
     try {
       const params = new URLSearchParams();
       if (month && month !== 'all') params.append('month', month);
-      if (selectedClass && selectedClass !== 'all') params.append('class_id', selectedClass);
       const res = await fetchClient.get(
         `${API}/api/schools/${schoolId}/lms-report?${params.toString()}`,
         { headers: getAuthHeaders() }
       );
-      setData(res.data);
+      const payload = res.data;
+      setData(payload);
+      if (
+        selectedClass !== 'all' &&
+        !(payload?.classes || []).some(c => c.class_id === selectedClass)
+      ) {
+        setSelectedClass('all');
+      }
     } catch (err) {
       const msg = err?.response?.data?.detail || 'Failed to load LMS report';
       setError(msg);
@@ -130,7 +136,15 @@ const LMSSchoolReport = () => {
               </h1>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <LmsDownloadControls
+              downloadBaseUrl={`${API}/api/schools/${schoolId}/lms-report/download`}
+              authHeaders={getAuthHeaders()}
+              schoolName={data?.school_name}
+              month={month}
+              selectedClass={selectedClass}
+              disabled={!data?.linked}
+            />
             <button
               onClick={openShareModal}
               disabled={!data?.linked || shareBusy}

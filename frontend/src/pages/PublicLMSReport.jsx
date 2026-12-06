@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { GraduationCap, ShieldCheck } from 'lucide-react';
-import { LMSReportBody } from '../components/LMSReportBody';
+import { LMSReportBody, LmsDownloadControls } from '../components/LMSReportBody';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
@@ -27,11 +27,17 @@ const PublicLMSReport = () => {
     try {
       const params = new URLSearchParams();
       if (month && month !== 'all') params.append('month', month);
-      if (selectedClass && selectedClass !== 'all') params.append('class_id', selectedClass);
       const res = await fetchClient.get(
         `${API}/api/public/lms-report/${token}?${params.toString()}`
       );
-      setData(res.data);
+      const payload = res.data;
+      setData(payload);
+      if (
+        selectedClass !== 'all' &&
+        !(payload?.classes || []).some(c => c.class_id === selectedClass)
+      ) {
+        setSelectedClass('all');
+      }
     } catch (err) {
       const msg = err?.response?.data?.detail || 'This share link is invalid or has been revoked.';
       setError(msg);
@@ -64,9 +70,20 @@ const PublicLMSReport = () => {
               </h1>
             </div>
           </div>
-          <div className="hidden md:flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 font-medium">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Shared securely by OLL
+          <div className="flex items-center gap-2">
+            {data?.linked && (
+              <LmsDownloadControls
+                downloadBaseUrl={`${API}/api/public/lms-report/${token}/download`}
+                schoolName={data?.school_name}
+                month={month}
+                selectedClass={selectedClass}
+                disabled={!data?.linked}
+              />
+            )}
+            <div className="hidden md:flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 font-medium">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Shared securely by OLL
+            </div>
           </div>
         </div>
       </div>

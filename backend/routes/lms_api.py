@@ -13,14 +13,19 @@ What lives here:
   • `GET  /api/schools/{school_id}/lms-report` — enriched, month/class filterable
       classwise track-sheet + teacher list, for the School CRM detail page
 """
+import csv
+import io
 import os
+import re
 import logging
 from typing import Optional, List
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from xml.sax.saxutils import escape as xml_escape
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from database import db
 from routes.auth import get_current_user
@@ -32,14 +37,28 @@ LMS_BASE_URL = os.environ.get("LMS_BASE_URL", "").rstrip("/")
 LMS_API_KEY  = os.environ.get("LMS_API_KEY", "")
 
 
+def _is_admin(user: Optional[dict]) -> bool:
+    return (user or {}).get("role") in ("admin", "super_admin")
+
+
+def _lms_base_url() -> str:
+    return (LMS_BASE_URL or os.environ.get("LMS_BASE_URL", "")).rstrip("/")
+
+
+def _lms_api_key() -> str:
+    return LMS_API_KEY or os.environ.get("LMS_API_KEY", "")
+
+
 def _headers():
-    return {"X-API-Key": LMS_API_KEY, "Content-Type": "application/json"}
+    return {"X-API-Key": _lms_api_key(), "Content-Type": "application/json"}
 
 
 async def _lms_get(path: str, params: dict | None = None, client: Optional[httpx.AsyncClient] = None):
-    if not LMS_BASE_URL or not LMS_API_KEY:
+    base_url = _lms_base_url()
+    api_key = _lms_api_key()
+    if not base_url or not api_key:
         raise HTTPException(status_code=500, detail="LMS is not configured on the server")
-    url = f"{LMS_BASE_URL}{path}"
+    url = f"{base_url}{path}"
     if client is not None:
         r = await client.get(url, headers=_headers(), params=params)
     else:
@@ -97,7 +116,7 @@ async def _run_lms_import() -> dict:
             continue
 
         match = await db.school_inquiries.find_one(
-            {"school_name": {"$regex": f"^{name.strip()}$", "$options": "i"}},
+            {"school_name": {"$regex": f"^{re.escape(name.strip())}$", "$options": "i"}},
             {"_id": 0, "id": 1},
         )
         if match:
@@ -391,7 +410,7 @@ async def run_lms_sync_scheduled():
 @router.post("/lms/import-schools")
 async def import_lms_schools(user: dict = Depends(get_current_user)):
     """Manual trigger — same logic as the 6PM IST daily cron. Admin only."""
-    if user.get("role") != "admin":
+    if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
     return await _run_lms_import()
 
@@ -404,13 +423,110 @@ async def lms_sync_status(user: dict = Depends(get_current_user)):
 
 
 # ── Per-school report ────────────────────────────────────────────────────────
+IST = timezone(timedelta(hours=5, minutes=30))
+_MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+_MONTH_LONG = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+
+def _fmt_month_label(ym: str, long: bool = False) -> str:
+    try:
+        y, m = ym.split("-")
+        idx = int(m) - 1
+        if 0 <= idx < 12:
+            name = _MONTH_LONG[idx] if long else _MONTH_SHORT[idx]
+            return f"{name} {y}"
+    except Exception:
+        pass
+    return ym
+
+
+def _last_n_months(n: int, ref_dt: Optional[datetime] = None) -> list[str]:
+    """Return `n` consecutive YYYY-MM strings ending with `ref_dt`'s month (IST)."""
+    now = ref_dt or datetime.now(IST)
+    y, m = now.year, now.month
+    out: list[str] = []
+    for i in range(n - 1, -1, -1):
+        total = y * 12 + (m - 1) - i
+        yy, mm = divmod(total, 12)
+        out.append(f"{yy:04d}-{mm + 1:02d}")
+    return out
+
+
+def _resolve_period_filter(
+    month: Optional[str],
+    months: Optional[int] = None,
+    ref_dt: Optional[datetime] = None,
+) -> dict:
+    """Resolve `month` ('all', 'last_6_months'/'6m', 'YYYY-MM') or `months` (int)
+    into normalized filter metadata."""
+    raw = (month or "").strip()
+    low = raw.lower()
+
+    if months is not None and months >= 1:
+        ordered = _last_n_months(months, ref_dt=ref_dt)
+        label = (
+            f"Last {months} Months ({_fmt_month_label(ordered[0])} – {_fmt_month_label(ordered[-1])})"
+            if months > 1 else _fmt_month_label(ordered[0], long=True)
+        )
+        return {
+            "single_month": ordered[0] if months == 1 else None,
+            "allowed_months": set(ordered),
+            "ordered_months": ordered,
+            "period_key": f"last_{months}_months" if months > 1 else ordered[0],
+            "period_label": label,
+            "months_count": months,
+        }
+
+    if low in ("last_6_months", "6m", "last6months", "last-6-months"):
+        ordered = _last_n_months(6, ref_dt=ref_dt)
+        return {
+            "single_month": None,
+            "allowed_months": set(ordered),
+            "ordered_months": ordered,
+            "period_key": "last_6_months",
+            "period_label": f"Last 6 Months ({_fmt_month_label(ordered[0])} – {_fmt_month_label(ordered[-1])})",
+            "months_count": 6,
+        }
+
+    if low in ("", "all"):
+        return {
+            "single_month": None,
+            "allowed_months": None,
+            "ordered_months": [],
+            "period_key": "all",
+            "period_label": "All Months",
+            "months_count": None,
+        }
+
+    if not re.fullmatch(r"\d{4}-\d{2}", raw):
+        raise HTTPException(status_code=400, detail="Invalid month filter; expected YYYY-MM, 'all', or 'last_6_months'")
+
+    return {
+        "single_month": raw,
+        "allowed_months": {raw},
+        "ordered_months": [raw],
+        "period_key": raw,
+        "period_label": _fmt_month_label(raw, long=True),
+        "months_count": 1,
+    }
+
+
+def _safe_slug(text: str, fallback: str = "school") -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", (text or "").strip()).strip("-").lower()
+    return cleaned[:60] or fallback
+
+
 async def _build_school_lms_report(
     school: dict,
     month: Optional[str],
     class_id: Optional[str],
+    months: Optional[int] = None,
 ):
-    """Shared builder used by the admin (auth) and public (share-token) endpoints.
-    `school` must contain `id`, `school_name`, `lms_school_id`.
+    """Shared builder used by the admin (auth), public (share-token), and
+    download (PDF/CSV) endpoints. `school` must contain `id`, `school_name`, `lms_school_id`.
     """
     school_id = school.get("id")
     lms_id = school.get("lms_school_id")
@@ -422,18 +538,18 @@ async def _build_school_lms_report(
             "note": "This school is not linked to the LMS. Run 'Import LMS Schools' or set lms_school_id manually.",
         }
 
-    # Normalise month filter — treat 'all' / empty as unrestricted
-    month_filter = (month or "").strip()
-    if month_filter.lower() in ("", "all"):
-        month_filter = None
+    period = _resolve_period_filter(month, months=months)
+    single_month = period["single_month"]
+    allowed_months = period["allowed_months"]
+    ordered_months = period["ordered_months"]
 
     async with httpx.AsyncClient(timeout=25, limits=httpx.Limits(max_connections=10, max_keepalive_connections=5)) as client:
         # Parallel fetch: school report + track sheet.
         # /reports may 404 for schools that only exist in the track-sheet — we tolerate that.
         import asyncio
         params = {"school_id": lms_id}
-        if month_filter:
-            params["month"] = month_filter
+        if single_month:
+            params["month"] = single_month
         report_task = _lms_get(f"/external/schools/{lms_id}/reports", client=client)
         track_task = _lms_get("/external/track-sheet", params=params, client=client)
         report_raw, track = await asyncio.gather(report_task, track_task, return_exceptions=True)
@@ -447,21 +563,22 @@ async def _build_school_lms_report(
     if isinstance(track, Exception):
         raise track
 
-    rows = track if isinstance(track, list) else (track.get("data") or track.get("rows") or [])
-    # Trust the client-side filter too (some servers ignore `month` param).
-    if month_filter:
-        rows = [r for r in rows if (r.get("date") or "")[:7] == month_filter]
-    if class_id:
-        rows = [r for r in rows if r.get("class_id") == class_id]
+    raw_rows = track if isinstance(track, list) else (track.get("data") or track.get("rows") or [])
 
     # Available months (for the frontend dropdown) — derived from an
-    # UNFILTERED track fetch (small extra call, but gives an accurate month picker).
-    if month_filter or class_id:
+    # UNFILTERED track fetch when a filter narrowed upstream results.
+    if single_month:
         async with httpx.AsyncClient(timeout=25) as client:
             all_track = await _lms_get("/external/track-sheet", params={"school_id": lms_id}, client=client)
         all_rows = all_track if isinstance(all_track, list) else (all_track.get("data") or all_track.get("rows") or [])
     else:
-        all_rows = rows
+        all_rows = raw_rows
+
+    rows = raw_rows
+    if allowed_months is not None:
+        rows = [r for r in rows if (r.get("date") or "")[:7] in allowed_months]
+    if class_id:
+        rows = [r for r in rows if r.get("class_id") == class_id]
 
     months_set: set[str] = set()
     for r in all_rows:
@@ -471,16 +588,15 @@ async def _build_school_lms_report(
     available_months = sorted(months_set, reverse=True)
 
     # Group filtered rows by class.
-    # We also build a class_name lookup from the UNFILTERED rows so a class
-    # keeps its readable name even if the current filter hides its sessions
-    # or the LMS /reports endpoint (`classes_meta`) is unavailable.
-    classes_meta = {c["id"]: c for c in (report.get("classes") or [])}
+    # Also build class_name lookup from UNFILTERED rows so classes keep readable names.
+    classes_meta = {c["id"]: c for c in (report.get("classes") or []) if c.get("id")}
     class_name_from_rows: dict[str, str] = {}
     for r in all_rows:
         cid = r.get("class_id")
         cname = r.get("class_name") or r.get("class") or r.get("classroom_name")
         if cid and cname and cid not in class_name_from_rows:
             class_name_from_rows[cid] = cname
+
     grouped: dict[str, list] = defaultdict(list)
     for r in rows:
         cid = r.get("class_id") or "_none"
@@ -510,6 +626,8 @@ async def _build_school_lms_report(
     classes_out: list = []
     for cid, sessions in grouped.items():
         meta = classes_meta.get(cid, {})
+        pcts = [float(s["percentage"]) for s in sessions if s.get("percentage") is not None]
+        avg_pct = round(sum(pcts) / len(pcts), 1) if pcts else 0.0
         classes_out.append({
             "class_id": cid,
             "class_name": (
@@ -523,45 +641,123 @@ async def _build_school_lms_report(
             "avg_xp": meta.get("avg_xp"),
             "completed_projects": meta.get("completed_projects"),
             "session_count": len(sessions),
+            "avg_completion": avg_pct,
             "sessions": sessions,
         })
-    # Include empty classes from report (so they still show in the class list even
-    # if there are no track sheet entries in the current filter)
+
+    # Include empty classes only when viewing unfiltered school report (or when specifically requested by class_id)
     seen_ids = {c["class_id"] for c in classes_out}
-    for c in (report.get("classes") or []):
-        if c["id"] not in seen_ids:
+    if allowed_months is None:
+        for c in (report.get("classes") or []):
+            cid = c.get("id")
+            if not cid or cid in seen_ids:
+                continue
+            if class_id and cid != class_id:
+                continue
             classes_out.append({
-                "class_id": c["id"],
+                "class_id": cid,
                 "class_name": c.get("name"),
                 "student_count": c.get("student_count"),
                 "total_xp": c.get("total_xp"),
                 "avg_xp": c.get("avg_xp"),
                 "completed_projects": c.get("completed_projects"),
                 "session_count": 0,
+                "avg_completion": 0.0,
                 "sessions": [],
             })
-    classes_out.sort(key=lambda c: c["class_name"] or "")
+    classes_out.sort(key=lambda c: (c["class_name"] or "").lower())
 
-    # If the LMS `/reports` endpoint didn't return teachers/summary (e.g., a
-    # track-sheet-only school), synthesize them from the rows we DO have.
-    teachers = report.get("teachers") or []
-    if not teachers:
-        seen_ed = {}
-        for r in all_rows:
-            eid = r.get("educator_id")
-            if eid and eid not in seen_ed:
-                seen_ed[eid] = {"id": eid, "name": r.get("educator_name"), "is_oll_teacher": r.get("is_oll_teacher")}
+    # Teachers: reflect active educators in filtered rows when period/class filtered,
+    # enriching from report.get("teachers") metadata where available.
+    report_teachers = report.get("teachers") or []
+    report_teachers_by_id = {t.get("id"): t for t in report_teachers if t.get("id")}
+    is_filtered = (allowed_months is not None) or bool(class_id)
+
+    if is_filtered:
+        seen_ed: dict[str, dict] = {}
+        for r in rows:
+            eid = r.get("educator_id") or r.get("educator_name")
+            if not eid or eid in seen_ed:
+                continue
+            meta_t = report_teachers_by_id.get(r.get("educator_id"), {})
+            seen_ed[eid] = {
+                **meta_t,
+                "id": r.get("educator_id") or eid,
+                "name": r.get("educator_name") or meta_t.get("name"),
+                "is_oll_teacher": r.get("is_oll_teacher") if r.get("is_oll_teacher") is not None else meta_t.get("is_oll_teacher"),
+            }
         teachers = list(seen_ed.values())
+    else:
+        teachers = report_teachers
+        if not teachers:
+            seen_ed = {}
+            for r in all_rows:
+                eid = r.get("educator_id") or r.get("educator_name")
+                if eid and eid not in seen_ed:
+                    seen_ed[eid] = {
+                        "id": r.get("educator_id") or eid,
+                        "name": r.get("educator_name"),
+                        "is_oll_teacher": r.get("is_oll_teacher"),
+                    }
+            teachers = list(seen_ed.values())
 
-    summary = report.get("summary") or {}
-    if not summary:
-        class_ids = {r.get("class_id") for r in all_rows if r.get("class_id")}
+    all_pcts = [float(r["percentage"]) for r in rows if r.get("percentage") is not None]
+    avg_completion = round(sum(all_pcts) / len(all_pcts), 1) if all_pcts else 0.0
+
+    raw_summary = report.get("summary") or {}
+    if is_filtered:
         summary = {
-            "total_classes": len(class_ids),
-            "total_students": 0,
+            "total_classes": len(classes_out),
+            "total_students": (
+                sum((c.get("student_count") or 0) for c in classes_out)
+                if class_id else (raw_summary.get("total_students") or 0)
+            ),
             "total_teachers": len(teachers),
-            "total_xp": 0,
+            "total_xp": (
+                sum((c.get("total_xp") or 0) for c in classes_out)
+                if class_id else (raw_summary.get("total_xp") or 0)
+            ),
+            "total_sessions": len(rows),
+            "avg_completion": avg_completion,
         }
+    else:
+        if raw_summary:
+            summary = {
+                **raw_summary,
+                "total_sessions": len(rows),
+                "avg_completion": avg_completion,
+            }
+        else:
+            class_ids = {r.get("class_id") for r in all_rows if r.get("class_id")}
+            summary = {
+                "total_classes": len(class_ids),
+                "total_students": 0,
+                "total_teachers": len(teachers),
+                "total_xp": 0,
+                "total_sessions": len(rows),
+                "avg_completion": avg_completion,
+            }
+
+    # Month-by-month breakdown (especially informative for 6-month & All-month exports)
+    by_month_rows: dict[str, list] = defaultdict(list)
+    for r in rows:
+        ym = (r.get("date") or "")[:7]
+        if len(ym) == 7:
+            by_month_rows[ym].append(r)
+
+    month_keys = ordered_months if ordered_months else sorted(by_month_rows.keys())
+    monthly_breakdown = []
+    for ym in month_keys:
+        m_rows = by_month_rows.get(ym, [])
+        m_pcts = [float(x["percentage"]) for x in m_rows if x.get("percentage") is not None]
+        monthly_breakdown.append({
+            "month": ym,
+            "label": _fmt_month_label(ym),
+            "sessions": len(m_rows),
+            "classes_count": len({x.get("class_id") for x in m_rows if x.get("class_id")}),
+            "educators_count": len({(x.get("educator_id") or x.get("educator_name")) for x in m_rows if (x.get("educator_id") or x.get("educator_name"))}),
+            "avg_completion": round(sum(m_pcts) / len(m_pcts), 1) if m_pcts else 0.0,
+        })
 
     return {
         "school_id": school_id,
@@ -572,9 +768,14 @@ async def _build_school_lms_report(
         "teachers": teachers,
         "students": report.get("students") or [],
         "classes": classes_out,
+        "monthly_breakdown": monthly_breakdown,
         "filters": {
             "available_months": available_months,
-            "selected_month": month_filter,
+            "selected_month": single_month,
+            "selected_period": period["period_key"],
+            "selected_months": ordered_months,
+            "months_count": period["months_count"],
+            "period_label": period["period_label"],
             "selected_class_id": class_id,
         },
         "meta": {
@@ -583,11 +784,276 @@ async def _build_school_lms_report(
     }
 
 
+def _build_lms_report_csv(report: dict) -> str:
+    """Render an LMS report payload as a UTF-8 CSV document with BOM."""
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    w = csv.writer(buf)
+
+    filters = report.get("filters") or {}
+    summary = report.get("summary") or {}
+    w.writerow(["OLL School LMS Report"])
+    w.writerow(["School", report.get("school_name") or ""])
+    w.writerow(["Period", filters.get("period_label") or "All Months"])
+    w.writerow(["Generated At (UTC)", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")])
+    w.writerow([])
+
+    w.writerow(["Summary"])
+    w.writerow(["Total Sessions", "Active Classes", "Students", "Teachers", "Avg Completion (%)", "Total XP"])
+    w.writerow([
+        summary.get("total_sessions", 0),
+        summary.get("total_classes", 0),
+        summary.get("total_students", 0),
+        summary.get("total_teachers", 0),
+        summary.get("avg_completion", 0),
+        summary.get("total_xp", 0),
+    ])
+    w.writerow([])
+
+    monthly = report.get("monthly_breakdown") or []
+    if monthly:
+        w.writerow(["Month-by-Month Breakdown"])
+        w.writerow(["Month", "Label", "Sessions", "Active Classes", "Educators", "Avg Completion (%)"])
+        for m in monthly:
+            w.writerow([
+                m.get("month", ""),
+                m.get("label", ""),
+                m.get("sessions", 0),
+                m.get("classes_count", 0),
+                m.get("educators_count", 0),
+                m.get("avg_completion", 0),
+            ])
+        w.writerow([])
+
+    w.writerow(["Class-wise Sessions"])
+    w.writerow([
+        "Month", "Date", "Class", "Topic / Activity", "Project", "Session Type",
+        "Educator", "OLL Teacher", "% Complete", "Engagement", "Pace",
+        "Difficulty", "Kit Issues", "Teacher Feedback",
+    ])
+    for cls in (report.get("classes") or []):
+        cname = cls.get("class_name") or cls.get("class_id") or ""
+        for s in (cls.get("sessions") or []):
+            d_str = s.get("date") or ""
+            w.writerow([
+                d_str[:7],
+                d_str[:10] if len(d_str) >= 10 else d_str,
+                cname,
+                s.get("topic") or "",
+                s.get("project_name") or "",
+                s.get("session_type") or "",
+                s.get("educator_name") or "",
+                "Yes" if s.get("is_oll_teacher") else "No",
+                s.get("percentage") if s.get("percentage") is not None else "",
+                s.get("student_engagement") or "",
+                s.get("session_pace") or "",
+                s.get("project_difficulty") or "",
+                s.get("kit_issues") or "",
+                s.get("notes") or "",
+            ])
+    return buf.getvalue()
+
+
+def _build_lms_report_pdf(report: dict) -> bytes:
+    """Render an LMS school report dict into a branded A4 PDF using ReportLab."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
+    OLL_NAVY = colors.HexColor("#0A1F44")
+    INDIGO = colors.HexColor("#4F46E5")
+    MUTED = colors.HexColor("#64748B")
+    LIGHT_BG = colors.HexColor("#F1F5F9")
+    BORDER = colors.HexColor("#E2E8F0")
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4,
+        leftMargin=14 * mm, rightMargin=14 * mm,
+        topMargin=14 * mm, bottomMargin=14 * mm,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "LmsTitle", parent=styles["Heading1"],
+        textColor=OLL_NAVY, fontSize=18, leading=22, spaceAfter=3, fontName="Helvetica-Bold",
+    )
+    sub_style = ParagraphStyle(
+        "LmsSub", parent=styles["Normal"],
+        textColor=MUTED, fontSize=9.5, leading=13, spaceAfter=10,
+    )
+    h2_style = ParagraphStyle(
+        "LmsH2", parent=styles["Heading2"],
+        textColor=OLL_NAVY, fontSize=12, leading=15, spaceBefore=12, spaceAfter=6, fontName="Helvetica-Bold",
+    )
+    h3_style = ParagraphStyle(
+        "LmsH3", parent=styles["Heading3"],
+        textColor=INDIGO, fontSize=10.5, leading=14, spaceBefore=10, spaceAfter=4, fontName="Helvetica-Bold",
+    )
+    body = ParagraphStyle("LmsBody", parent=styles["Normal"], fontSize=9, leading=12)
+    cell_style = ParagraphStyle("LmsCell", parent=styles["Normal"], fontSize=8, leading=10.5, textColor=colors.HexColor("#1E293B"))
+    cell_muted = ParagraphStyle("LmsCellMuted", parent=styles["Normal"], fontSize=7.5, leading=10, textColor=MUTED)
+
+    filters = report.get("filters") or {}
+    summary = report.get("summary") or {}
+    school_name = xml_escape(report.get("school_name") or "School")
+    period_label = xml_escape(filters.get("period_label") or "All Months")
+    generated_at = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+
+    story: list = []
+    story.append(Paragraph("OLL School LMS Progress Report", title_style))
+    story.append(Paragraph(
+        f"<b>{school_name}</b> &nbsp;·&nbsp; <b>Period:</b> {period_label} &nbsp;·&nbsp; Generated: {xml_escape(generated_at)}",
+        sub_style,
+    ))
+
+    # Summary KPIs table
+    sum_rows = [
+        ["Sessions", "Classes", "Students", "Teachers", "Avg Completion", "Total XP"],
+        [
+            str(summary.get("total_sessions", 0)),
+            str(summary.get("total_classes", 0)),
+            str(summary.get("total_students", 0)),
+            str(summary.get("total_teachers", 0)),
+            f"{summary.get('avg_completion', 0)}%",
+            f"{(summary.get('total_xp') or 0):,}" if isinstance(summary.get("total_xp"), (int, float)) else str(summary.get("total_xp") or 0),
+        ],
+    ]
+    sum_tbl = Table(sum_rows, colWidths=[28 * mm, 28 * mm, 28 * mm, 28 * mm, 36 * mm, 34 * mm])
+    sum_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), OLL_NAVY),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 8.5),
+        ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 1), (-1, 1), 11),
+        ("TEXTCOLOR", (0, 1), (-1, 1), OLL_NAVY),
+        ("BACKGROUND", (0, 1), (-1, 1), LIGHT_BG),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(sum_tbl)
+
+    # Monthly breakdown
+    monthly = report.get("monthly_breakdown") or []
+    if monthly:
+        story.append(Paragraph("Month-by-Month Summary", h2_style))
+        m_data = [["Month", "Sessions", "Active Classes", "Educators", "Avg Completion"]] + [
+            [
+                m.get("label") or m.get("month") or "",
+                str(m.get("sessions", 0)),
+                str(m.get("classes_count", 0)),
+                str(m.get("educators_count", 0)),
+                f"{m.get('avg_completion', 0)}%",
+            ]
+            for m in monthly
+        ]
+        m_tbl = Table(m_data, colWidths=[46 * mm, 32 * mm, 34 * mm, 32 * mm, 38 * mm], repeatRows=1)
+        m_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), INDIGO),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(m_tbl)
+
+    # Teachers
+    teachers = report.get("teachers") or []
+    if teachers:
+        story.append(Paragraph(f"Educators ({len(teachers)})", h2_style))
+        names = ", ".join(xml_escape(t.get("name") or t.get("username") or "Educator") for t in teachers)
+        story.append(Paragraph(names, body))
+
+    # Class-wise track sheet
+    classes = report.get("classes") or []
+    story.append(Paragraph("Class-wise Track Sheet", h2_style))
+    if not classes or all((c.get("session_count") or 0) == 0 for c in classes):
+        story.append(Paragraph("<i><font color='#64748b'>No LMS sessions recorded for the selected period.</font></i>", body))
+    else:
+        for cls in classes:
+            sessions = cls.get("sessions") or []
+            if not sessions:
+                continue
+            cname = xml_escape(cls.get("class_name") or cls.get("class_id") or "Class")
+            meta_parts = [f"{len(sessions)} sessions"]
+            if cls.get("student_count") is not None:
+                meta_parts.append(f"{cls['student_count']} students")
+            if cls.get("avg_completion") is not None:
+                meta_parts.append(f"Avg {cls['avg_completion']}%")
+            story.append(Paragraph(f"{cname} &nbsp;<font color='#64748B' size='8.5'>({' · '.join(meta_parts)})</font>", h3_style))
+
+            rows_tbl = [["Date", "Topic / Project", "Educator", "%", "Feedback / Observations"]]
+            for s in sessions:
+                d_raw = (s.get("date") or "")[:10]
+                topic = xml_escape(s.get("topic") or "—")
+                proj = xml_escape(s.get("project_name") or "")
+                topic_html = f"<b>{topic}</b>" + (f"<br/><font color='#64748B' size='7'>{proj}</font>" if proj else "")
+                ed = xml_escape(s.get("educator_name") or "—")
+                pct = f"{float(s.get('percentage') or 0):.0f}%"
+
+                fb_bits = []
+                if s.get("notes"):
+                    fb_bits.append(xml_escape(str(s["notes"])))
+                tags = []
+                if s.get("student_engagement"):
+                    tags.append(f"Engagement: {xml_escape(str(s['student_engagement']))}")
+                if s.get("session_pace"):
+                    tags.append(f"Pace: {xml_escape(str(s['session_pace']))}")
+                if s.get("kit_issues") and str(s.get("kit_issues")).lower() != "none":
+                    tags.append(f"Kit: {xml_escape(str(s['kit_issues']))}")
+                if tags:
+                    fb_bits.append(f"<font color='#64748B' size='7'>{' · '.join(tags)}</font>")
+                fb_html = "<br/>".join(fb_bits) if fb_bits else "—"
+
+                rows_tbl.append([
+                    Paragraph(xml_escape(d_raw or "—"), cell_style),
+                    Paragraph(topic_html, cell_style),
+                    Paragraph(ed, cell_style),
+                    Paragraph(pct, cell_style),
+                    Paragraph(fb_html, cell_muted if not s.get("notes") else cell_style),
+                ])
+
+            c_tbl = Table(rows_tbl, colWidths=[22 * mm, 52 * mm, 30 * mm, 14 * mm, 64 * mm], repeatRows=1)
+            c_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), OLL_NAVY),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, 0), 8),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("ALIGN", (3, 0), (3, -1), "CENTER"),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("GRID", (0, 0), (-1, -1), 0.25, BORDER),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            story.append(c_tbl)
+
+    story.append(Spacer(1, 14))
+    story.append(Paragraph(
+        f"<font color='#94A3B8' size='8'>Powered by OLL — Skills for All · {xml_escape(generated_at)}</font>",
+        body,
+    ))
+    doc.build(story)
+    return buf.getvalue()
+
 
 @router.get("/schools/{school_id}/lms-report")
 async def get_school_lms_report(
     school_id: str,
-    month: Optional[str] = Query(None, description="YYYY-MM · omit or send 'all' for full history"),
+    month: Optional[str] = Query(None, description="YYYY-MM, 'last_6_months', or omit/'all' for full history"),
+    months: Optional[int] = Query(None, ge=1, le=24, description="Rolling N months ending current month (e.g. 6)"),
     class_id: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
@@ -599,7 +1065,45 @@ async def get_school_lms_report(
     )
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
-    return await _build_school_lms_report(school, month, class_id)
+    return await _build_school_lms_report(school, month, class_id, months=months)
+
+
+@router.get("/schools/{school_id}/lms-report/download")
+async def download_school_lms_report(
+    school_id: str,
+    format: str = Query("pdf", pattern="^(pdf|csv)$"),
+    month: Optional[str] = Query(None, description="YYYY-MM, 'last_6_months', or 'all'"),
+    months: Optional[int] = Query(None, ge=1, le=24, description="Rolling N months (e.g. 6)"),
+    class_id: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Download a school's LMS report (monthly, 6-month, or full history) as PDF or CSV."""
+    school = await db.school_inquiries.find_one(
+        {"id": school_id},
+        {"_id": 0, "id": 1, "school_name": 1, "lms_school_id": 1},
+    )
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    report = await _build_school_lms_report(school, month, class_id, months=months)
+    if not report.get("linked"):
+        raise HTTPException(status_code=400, detail="School is not linked to the LMS")
+
+    slug = _safe_slug(report.get("school_name") or school_id)
+    period_slug = _safe_slug((report.get("filters") or {}).get("selected_period") or "all", "all")
+    ext = format.lower()
+    filename = f"{slug}-lms-report-{period_slug}.{ext}"
+
+    if ext == "csv":
+        return Response(
+            content=_build_lms_report_csv(report).encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    return Response(
+        content=_build_lms_report_pdf(report),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ── Public shareable LMS report ─────────────────────────────────────────────
@@ -614,7 +1118,7 @@ async def create_lms_report_share_link(
     """Create (or return the existing) share token for this school's LMS
     report. Anyone with the token can view the report via
     `/api/public/lms-report/{token}` (no auth). Admin only."""
-    if user.get("role") != "admin":
+    if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
 
     school = await db.school_inquiries.find_one(
@@ -646,7 +1150,7 @@ async def revoke_lms_report_share_link(
     user: dict = Depends(get_current_user),
 ):
     """Revoke the share token so the public link stops working. Admin only."""
-    if user.get("role") != "admin":
+    if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
     res = await db.school_inquiries.update_one(
         {"id": school_id},
@@ -665,6 +1169,7 @@ async def revoke_lms_report_share_link(
 async def public_lms_report(
     token: str,
     month: Optional[str] = Query(None),
+    months: Optional[int] = Query(None, ge=1, le=24),
     class_id: Optional[str] = None,
 ):
     """PUBLIC (no auth) — Anyone with a valid share token can view this
@@ -677,7 +1182,46 @@ async def public_lms_report(
     )
     if not school:
         raise HTTPException(status_code=404, detail="Share link not found or revoked")
-    return await _build_school_lms_report(school, month, class_id)
+    return await _build_school_lms_report(school, month, class_id, months=months)
+
+
+@router.get("/public/lms-report/{token}/download")
+async def download_public_lms_report(
+    token: str,
+    format: str = Query("pdf", pattern="^(pdf|csv)$"),
+    month: Optional[str] = Query(None),
+    months: Optional[int] = Query(None, ge=1, le=24),
+    class_id: Optional[str] = None,
+):
+    """PUBLIC (no auth) — Download PDF/CSV for a shared LMS report."""
+    if not token or len(token) < 20:
+        raise HTTPException(status_code=404, detail="Invalid share link")
+    school = await db.school_inquiries.find_one(
+        {"lms_report_share_token": token},
+        {"_id": 0, "id": 1, "school_name": 1, "lms_school_id": 1},
+    )
+    if not school:
+        raise HTTPException(status_code=404, detail="Share link not found or revoked")
+    report = await _build_school_lms_report(school, month, class_id, months=months)
+    if not report.get("linked"):
+        raise HTTPException(status_code=400, detail="School is not linked to the LMS")
+
+    slug = _safe_slug(report.get("school_name") or school.get("id"))
+    period_slug = _safe_slug((report.get("filters") or {}).get("selected_period") or "all", "all")
+    ext = format.lower()
+    filename = f"{slug}-lms-report-{period_slug}.{ext}"
+
+    if ext == "csv":
+        return Response(
+            content=_build_lms_report_csv(report).encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    return Response(
+        content=_build_lms_report_pdf(report),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 
@@ -712,7 +1256,7 @@ async def get_lms_school_users(
     ADMIN ONLY — plaintext credentials must not be readable by lower-privilege
     staff roles (security review SEC-002).
     """
-    if user.get("role") != "admin":
+    if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
     logger.info(
         "[LMS-CRED-LOOKUP] user=%s school=%s role_filter=%s q=%s",
@@ -843,7 +1387,7 @@ async def run_lms_feedback_sync_scheduled():
 @router.post("/lms/sync-feedback")
 async def sync_lms_feedback(user: dict = Depends(get_current_user)):
     """Manual trigger — same logic as the daily 6 PM IST cron. Admin only."""
-    if user.get("role") != "admin":
+    if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
     return await _sync_lms_feedback()
 
