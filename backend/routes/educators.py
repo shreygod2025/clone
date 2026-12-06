@@ -157,6 +157,11 @@ class EducatorApplication(BaseModel):
     certificate_generated: str = ""   # str, not bool — stores URL or empty string
     documents_verified: bool = False
     documents_verified_at: Optional[str] = None
+    lms_teacher_id: str = ""
+    lms_teacher_username: str = ""
+    lms_training_requested: bool = False
+    lms_training_email_sent: bool = False
+    lms_training_email_sent_at: Optional[str] = None
 
     # Availability toggle
     is_available: bool = True
@@ -179,7 +184,8 @@ class EducatorApplication(BaseModel):
             'pan_number', 'pan_document', 'id_verification_document',
             'bank_name', 'account_holder_name', 'account_number', 'ifsc_code',
             'bank_document', 'digital_signature', 'certificate_generated',
-            'status', 'onboarding_date',
+            'status', 'onboarding_date', 'lms_teacher_id', 'lms_teacher_username',
+            'lms_training_email_sent_at',
         ]
         for f in str_fields:
             if values.get(f) is None:
@@ -189,7 +195,8 @@ class EducatorApplication(BaseModel):
             if not isinstance(values.get(f), list):
                 values[f] = []
         bool_fields = ['demo_ready', 'phone_verified', 'contract_accepted',
-                       'id_card_generated', 'documents_verified', 'is_available']
+                       'id_card_generated', 'documents_verified', 'is_available',
+                       'lms_training_requested', 'lms_training_email_sent']
         for f in bool_fields:
             v = values.get(f)
             if v is None or v == "":
@@ -986,6 +993,8 @@ async def get_educator_applications(
             'bank_name', 'account_holder_name', 'account_number', 'ifsc_code', 'bank_document',
             'contract_accepted', 'contract_accepted_at', 'digital_signature',
             'documents_verified', 'documents_verified_at',
+            'lms_teacher_id', 'lms_teacher_username', 'lms_training_requested',
+            'lms_training_email_sent', 'lms_training_email_sent_at',
         ]
         for app in applications:
             onb = onb_by_id.get(app.get("id"))
@@ -1065,7 +1074,9 @@ async def update_educator_application(
                 'aadhar_number', 'aadhar_document', 'pan_number', 'pan_document', 'id_verification_document',
                 'bank_name', 'account_holder_name', 'account_number', 'ifsc_code', 'bank_document',
                 'contract_accepted', 'contract_accepted_at', 'digital_signature',
-                'id_card_generated', 'certificate_generated', 'documents_verified', 'documents_verified_at'
+                'id_card_generated', 'certificate_generated', 'documents_verified', 'documents_verified_at',
+                'lms_teacher_id', 'lms_teacher_username', 'lms_training_requested',
+                'lms_training_email_sent', 'lms_training_email_sent_at',
             ]
             for field in profile_fields:
                 if onboarding.get(field):
@@ -2216,6 +2227,273 @@ async def get_all_onboarding_progress(user: dict = Depends(get_current_user)):
         })
     
     return result
+
+
+# ── LMS App Teacher Training Provisioning ────────────────────────────────────
+_lms_mongo_client = None
+_lms_mongo_url_cached = None
+
+
+def _get_lms_db():
+    """Return Motor database handle for the external LMS app using LMS_DATABASE_URL and LMS_DB_NAME."""
+    global _lms_mongo_client, _lms_mongo_url_cached
+    lms_url = (os.environ.get("LMS_DATABASE_URL") or "").strip()
+    lms_db_name = (os.environ.get("LMS_DB_NAME") or "").strip()
+    if not lms_url or not lms_db_name:
+        raise HTTPException(
+            status_code=500,
+            detail="LMS database is not configured (set LMS_DATABASE_URL and LMS_DB_NAME in backend .env)",
+        )
+    if _lms_mongo_client is None or _lms_mongo_url_cached != lms_url:
+        from motor.motor_asyncio import AsyncIOMotorClient
+        if _lms_mongo_client is not None:
+            try:
+                _lms_mongo_client.close()
+            except Exception:
+                pass
+        _lms_mongo_client = AsyncIOMotorClient(
+            lms_url,
+            serverSelectionTimeoutMS=15000,
+            connectTimeoutMS=15000,
+            socketTimeoutMS=30000,
+        )
+        _lms_mongo_url_cached = lms_url
+    return _lms_mongo_client[lms_db_name]
+
+
+async def _generate_lms_username(lms_db, name: str, email: str) -> str:
+    """Build a unique LMS username matching LMS rules (lowercase alphanumeric + underscore)."""
+    raw_base = re.sub(r"[^a-z0-9]+", "_", (name or "").strip().lower()).strip("_")
+    if len(raw_base) < 3:
+        local = (email or "").split("@")[0].lower()
+        raw_base = re.sub(r"[^a-z0-9]+", "_", local).strip("_") or "educator"
+    base = raw_base[:24]
+    candidate = base
+    suffix = 1
+    while await lms_db.users.find_one(
+        {"username": {"$regex": f"^{re.escape(candidate)}$", "$options": "i"}},
+        {"_id": 1},
+    ):
+        suffix += 1
+        candidate = f"{base[:20]}_{suffix}"
+    return candidate
+
+
+def _generate_lms_password() -> str:
+    """Generate a readable temporary password >= 8 chars for LMS teacher login."""
+    import secrets
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "Oll@" + "".join(secrets.choice(alphabet) for _ in range(6))
+
+
+def _build_lms_new_user_doc(
+    username: str,
+    name: str,
+    email: str,
+    password: str,
+) -> dict:
+    """Build a `new_user` document matching LMS_web_app `User` schema (`role='teacher'`)."""
+    return {
+        "id": str(uuid.uuid4()),
+        "username": username,
+        "email": email,
+        "role": "teacher",
+        "name": name,
+        "password_hash": hash_password(password),
+        "plain_password": password,
+        "class_id": None,
+        "school_id": None,
+        "is_oll_teacher": True,
+        "assigned_school_ids": [],
+        "avatar_url": "https://images.unsplash.com/photo-1678392495605-30ca2b145190?w=200",
+        "xp": 0,
+        "points": 0,
+        "level": 0,
+        "student_level": 0,
+        "daily_streak": 0,
+        "last_mission_completed_date": None,
+        "unlocked_worlds": ["world-1"],
+        "accessories": [],
+        "profile_completed": False,
+        "character_key": None,
+        "character_gender": None,
+        "interests": [],
+        "interests_detailed": [],
+        "hobbies": [],
+        "dream_career": None,
+        "dream_purchase": None,
+        "dream_purchase_detailed": None,
+        "birthday": None,
+        "permissions": [],
+        "allowed_pages": [],
+        "allowed_actions": {},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+async def provision_lms_teacher_user(lms_db, name: str, email: str) -> dict:
+    """Create `new_user` as `teacher` in LMS MongoDB, or reuse existing teacher account for this email."""
+    email_lower = (email or "").strip().lower()
+    if not email_lower:
+        raise HTTPException(status_code=400, detail="Candidate email address is required")
+
+    existing = await lms_db.users.find_one(
+        {"email": {"$regex": f"^{re.escape(email_lower)}$", "$options": "i"}},
+        {"_id": 0},
+    )
+    if existing:
+        existing_role = (existing.get("role") or "").strip().lower()
+        if existing_role != "teacher":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Email {email_lower} is already registered in LMS with role '{existing_role}'",
+            )
+        password = (existing.get("plain_password") or "").strip()
+        if not password:
+            password = _generate_lms_password()
+            await lms_db.users.update_one(
+                {"id": existing["id"]},
+                {"$set": {
+                    "password_hash": hash_password(password),
+                    "plain_password": password,
+                }},
+            )
+        return {
+            "created_new_user": False,
+            "id": existing["id"],
+            "username": existing["username"],
+            "password": password,
+            "email": existing.get("email") or email_lower,
+        }
+
+    username = await _generate_lms_username(lms_db, name, email_lower)
+    password = _generate_lms_password()
+    new_user = _build_lms_new_user_doc(
+        username=username,
+        name=name or username,
+        email=email_lower,
+        password=password,
+    )
+    await lms_db.users.insert_one(dict(new_user))
+    return {
+        "created_new_user": True,
+        "id": new_user["id"],
+        "username": new_user["username"],
+        "password": password,
+        "email": email_lower,
+    }
+
+
+async def _send_teacher_training_email(recipient_email: str, template_data: dict) -> dict:
+    """Send Teacher Training invite email using Gmail SMTP (production) or Resend fallback."""
+    import html as _html
+    template_info = EMAIL_TEMPLATES.get("teacher_training")
+    if not template_info:
+        return {"success": False, "message": "teacher_training template not found"}
+
+    safe_data = {
+        k: (_html.escape(str(v)) if k != "lms_url" else _html.escape(str(v), quote=True))
+        for k, v in template_data.items()
+    }
+    html_content = template_info["template"]
+    for key, value in safe_data.items():
+        html_content = html_content.replace("{" + key + "}", value)
+    subject = template_info["subject"]
+
+    await ensure_resend_api_key()
+    try:
+        from .techfest import _dispatch_email
+        res = await _dispatch_email(
+            recipient_email,
+            subject,
+            html_content,
+            from_addr=SENDER_EMAIL,
+            reply_to="welcome@oll.co",
+        )
+        if res.get("success"):
+            return res
+    except Exception as exc:
+        logger.warning("Teacher training _dispatch_email failed, falling back to shared sender: %s", exc)
+
+    return await send_educator_email(recipient_email, "teacher_training", safe_data)
+
+
+@router.post("/admin/educators/{app_id}/teacher-training")
+async def send_educator_teacher_training(
+    app_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Create candidate as `new_user` (role='teacher') in LMS MongoDB (`LMS_DATABASE_URL` / `LMS_DB_NAME`)
+    and email them their login credentials requesting LMS teacher training."""
+    if user.get("role") not in ["admin", "super_admin", "team_member"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    application = await db.educator_applications.find_one({"id": app_id}, {"_id": 0})
+    if not application:
+        raise HTTPException(status_code=404, detail="Educator candidate not found")
+
+    email = (application.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="Candidate does not have an email address")
+
+    candidate_name = (application.get("name") or application.get("full_name") or email.split("@")[0]).strip()
+    lms_db = _get_lms_db()
+    provisioned = await provision_lms_teacher_user(lms_db, candidate_name, email)
+
+    lms_url = os.environ.get("LMS_APP_URL", "https://lms.oll.co").rstrip("/")
+    email_res = await _send_teacher_training_email(
+        email,
+        {
+            "name": candidate_name,
+            "lms_url": lms_url,
+            "username": provisioned["username"],
+            "email": email,
+            "password": provisioned["password"],
+        },
+    )
+    email_sent = bool(email_res.get("success"))
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    updates = {
+        "lms_teacher_id": provisioned["id"],
+        "lms_teacher_username": provisioned["username"],
+        "lms_training_requested": True,
+        "lms_training_email_sent": email_sent,
+        "updated_at": now_iso,
+    }
+    if email_sent:
+        updates["lms_training_email_sent_at"] = now_iso
+
+    await db.educator_applications.update_one({"id": app_id}, {"$set": updates})
+    await db.educator_onboarding.update_one(
+        {"educator_id": app_id},
+        {"$set": {
+            "lms_teacher_id": provisioned["id"],
+            "lms_teacher_username": provisioned["username"],
+            "lms_training_requested": True,
+            "lms_training_email_sent": email_sent,
+            **({"lms_training_email_sent_at": now_iso} if email_sent else {}),
+            "last_activity": now_iso,
+        }},
+    )
+
+    email_err = email_res.get("message") or email_res.get("resend_error") or email_res.get("gmail_error") or ""
+    return {
+        "success": True,
+        "created_new_user": provisioned["created_new_user"],
+        "lms_teacher_id": provisioned["id"],
+        "username": provisioned["username"],
+        "password": provisioned["password"],
+        "email": email,
+        "lms_url": lms_url,
+        "email_sent": email_sent,
+        "email_error": None if email_sent else email_err,
+        "message": (
+            f"LMS teacher account ready ({provisioned['username']}) and training request emailed to {email}"
+            if email_sent
+            else f"LMS teacher account created ({provisioned['username']}), but email failed: {email_err}"
+        ),
+    }
 
 # ========================
 # EDUCATOR PORTAL ENDPOINTS

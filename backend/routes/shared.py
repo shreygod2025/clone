@@ -796,6 +796,43 @@ EMAIL_TEMPLATES = {
             </div>
         </div>
         """
+    },
+    "teacher_training": {
+        "subject": "Teacher Training Request - Your OLL LMS Login Details",
+        "template": """
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <div style="background: linear-gradient(135deg, #1E3A5F 0%, #4F46E5 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+                <h1 style="color: white; margin: 0; font-size: 26px;">OLL Teacher Training</h1>
+                <p style="color: #e0e7ff; margin: 8px 0 0 0;">Onboarding Step: LMS Teacher Training</p>
+            </div>
+            <div style="background: #ffffff; padding: 30px; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 10px 10px;">
+                <h2 style="color: #1E3A5F; margin-top: 0;">Hello {name},</h2>
+                <p style="color: #444; line-height: 1.6;">
+                    As part of your OLL Educator onboarding, you are requested to take the <strong>Teacher Training</strong> modules on our LMS app.
+                </p>
+                <div style="background: #eef2ff; border: 1px solid #c7d2fe; padding: 20px; border-radius: 8px; margin: 20px 0;">
+                    <h3 style="color: #1E3A5F; margin-top: 0; margin-bottom: 12px;">Your LMS Teacher Login Credentials</h3>
+                    <p style="margin: 6px 0;"><strong>LMS Portal:</strong> <a href="{lms_url}" style="color: #4F46E5;">{lms_url}</a></p>
+                    <p style="margin: 6px 0;"><strong>Role:</strong> Educator / Teacher</p>
+                    <p style="margin: 6px 0;"><strong>Username:</strong> <code style="background:#fff;padding:2px 6px;border-radius:4px;border:1px solid #cbd5e1;">{username}</code></p>
+                    <p style="margin: 6px 0;"><strong>Email:</strong> {email}</p>
+                    <p style="margin: 6px 0;"><strong>Password:</strong> <code style="background:#fff;padding:2px 6px;border-radius:4px;border:1px solid #cbd5e1;">{password}</code></p>
+                </div>
+                <p style="color: #444; line-height: 1.6;">
+                    Please log in using the <strong>Teacher / Educator</strong> portal on <a href="{lms_url}" style="color: #4F46E5;">{lms_url}</a> and complete your Teacher Training modules.
+                </p>
+                <div style="text-align: center; margin: 24px 0;">
+                    <a href="{lms_url}" style="display: inline-block; background: #4F46E5; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold;">
+                        Open LMS &amp; Start Teacher Training
+                    </a>
+                </div>
+                <p style="color: #444; line-height: 1.6;">Best regards,<br><strong>The OLL Team</strong></p>
+            </div>
+            <div style="text-align: center; padding: 20px; color: #888; font-size: 12px;">
+                <p>© 2026 OLL. All rights reserved.</p>
+            </div>
+        </div>
+        """
     }
 }
 

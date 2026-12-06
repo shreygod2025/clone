@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
-import { Search, Eye, Phone, Mail, Calendar, Clock, Plus, ChevronRight, MessageSquare, Archive, CalendarClock, CheckCircle2, User, Users, Briefcase, MapPin, UserPlus, Send, Edit, Save, Video, Star, FileText, X, Download, Copy, Link, Trash2, XCircle, RefreshCw, Sparkles, AlertTriangle, BarChart3, UserMinus, UserCheck, Loader2 } from 'lucide-react';
+import { Search, Eye, Phone, Mail, Calendar, Clock, Plus, ChevronRight, MessageSquare, Archive, CalendarClock, CheckCircle2, User, Users, Briefcase, MapPin, UserPlus, Send, Edit, Save, Video, Star, FileText, X, Download, Copy, Link, Trash2, XCircle, RefreshCw, Sparkles, AlertTriangle, BarChart3, UserMinus, UserCheck, Loader2, GraduationCap } from 'lucide-react';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -66,6 +66,7 @@ const AdminEducators = () => {
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [requirementFilter, setRequirementFilter] = useState(null); // Filter applicants by requirement
   const [sendingReminderId, setSendingReminderId] = useState(null); // for "send reminder now" button
+  const [sendingTrainingId, setSendingTrainingId] = useState(null); // for "Teacher Training" button
   
   // Requirements state
   const [requirements, setRequirements] = useState([]);
@@ -612,6 +613,48 @@ const AdminEducators = () => {
     toast.success('HR Round marked as done. You can now schedule the Technical Demo.');
   };
 
+  const handleTeacherTraining = async (educator) => {
+    if (!educator?.id) return;
+    if (!educator?.email) {
+      toast.error('Candidate does not have an email address on file');
+      return;
+    }
+    setSendingTrainingId(educator.id);
+    try {
+      const res = await fetchClient.post(
+        `${API}/admin/educators/${educator.id}/teacher-training`,
+        {},
+        { headers: getAuthHeaders() }
+      );
+      const data = res.data || {};
+      if (data.email_sent) {
+        toast.success(data.message || `LMS Teacher Training credentials sent to ${data.email}`);
+      } else {
+        toast.warning(data.message || `LMS teacher account created (${data.username}), email delivery failed`);
+      }
+      setViewEducator(prev =>
+        prev && prev.id === educator.id
+          ? {
+              ...prev,
+              lms_teacher_id: data.lms_teacher_id,
+              lms_teacher_username: data.username,
+              lms_training_requested: true,
+              lms_training_email_sent: data.email_sent,
+            }
+          : prev
+      );
+      fetchEducators();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to set up LMS teacher training');
+    } finally {
+      setSendingTrainingId(null);
+    }
+  };
+
+  const handleCommunicationHelper = (educator) => {
+    toast.info(`Communication Helper app is coming soon${educator?.name ? ` (${educator.name})` : ''}`);
+  };
+
   const handleCloseRequirement = async (req) => {
     try {
       const newState = !req.is_active;
@@ -1089,9 +1132,42 @@ const AdminEducators = () => {
           </div>
         );
 
-      case 'onboarded':
+      case 'onboarded': {
+        const trainingBusy = sendingTrainingId === educator.id;
         return (
           <div className="flex gap-1 flex-wrap">
+            <button
+              onClick={() => handleTeacherTraining(educator)}
+              disabled={trainingBusy}
+              title={
+                educator.lms_teacher_username
+                  ? `LMS Teacher: ${educator.lms_teacher_username} — click to resend training email`
+                  : 'Create LMS teacher account and email training credentials'
+              }
+              className={`text-xs px-3 py-1.5 rounded-lg flex items-center gap-1 font-medium disabled:opacity-60 ${
+                educator.lms_training_email_sent
+                  ? 'bg-indigo-100 hover:bg-indigo-200 text-indigo-800 border border-indigo-200'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+              }`}
+              data-testid={`teacher-training-${educator.id}`}
+            >
+              {trainingBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <GraduationCap className="w-3 h-3" />}
+              {trainingBusy
+                ? 'Sending…'
+                : educator.lms_training_email_sent
+                  ? 'Training Sent ✓'
+                  : 'Teacher Training'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCommunicationHelper(educator)}
+              title="Communication Helper app is coming soon"
+              className="text-xs px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 flex items-center gap-1 font-medium"
+              data-testid={`communication-helper-${educator.id}`}
+            >
+              <MessageSquare className="w-3 h-3" />
+              Communication Helper
+            </button>
             <button
               onClick={() => setViewEducator(educator)}
               className="text-xs px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-700 flex items-center gap-1 font-medium"
@@ -1117,6 +1193,7 @@ const AdminEducators = () => {
             </button>
           </div>
         );
+      }
 
       case 'active':
         return (
@@ -2332,6 +2409,53 @@ const AdminEducators = () => {
                       />
                       <Button onClick={handleAddViewComment} size="sm" className="bg-[#1E3A5F]">
                         <Send className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Onboarding Helpers: LMS Teacher Training & Communication Helper */}
+                  <div className="border-t pt-4">
+                    <div className="flex items-center justify-between mb-2">
+                      <h4 className="font-semibold text-[#1E3A5F] flex items-center gap-2">
+                        <GraduationCap className="w-4 h-4" />
+                        Onboarding Training &amp; Helpers
+                      </h4>
+                      {viewEducator.lms_teacher_username && (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          LMS ID: {viewEducator.lms_teacher_username}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={sendingTrainingId === viewEducator.id}
+                        onClick={() => handleTeacherTraining(viewEducator)}
+                        className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
+                        data-testid="modal-teacher-training-btn"
+                      >
+                        {sendingTrainingId === viewEducator.id ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <GraduationCap className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        {sendingTrainingId === viewEducator.id
+                          ? 'Provisioning LMS Teacher…'
+                          : viewEducator.lms_training_email_sent
+                            ? 'Resend Teacher Training (LMS)'
+                            : 'Teacher Training (LMS)'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCommunicationHelper(viewEducator)}
+                        className="text-xs text-slate-600 border-slate-200 hover:bg-slate-50"
+                        data-testid="modal-communication-helper-btn"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 mr-1.5" />
+                        Communication Helper
+                        <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">Soon</span>
                       </Button>
                     </div>
                   </div>
