@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
@@ -12,6 +12,8 @@ const API = process.env.REACT_APP_BACKEND_URL;
 const LMSSchoolReport = () => {
   const { schoolId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const backTarget = `/admin/schools${location.state?.returnSearch || '?tab=leads'}`;
   const { getAuthHeaders } = useAuth();
 
   const [loading, setLoading] = useState(true);
@@ -120,7 +122,7 @@ const LMSSchoolReport = () => {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
-              onClick={() => navigate('/admin/schools')}
+              onClick={() => navigate(backTarget)}
               className="p-2 rounded-lg hover:bg-slate-100 text-slate-600 flex-shrink-0"
               data-testid="lms-report-back-btn"
             >

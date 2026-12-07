@@ -15,7 +15,7 @@ import { format, addDays, startOfDay } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
 import PhoneInput from '../../components/PhoneInput';
 import Papa from 'papaparse';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { generateProposalDocument } from '../../utils/proposalPdfGenerator';
 import SchoolProposalModal from '../../components/admin/SchoolProposalModal';
@@ -776,6 +776,7 @@ const renderOfferingSelectOptions = () =>
 
 const AdminSchoolCRM = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { getAuthHeaders, user } = useAuth();
   const cachedSchoolsInit = getCachedData('/schools/inquiries');
   const [inquiries, setInquiries] = useState(() =>
@@ -788,7 +789,13 @@ const AdminSchoolCRM = () => {
   // hid legitimate matches sitting in a different pipeline stage. Users still
   // get a "Search this stage only" toggle to scope back down.
   const [searchAllStatuses, setSearchAllStatuses] = useState(true);
-  const [activeSection, setActiveSection] = useState('new');
+  const VALID_TABS = ['dashboard', 'leads', 'contacts'];
+  const urlTab = searchParams.get('tab');
+  const urlSection = searchParams.get('section');
+  const [activeTab, setActiveTabState] = useState(() =>
+    VALID_TABS.includes(urlTab) ? urlTab : 'dashboard'
+  );
+  const [activeSection, setActiveSectionState] = useState(() => urlSection || 'new');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
   const [offeringFilter, setOfferingFilter] = useState('all');
@@ -797,11 +804,41 @@ const AdminSchoolCRM = () => {
   const [visibleSchoolCount, setVisibleSchoolCount] = useState(30);
 
   useEffect(() => {
+    const nextTab = searchParams.get('tab');
+    const nextSection = searchParams.get('section');
+    setActiveTabState(VALID_TABS.includes(nextTab) ? nextTab : 'dashboard');
+    if (nextSection) setActiveSectionState(nextSection);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  const setActiveTab = (tabId) => {
+    setActiveTabState(tabId);
+    const next = new URLSearchParams(searchParams);
+    if (tabId === 'dashboard') {
+      next.delete('tab');
+      next.delete('section');
+    } else {
+      next.set('tab', tabId);
+      if (tabId !== 'leads') next.delete('section');
+      else if (activeSection && activeSection !== 'new') next.set('section', activeSection);
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const setActiveSection = (sectionVal) => {
+    setActiveSectionState(sectionVal);
+    if (activeTab === 'leads') {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'leads');
+      if (sectionVal && sectionVal !== 'new') next.set('section', sectionVal);
+      else next.delete('section');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  useEffect(() => {
     setVisibleSchoolCount(30);
   }, [activeSection, searchQuery, assigneeFilter, cityFilter, offeringFilter, sortMode]);
-  
-  // Main Tab State - dashboard, leads, contacts
-  const [activeTab, setActiveTab] = useState('dashboard');
   
   // Contacts Management State
   const [allContacts, setAllContacts] = useState([]);
@@ -5135,9 +5172,12 @@ ${FOOTER}</div></body></html>`
     const reportsTitle = hasLinkedTimetable
       ? 'Session & attendance reports'
       : (hasLmsLink ? 'LMS class-wise track sheet' : 'Link a timetable or LMS to enable reports');
+    const returnSearch = activeSection && activeSection !== 'new'
+      ? `?tab=leads&section=${encodeURIComponent(activeSection)}`
+      : '?tab=leads';
     const reportsButton = (
       <button
-        onClick={() => navigate(reportsPath)}
+        onClick={() => navigate(reportsPath, { state: { returnSearch } })}
         disabled={!hasAnyReport}
         title={reportsTitle}
         className={`text-xs px-2.5 py-1.5 rounded-lg flex items-center gap-1 font-medium ${
@@ -5158,7 +5198,7 @@ ${FOOTER}</div></body></html>`
     // button itself opens the LMS report, so this dedicated shortcut is hidden.
     const lmsReportsButton = (hasLmsLink && hasLinkedTimetable) ? (
       <button
-        onClick={() => navigate(`/admin/schools/${inquiry.id}/lms-report`)}
+        onClick={() => navigate(`/admin/schools/${inquiry.id}/lms-report`, { state: { returnSearch } })}
         title="LMS class-wise track sheet + teachers"
         className="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium"
         data-testid={`lms-report-${inquiry.id}`}
