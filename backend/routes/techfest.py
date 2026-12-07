@@ -7,6 +7,8 @@ Admin:
 """
 import csv
 import io
+import math
+import asyncio
 import re
 import os
 import uuid
@@ -14,7 +16,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional, Literal, List
 
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, BackgroundTasks
+from bson import ObjectId
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, BackgroundTasks, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -556,10 +559,73 @@ async def download_permission_letter(payload: PermissionLetterIn):
     )
 
 
+def _clean_list(values: Optional[List[str]]) -> List[str]:
+    if not values:
+        return []
+    out = []
+    for v in values:
+        s = (v or "").strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def _regex_or(q: Optional[str], fields: List[str]) -> Optional[dict]:
+    needle = (q or "").strip()
+    if not needle:
+        return None
+    pattern = re.escape(needle)
+    return {"$or": [{f: {"$regex": pattern, "$options": "i"}} for f in fields]}
+
+
+def _merge_and(base: dict, clauses: List[Optional[dict]]) -> dict:
+    and_list: List[dict] = []
+    if base:
+        and_list.append(base)
+    for c in clauses:
+        if c:
+            and_list.append(c)
+    if not and_list:
+        return {}
+    if len(and_list) == 1:
+        return and_list[0]
+    return {"$and": and_list}
+
+
+def _paginate_meta(total: int, page: int, limit: int) -> dict:
+    safe_limit = max(1, limit)
+    total_pages = max(1, math.ceil(total / safe_limit)) if total > 0 else 1
+    safe_page = min(max(1, page), total_pages)
+    return {
+        "total": total,
+        "page": safe_page,
+        "limit": safe_limit,
+        "total_pages": total_pages,
+    }
+
+
+async def _distinct_values(collection, base_query: dict, keys: List[str]) -> List[str]:
+    results = await asyncio.gather(*(collection.distinct(k, base_query) for k in keys))
+    vals = set()
+    for arr in results:
+        for v in (arr or []):
+            s = (v or "").strip() if isinstance(v, str) else str(v).strip()
+            if s:
+                vals.add(s)
+    return sorted(vals, key=lambda x: x.lower())
+
+
 @router.get("/admin/techfest/submissions")
 async def list_techfest_submissions(
     zone: Optional[str] = None,
     competition: Optional[str] = None,
+    age_category: Optional[str] = None,
+    review_status: Optional[str] = None,
+    q: Optional[str] = None,
+    sort: str = "newest",
+    page: Optional[int] = None,
+    limit: int = 50,
+    ids_only: bool = False,
     user: dict = Depends(get_current_user),
 ):
     # Same "admin or team member with email" gate used elsewhere.
@@ -567,29 +633,102 @@ async def list_techfest_submissions(
         raise HTTPException(status_code=403, detail="Access denied")
     # Duplicates are computed across ALL submissions (any category) — the
     # earliest entry per Team ID / Competition ID is the original.
+    # Project only the 3 fields needed so we don't load full docs into memory.
     first_seen: dict[str, str] = {}
-    all_docs = []
-    async for doc in db.techfest_submissions.find({}).sort("created_at", 1).limit(10000):
-        doc["_id"] = str(doc["_id"])
+    dup_map: dict[str, str] = {}
+    dup_oids: List[ObjectId] = []
+    total_all = 0
+    async for meta_doc in db.techfest_submissions.find(
+        {}, {"_id": 1, "team_id": 1, "competition_id": 1}
+    ).sort("created_at", 1):
+        total_all += 1
+        sid = str(meta_doc["_id"])
         dup_of = None
         for field in ("team_id", "competition_id"):
-            key = _norm_id(doc.get(field))
+            key = _norm_id(meta_doc.get(field))
             if not key:
                 continue
             k = f"{field}:{key}"
-            if k in first_seen and first_seen[k] != doc["_id"]:
+            if k in first_seen and first_seen[k] != sid:
                 dup_of = dup_of or first_seen[k]
             else:
-                first_seen.setdefault(k, doc["_id"])
+                first_seen.setdefault(k, sid)
+        if dup_of:
+            dup_map[sid] = dup_of
+            dup_oids.append(meta_doc["_id"])
+
+    clauses: List[Optional[dict]] = []
+    if zone:
+        clauses.append({"zone": zone})
+    if competition:
+        clauses.append({"competition": competition})
+    if age_category:
+        clauses.append({"age_category": age_category})
+    if review_status == "duplicate":
+        clauses.append({"_id": {"$in": dup_oids}})
+    elif review_status == "pending":
+        clauses.append({
+            "$or": [
+                {"review_status": "pending"},
+                {"review_status": {"$exists": False}},
+                {"review_status": None},
+            ]
+        })
+    elif review_status:
+        clauses.append({"review_status": review_status})
+
+    search_clause = _regex_or(q, [
+        "full_name", "email", "phone", "school_or_college", "city", "state",
+        "team_id", "competition_id", "project_category", "project_theme",
+        "team_members.name", "team_members.email", "team_members.phone",
+    ])
+    if search_clause:
+        clauses.append(search_clause)
+
+    mongo_query = _merge_and({}, clauses)
+    sort_map = {
+        "oldest": [("created_at", 1), ("_id", 1)],
+        "name": [("full_name", 1), ("created_at", -1)],
+        "school": [("school_or_college", 1), ("created_at", -1)],
+        "competition": [("competition", 1), ("created_at", -1)],
+        "status": [("review_status", 1), ("created_at", -1)],
+        "newest": [("created_at", -1), ("_id", -1)],
+    }
+    sort_spec = sort_map.get(sort, sort_map["newest"])
+
+    if ids_only:
+        ids = []
+        async for doc in db.techfest_submissions.find(mongo_query, {"_id": 1}).sort(sort_spec).limit(10000):
+            ids.append(str(doc["_id"]))
+        return {"ids": ids, "total": len(ids), "total_all": total_all}
+
+    if page is not None:
+        safe_limit = max(1, min(limit, 10000))
+        total = await db.techfest_submissions.count_documents(mongo_query)
+        meta = _paginate_meta(total, page, safe_limit)
+        skip = (meta["page"] - 1) * safe_limit
+        cursor = db.techfest_submissions.find(mongo_query).sort(sort_spec).skip(skip).limit(safe_limit)
+    else:
+        cursor = db.techfest_submissions.find(mongo_query).sort(sort_spec).limit(10000)
+
+    out = []
+    async for doc in cursor:
+        sid = str(doc["_id"])
+        doc["_id"] = sid
+        dup_of = dup_map.get(sid)
         doc["is_duplicate"] = bool(dup_of)
         doc["duplicate_of"] = dup_of
         doc["review_status"] = doc.get("review_status") or "pending"
-        all_docs.append(doc)
-    out = [
-        d for d in reversed(all_docs)
-        if (not zone or d.get("zone") == zone) and (not competition or d.get("competition") == competition)
-    ]
-    return {"items": out, "count": len(out)}
+        out.append(doc)
+
+    if page is not None:
+        return {
+            "items": out,
+            "count": len(out),
+            "total_all": total_all,
+            **meta,
+        }
+    return {"items": out, "count": len(out), "total": len(out), "total_all": total_all}
 
 
 class SubmissionReviewIn(BaseModel):
@@ -935,11 +1074,22 @@ async def _user_scope_slugs(user: dict) -> List[str]:
 @router.get("/admin/techfest/registrations")
 async def list_techfest_registrations(
     type: Optional[RegistrantType] = None,
+    q: Optional[str] = None,
+    zone: Optional[List[str]] = Query(None),
+    city: Optional[List[str]] = Query(None),
+    source: Optional[List[str]] = Query(None),
+    coordinator: Optional[List[str]] = Query(None),
+    status: Optional[List[str]] = Query(None),
+    sort_by: Optional[str] = None,
+    sort_dir: str = "asc",
+    page: Optional[int] = None,
+    limit: int = 50,
+    include_filters: bool = False,
     user: dict = Depends(_admin_or_team),
 ):
-    query = {"deleted_at": {"$exists": False}}
+    base_query: dict = {"deleted_at": {"$exists": False}}
     if type:
-        query["type"] = type
+        base_query["type"] = type
     if not _is_admin(user):
         # Non-admin team users see rows attributed to their referral slug
         # OR rows where they're explicitly assigned as the coordinator.
@@ -948,13 +1098,87 @@ async def list_techfest_registrations(
         or_clauses: list[dict] = [{"referrer_slug": {"$in": slugs}}]
         if uid:
             or_clauses.append({"coordinator_user_id": uid})
-        query["$or"] = or_clauses
-    cursor = db.techfest_registrations.find(query).sort("created_at", -1).limit(10000)
+        base_query["$or"] = or_clauses
+
+    extra_clauses: List[Optional[dict]] = []
+    zone_vals = _clean_list(zone)
+    if zone_vals:
+        extra_clauses.append({"zone": {"$in": zone_vals}})
+    city_vals = _clean_list(city)
+    if city_vals:
+        extra_clauses.append({"city": {"$in": city_vals}})
+    source_vals = _clean_list(source)
+    if source_vals:
+        extra_clauses.append({"source": {"$in": source_vals}})
+    coord_vals = _clean_list(coordinator)
+    if coord_vals:
+        extra_clauses.append({"$or": [{"coordinator_name": {"$in": coord_vals}}, {"coordinator_user_id": {"$in": coord_vals}}]})
+    status_vals = _clean_list(status)
+    if status_vals:
+        extra_clauses.append({"status": {"$in": status_vals}})
+    search_clause = _regex_or(q, [
+        "name", "email", "phone", "city", "school_name", "school_or_institute",
+        "role_designation", "grade_taught", "school_email", "school_phone", "school_address",
+        "source", "source_details", "referrer_slug", "robotics_format", "robotics_external_company",
+        "zone", "status", "coordinator_name",
+    ])
+    if search_clause:
+        extra_clauses.append(search_clause)
+
+    query = _merge_and(base_query, extra_clauses)
+
+    allowed_sorts = {"created_at", "name", "city", "zone", "school_name", "school_or_institute", "status", "coordinator_name"}
+    if sort_by in allowed_sorts:
+        direction = 1 if sort_dir == "asc" else -1
+        sort_spec = [(sort_by, direction), ("_id", 1)]
+    else:
+        sort_spec = [("created_at", -1)]
+
+    filter_options = None
+    if include_filters:
+        zones_f, cities_f, sources_f, coords_f, statuses_f = await asyncio.gather(
+            _distinct_values(db.techfest_registrations, base_query, ["zone"]),
+            _distinct_values(db.techfest_registrations, base_query, ["city"]),
+            _distinct_values(db.techfest_registrations, base_query, ["source"]),
+            _distinct_values(db.techfest_registrations, base_query, ["coordinator_name", "coordinator_user_id"]),
+            _distinct_values(db.techfest_registrations, base_query, ["status"]),
+        )
+        filter_options = {
+            "zones": zones_f,
+            "cities": cities_f,
+            "sources": sources_f,
+            "competitions": [],
+            "coordinators": coords_f,
+            "statuses": statuses_f,
+        }
+
+    if page is not None:
+        safe_limit = max(1, min(limit, 1000))
+        total, total_all = await asyncio.gather(
+            db.techfest_registrations.count_documents(query),
+            db.techfest_registrations.count_documents(base_query),
+        )
+        meta = _paginate_meta(total, page, safe_limit)
+        skip = (meta["page"] - 1) * safe_limit
+        cursor = db.techfest_registrations.find(query).sort(sort_spec).skip(skip).limit(safe_limit)
+        out = []
+        async for doc in cursor:
+            doc["_id"] = str(doc["_id"])
+            out.append(doc)
+        res = {"items": out, "count": len(out), "total_all": total_all, **meta}
+        if filter_options is not None:
+            res["filter_options"] = filter_options
+        return res
+
+    cursor = db.techfest_registrations.find(query).sort(sort_spec).limit(10000)
     out = []
     async for doc in cursor:
         doc["_id"] = str(doc["_id"])
         out.append(doc)
-    return {"items": out, "count": len(out)}
+    res = {"items": out, "count": len(out), "total": len(out), "total_all": len(out)}
+    if filter_options is not None:
+        res["filter_options"] = filter_options
+    return res
 
 
 # ── Registration edit + soft delete ─────────────────────────────────────
@@ -1449,7 +1673,13 @@ def _school_key(row: dict) -> str:
 
 
 @router.get("/admin/techfest/combined-view")
-async def techfest_combined_view(user: dict = Depends(_admin_or_team)):
+async def techfest_combined_view(
+    q: Optional[str] = None,
+    page: Optional[int] = None,
+    limit: int = 50,
+    lookup_only: bool = False,
+    user: dict = Depends(_admin_or_team),
+):
     """One row per **unique school** aggregating school reg, educator regs,
     student count, and submission count.
 
@@ -1474,9 +1704,18 @@ async def techfest_combined_view(user: dict = Depends(_admin_or_team)):
             or_clauses.append({"coordinator_user_id": uid})
         query["$or"] = or_clauses
 
+    reg_proj = {
+        "_id": 1, "type": 1, "school_name": 1, "school_or_institute": 1,
+        "city": 1, "zone": 1, "coordinator_name": 1, "coordinator_user_id": 1,
+        "email": 1, "phone": 1, "selected_competitions": 1, "students": 1,
+    }
+    sub_proj = {
+        "_id": 1, "school_or_college": 1, "city": 1, "zone": 1, "team_members": 1,
+    }
+
     # Aggregate all techfest registrations by school key.
     rows: dict[str, dict] = {}
-    async for doc in db.techfest_registrations.find(query):
+    async for doc in db.techfest_registrations.find(query, reg_proj):
         key = _school_key(doc)
         if not key:
             continue
@@ -1516,16 +1755,17 @@ async def techfest_combined_view(user: dict = Depends(_admin_or_team)):
             slot["educator_count"] += 1
             slot["educator_reg_ids"].append(str(doc["_id"]))
 
-        # Merge competitions across all rows for this school.
-        for c in (doc.get("selected_competitions") or []):
-            if c and c not in slot["selected_competitions"]:
-                slot["selected_competitions"].append(c)
+        if not lookup_only:
+            # Merge competitions across all rows for this school.
+            for c in (doc.get("selected_competitions") or []):
+                if c and c not in slot["selected_competitions"]:
+                    slot["selected_competitions"].append(c)
 
-        # Sum students from the registration's own students array.
-        slot["student_count"] += len(doc.get("students") or [])
+            # Sum students from the registration's own students array.
+            slot["student_count"] += len(doc.get("students") or [])
 
     # Match techfest_submissions by school_or_college name.
-    async for sub in db.techfest_submissions.find({}):
+    async for sub in db.techfest_submissions.find({}, sub_proj):
         skey = re.sub(r"\s+", " ", (sub.get("school_or_college") or "").strip().lower())
         if not skey:
             continue
@@ -1551,10 +1791,26 @@ async def techfest_combined_view(user: dict = Depends(_admin_or_team)):
                 "submission_ids": [],
                 "selected_competitions": [],
             })
-        slot["submission_count"] += 1
-        slot["submission_ids"].append(str(sub["_id"]))
-        # Team members inside a submission add to student count too
-        slot["student_count"] += 1 + len(sub.get("team_members") or [])
+        if not lookup_only:
+            slot["submission_count"] += 1
+            slot["submission_ids"].append(str(sub["_id"]))
+            # Team members inside a submission add to student count too
+            slot["student_count"] += 1 + len(sub.get("team_members") or [])
+
+    if lookup_only:
+        light = sorted(
+            [
+                {
+                    "school_key": r["school_key"],
+                    "school_name": r["school_name"],
+                    "city": r["city"],
+                    "school_reg_id": r["school_reg_id"],
+                }
+                for r in rows.values()
+            ],
+            key=lambda r: (r.get("school_name") or "").lower(),
+        )
+        return {"items": light, "count": len(light), "total": len(light)}
 
     out = list(rows.values())
     # Set "competition" as the first competition in the list for display convenience.
@@ -1562,7 +1818,37 @@ async def techfest_combined_view(user: dict = Depends(_admin_or_team)):
         if r["selected_competitions"]:
             r["competition"] = r["selected_competitions"][0]
     out.sort(key=lambda r: (-(r["submission_count"] + r["student_count"] + r["educator_count"]), r.get("school_name") or ""))
-    return {"items": out, "count": len(out)}
+
+    total_all = len(out)
+    needle = (q or "").strip().lower()
+    if needle:
+        out = [
+            r for r in out
+            if any(
+                needle in (v or "").lower()
+                for v in (r.get("school_name"), r.get("city"), r.get("zone"), r.get("coordinator_name"))
+            )
+        ]
+
+    summary = {
+        "educators": sum(r["educator_count"] for r in out),
+        "students": sum(r["student_count"] for r in out),
+        "submissions": sum(r["submission_count"] for r in out),
+    }
+
+    if page is not None:
+        safe_limit = max(1, min(limit, 1000))
+        meta = _paginate_meta(len(out), page, safe_limit)
+        skip = (meta["page"] - 1) * safe_limit
+        paged = out[skip:skip + safe_limit]
+        return {
+            "items": paged,
+            "count": len(paged),
+            "total_all": total_all,
+            "summary": summary,
+            **meta,
+        }
+    return {"items": out, "count": len(out), "total": len(out), "total_all": total_all, "summary": summary}
 
 
 @router.post("/admin/techfest/students/import")
@@ -1776,20 +2062,107 @@ async def import_techfest_students_csv(
 @router.get("/admin/techfest/students")
 async def list_techfest_student_registrations(
     limit: int = 50000,
+    page: Optional[int] = None,
+    q: Optional[str] = None,
+    zone: Optional[List[str]] = Query(None),
+    city: Optional[List[str]] = Query(None),
+    source: Optional[List[str]] = Query(None),
+    competition: Optional[List[str]] = Query(None),
+    coordinator: Optional[List[str]] = Query(None),
+    status: Optional[List[str]] = Query(None),
+    sort_by: Optional[str] = None,
+    sort_dir: str = "asc",
+    include_filters: bool = False,
     user: dict = Depends(_admin_or_team),
 ):
-    """Return the flat student registrations table (from the CSV import).
+    """Return the flat student registrations table (from the CSV import) with
+    optional server-side pagination, filtering, and sorting."""
+    clauses: List[Optional[dict]] = []
+    zone_vals = _clean_list(zone)
+    if zone_vals:
+        clauses.append({"$or": [{"zone": {"$in": zone_vals}}, {"zonal_city": {"$in": zone_vals}}]})
+    city_vals = _clean_list(city)
+    if city_vals:
+        clauses.append({"city": {"$in": city_vals}})
+    source_vals = _clean_list(source)
+    if source_vals:
+        clauses.append({"source": {"$in": source_vals}})
+    comp_vals = _clean_list(competition)
+    if comp_vals:
+        clauses.append({"$or": [{"competition_code": {"$in": comp_vals}}, {"competition_name": {"$in": comp_vals}}]})
+    coord_vals = _clean_list(coordinator)
+    if coord_vals:
+        clauses.append({"$or": [{"coordinator_name": {"$in": coord_vals}}, {"coordinator_user_id": {"$in": coord_vals}}]})
+    status_vals = _clean_list(status)
+    if status_vals:
+        clauses.append({"status": {"$in": status_vals}})
+    search_clause = _regex_or(q, [
+        "name", "email", "phone", "city", "school", "address", "state", "pincode", "country", "gender",
+        "techfest_id", "compi_reg_id", "competition_name", "competition_code",
+        "team_id", "team_name", "team_role", "team_leader_name", "team_leader_email", "team_leader_phone",
+        "zonal_city", "zonal_college", "coordinator_name", "assigned_school_name",
+        "zone", "status", "source", "source_details",
+    ])
+    if search_clause:
+        clauses.append(search_clause)
 
-    Default limit is 50k so admins importing the full OLL dataset (4k+
-    rows and growing) see every student without pagination. The frontend
-    does its own client-side filtering + virtualization so a wider payload
-    is fine."""
-    cursor = db.techfest_student_registrations.find({}).sort("registration_date", -1).limit(limit)
+    query = _merge_and({}, clauses)
+    allowed_sorts = {"name", "city", "zone", "registration_date", "team_name", "status", "school"}
+    if sort_by in allowed_sorts:
+        direction = 1 if sort_dir == "asc" else -1
+        sort_spec = [(sort_by, direction), ("_id", 1)]
+    elif page is not None:
+        # Keep team members adjacent across pages by default.
+        sort_spec = [("team_name", 1), ("team_id", 1), ("registration_date", -1), ("_id", 1)]
+    else:
+        sort_spec = [("registration_date", -1)]
+
+    filter_options = None
+    if include_filters:
+        zones_f, cities_f, sources_f, comps_f, coords_f, statuses_f = await asyncio.gather(
+            _distinct_values(db.techfest_student_registrations, {}, ["zone", "zonal_city"]),
+            _distinct_values(db.techfest_student_registrations, {}, ["city"]),
+            _distinct_values(db.techfest_student_registrations, {}, ["source"]),
+            _distinct_values(db.techfest_student_registrations, {}, ["competition_code", "competition_name"]),
+            _distinct_values(db.techfest_student_registrations, {}, ["coordinator_name", "coordinator_user_id"]),
+            _distinct_values(db.techfest_student_registrations, {}, ["status"]),
+        )
+        filter_options = {
+            "zones": zones_f,
+            "cities": cities_f,
+            "sources": sources_f,
+            "competitions": comps_f,
+            "coordinators": coords_f,
+            "statuses": statuses_f,
+        }
+
+    if page is not None:
+        safe_limit = max(1, min(limit, 1000))
+        total, total_all = await asyncio.gather(
+            db.techfest_student_registrations.count_documents(query),
+            db.techfest_student_registrations.count_documents({}),
+        )
+        meta = _paginate_meta(total, page, safe_limit)
+        skip = (meta["page"] - 1) * safe_limit
+        cursor = db.techfest_student_registrations.find(query).sort(sort_spec).skip(skip).limit(safe_limit)
+        out: List[dict] = []
+        async for doc in cursor:
+            doc["_id"] = str(doc["_id"])
+            out.append(doc)
+        res = {"items": out, "count": len(out), "total_all": total_all, **meta}
+        if filter_options is not None:
+            res["filter_options"] = filter_options
+        return res
+
+    cursor = db.techfest_student_registrations.find(query).sort(sort_spec).limit(limit)
     out: List[dict] = []
     async for doc in cursor:
         doc["_id"] = str(doc["_id"])
         out.append(doc)
-    return {"items": out, "count": len(out)}
+    res = {"items": out, "count": len(out), "total": len(out), "total_all": len(out)}
+    if filter_options is not None:
+        res["filter_options"] = filter_options
+    return res
 
 
 # ─────────────────────────────────────────────────────────────────────

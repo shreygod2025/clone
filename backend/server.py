@@ -4408,6 +4408,26 @@ async def _create_db_indexes():
         await db.tasks.create_index([("assigned_to", 1), ("due_date", 1)])
         await db.tasks.create_index("parent_task_id")
 
+        # Techfest indexes
+        await db.techfest_submissions.create_index([("created_at", -1)])
+        await db.techfest_submissions.create_index([("competition", 1), ("created_at", -1)])
+        await db.techfest_submissions.create_index([("zone", 1), ("created_at", -1)])
+        await db.techfest_submissions.create_index([("review_status", 1), ("created_at", -1)])
+        await db.techfest_submissions.create_index("team_id")
+        await db.techfest_submissions.create_index("competition_id")
+
+        await db.techfest_registrations.create_index([("type", 1), ("created_at", -1)])
+        await db.techfest_registrations.create_index("referrer_slug")
+        await db.techfest_registrations.create_index("coordinator_user_id")
+        await db.techfest_registrations.create_index("zone")
+
+        await db.techfest_student_registrations.create_index([("registration_date", -1)])
+        await db.techfest_student_registrations.create_index([("team_name", 1), ("team_id", 1)])
+        await db.techfest_student_registrations.create_index("zone")
+        await db.techfest_student_registrations.create_index("city")
+        await db.techfest_student_registrations.create_index("status")
+        await db.techfest_student_registrations.create_index("competition_code")
+
         # Task Comments indexes
         await db.task_comments.create_index("task_id")
 

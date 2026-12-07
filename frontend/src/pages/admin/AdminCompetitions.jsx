@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import fetchClient from '@/utils/fetchClient';
@@ -6,8 +6,8 @@ import { toast } from 'sonner';
 import {
   Trophy, Building2, GraduationCap, User, Download, Upload, Search,
   Mail, Phone, MapPin, Loader2, ExternalLink, Pencil, Trash2, Link2, Plus, Copy, X,
-  Layers, CheckSquare, Square, UserPlus, ChevronDown, ChevronRight, FileText,
-  Filter, Megaphone,
+  Layers, CheckSquare, Square, UserPlus, ChevronDown, ChevronRight, ChevronLeft,
+  ChevronsLeft, ChevronsRight, FileText, Filter, Megaphone,
 } from 'lucide-react';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
@@ -254,6 +254,130 @@ const sourceSummary = (r) => {
   return label;
 };
 
+const useDebouncedValue = (value, delay = 250) => {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return debounced;
+};
+
+const PaginationBar = ({
+  page,
+  totalPages,
+  total,
+  totalAll,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+  loading,
+  label = 'rows',
+  testidPrefix = 'admin-competitions-pagination',
+}) => {
+  if (!total && !totalAll) return null;
+  const safeTotalPages = Math.max(1, totalPages || 1);
+  const safePage = Math.min(Math.max(1, page || 1), safeTotalPages);
+  const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const end = Math.min(total, safePage * pageSize);
+
+  const pages = [];
+  const maxVisible = 5;
+  let startP = Math.max(1, safePage - Math.floor(maxVisible / 2));
+  let endP = Math.min(safeTotalPages, startP + maxVisible - 1);
+  if (endP - startP + 1 < maxVisible) startP = Math.max(1, endP - maxVisible + 1);
+  for (let p = startP; p <= endP; p += 1) pages.push(p);
+
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600"
+      data-testid={testidPrefix}
+    >
+      <div className="flex items-center gap-3">
+        <span>
+          Showing <strong className="text-slate-900">{start}–{end}</strong> of{' '}
+          <strong className="text-slate-900">{total}</strong> {label}
+          {typeof totalAll === 'number' && totalAll > total ? (
+            <span className="text-slate-400"> (filtered from {totalAll})</span>
+          ) : null}
+        </span>
+        <label className="inline-flex items-center gap-1.5 text-slate-500">
+          Per page:
+          <select
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            disabled={loading}
+            className="h-7 px-2 border border-slate-200 rounded-md bg-white text-slate-800 text-xs font-medium"
+            data-testid={`${testidPrefix}-size`}
+          >
+            {[25, 50, 100, 200].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onPageChange(1)}
+          disabled={safePage <= 1 || loading}
+          className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
+          title="First page"
+          data-testid={`${testidPrefix}-first`}
+        >
+          <ChevronsLeft className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+          disabled={safePage <= 1 || loading}
+          className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
+          title="Previous page"
+          data-testid={`${testidPrefix}-prev`}
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+        </button>
+        {pages.map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => onPageChange(p)}
+            disabled={loading}
+            className={`h-7 min-w-[28px] px-2 inline-flex items-center justify-center rounded border text-xs font-semibold ${
+              p === safePage
+                ? 'bg-[#0A1F44] text-white border-[#0A1F44]'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+            data-testid={`${testidPrefix}-page-${p}`}
+          >
+            {p}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.min(safeTotalPages, safePage + 1))}
+          disabled={safePage >= safeTotalPages || loading}
+          className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
+          title="Next page"
+          data-testid={`${testidPrefix}-next`}
+        >
+          <ChevronRight className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onPageChange(safeTotalPages)}
+          disabled={safePage >= safeTotalPages || loading}
+          className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
+          title="Last page"
+          data-testid={`${testidPrefix}-last`}
+        >
+          <ChevronsRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export default function AdminCompetitions() {
   const { getAuthHeaders, user } = useAuth();
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
@@ -276,7 +400,7 @@ export default function AdminCompetitions() {
   const [refForm, setRefForm] = useState({ name: '', slug: '', notes: '' });
   const [savingRef, setSavingRef] = useState(false);
 
-  // Submissions state
+  // Submissions state (server-side filtered, sorted & paginated)
   const [submissions, setSubmissions] = useState([]);
   const [subLoading, setSubLoading] = useState(false);
   const [subCompFilter, setSubCompFilter] = useState('');
@@ -284,32 +408,46 @@ export default function AdminCompetitions() {
   const [subAgeFilter, setSubAgeFilter] = useState('');
   const [subStatusFilter, setSubStatusFilter] = useState('');
   const [subSearch, setSubSearch] = useState('');
+  const debouncedSubSearch = useDebouncedValue(subSearch, 250);
   const [subSort, setSubSort] = useState('newest');
+  const [subPage, setSubPage] = useState(1);
+  const [subPageSize, setSubPageSize] = useState(50);
+  const [subTotal, setSubTotal] = useState(0);
+  const [subTotalAll, setSubTotalAll] = useState(0);
+  const [subTotalPages, setSubTotalPages] = useState(1);
+  const [subExporting, setSubExporting] = useState(false);
   const [editSub, setEditSub] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null);
   const [subSelected, setSubSelected] = useState(new Set());
   const toggleSubSelected = (id) => setSubSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const visibleSubmissions = useMemo(() => submissions.filter((s) => {
-    if (subCompFilter && s.competition !== subCompFilter) return false;
-    if (subZoneFilter && s.zone !== subZoneFilter) return false;
-    if (subAgeFilter && s.age_category !== subAgeFilter) return false;
-    if (subStatusFilter === 'duplicate' && !s.is_duplicate) return false;
-    if (subStatusFilter && subStatusFilter !== 'duplicate' && (s.review_status || 'pending') !== subStatusFilter) return false;
-    const q = subSearch.trim().toLowerCase();
-    if (q) {
-      const blob = [s.full_name, s.email, s.phone, s.school_or_college, s.city, s.state, s.team_id, s.competition_id, s.project_category, s.project_theme,
-        ...(s.team_members || []).flatMap((m) => [m.name, m.email, m.phone])].filter(Boolean).join(' ').toLowerCase();
-      if (!blob.includes(q)) return false;
-    }
-    return true;
-  }).sort(SUB_SORTERS[subSort]), [submissions, subCompFilter, subZoneFilter, subAgeFilter, subStatusFilter, subSearch, subSort]);
+  const visibleSubmissions = submissions;
   const selectedVisibleSubIds = visibleSubmissions.filter((s) => subSelected.has(s._id)).map((s) => s._id);
   const onReviewSaved = (id, data) => setSubmissions((prev) => prev.map((x) => (x._id === id ? { ...x, ...data } : x)));
 
-  // Combined-view state
+  // Combined-view state (server-side paginated)
   const [combined, setCombined] = useState([]);
   const [combinedLoading, setCombinedLoading] = useState(false);
   const [combinedSelected, setCombinedSelected] = useState(() => new Set());
+  const [combinedSearch, setCombinedSearch] = useState('');
+  const debouncedCombinedSearch = useDebouncedValue(combinedSearch, 250);
+  const [combinedPage, setCombinedPage] = useState(1);
+  const [combinedPageSize, setCombinedPageSize] = useState(50);
+  const [combinedTotal, setCombinedTotal] = useState(0);
+  const [combinedTotalAll, setCombinedTotalAll] = useState(0);
+  const [combinedTotalPages, setCombinedTotalPages] = useState(1);
+  const [combinedSummary, setCombinedSummary] = useState({ educators: 0, students: 0, submissions: 0 });
+  const [schoolLookup, setSchoolLookup] = useState([]);
+
+  // Registration tabs (school / educator / student) pagination + server filter options
+  const debouncedQ = useDebouncedValue(q, 250);
+  const [regPage, setRegPage] = useState(1);
+  const [regPageSize, setRegPageSize] = useState(50);
+  const [regTotal, setRegTotal] = useState(0);
+  const [regTotalAll, setRegTotalAll] = useState(0);
+  const [regTotalPages, setRegTotalPages] = useState(1);
+  const [regFilterOptions, setRegFilterOptions] = useState({
+    zones: [], cities: [], sources: [], competitions: [], coordinators: [], statuses: [],
+  });
   // Expanded submission row (id → true)
   const [expandedSub, setExpandedSub] = useState(() => new Set());
   const toggleExpandedSub = (id) => setExpandedSub(prev => {
@@ -365,6 +503,16 @@ export default function AdminCompetitions() {
   const [editStudentForm, setEditStudentForm] = useState({});
   const [schoolSearch, setSchoolSearch] = useState('');
   const [savingStudent, setSavingStudent] = useState(false);
+  const loadSchoolLookup = async () => {
+    try {
+      const res = await fetchClient.get(`${API}/admin/techfest/combined-view`, {
+        headers: getAuthHeaders(),
+        params: { lookup_only: true },
+      });
+      setSchoolLookup(res.data?.items || []);
+    } catch { /* non-fatal */ }
+  };
+
   const openEditStudent = (row) => {
     setEditStudent(row);
     setEditStudentForm({
@@ -376,6 +524,7 @@ export default function AdminCompetitions() {
       assigned_school_name: row.assigned_school_name || row.school || '',
     });
     setSchoolSearch(row.assigned_school_name || row.school || '');
+    if (schoolLookup.length === 0) loadSchoolLookup();
   };
 
   // Teams list for the "Add to Team" picker
@@ -395,15 +544,22 @@ export default function AdminCompetitions() {
     if (!isAdmin && tab === 'referrers') setTab('school');
   }, [isAdmin, tab]);
 
-  const loadCombined = async () => {
+  const loadCombined = useCallback(async (targetPage = combinedPage, targetSize = combinedPageSize, targetQ = debouncedCombinedSearch) => {
     setCombinedLoading(true);
     try {
-      const res = await fetchClient.get(`${API}/admin/techfest/combined-view`, { headers: getAuthHeaders() });
-      setCombined(res.data?.items || []);
+      const params = { page: targetPage, limit: targetSize };
+      if ((targetQ || '').trim()) params.q = targetQ.trim();
+      const res = await fetchClient.get(`${API}/admin/techfest/combined-view`, { headers: getAuthHeaders(), params });
+      const d = res.data || {};
+      setCombined(d.items || []);
+      setCombinedTotal(d.total ?? (d.items || []).length);
+      setCombinedTotalAll(d.total_all ?? d.total ?? (d.items || []).length);
+      setCombinedTotalPages(d.total_pages || 1);
+      if (d.summary) setCombinedSummary(d.summary);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load combined data');
     } finally { setCombinedLoading(false); }
-  };
+  }, [combinedPage, combinedPageSize, debouncedCombinedSearch]);
 
   // Inline update helper (assign coord / edit zone). Uses the school's
   // school_reg_id when available; otherwise picks the first educator reg id
@@ -422,21 +578,43 @@ export default function AdminCompetitions() {
     }
   };
 
-  const load = async () => {
+  const buildRegParams = useCallback((pageNum = regPage, size = regPageSize) => {
+    const sp = new URLSearchParams();
+    if (tab !== 'student') sp.set('type', tab);
+    sp.set('page', String(pageNum));
+    sp.set('limit', String(size));
+    sp.set('include_filters', 'true');
+    if (debouncedQ.trim()) sp.set('q', debouncedQ.trim());
+    if (sortBy) {
+      sp.set('sort_by', sortBy);
+      sp.set('sort_dir', sortDir);
+    }
+    ['zone', 'city', 'source', 'competition', 'coordinator', 'status'].forEach((k) => {
+      const arr = Array.isArray(filters[k]) ? filters[k] : (filters[k] ? [filters[k]] : []);
+      arr.forEach((v) => { if (v) sp.append(k, v); });
+    });
+    return sp;
+  }, [tab, regPage, regPageSize, debouncedQ, sortBy, sortDir, filters]);
+
+  const load = useCallback(async (pageNum = regPage, size = regPageSize) => {
     if (!isRegistrationTab) return;
     setLoading(true);
     try {
-      // Student registrations live in their own collection (populated by CSV import)
       const url = tab === 'student'
         ? `${API}/admin/techfest/students`
         : `${API}/admin/techfest/registrations`;
-      const params = tab === 'student' ? {} : { type: tab };
-      const res = await fetchClient.get(url, { headers: getAuthHeaders(), params });
-      setRows(res.data?.items || []);
+      const sp = buildRegParams(pageNum, size);
+      const res = await fetchClient.get(`${url}?${sp.toString()}`, { headers: getAuthHeaders() });
+      const d = res.data || {};
+      setRows(d.items || []);
+      setRegTotal(d.total ?? (d.items || []).length);
+      setRegTotalAll(d.total_all ?? d.total ?? (d.items || []).length);
+      setRegTotalPages(d.total_pages || 1);
+      if (d.filter_options) setRegFilterOptions(d.filter_options);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load registrations');
     } finally { setLoading(false); }
-  };
+  }, [isRegistrationTab, tab, regPage, regPageSize, buildRegParams]);
 
   const loadReferrers = async () => {
     setRefLoading(true);
@@ -448,33 +626,113 @@ export default function AdminCompetitions() {
     } finally { setRefLoading(false); }
   };
 
-  const loadSubmissions = async () => {
+  const buildSubParams = useCallback((pageNum = subPage, size = subPageSize, extra = {}) => {
+    const params = {
+      sort: subSort,
+      ...extra,
+    };
+    if (pageNum !== null) {
+      params.page = pageNum;
+      params.limit = size;
+    }
+    if (subCompFilter) params.competition = subCompFilter;
+    if (subZoneFilter) params.zone = subZoneFilter;
+    if (subAgeFilter) params.age_category = subAgeFilter;
+    if (subStatusFilter) params.review_status = subStatusFilter;
+    if (debouncedSubSearch.trim()) params.q = debouncedSubSearch.trim();
+    return params;
+  }, [subPage, subPageSize, subSort, subCompFilter, subZoneFilter, subAgeFilter, subStatusFilter, debouncedSubSearch]);
+
+  const loadSubmissions = useCallback(async (pageNum = subPage, size = subPageSize) => {
     setSubLoading(true);
     try {
       const res = await fetchClient.get(`${API}/admin/techfest/submissions`, {
         headers: getAuthHeaders(),
+        params: buildSubParams(pageNum, size),
       });
-      setSubmissions(res.data?.items || []);
+      const d = res.data || {};
+      setSubmissions(d.items || []);
+      setSubTotal(d.total ?? (d.items || []).length);
+      setSubTotalAll(d.total_all ?? d.total ?? (d.items || []).length);
+      setSubTotalPages(d.total_pages || 1);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load submissions');
     } finally { setSubLoading(false); }
+  }, [subPage, subPageSize, buildSubParams]);
+
+  const fetchAllSubmissionIds = async () => {
+    const res = await fetchClient.get(`${API}/admin/techfest/submissions`, {
+      headers: getAuthHeaders(),
+      params: buildSubParams(null, 10000, { ids_only: true }),
+    });
+    return res.data?.ids || [];
   };
 
+  const handleExportSubmissionsXlsx = async () => {
+    setSubExporting(true);
+    try {
+      const res = await fetchClient.get(`${API}/admin/techfest/submissions`, {
+        headers: getAuthHeaders(),
+        params: buildSubParams(1, 10000),
+      });
+      const allMatching = res.data?.items || [];
+      if (!allMatching.length) {
+        toast.info('No submissions match these filters.');
+        return;
+      }
+      exportSubmissionsXlsx(allMatching);
+    } catch {
+      toast.error('Failed to export submissions');
+    } finally {
+      setSubExporting(false);
+    }
+  };
+
+  const prevRegKeyRef = useRef('');
+  const prevSubKeyRef = useRef('');
+  const prevCombinedKeyRef = useRef('');
+
   useEffect(() => {
-    if (tab === 'referrers') loadReferrers();
-    else if (tab === 'submissions') loadSubmissions();
-    else if (tab === 'combined') loadCombined();
-    else load();
-     
-  }, [tab, subCompFilter]);
+    if (tab === 'referrers') {
+      loadReferrers();
+      return;
+    }
+    if (tab === 'submissions') {
+      const subKey = JSON.stringify({ subCompFilter, subZoneFilter, subAgeFilter, subStatusFilter, debouncedSubSearch, subSort, subPageSize });
+      if (prevSubKeyRef.current !== subKey) {
+        prevSubKeyRef.current = subKey;
+        if (subPage !== 1) { setSubPage(1); return; }
+      }
+      loadSubmissions(subPage, subPageSize);
+      return;
+    }
+    if (tab === 'combined') {
+      const combKey = JSON.stringify({ debouncedCombinedSearch, combinedPageSize });
+      if (prevCombinedKeyRef.current !== combKey) {
+        prevCombinedKeyRef.current = combKey;
+        if (combinedPage !== 1) { setCombinedPage(1); return; }
+      }
+      loadCombined(combinedPage, combinedPageSize, debouncedCombinedSearch);
+      return;
+    }
+    if (isRegistrationTab) {
+      const regKey = JSON.stringify({ tab, debouncedQ, filters, sortBy, sortDir, regPageSize });
+      if (prevRegKeyRef.current !== regKey) {
+        prevRegKeyRef.current = regKey;
+        if (regPage !== 1) { setRegPage(1); return; }
+      }
+      load(regPage, regPageSize);
+    }
+  }, [
+    tab, isRegistrationTab,
+    regPage, regPageSize, debouncedQ, filters, sortBy, sortDir, load,
+    subPage, subPageSize, subCompFilter, subZoneFilter, subAgeFilter, subStatusFilter, debouncedSubSearch, subSort, loadSubmissions,
+    combinedPage, combinedPageSize, debouncedCombinedSearch, loadCombined,
+  ]);
 
   // Load teams list whenever we're on the Students tab (used by the bulk
   // "Add to existing team" picker + the edit-student modal).
-  useEffect(() => { if (tab === 'student') loadTeams();  }, [tab, rows]);
-  // Load combined-schools once the admin starts editing a student (needed by
-  // the "Assign School" picker). Also populate it when switching to Students
-  // so the picker opens with a warm list.
-  useEffect(() => { if (tab === 'student' && combined.length === 0) loadCombined();  }, [tab]);
+  useEffect(() => { if (tab === 'student') loadTeams(); }, [tab, rows]);
 
   // Team users are only needed for the coordinator picker in the edit
   // modal — admin-only, fetch once.
@@ -504,9 +762,11 @@ export default function AdminCompetitions() {
   // Refresh my counts whenever the registrations list refreshes.
   useEffect(() => { if (isRegistrationTab && !loading) loadMyRef();  }, [rows, loading]);
 
-  // Distinct filter options derived from the currently loaded rows. Each
-  // tab has different data shape, so we read every plausible field.
+  // Distinct filter options returned from the backend across the entire
+  // collection (falls back to current page rows if not yet populated).
   const filterOptions = useMemo(() => {
+    const hasServer = Object.values(regFilterOptions).some((arr) => arr && arr.length > 0);
+    if (hasServer) return regFilterOptions;
     const pick = (keys) => {
       const s = new Set();
       rows.forEach((r) => keys.forEach((k) => { const v = (r?.[k] || '').toString().trim(); if (v) s.add(v); }));
@@ -520,53 +780,11 @@ export default function AdminCompetitions() {
       coordinators: pick(['coordinator_name', 'coordinator_user_id']),
       statuses: pick(['status']),
     };
-  }, [rows]);
+  }, [regFilterOptions, rows]);
   const activeFilterCount = Object.values(filters).filter((v) => Array.isArray(v) ? v.length > 0 : !!v).length;
 
-  const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const hasFilter = (arr) => Array.isArray(arr) ? arr.length > 0 : !!arr;
-    const matchesFilter = (arr, candidates) => {
-      if (!hasFilter(arr)) return true;
-      const list = Array.isArray(arr) ? arr : [arr];
-      return candidates.some((c) => list.includes(c));
-    };
-    let out = rows.filter((r) => {
-      if (needle) {
-        const hit = [
-          r.name, r.email, r.phone, r.city, r.school_name, r.school_or_institute,
-          r.role_designation, r.grade_taught, r.school_email, r.school_phone, r.school_address,
-          r.source, r.source_details, r.referrer_slug,
-          r.robotics_format, r.robotics_external_company,
-          r.school, r.address, r.state, r.pincode, r.country, r.gender,
-          r.techfest_id, r.compi_reg_id, r.competition_name, r.competition_code,
-          r.team_id, r.team_name, r.team_role,
-          r.team_leader_name, r.team_leader_email, r.team_leader_phone,
-          r.zonal_city, r.zonal_college, r.coordinator_name, r.assigned_school_name,
-          r.zone, r.status,
-        ].some((v) => (v || '').toString().toLowerCase().includes(needle));
-        if (!hit) return false;
-      }
-      if (!matchesFilter(filters.zone, [r.zone, r.zonal_city])) return false;
-      if (!matchesFilter(filters.city, [r.city])) return false;
-      if (!matchesFilter(filters.source, [r.source])) return false;
-      if (!matchesFilter(filters.competition, [r.competition_code, r.competition_name])) return false;
-      if (!matchesFilter(filters.coordinator, [r.coordinator_name, r.coordinator_user_id])) return false;
-      if (!matchesFilter(filters.status, [r.status])) return false;
-      return true;
-    });
-    if (sortBy) {
-      const dir = sortDir === 'asc' ? 1 : -1;
-      out = [...out].sort((a, b) => {
-        const av = (a?.[sortBy] || '').toString().toLowerCase();
-        const bv = (b?.[sortBy] || '').toString().toLowerCase();
-        if (av < bv) return -1 * dir;
-        if (av > bv) return 1 * dir;
-        return 0;
-      });
-    }
-    return out;
-  }, [rows, q, filters, sortBy, sortDir]);
+  // Registration tabs are filtered, sorted, and paginated on the backend.
+  const filtered = rows;
 
   // Group students by team_id so team members render adjacent. Students with
   // no team_id go to a trailing "No team" bucket. Groups preserve the
@@ -926,7 +1144,7 @@ export default function AdminCompetitions() {
             {visibleTabs.map((t) => {
               const active = t.key === tab;
               const Icon = t.icon;
-              const count = active ? (t.key === 'referrers' ? referrers.length : t.key === 'submissions' ? submissions.length : t.key === 'combined' ? combined.length : rows.length) : null;
+              const count = active ? (t.key === 'referrers' ? referrers.length : t.key === 'submissions' ? subTotal : t.key === 'combined' ? combinedTotal : regTotal) : null;
               const isLoading = active && (t.key === 'referrers' ? refLoading : t.key === 'submissions' ? subLoading : t.key === 'combined' ? combinedLoading : loading);
               return (
                 <button
@@ -1008,7 +1226,7 @@ export default function AdminCompetitions() {
                   </button>
                 </span>
               )}
-              <span className="ml-auto text-[11px] text-slate-500">{filtered.length} result{filtered.length === 1 ? '' : 's'}</span>
+              <span className="ml-auto text-[11px] text-slate-500">{regTotal} result{regTotal === 1 ? '' : 's'}</span>
             </div>
           )}
 
@@ -1084,109 +1302,143 @@ export default function AdminCompetitions() {
           {/* Content area */}
           <div className="overflow-x-auto">
             {tab === 'combined' && (
-              combinedLoading ? (
-                <div className="flex items-center justify-center py-16 text-slate-500"><Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading…</div>
-              ) : combined.length === 0 ? (
-                <div className="p-10 text-center text-slate-500" data-testid="admin-competitions-combined-empty">No school data yet.</div>
-              ) : (
-                <table className="w-full text-sm" data-testid="admin-competitions-combined-table">
-                  <thead className="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-500 border-b border-slate-200 sticky top-0">
-                    <tr>
-                      <th className="text-left px-3 py-3 font-bold w-8">
-                        <button
-                          onClick={() => setCombinedSelected(s => s.size === combined.length ? new Set() : new Set(combined.map(r => r.school_key)))}
-                          className="text-slate-500 hover:text-slate-900"
-                          data-testid="combined-select-all"
-                        >
-                          {combinedSelected.size === combined.length && combined.length > 0 ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
-                        </button>
-                      </th>
-                      <th className="text-left px-3 py-3 font-bold">School</th>
-                      <th className="text-left px-3 py-3 font-bold">City</th>
-                      <th className="text-left px-3 py-3 font-bold">Competition</th>
-                      <th className="text-left px-3 py-3 font-bold">Zone</th>
-                      <th className="text-left px-3 py-3 font-bold">Coordinator</th>
-                      <th className="text-center px-3 py-3 font-bold">School Reg</th>
-                      <th className="text-center px-3 py-3 font-bold">Educators</th>
-                      <th className="text-center px-3 py-3 font-bold">Students</th>
-                      <th className="text-center px-3 py-3 font-bold">Submissions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {combined.map((r) => (
-                      <tr key={r.school_key} className="border-b border-slate-100 hover:bg-slate-50/60">
-                        <td className="px-3 py-2">
-                          <button
-                            onClick={() => setCombinedSelected(prev => {
-                              const next = new Set(prev);
-                              if (next.has(r.school_key)) next.delete(r.school_key); else next.add(r.school_key);
-                              return next;
-                            })}
-                            className="text-slate-500 hover:text-slate-900"
-                            data-testid={`combined-check-${r.school_key}`}
-                          >
-                            {combinedSelected.has(r.school_key) ? <CheckSquare className="w-4 h-4 text-blue-600" /> : <Square className="w-4 h-4" />}
-                          </button>
-                        </td>
-                        <td className="px-3 py-2 font-semibold text-slate-800">{r.school_name || '—'}</td>
-                        <td className="px-3 py-2 text-slate-600">{r.city || '—'}</td>
-                        <td className="px-3 py-2 text-slate-700">
-                          {r.selected_competitions && r.selected_competitions.length
-                            ? r.selected_competitions.map(c => COMPETITION_LABEL[c] || c).join(', ')
-                            : <span className="text-slate-400">—</span>}
-                        </td>
-                        <td className="px-3 py-2">
-                          <InlineZonePicker
-                            value={r.zone}
-                            onSave={async (val) => {
-                              const ok = await patchRegistration(r.school_reg_id || r.educator_reg_ids?.[0], { zone: val });
-                              if (ok) { toast.success('Zone updated'); await loadCombined(); }
-                            }}
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <InlineCoordinatorPicker
-                            value={r.coordinator_user_id}
-                            currentName={r.coordinator_name}
-                            options={teamUsers}
-                            onSave={async (uid, uname) => {
-                              const ok = await patchRegistration(r.school_reg_id || r.educator_reg_ids?.[0], { coordinator_user_id: uid || '', coordinator_name: uname || '' });
-                              if (ok) { toast.success('Coordinator updated'); await loadCombined(); }
-                            }}
-                          />
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          {r.school_registered
-                            ? <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5 text-[11px] font-bold">✓ Yes</span>
-                            : <span className="inline-flex items-center gap-1 text-slate-500 bg-slate-100 rounded-full px-2 py-0.5 text-[11px] font-bold">✗ No</span>}
-                        </td>
-                        <td className="px-3 py-2 text-center tabular-nums font-bold text-slate-800">{r.educator_count}</td>
-                        <td className="px-3 py-2 text-center tabular-nums font-bold text-slate-800">{r.student_count}</td>
-                        <td className="px-3 py-2 text-center tabular-nums font-bold text-slate-800">{r.submission_count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs">
-                    <tr>
-                      <td className="px-3 py-2" colSpan={2}>
-                        <span className="font-bold text-slate-700">
-                          {combinedSelected.size > 0 ? `${combinedSelected.size} selected` : `${combined.length} unique schools`}
-                        </span>
-                      </td>
-                      <td colSpan={5}></td>
-                      <td className="px-3 py-2 text-center font-bold text-slate-700 tabular-nums">
-                        {combined.reduce((s, r) => s + r.educator_count, 0)}
-                      </td>
-                      <td className="px-3 py-2 text-center font-bold text-slate-700 tabular-nums">
-                        {combined.reduce((s, r) => s + r.student_count, 0)}
-                      </td>
-                      <td className="px-3 py-2 text-center font-bold text-slate-700 tabular-nums">
-                        {combined.reduce((s, r) => s + r.submission_count, 0)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-              )
+              <>
+                <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-slate-100 bg-slate-50/50">
+                  <div className="relative flex-1 min-w-[220px] max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 left-3" />
+                    <Input
+                      value={combinedSearch}
+                      onChange={(e) => setCombinedSearch(e.target.value)}
+                      placeholder="Search school, city, zone, coordinator…"
+                      className="pl-9 bg-white"
+                      data-testid="admin-competitions-combined-search"
+                    />
+                  </div>
+                  <span className="ml-auto text-xs text-slate-500">
+                    {combinedTotal} school{combinedTotal === 1 ? '' : 's'}
+                    {combinedTotalAll > combinedTotal ? ` (of ${combinedTotalAll})` : ''}
+                  </span>
+                </div>
+                {combinedLoading ? (
+                  <div className="flex items-center justify-center py-16 text-slate-500"><Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading…</div>
+                ) : combined.length === 0 ? (
+                  <div className="p-10 text-center text-slate-500" data-testid="admin-competitions-combined-empty">
+                    {combinedSearch ? 'No schools match your search.' : 'No school data yet.'}
+                  </div>
+                ) : (
+                  <>
+                    <table className="w-full text-sm" data-testid="admin-competitions-combined-table">
+                      <thead className="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-500 border-b border-slate-200 sticky top-0">
+                        <tr>
+                          <th className="text-left px-3 py-3 font-bold w-8">
+                            <button
+                              onClick={() => setCombinedSelected(s => s.size === combined.length ? new Set() : new Set(combined.map(r => r.school_key)))}
+                              className="text-slate-500 hover:text-slate-900"
+                              data-testid="combined-select-all"
+                            >
+                              {combinedSelected.size === combined.length && combined.length > 0 ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                            </button>
+                          </th>
+                          <th className="text-left px-3 py-3 font-bold">School</th>
+                          <th className="text-left px-3 py-3 font-bold">City</th>
+                          <th className="text-left px-3 py-3 font-bold">Competition</th>
+                          <th className="text-left px-3 py-3 font-bold">Zone</th>
+                          <th className="text-left px-3 py-3 font-bold">Coordinator</th>
+                          <th className="text-center px-3 py-3 font-bold">School Reg</th>
+                          <th className="text-center px-3 py-3 font-bold">Educators</th>
+                          <th className="text-center px-3 py-3 font-bold">Students</th>
+                          <th className="text-center px-3 py-3 font-bold">Submissions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {combined.map((r) => (
+                          <tr key={r.school_key} className="border-b border-slate-100 hover:bg-slate-50/60">
+                            <td className="px-3 py-2">
+                              <button
+                                onClick={() => setCombinedSelected(prev => {
+                                  const next = new Set(prev);
+                                  if (next.has(r.school_key)) next.delete(r.school_key); else next.add(r.school_key);
+                                  return next;
+                                })}
+                                className="text-slate-500 hover:text-slate-900"
+                                data-testid={`combined-check-${r.school_key}`}
+                              >
+                                {combinedSelected.has(r.school_key) ? <CheckSquare className="w-4 h-4 text-blue-600" /> : <Square className="w-4 h-4" />}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2 font-semibold text-slate-800">{r.school_name || '—'}</td>
+                            <td className="px-3 py-2 text-slate-600">{r.city || '—'}</td>
+                            <td className="px-3 py-2 text-slate-700">
+                              {r.selected_competitions && r.selected_competitions.length
+                                ? r.selected_competitions.map(c => COMPETITION_LABEL[c] || c).join(', ')
+                                : <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="px-3 py-2">
+                              <InlineZonePicker
+                                value={r.zone}
+                                onSave={async (val) => {
+                                  const ok = await patchRegistration(r.school_reg_id || r.educator_reg_ids?.[0], { zone: val });
+                                  if (ok) { toast.success('Zone updated'); await loadCombined(); }
+                                }}
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              <InlineCoordinatorPicker
+                                value={r.coordinator_user_id}
+                                currentName={r.coordinator_name}
+                                options={teamUsers}
+                                onSave={async (uid, uname) => {
+                                  const ok = await patchRegistration(r.school_reg_id || r.educator_reg_ids?.[0], { coordinator_user_id: uid || '', coordinator_name: uname || '' });
+                                  if (ok) { toast.success('Coordinator updated'); await loadCombined(); }
+                                }}
+                              />
+                            </td>
+                            <td className="px-3 py-2 text-center">
+                              {r.school_registered
+                                ? <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5 text-[11px] font-bold">✓ Yes</span>
+                                : <span className="inline-flex items-center gap-1 text-slate-500 bg-slate-100 rounded-full px-2 py-0.5 text-[11px] font-bold">✗ No</span>}
+                            </td>
+                            <td className="px-3 py-2 text-center tabular-nums font-bold text-slate-800">{r.educator_count}</td>
+                            <td className="px-3 py-2 text-center tabular-nums font-bold text-slate-800">{r.student_count}</td>
+                            <td className="px-3 py-2 text-center tabular-nums font-bold text-slate-800">{r.submission_count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs">
+                        <tr>
+                          <td className="px-3 py-2" colSpan={2}>
+                            <span className="font-bold text-slate-700">
+                              {combinedSelected.size > 0 ? `${combinedSelected.size} selected` : `${combinedTotal} unique schools`}
+                            </span>
+                          </td>
+                          <td colSpan={5}></td>
+                          <td className="px-3 py-2 text-center font-bold text-slate-700 tabular-nums">
+                            {combinedSummary.educators}
+                          </td>
+                          <td className="px-3 py-2 text-center font-bold text-slate-700 tabular-nums">
+                            {combinedSummary.students}
+                          </td>
+                          <td className="px-3 py-2 text-center font-bold text-slate-700 tabular-nums">
+                            {combinedSummary.submissions}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                    <PaginationBar
+                      page={combinedPage}
+                      totalPages={combinedTotalPages}
+                      total={combinedTotal}
+                      totalAll={combinedTotalAll}
+                      pageSize={combinedPageSize}
+                      onPageChange={setCombinedPage}
+                      onPageSizeChange={setCombinedPageSize}
+                      loading={combinedLoading}
+                      label="schools"
+                      testidPrefix="admin-competitions-combined-pagination"
+                    />
+                  </>
+                )}
+              </>
             )}
             {isRegistrationTab && (
               loading ? (
@@ -1266,7 +1518,7 @@ export default function AdminCompetitions() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(() => { let sr = 0; return studentGroups.map((grp) => (
+                    {(() => { let sr = (regPage - 1) * regPageSize; return studentGroups.map((grp) => (
                       <React.Fragment key={grp.team_id}>
                         {/* Team header row — spans all columns, shows team name + member count */}
                         <tr className="bg-gradient-to-r from-amber-50 via-amber-50 to-transparent border-b border-amber-200" data-testid={`admin-competitions-team-row-${grp.team_id}`}>
@@ -1422,7 +1674,7 @@ export default function AdminCompetitions() {
                             )}
                           </td>
                         )}
-                        <td className="px-3 py-3 text-slate-500 tabular-nums">{i + 1}</td>
+                        <td className="px-3 py-3 text-slate-500 tabular-nums">{(regPage - 1) * regPageSize + i + 1}</td>
                         <td className="px-3 py-3 whitespace-nowrap text-slate-700">{fmtDateTime(r.created_at)}</td>
                         <td className="px-3 py-3 font-semibold text-slate-900">{r.name || '—'}</td>
                         <td className="px-3 py-3 text-slate-700">
@@ -1512,11 +1764,25 @@ export default function AdminCompetitions() {
                 </table>
               )
             )}
+            {isRegistrationTab && !loading && regTotal > 0 && (
+              <PaginationBar
+                page={regPage}
+                totalPages={regTotalPages}
+                total={regTotal}
+                totalAll={regTotalAll}
+                pageSize={regPageSize}
+                onPageChange={setRegPage}
+                onPageSizeChange={setRegPageSize}
+                loading={loading}
+                label={tab === 'student' ? 'students' : tab === 'educator' ? 'educators' : 'schools'}
+                testidPrefix={`admin-competitions-${tab}-pagination`}
+              />
+            )}
 
             {tab === 'submissions' && (
-              subLoading ? (
+              subLoading && submissions.length === 0 && subTotalAll === 0 ? (
                 <div className="flex items-center justify-center py-16 text-slate-500"><Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading…</div>
-              ) : submissions.length === 0 ? (
+              ) : subTotalAll === 0 && !subCompFilter && !subZoneFilter && !subAgeFilter && !subStatusFilter && !subSearch ? (
                 <div className="p-10 text-center">
                   <Upload className="w-10 h-10 mx-auto text-slate-300" />
                   <div className="mt-3 font-bold text-slate-800">No project submissions yet</div>
@@ -1572,13 +1838,13 @@ export default function AdminCompetitions() {
                       <option value="status">Status</option>
                     </select>
                     <div className="flex-1" />
-                    <span className="text-[11px] text-slate-500" data-testid="admin-submissions-count">{visibleSubmissions.length} of {submissions.length} submissions</span>
-                    <SendSelectionMailButton ids={visibleSubmissions.map((x) => x._id)} headers={getAuthHeaders()} statusFilter={subStatusFilter} onDone={loadSubmissions} />
+                    <span className="text-[11px] text-slate-500" data-testid="admin-submissions-count">{subTotal} of {subTotalAll} submissions</span>
+                    <SendSelectionMailButton ids={visibleSubmissions.map((x) => x._id)} fetchAllIds={fetchAllSubmissionIds} totalCount={subTotal} headers={getAuthHeaders()} statusFilter={subStatusFilter} onDone={loadSubmissions} />
                     <Button size="sm" className="h-8 text-xs bg-[#DC2626] hover:bg-red-700 text-white" onClick={() => window.open('/techfest/submit?admin=1', '_blank')} data-testid="admin-submissions-new-btn">
                       <Plus className="w-3.5 h-3.5 mr-1" /> New Submission
                     </Button>
-                    <Button size="sm" variant="outline" className="h-8 text-xs" disabled={!visibleSubmissions.length} onClick={() => exportSubmissionsXlsx(visibleSubmissions)} data-testid="admin-submissions-export-xlsx">
-                      <Download className="w-3.5 h-3.5 mr-1" /> Export XLSX
+                    <Button size="sm" variant="outline" className="h-8 text-xs" disabled={!subTotal || subExporting} onClick={handleExportSubmissionsXlsx} data-testid="admin-submissions-export-xlsx">
+                      {subExporting ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Download className="w-3.5 h-3.5 mr-1" />} Export XLSX
                     </Button>
                   </div>
                   <BulkSubmissionBar ids={selectedVisibleSubIds} headers={getAuthHeaders()}
@@ -1627,7 +1893,7 @@ export default function AdminCompetitions() {
                               {isOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                             </button>
                           </td>
-                          <td className="px-3 py-3 text-slate-500 tabular-nums">{i + 1}</td>
+                          <td className="px-3 py-3 text-slate-500 tabular-nums">{(subPage - 1) * subPageSize + i + 1}</td>
                           <td className="px-3 py-3">
                             <div className="font-semibold text-slate-900 flex items-center gap-1.5">{s.full_name}
                               <button type="button" onClick={() => setEditSub(s)} className="text-slate-400 hover:text-blue-700" title="Edit submission" data-testid={`admin-submission-edit-${s._id}`}><Pencil className="w-3.5 h-3.5" /></button>
@@ -1670,6 +1936,18 @@ export default function AdminCompetitions() {
                       })}
                     </tbody>
                   </table>
+                  <PaginationBar
+                    page={subPage}
+                    totalPages={subTotalPages}
+                    total={subTotal}
+                    totalAll={subTotalAll}
+                    pageSize={subPageSize}
+                    onPageChange={setSubPage}
+                    onPageSizeChange={setSubPageSize}
+                    loading={subLoading}
+                    label="submissions"
+                    testidPrefix="admin-submissions-pagination"
+                  />
                   <AdminSubmissionEditDialog sub={editSub} onClose={() => setEditSub(null)} onSaved={onReviewSaved} headers={getAuthHeaders()} />
                   <SubmissionReviewDialog target={reviewTarget} onClose={() => setReviewTarget(null)} onSaved={onReviewSaved} headers={getAuthHeaders()} />
                 </>
@@ -2142,7 +2420,8 @@ export default function AdminCompetitions() {
                 <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-lg mt-1.5 divide-y divide-slate-100 bg-white">
                   {(() => {
                     const needle = (schoolSearch || '').toLowerCase().trim();
-                    const matches = combined.filter((s) => (s.name || '').toLowerCase().includes(needle));
+                    const sourceList = schoolLookup.length ? schoolLookup : combined;
+                    const matches = sourceList.filter((s) => ((s.school_name || s.name) || '').toLowerCase().includes(needle));
                     if (matches.length === 0 && needle) {
                       return (
                         <div className="px-3 py-2 text-[12px] text-amber-700 bg-amber-50">
@@ -2152,18 +2431,20 @@ export default function AdminCompetitions() {
                       );
                     }
                     return matches.slice(0, 12).map((s) => {
-                      const picked = (editStudentForm.assigned_school_name || '').toLowerCase() === (s.name || '').toLowerCase();
+                      const sName = s.school_name || s.name || '';
+                      const sKey = s.school_key || s.key || sName;
+                      const picked = (editStudentForm.assigned_school_name || '').toLowerCase() === sName.toLowerCase();
                       return (
                         <button
-                          key={s.key || s.name}
+                          key={sKey}
                           type="button"
-                          onClick={() => setEditStudentForm((p) => ({ ...p, assigned_school_id: s.school_reg_id || s.key || '', assigned_school_name: s.name || '' }))}
+                          onClick={() => setEditStudentForm((p) => ({ ...p, assigned_school_id: s.school_reg_id || sKey || '', assigned_school_name: sName }))}
                           className={`w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2 ${picked ? 'bg-emerald-50' : ''}`}
-                          data-testid={`admin-competitions-edit-student-school-opt-${s.key || s.name}`}
+                          data-testid={`admin-competitions-edit-student-school-opt-${sKey}`}
                         >
                           {picked ? <CheckSquare className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0" /> : <Square className="w-3.5 h-3.5 text-slate-300 flex-shrink-0" />}
                           <div className="flex-1 min-w-0">
-                            <div className="text-sm font-semibold text-slate-900 truncate">{s.name}</div>
+                            <div className="text-sm font-semibold text-slate-900 truncate">{sName}</div>
                             <div className="text-[11px] text-slate-500 truncate">{s.city || '—'}{s.zone ? ` · ${s.zone}` : ''}</div>
                           </div>
                           {picked && <span className="text-[10px] font-bold uppercase text-emerald-700 bg-emerald-100 border border-emerald-200 rounded-full px-1.5 py-0.5">matched</span>}

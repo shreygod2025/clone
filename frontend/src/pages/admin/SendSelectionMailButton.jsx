@@ -29,19 +29,28 @@ const Summary = ({ info, result, rej }) => (
   </div>
 );
 
-export default function SendSelectionMailButton({ ids, headers, statusFilter, onDone }) {
+export default function SendSelectionMailButton({ ids, fetchAllIds, totalCount, headers, statusFilter, onDone }) {
   const [info, setInfo] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [resolvedIds, setResolvedIds] = useState(null);
   const blocked = statusFilter === 'rejected';
   const mode = statusFilter === 'final_rejected' ? 'rejected' : 'approved';
 
   const open = async () => {
     if (blocked) return toast.info('Rework filter selected — no emails are sent.');
-    if (!ids.length) return toast.info('No submissions match the current filters.');
+    if (typeof totalCount === 'number' && totalCount === 0) {
+      return toast.info('No submissions match the current filters.');
+    }
     setBusy(true);
     try {
-      const r = await fetchClient.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids, dry_run: true, mode }, { headers });
+      const targetIds = fetchAllIds ? await fetchAllIds() : ids;
+      if (!targetIds || !targetIds.length) {
+        toast.info('No submissions match the current filters.');
+        return;
+      }
+      setResolvedIds(targetIds);
+      const r = await fetchClient.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids: targetIds, dry_run: true, mode }, { headers });
       setResult(null); setInfo(r.data);
     } catch (e) { toast.error(e.response?.data?.detail || 'Could not count recipients'); } finally { setBusy(false); }
   };
@@ -49,7 +58,8 @@ export default function SendSelectionMailButton({ ids, headers, statusFilter, on
   const send = async () => {
     setBusy(true);
     try {
-      const r = await fetchClient.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids, dry_run: false, mode }, { headers });
+      const targetIds = resolvedIds || ids;
+      const r = await fetchClient.post(`${API}/admin/techfest/submissions/send-selection-mails`, { ids: targetIds, dry_run: false, mode }, { headers });
       let job = { status: 'running', total: r.data.to_send, sent: 0, failed: 0, skipped: r.data.already_sent + r.data.invalid_email };
       setResult(job);
       while (job.status !== 'done') {
