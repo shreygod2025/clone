@@ -2575,9 +2575,9 @@ async def update_site_banner(
     payload: SiteBannerUpdate,
     user: dict = Depends(get_current_user),
 ):
-    """Admin/super_admin endpoint to enable, schedule, or clear the live maintenance warning banner."""
-    if user.get("role") not in ("admin", "super_admin"):
-        raise HTTPException(status_code=403, detail="Only admins can update the maintenance banner")
+    """Restricted endpoint to enable, schedule, or clear the live maintenance warning banner."""
+    if (user.get("email") or "").strip().lower() != "yashlimbachiya900@gmail.com":
+        raise HTTPException(status_code=403, detail="Not authorized to update the maintenance banner")
 
     now_iso = datetime.now(timezone.utc).isoformat()
     doc = {

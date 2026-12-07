@@ -129,9 +129,11 @@ const toLocalInput = (d) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+const MAINTENANCE_OWNER_EMAIL = 'yashlimbachiya900@gmail.com';
+
 export function MaintenanceBannerControl() {
   const { user, getAuthHeaders } = useAuth();
-  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+  const canManage = (user?.email || '').trim().toLowerCase() === MAINTENANCE_OWNER_EMAIL;
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -159,14 +161,14 @@ export function MaintenanceBannerControl() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin) return undefined;
+    if (!canManage) return undefined;
     loadConfig();
     const onUpdated = () => loadConfig();
     window.addEventListener('site-banner-updated', onUpdated);
     return () => window.removeEventListener('site-banner-updated', onUpdated);
-  }, [isAdmin, loadConfig]);
+  }, [canManage, loadConfig]);
 
-  if (!isAdmin) return null;
+  if (!canManage) return null;
 
   const applyPreset = (mins) => {
     const now = new Date();
