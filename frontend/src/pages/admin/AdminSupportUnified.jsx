@@ -214,12 +214,45 @@ const HOLD_REASONS = [
  * Auto-collapses anything beyond `previewChars` (≈ first paragraph). Gmail-bot
  * tickets get an "Open in Gmail" deep-link in the header.
  */
-const CollapsibleMessage = ({ text, gmailUrl, source }) => {
+const CollapsibleMessage = ({ text, gmailUrl, source, queryId, isTruncated, getAuthHeaders }) => {
   const COLLAPSE_AT = 320;       // chars
-  const long = (text || '').length > COLLAPSE_AT;
   const [open, setOpen] = useState(false);
-  const preview = long && !open ? text.slice(0, COLLAPSE_AT).trimEnd() + '…' : text;
+  const [loadingFull, setLoadingFull] = useState(false);
+  const [fullText, setFullText] = useState(null);
+
+  useEffect(() => {
+    setFullText(null);
+    setOpen(false);
+  }, [queryId]);
+
+  const effectiveText = fullText || text || '';
+  const serverTruncated = !fullText && (Boolean(isTruncated) || effectiveText.endsWith('…'));
+  const long = serverTruncated || effectiveText.length > COLLAPSE_AT;
+  const preview = long && !open ? effectiveText.slice(0, COLLAPSE_AT).trimEnd() + '…' : effectiveText;
   const isGmailBot = source === 'gmail_bot';
+
+  const handleToggle = async () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    if (serverTruncated && queryId && getAuthHeaders) {
+      setLoadingFull(true);
+      try {
+        const res = await fetchClient.get(`${API}/support/queries/${queryId}`, {
+          headers: getAuthHeaders(),
+        });
+        const d = res.data || {};
+        const loaded = d.query_details || d.message || d.details || d.description || '';
+        if (loaded) setFullText(loaded);
+      } catch {
+        // Fall back to existing preview text if fetch fails
+      } finally {
+        setLoadingFull(false);
+      }
+    }
+    setOpen(true);
+  };
 
   return (
     <div className="bg-slate-50 border border-slate-200 rounded-xl mb-4 overflow-hidden">
@@ -242,11 +275,20 @@ const CollapsibleMessage = ({ text, gmailUrl, source }) => {
         {long && (
           <button
             type="button"
-            onClick={() => setOpen(o => !o)}
-            className="text-xs font-medium text-[#1E3A5F] hover:bg-slate-100 px-2 py-1 rounded inline-flex items-center gap-1"
+            onClick={handleToggle}
+            disabled={loadingFull}
+            className="text-xs font-medium text-[#1E3A5F] hover:bg-slate-100 px-2 py-1 rounded inline-flex items-center gap-1 disabled:opacity-60"
             data-testid="msg-toggle"
           >
-            {open ? <>Show less <ChevronUp className="w-3 h-3" /></> : <>Show full ({text.length.toLocaleString()} chars) <ChevronDown className="w-3 h-3" /></>}
+            {loadingFull ? (
+              <><Loader2 className="w-3 h-3 animate-spin" /> Loading full…</>
+            ) : open ? (
+              <>Show less <ChevronUp className="w-3 h-3" /></>
+            ) : serverTruncated ? (
+              <>Show full <ChevronDown className="w-3 h-3" /></>
+            ) : (
+              <>Show full ({effectiveText.length.toLocaleString()} chars) <ChevronDown className="w-3 h-3" /></>
+            )}
           </button>
         )}
       </div>
@@ -1953,6 +1995,9 @@ const AdminSupportUnified = () => {
                   text={query.query_details || query.message}
                   gmailUrl={query.gmail?.gmail_url}
                   source={query.source}
+                  queryId={query.id}
+                  isTruncated={query._truncated}
+                  getAuthHeaders={getAuthHeaders}
                 />
               )}
               

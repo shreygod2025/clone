@@ -200,6 +200,14 @@ def build_support_list_pipeline(query: dict, limit: int, sort_spec: Optional[dic
             "gmail.attachments": 0,
         }},
         {"$set": {
+            "_truncated": {
+                "$or": [
+                    {"$and": [{"$eq": [{"$type": "$message"}, "string"]}, {"$gt": [{"$strLenCP": "$message"}, 400]}]},
+                    {"$and": [{"$eq": [{"$type": "$query_details"}, "string"]}, {"$gt": [{"$strLenCP": "$query_details"}, 400]}]},
+                    {"$and": [{"$eq": [{"$type": "$details"}, "string"]}, {"$gt": [{"$strLenCP": "$details"}, 400]}]},
+                    {"$and": [{"$eq": [{"$type": "$description"}, "string"]}, {"$gt": [{"$strLenCP": "$description"}, 400]}]},
+                ]
+            },
             "message": _mongo_truncate_expr("message", 400),
             "query_details": _mongo_truncate_expr("query_details", 400),
             "details": _mongo_truncate_expr("details", 400),
@@ -1005,11 +1013,12 @@ async def delete_query_note(query_id: str, note_id: str, user: dict = Depends(ge
 
 @router.get("/support/queries/{query_id}")
 async def get_query_by_id(query_id: str, user: dict = Depends(get_current_user)):
-    """Get a single support query with all its data including replies (works for all ticket sources)."""
-    query = await db.support_tickets.find_one({"id": query_id}, {"_id": 0})
-    if not query:
-        raise HTTPException(status_code=404, detail="Query not found")
-    return query
+    """Get a single support query with all its data including replies (works across all ticket collections)."""
+    for col in (db.support_tickets, db.support_queries, db.inquiry_queries):
+        query = await col.find_one({"id": query_id}, {"_id": 0})
+        if query:
+            return query
+    raise HTTPException(status_code=404, detail="Query not found")
 
 
 @router.post("/support/queries/{query_id}/replies")
