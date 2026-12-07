@@ -143,6 +143,47 @@ class TestLmsSixMonthReportAndExports(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         self.assertGreater(len(pdf_bytes), 1000)
 
+    async def test_fallback_payload_formats_and_school_name_match(self):
+        sample_report = {
+            "summary": {"total_classes": 1, "total_students": 25, "total_teachers": 1, "total_sessions": 1},
+            "classes": [{"id": "c1", "name": "Grade 8", "student_count": 25, "total_xp": 400}],
+            "teachers": [{"id": "t1", "name": "Meera"}],
+        }
+
+        async def fake_lms_get(path, params=None, client=None):
+            if path.endswith("/reports"):
+                return sample_report
+            if path == "/external/track-sheet":
+                if params and params.get("school_id"):
+                    return {"items": []}
+                return {
+                    "items": [
+                        {
+                            "id": "s-vv-1",
+                            "school_id": "other-id",
+                            "school_name": "Vasant Vihar High School",
+                            "class_id": "c1",
+                            "class_name": "Grade 8",
+                            "session_date": "14-11-2026",
+                            "topic": "Robotics Intro",
+                            "percentage": 95,
+                            "educator_id": "t1",
+                            "educator_name": "Meera",
+                        }
+                    ]
+                }
+            raise AssertionError(f"Unexpected path {path}")
+
+        school = {"id": "crm-vv", "school_name": "Vasant Vihar High School", "lms_school_id": "lms-vv"}
+        with patch.object(lms_api, "_lms_get", new=AsyncMock(side_effect=fake_lms_get)):
+            built = await lms_api._build_school_lms_report(school, month=None, class_id=None)
+
+        self.assertEqual(built["meta"]["total_sessions"], 1)
+        self.assertEqual(built["summary"]["total_sessions"], 1)
+        self.assertEqual(built["filters"]["available_months"], ["2026-11"])
+        self.assertEqual(built["classes"][0]["session_count"], 1)
+        self.assertEqual(built["classes"][0]["sessions"][0]["topic"], "Robotics Intro")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -519,6 +519,69 @@ def _safe_slug(text: str, fallback: str = "school") -> str:
     return cleaned[:60] or fallback
 
 
+def _extract_track_rows(payload) -> list[dict]:
+    if isinstance(payload, list):
+        return [r for r in payload if isinstance(r, dict)]
+    if isinstance(payload, dict):
+        for key in ("data", "rows", "items", "sessions", "track_sheet", "records", "results"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                return [r for r in val if isinstance(r, dict)]
+    return []
+
+
+def _row_date_str(row: dict) -> str:
+    for key in ("date", "session_date", "conducted_at", "created_at"):
+        val = row.get(key)
+        if val:
+            return str(val).strip()
+    return ""
+
+
+def _extract_ym(date_val: Optional[str]) -> str:
+    s = (date_val or "").strip()
+    if not s:
+        return ""
+    m = re.match(r"^(\d{4})[-/](\d{1,2})", s)
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}"
+    m = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})", s)
+    if m:
+        return f"{m.group(3)}-{int(m.group(2)):02d}"
+    return ""
+
+
+def _extract_report_fallback_rows(report: dict, lms_id: str) -> list[dict]:
+    """Extract session rows from `/external/schools/{id}/reports` if it embeds
+    them directly (`sessions` / `track_sheet` / `classes[i].sessions`)."""
+    out: list[dict] = []
+    for key in ("sessions", "track_sheet", "recent_sessions"):
+        arr = report.get(key)
+        if isinstance(arr, list) and arr:
+            for item in arr:
+                if isinstance(item, dict):
+                    out.append({"school_id": lms_id, **item})
+            if out:
+                return out
+    for c in (report.get("classes") or []):
+        if not isinstance(c, dict):
+            continue
+        cid = c.get("id") or c.get("class_id")
+        cname = c.get("name") or c.get("class_name")
+        for key in ("sessions", "track_sheet"):
+            arr = c.get(key)
+            if isinstance(arr, list):
+                for item in arr:
+                    if isinstance(item, dict):
+                        out.append({
+                            "school_id": lms_id,
+                            "class_id": item.get("class_id") or cid,
+                            "class_name": item.get("class_name") or cname,
+                            **item,
+                        })
+    return out
+
+
 async def _build_school_lms_report(
     school: dict,
     month: Optional[str],
@@ -547,7 +610,7 @@ async def _build_school_lms_report(
         # Parallel fetch: school report + track sheet.
         # /reports may 404 for schools that only exist in the track-sheet — we tolerate that.
         import asyncio
-        params = {"school_id": lms_id}
+        params = {"school_id": lms_id, "limit": 1000}
         if single_month:
             params["month"] = single_month
         report_task = _lms_get(f"/external/schools/{lms_id}/reports", client=client)
@@ -563,28 +626,63 @@ async def _build_school_lms_report(
     if isinstance(track, Exception):
         raise track
 
-    raw_rows = track if isinstance(track, list) else (track.get("data") or track.get("rows") or [])
+    raw_rows = _extract_track_rows(track)
+    # If the LMS API ignored school_id or if another school's rows came back,
+    # keep rows matching this school_id (when school_id is present on rows).
+    if raw_rows and any(r.get("school_id") for r in raw_rows):
+        matched_rows = [r for r in raw_rows if r.get("school_id") == lms_id]
+        if matched_rows:
+            raw_rows = matched_rows
+
+    # If filtered track-sheet returned empty but /reports embeds sessions or
+    # reports non-zero sessions, try embedded sessions or unfiltered track-sheet.
+    if not raw_rows:
+        embedded = _extract_report_fallback_rows(report, lms_id)
+        if embedded:
+            raw_rows = embedded
 
     # Available months (for the frontend dropdown) — derived from an
     # UNFILTERED track fetch when a filter narrowed upstream results.
     if single_month:
         async with httpx.AsyncClient(timeout=25) as client:
-            all_track = await _lms_get("/external/track-sheet", params={"school_id": lms_id}, client=client)
-        all_rows = all_track if isinstance(all_track, list) else (all_track.get("data") or all_track.get("rows") or [])
+            all_track = await _lms_get("/external/track-sheet", params={"school_id": lms_id, "limit": 1000}, client=client)
+        all_rows = _extract_track_rows(all_track) or raw_rows
     else:
         all_rows = raw_rows
 
+    # If track-sheet with school_id returned empty even though /reports says
+    # this school has sessions (or to match by school_name), fetch unfiltered
+    # track-sheet once and match by school_id or normalized school_name.
+    raw_summary = report.get("summary") or {}
+    if not all_rows and ((raw_summary.get("total_sessions") or 0) > 0 or (report.get("classes") or [])):
+        try:
+            async with httpx.AsyncClient(timeout=25) as client:
+                broad_track = await _lms_get("/external/track-sheet", params={"limit": 2000}, client=client)
+            broad_rows = _extract_track_rows(broad_track)
+            school_nm_norm = _norm(school.get("school_name"))
+            matched_broad = [
+                r for r in broad_rows
+                if r.get("school_id") == lms_id
+                or (school_nm_norm and _norm(r.get("school_name")) == school_nm_norm)
+            ]
+            if matched_broad:
+                all_rows = matched_broad
+                if not raw_rows:
+                    raw_rows = matched_broad
+        except Exception as exc:  # noqa: BLE001
+            logger.info("LMS broad track-sheet fallback failed for %s: %s", lms_id, exc)
+
     rows = raw_rows
     if allowed_months is not None:
-        rows = [r for r in rows if (r.get("date") or "")[:7] in allowed_months]
+        rows = [r for r in rows if _extract_ym(_row_date_str(r)) in allowed_months]
     if class_id:
         rows = [r for r in rows if r.get("class_id") == class_id]
 
     months_set: set[str] = set()
     for r in all_rows:
-        d = (r.get("date") or "")[:7]
-        if len(d) == 7:
-            months_set.add(d)
+        ym = _extract_ym(_row_date_str(r))
+        if len(ym) == 7:
+            months_set.add(ym)
     available_months = sorted(months_set, reverse=True)
 
     # Group filtered rows by class.
@@ -602,8 +700,8 @@ async def _build_school_lms_report(
         cid = r.get("class_id") or "_none"
         grouped[cid].append({
             "id": r.get("id"),
-            "date": r.get("date"),
-            "topic": r.get("topic_name") or r.get("activity_label"),
+            "date": _row_date_str(r) or r.get("date"),
+            "topic": r.get("topic_name") or r.get("activity_label") or r.get("topic"),
             "activity_label": r.get("activity_label"),
             "session_type": r.get("session_type"),
             "percentage": r.get("percentage"),
@@ -724,8 +822,8 @@ async def _build_school_lms_report(
         if raw_summary:
             summary = {
                 **raw_summary,
-                "total_sessions": len(rows),
-                "avg_completion": avg_completion,
+                "total_sessions": len(rows) if rows else (raw_summary.get("total_sessions") or 0),
+                "avg_completion": avg_completion if rows else (raw_summary.get("avg_completion") or 0.0),
             }
         else:
             class_ids = {r.get("class_id") for r in all_rows if r.get("class_id")}
@@ -741,7 +839,7 @@ async def _build_school_lms_report(
     # Month-by-month breakdown (especially informative for 6-month & All-month exports)
     by_month_rows: dict[str, list] = defaultdict(list)
     for r in rows:
-        ym = (r.get("date") or "")[:7]
+        ym = _extract_ym(_row_date_str(r))
         if len(ym) == 7:
             by_month_rows[ym].append(r)
 
@@ -779,7 +877,7 @@ async def _build_school_lms_report(
             "selected_class_id": class_id,
         },
         "meta": {
-            "total_sessions": len(rows),
+            "total_sessions": len(rows) if rows else summary.get("total_sessions", 0),
         },
     }
 
