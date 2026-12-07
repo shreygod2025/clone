@@ -328,7 +328,10 @@ async def get_school_sessions(
     Uses timetable_id filter (the only working filter) to correctly scope sessions
     to this school only.
     """
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "school_name": 1, "checkin_timetable_id": 1})
+    school = await db.school_inquiries.find_one(
+        {"id": school_id},
+        {"_id": 0, "school_name": 1, "checkin_timetable_id": 1, "checkin_timetable_ids": 1},
+    )
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
@@ -531,11 +534,41 @@ async def get_school_reports(
         timetable_ids.append(legacy)
 
     async with httpx.AsyncClient(timeout=25, limits=httpx.Limits(max_connections=20, max_keepalive_connections=10)) as client:
-        if not timetable_ids:
-            # Fallback: match all timetables by exact (case-insensitive) school_name
-            all_tts = await _fetch_all_pages("/timetables", {}, per_page=100, hard_cap=2000, client=client)
+        base_session_params: dict = {}
+        if status:
+            base_session_params["status"] = status
+        if start_date:
+            base_session_params["start_date"] = start_date
+        if end_date:
+            base_session_params["end_date"] = end_date
+
+        # Fetch all CheckIn timetables in parallel with stored timetable sessions
+        # so schools with stale/legacy checkin_timetable_id or newly added
+        # educator timetables in CheckIn still resolve all sessions by school_name.
+        tt_task = _fetch_all_pages("/timetables", {}, per_page=100, hard_cap=2000, client=client)
+        stored_session_tasks = [
+            _fetch_all_pages(
+                "/sessions",
+                {**base_session_params, "timetable_id": tid},
+                per_page=500, hard_cap=5000, client=client,
+            )
+            for tid in timetable_ids
+        ]
+        results = await asyncio.gather(tt_task, *stored_session_tasks, return_exceptions=True)
+        all_tts_res = results[0]
+        session_batches = list(results[1:])
+
+        extra_tids: list = []
+        if isinstance(all_tts_res, Exception):
+            logger.warning("Timetable lookup failed for school %s: %s", school_id, all_tts_res)
+        else:
             target = school_name.strip().lower()
-            timetable_ids = [t["id"] for t in all_tts if (t.get("school_name") or "").strip().lower() == target]
+            matched_tids = [
+                t["id"] for t in all_tts_res
+                if (t.get("school_name") or "").strip().lower() == target and t.get("id")
+            ]
+            extra_tids = [tid for tid in matched_tids if tid not in timetable_ids]
+            timetable_ids.extend(extra_tids)
 
         if not timetable_ids:
             return {
@@ -546,32 +579,33 @@ async def get_school_reports(
                 "note": "No timetable linked. Link a timetable from the onboarding workflow first.",
             }
 
-        # PARALLEL: fetch sessions for every timetable at once ------------------
-        base_session_params: dict = {}
-        if status:
-            base_session_params["status"] = status
-        if start_date:
-            base_session_params["start_date"] = start_date
-        if end_date:
-            base_session_params["end_date"] = end_date
+        if extra_tids:
+            extra_batches = await asyncio.gather(
+                *[
+                    _fetch_all_pages(
+                        "/sessions",
+                        {**base_session_params, "timetable_id": tid},
+                        per_page=500, hard_cap=5000, client=client,
+                    )
+                    for tid in extra_tids
+                ],
+                return_exceptions=True,
+            )
+            session_batches.extend(extra_batches)
 
-        session_batches = await asyncio.gather(
-            *[
-                _fetch_all_pages(
-                    "/sessions",
-                    {**base_session_params, "timetable_id": tid},
-                    per_page=500, hard_cap=5000, client=client,
-                )
-                for tid in timetable_ids
-            ],
-            return_exceptions=True,
-        )
         all_sessions: list = []
+        seen_session_ids: set = set()
         for batch in session_batches:
             if isinstance(batch, Exception):
                 logger.warning("Sessions batch failed for school %s: %s", school_id, batch)
                 continue
-            all_sessions.extend(batch)
+            for s in batch:
+                sid = s.get("id")
+                if sid and sid in seen_session_ids:
+                    continue
+                if sid:
+                    seen_session_ids.add(sid)
+                all_sessions.append(s)
 
         # Client-side date range filter (server ignores date filters)
         def _in_range(sd: str) -> bool:
