@@ -4,6 +4,7 @@ import { AppProvider } from './context/AppContext';
 import { AppRoutes } from './routes/AppRoutes';
 import { Toaster } from './components/ui/sonner';
 import RaiseQueryButton from './components/RaiseQueryButton';
+import MaintenanceBanner from './components/MaintenanceBanner';
 
 /**
  * Main Application Component
@@ -18,6 +19,7 @@ export function App() {
   return (
     <AppProvider>
       <BrowserRouter>
+        <MaintenanceBanner />
         <AppRoutes />
         <Toaster position="top-right" richColors />
         <RaiseQueryButton />

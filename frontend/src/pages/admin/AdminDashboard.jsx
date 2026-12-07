@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import fetchClient from '@/utils/fetchClient';
 import WhatsAppLinkDialog from '../../components/admin/WhatsAppLinkDialog';
+import { MaintenanceBannerControl } from '../../components/MaintenanceBanner';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
 
@@ -261,7 +262,10 @@ const AdminLayout = ({ children, title }) => {
                   {title}
                 </h1>
               ) : <div />}
-              <NotificationBell />
+              <div className="flex items-center gap-2">
+                <MaintenanceBannerControl />
+                <NotificationBell />
+              </div>
             </div>
           )}
           {children}

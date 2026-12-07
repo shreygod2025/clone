@@ -2519,3 +2519,78 @@ async def proxy_file(
         )
     except httpx.RequestError as exc:
         raise HTTPException(status_code=502, detail=f"Failed to fetch remote file: {exc}")
+
+
+# ── Site Maintenance / Warning Banner ─────────────────────────────────────────
+def _compute_banner_active(doc: Optional[dict]) -> bool:
+    if not doc or not doc.get("enabled"):
+        return False
+    end_raw = (doc.get("end_time") or "").strip()
+    if end_raw:
+        try:
+            s = end_raw[:-1] + "+00:00" if end_raw.endswith("Z") else end_raw
+            end_dt = datetime.fromisoformat(s)
+            if end_dt.tzinfo is None:
+                # Treat naive datetime-local values as IST (+05:30)
+                end_dt = end_dt.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+            if datetime.now(timezone.utc) > end_dt.astimezone(timezone.utc):
+                return False
+        except Exception:
+            pass
+    return True
+
+
+@router.get("/site-banner")
+async def get_site_banner():
+    """Public endpoint polled by the frontend to show/hide the maintenance warning banner live."""
+    doc = await db.system_state.find_one({"_id": "maintenance_banner"}, {"_id": 0})
+    if not doc:
+        return {
+            "enabled": False,
+            "is_active": False,
+            "message": "",
+            "start_time": "",
+            "end_time": "",
+            "updated_at": None,
+        }
+    return {
+        "enabled": bool(doc.get("enabled")),
+        "is_active": _compute_banner_active(doc),
+        "message": doc.get("message") or "",
+        "start_time": doc.get("start_time") or "",
+        "end_time": doc.get("end_time") or "",
+        "updated_at": doc.get("updated_at"),
+    }
+
+
+class SiteBannerUpdate(BaseModel):
+    enabled: bool = False
+    message: str = ""
+    start_time: Optional[str] = ""
+    end_time: Optional[str] = ""
+
+
+@router.put("/admin/site-banner")
+async def update_site_banner(
+    payload: SiteBannerUpdate,
+    user: dict = Depends(get_current_user),
+):
+    """Admin/super_admin endpoint to enable, schedule, or clear the live maintenance warning banner."""
+    if user.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Only admins can update the maintenance banner")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "enabled": bool(payload.enabled),
+        "message": (payload.message or "").strip()[:500],
+        "start_time": (payload.start_time or "").strip()[:64],
+        "end_time": (payload.end_time or "").strip()[:64],
+        "updated_at": now_iso,
+        "updated_by": user.get("email") or user.get("name") or "admin",
+    }
+    await db.system_state.update_one(
+        {"_id": "maintenance_banner"},
+        {"$set": doc},
+        upsert=True,
+    )
+    return {**doc, "is_active": _compute_banner_active(doc)}
