@@ -638,39 +638,9 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
       }
       const localUri = dlRes.localUri;
 
-      // On Android: try opening via content:// URI directly in the PDF viewer app first (avoids forced Share sheet)
-      if (Platform.OS === 'android' && FileSystem.getContentUriAsync) {
-        try {
-          const contentUri = await FileSystem.getContentUriAsync(localUri);
-          await Linking.openURL(contentUri);
-          return;
-        } catch {
-          // Some Android OS versions require user confirmation before falling back to share/save sheet
-        }
-      }
-
       if (Sharing?.isAvailableAsync && Sharing?.shareAsync) {
         const canShare = await Sharing.isAvailableAsync();
         if (canShare) {
-          if (Platform.OS === 'android') {
-            Alert.alert(
-              'Open or Save File',
-              `"${item.name}" is downloaded. Choose "Open / Save Copy" to select a PDF viewer or save it.`,
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Open / Save Copy',
-                  onPress: () => {
-                    Sharing.shareAsync(localUri, {
-                      mimeType: item.mime_type || 'application/pdf',
-                      dialogTitle: item.name || 'Open File',
-                    }).catch(() => {});
-                  },
-                },
-              ]
-            );
-            return;
-          }
           await Sharing.shareAsync(localUri, {
             mimeType: item.mime_type || 'application/pdf',
             UTI: 'com.adobe.pdf',

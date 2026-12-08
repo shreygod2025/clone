@@ -57,8 +57,8 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
     #pages { display: flex; flex-direction: column; align-items: center; gap: 10px; }
     canvas { width: 100%; max-width: 900px; height: auto; background: #ffffff; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
   </style>
-  <script src="${useLocalScripts ? './oll_pdf.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'}"></script>
-  <script src="${useLocalScripts ? './oll_pdf.worker.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'}"></script>
+  <script src="${useLocalScripts ? './oll_pdf.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'}" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'"></script>
+  <script src="${useLocalScripts ? './oll_pdf.worker.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'}" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'"></script>
 </head>
 <body>
   <div id="status">Loading PDF...</div>
@@ -145,29 +145,6 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
         }
       };
 
-      // Try fast local file:// XHR read directly in Chromium when file query param is supplied
-      try {
-        var params = new URLSearchParams(window.location.search || '');
-        var fileParam = params.get('file');
-        if (fileParam && window.location.protocol === 'file:') {
-          var xhr = new XMLHttpRequest();
-          xhr.open('GET', './' + fileParam, true);
-          xhr.responseType = 'arraybuffer';
-          xhr.onload = function () {
-            if ((xhr.status === 200 || xhr.status === 0) && xhr.response && xhr.response.byteLength > 0) {
-              renderPdfBytes(new Uint8Array(xhr.response));
-            } else {
-              post('NEED_BASE64');
-            }
-          };
-          xhr.onerror = function () {
-            post('NEED_BASE64');
-          };
-          xhr.send();
-          return;
-        }
-      } catch (e) {}
-
       post('WEBVIEW_READY');
     })();
   </script>
@@ -175,7 +152,7 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
 </html>`;
 
 export async function prewarmPdfAssets() {
-  if (!FileSystem?.cacheDirectory || !FileSystem?.downloadAsync || !FileSystem?.writeAsStringAsync) {
+  if (!FileSystem?.cacheDirectory || !FileSystem?.downloadAsync) {
     return null;
   }
   if (assetPrepPromise) return assetPrepPromise;
@@ -184,16 +161,13 @@ export async function prewarmPdfAssets() {
     try {
       const jsPath = `${FileSystem.cacheDirectory}oll_pdf.min.js`;
       const workerPath = `${FileSystem.cacheDirectory}oll_pdf.worker.min.js`;
-      const htmlPath = `${FileSystem.cacheDirectory}oll_pdf_viewer.html`;
-
       const [okJs, okWorker] = await Promise.all([
         downloadFirstWorking(PDF_JS_SOURCES, jsPath),
         downloadFirstWorking(PDF_WORKER_SOURCES, workerPath),
       ]);
 
       const useLocal = Boolean(okJs && okWorker);
-      await FileSystem.writeAsStringAsync(htmlPath, BUILD_VIEWER_HTML(useLocal));
-      return { htmlPath, useLocal };
+      return { useLocal };
     } catch {
       return null;
     } finally {
@@ -220,21 +194,17 @@ export default function PdfViewer({ pdfLocalUri, pdfDataUrl, fileName, onOpenExt
     if (!WebViewComponent) return undefined;
 
     (async () => {
-      if (pdfLocalUri && FileSystem?.cacheDirectory) {
-        const prepared = await prewarmPdfAssets();
-        if (!active) return;
-        if (prepared?.htmlPath && pdfLocalUri.startsWith(FileSystem.cacheDirectory)) {
-          const relFile = pdfLocalUri.slice(FileSystem.cacheDirectory.length);
-          setViewerSource({
-            mode: 'file',
-            uri: `${prepared.htmlPath}?file=${encodeURIComponent(relFile)}`,
-          });
-          return;
-        }
-      }
-      if (active) {
-        setViewerSource({ mode: 'html', html: BUILD_VIEWER_HTML(false) });
-      }
+      const prepared = pdfLocalUri ? await prewarmPdfAssets() : null;
+      if (!active) return;
+
+      // Load the viewer as WebView HTML and stream the PDF bytes through the bridge.
+      // Navigating the WebView to a file:// HTML URL is blocked on some Android builds.
+      const useLocalScripts = Boolean(prepared?.useLocal);
+      setViewerSource({
+        html: BUILD_VIEWER_HTML(useLocalScripts),
+        baseUrl: useLocalScripts ? FileSystem.cacheDirectory : 'https://cdnjs.cloudflare.com/',
+        localScripts: useLocalScripts,
+      });
     })();
 
     return () => {
@@ -271,8 +241,19 @@ export default function PdfViewer({ pdfLocalUri, pdfDataUrl, fileName, onOpenExt
     }
   };
 
+  const switchToRemoteScripts = () => {
+    setErrorReason('');
+    setWebViewReady(false);
+    injectedBase64Ref.current = false;
+    setViewerSource({
+      html: BUILD_VIEWER_HTML(false),
+      baseUrl: 'https://cdnjs.cloudflare.com/',
+      localScripts: false,
+    });
+  };
+
   useEffect(() => {
-    if (viewerSource?.mode === 'html' && webViewReady) {
+    if (viewerSource && webViewReady) {
       sendBase64Fallback();
     }
   }, [viewerSource, webViewReady]);
@@ -308,11 +289,7 @@ export default function PdfViewer({ pdfLocalUri, pdfDataUrl, fileName, onOpenExt
       <WebViewComponent
         ref={webViewRef}
         originWhitelist={['*']}
-        source={
-          viewerSource.mode === 'file'
-            ? { uri: viewerSource.uri }
-            : { html: viewerSource.html, baseUrl: 'https://cdnjs.cloudflare.com/' }
-        }
+        source={{ html: viewerSource.html, baseUrl: viewerSource.baseUrl }}
         style={{ flex: 1, backgroundColor: '#0F172A' }}
         javaScriptEnabled
         domStorageEnabled
@@ -336,10 +313,20 @@ export default function PdfViewer({ pdfLocalUri, pdfDataUrl, fileName, onOpenExt
           } else if (msg === 'NEED_BASE64') {
             sendBase64Fallback();
           } else if (msg.startsWith('PDF_ERR:')) {
-            setErrorReason(msg.slice(8) || 'Inline PDF preview unavailable.');
+            if (viewerSource.localScripts && msg.includes('PDF.js library failed to load')) {
+              switchToRemoteScripts();
+            } else {
+              setErrorReason(msg.slice(8) || 'Inline PDF preview unavailable.');
+            }
           }
         }}
-        onError={() => setErrorReason('WebView failed to display PDF preview.')}
+        onError={() => {
+          if (viewerSource.localScripts) {
+            switchToRemoteScripts();
+          } else {
+            setErrorReason('WebView failed to display PDF preview.');
+          }
+        }}
       />
     </View>
   );
