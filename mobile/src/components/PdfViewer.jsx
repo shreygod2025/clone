@@ -54,7 +54,10 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { background: #0f172a; font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 8px 6px 32px; }
     #status { color: #cbd5e1; font-size: 12px; text-align: center; padding: 10px 8px; }
-    #pages { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    #controls { display: none; align-items: center; justify-content: center; gap: 16px; padding: 6px 8px 12px; color: #e2e8f0; font-size: 13px; }
+    #controls button { border: 1px solid #475569; border-radius: 8px; background: #1e293b; color: #fff; padding: 8px 14px; font-size: 13px; }
+    #controls button:disabled { opacity: .4; }
+    #pages { display: flex; flex-direction: column; align-items: center; }
     canvas { width: 100%; max-width: 900px; height: auto; background: #ffffff; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
   </style>
   <script src="${useLocalScripts ? './oll_pdf.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'}" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'"></script>
@@ -62,11 +65,77 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
 </head>
 <body>
   <div id="status">Loading PDF...</div>
+  <div id="controls"><button id="previous" type="button">Previous</button><span id="page-count"></span><button id="next" type="button">Next</button></div>
   <div id="pages"></div>
   <script>
     (function () {
       var chunks = [];
       var rendered = false;
+      var pdfDocument = null;
+      var currentPage = 1;
+      var renderTask = null;
+      var canvas = null;
+
+      function renderPage(pageNumber) {
+        if (!pdfDocument || pageNumber < 1 || pageNumber > pdfDocument.numPages) return;
+        if (renderTask) {
+          renderTask.cancel();
+          renderTask = null;
+        }
+
+        currentPage = pageNumber;
+        var statusEl = document.getElementById('status');
+        var pageCountEl = document.getElementById('page-count');
+        var previousButton = document.getElementById('previous');
+        var nextButton = document.getElementById('next');
+        previousButton.disabled = pageNumber <= 1;
+        nextButton.disabled = pageNumber >= pdfDocument.numPages;
+        pageCountEl.innerText = pageNumber + ' / ' + pdfDocument.numPages;
+        statusEl.innerText = 'Rendering page ' + pageNumber + ' of ' + pdfDocument.numPages + '...';
+
+        if (!canvas) {
+          canvas = document.createElement('canvas');
+          document.getElementById('pages').appendChild(canvas);
+        } else {
+          // Release the previous page's backing bitmap before allocating the next one.
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+
+        pdfDocument.getPage(pageNumber).then(function (page) {
+          if (currentPage !== pageNumber) return;
+          var baseViewport = page.getViewport({ scale: 1 });
+          var targetWidth = Math.min(window.innerWidth || 360, 900);
+          var scale = Math.max(0.85, Math.min(1.25, targetWidth / (baseViewport.width || 600)));
+          var viewport = page.getViewport({ scale: scale });
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          var task = page.render({
+            canvasContext: canvas.getContext('2d', { alpha: false }),
+            viewport: viewport
+          });
+          renderTask = task;
+          task.promise.then(function () {
+            if (renderTask !== task) return;
+            renderTask = null;
+            page.cleanup();
+            statusEl.innerText = pdfDocument.numPages + (pdfDocument.numPages === 1 ? ' page' : ' pages');
+          }).catch(function (e) {
+            if (e && e.name === 'RenderingCancelledException') return;
+            post('PDF_ERR:' + (e && e.message ? e.message : 'Page render failed'));
+          });
+        }).catch(function (e) {
+          if (e && e.name === 'RenderingCancelledException') return;
+          post('PDF_ERR:' + (e && e.message ? e.message : 'Page load failed'));
+        });
+      }
+
+      document.getElementById('previous').addEventListener('click', function () {
+        renderPage(currentPage - 1);
+      });
+      document.getElementById('next').addEventListener('click', function () {
+        renderPage(currentPage + 1);
+      });
 
       function post(msg) {
         if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
@@ -78,7 +147,6 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
         if (rendered) return;
         rendered = true;
         var statusEl = document.getElementById('status');
-        var container = document.getElementById('pages');
         if (!window.pdfjsLib) {
           statusEl.innerText = 'PDF viewer library unavailable offline.';
           post('PDF_ERR:PDF.js library failed to load');
@@ -87,33 +155,8 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
         // Notice: pdf.worker.min.js is loaded directly in page via globalThis.pdfjsWorker,
         // so do NOT set workerSrc to an https:// URL (avoids Worker SecurityError).
         window.pdfjsLib.getDocument({ data: uint8, disableAutoFetch: true, disableStream: true }).promise.then(function (pdf) {
-          var total = pdf.numPages;
-          statusEl.innerText = total + (total === 1 ? ' page' : ' pages');
-          var renderPage = function (num) {
-            if (num > total) {
-              statusEl.innerText = total + (total === 1 ? ' page' : ' pages');
-              return;
-            }
-            pdf.getPage(num).then(function (page) {
-              var baseVp = page.getViewport({ scale: 1 });
-              var targetWidth = Math.min((window.innerWidth || 360) * 1.4, 960);
-              var scale = Math.max(1.1, Math.min(1.6, targetWidth / (baseVp.width || 600)));
-              var viewport = page.getViewport({ scale: scale });
-              var canvas = document.createElement('canvas');
-              var ctx = canvas.getContext('2d', { alpha: false });
-              canvas.width = viewport.width;
-              canvas.height = viewport.height;
-              container.appendChild(canvas);
-              page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
-                if (num === 1 && total > 1) {
-                  statusEl.innerText = total + ' pages (rendering ' + num + '/' + total + ')';
-                }
-                setTimeout(function () { renderPage(num + 1); }, 16);
-              });
-            }).catch(function (e) {
-              post('PDF_ERR:' + (e && e.message ? e.message : 'Page render failed'));
-            });
-          };
+          pdfDocument = pdf;
+          document.getElementById('controls').style.display = 'flex';
           renderPage(1);
         }).catch(function (err) {
           statusEl.innerText = 'Could not parse PDF: ' + (err && err.message ? err.message : 'Invalid file');
@@ -124,7 +167,14 @@ const BUILD_VIEWER_HTML = (useLocalScripts) => `<!DOCTYPE html>
       window.__resetPdf = function () {
         chunks = [];
         rendered = false;
+        if (renderTask) renderTask.cancel();
+        renderTask = null;
+        pdfDocument = null;
+        currentPage = 1;
+        canvas = null;
         document.getElementById('pages').innerHTML = '';
+        document.getElementById('controls').style.display = 'none';
+        document.getElementById('page-count').innerText = '';
         document.getElementById('status').innerText = 'Loading PDF...';
       };
       window.__pushPdfChunk = function (part) {
