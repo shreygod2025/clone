@@ -284,11 +284,39 @@ class VirtualCollection:
         merged = [self._merge_doc(d) for d in documents]
         return await _retry_op(lambda: self._target.insert_many(merged, *args, **kwargs))
 
+    def _merge_update_upsert(self, update, kwargs):
+        """Ensure upsert=True injects discriminator + meta fields via $setOnInsert
+        when they aren't already explicitly set in $set."""
+        if not kwargs.get("upsert") or not isinstance(update, dict):
+            return update
+        if not any(str(k).startswith("$") for k in update):
+            return self._merge_doc(update)
+        set_keys = set((update.get("$set") or {}).keys())
+        extra = {}
+        for k, v in {**self._filter, **self._meta}.items():
+            if k not in set_keys:
+                extra[k] = v
+        if not extra:
+            return update
+        merged_update = dict(update)
+        soi = dict(merged_update.get("$setOnInsert") or {})
+        for k, v in extra.items():
+            soi.setdefault(k, v)
+        merged_update["$setOnInsert"] = soi
+        return merged_update
+
     async def update_one(self, filter, update, *args, **kwargs):
-        return await _retry_op(lambda: self._target.update_one(self._merge_filter(filter), update, *args, **kwargs))
+        u = self._merge_update_upsert(update, kwargs)
+        return await _retry_op(lambda: self._target.update_one(self._merge_filter(filter), u, *args, **kwargs))
 
     async def update_many(self, filter, update, *args, **kwargs):
-        return await _retry_op(lambda: self._target.update_many(self._merge_filter(filter), update, *args, **kwargs))
+        u = self._merge_update_upsert(update, kwargs)
+        return await _retry_op(lambda: self._target.update_many(self._merge_filter(filter), u, *args, **kwargs))
+
+    async def replace_one(self, filter, replacement, *args, **kwargs):
+        return await _retry_op(
+            lambda: self._target.replace_one(self._merge_filter(filter), self._merge_doc(replacement), *args, **kwargs)
+        )
 
     async def delete_one(self, filter, *args, **kwargs):
         return await _retry_op(lambda: self._target.delete_one(self._merge_filter(filter), *args, **kwargs))
@@ -297,7 +325,13 @@ class VirtualCollection:
         return await _retry_op(lambda: self._target.delete_many(self._merge_filter(filter), *args, **kwargs))
 
     async def find_one_and_update(self, filter, update, *args, **kwargs):
-        return await _retry_op(lambda: self._target.find_one_and_update(self._merge_filter(filter), update, *args, **kwargs))
+        u = self._merge_update_upsert(update, kwargs)
+        return await _retry_op(lambda: self._target.find_one_and_update(self._merge_filter(filter), u, *args, **kwargs))
+
+    async def find_one_and_replace(self, filter, replacement, *args, **kwargs):
+        return await _retry_op(
+            lambda: self._target.find_one_and_replace(self._merge_filter(filter), self._merge_doc(replacement), *args, **kwargs)
+        )
 
     async def find_one_and_delete(self, filter, *args, **kwargs):
         return await _retry_op(lambda: self._target.find_one_and_delete(self._merge_filter(filter), *args, **kwargs))
