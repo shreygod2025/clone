@@ -1023,31 +1023,6 @@ export default function AdminFranchiseCRM() {
           <div>
             <h1 className="text-2xl font-bold text-[#1E3A5F] tracking-tight">Franchise CRM</h1>
           </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => navigate('/admin/gp-onboarding')}
-              className="bg-[#1E3A5F] hover:bg-[#152a45] text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition"
-              data-testid="onboarding-tracker-btn"
-            >
-              <ClipboardList className="w-3.5 h-3.5" /> ONBOARDING TRACKER
-            </button>
-            {isManager && (
-              <button
-                type="button"
-                onClick={() => setActiveSubTab(activeSubTab === 'reports' ? 'leads' : 'reports')}
-                className={`text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition ${
-                  activeSubTab === 'reports'
-                    ? 'bg-indigo-700 text-white ring-2 ring-indigo-300'
-                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                }`}
-                data-testid="franchise-reports-btn"
-              >
-                <BarChart3 className="w-3.5 h-3.5" /> REPORTS
-              </button>
-            )}
-          </div>
         </div>
 
         {/* ── Sub Navigation Tabs ───────────────────────────────────── */}

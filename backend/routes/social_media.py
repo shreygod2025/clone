@@ -3,6 +3,7 @@ Social Media metrics — fetches Instagram profile stats via Apify's
 `instagram-scraper/instagram-profile-scraper` actor. Cached in Mongo for
 6h so repeated admin dashboard views don't burn Apify compute units.
 """
+import asyncio
 import logging
 import os
 import re
@@ -16,6 +17,7 @@ from .shared import db, get_current_user
 
 router = APIRouter()
 
+APIFY_OFFICIAL_ACTOR = "apify~instagram-profile-scraper"
 APIFY_ACTOR = "instagram-scraper~instagram-profile-scraper"
 APIFY_SYNC_URL = (
     f"https://api.apify.com/v2/acts/{APIFY_ACTOR}/run-sync-get-dataset-items"
@@ -45,10 +47,100 @@ def _normalise(url: str) -> tuple[str, str]:
     return username, f"https://www.instagram.com/{username}/"
 
 
-async def _run_apify(profile_url: str) -> dict:
+async def _run_apify_official(username: str, token: str) -> dict | None:
+    """Run Apify's official `apify~instagram-profile-scraper` (returns likes & comments)
+    and poll the dataset so we collect the item cleanly without hitting a long cleanup tail.
+    """
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    start_url = f"https://api.apify.com/v2/acts/{APIFY_OFFICIAL_ACTOR}/runs"
+    run_id = None
+    dataset_id = None
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            r = await client.post(
+                start_url,
+                headers=headers,
+                json={"usernames": [username], "includeAboutSection": False},
+            )
+            r.raise_for_status()
+            run_data = (r.json() or {}).get("data") or {}
+            run_id = run_data.get("id")
+            dataset_id = run_data.get("defaultDatasetId")
+
+            if not dataset_id:
+                return None
+
+            # Poll for up to ~75s; official actor often emits dataset item well before teardown
+            for _ in range(25):
+                await asyncio.sleep(3.0)
+                ds_r = await client.get(
+                    f"https://api.apify.com/v2/datasets/{dataset_id}/items",
+                    params={"format": "json", "clean": "true", "limit": 1},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                if ds_r.status_code == 200:
+                    items = ds_r.json()
+                    if isinstance(items, list) and items and items[0]:
+                        item = items[0]
+                        if item.get("followersCount") is not None or item.get("followers") is not None:
+                            # Stop lingering browser teardown if run is still active
+                            try:
+                                await client.post(
+                                    f"https://api.apify.com/v2/actor-runs/{run_id}/abort",
+                                    headers={"Authorization": f"Bearer {token}"},
+                                )
+                            except Exception:
+                                pass
+                            return item
+
+                st_r = await client.get(
+                    f"https://api.apify.com/v2/actor-runs/{run_id}",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                if st_r.status_code == 200:
+                    status = ((st_r.json() or {}).get("data") or {}).get("status")
+                    if status in {"FAILED", "ABORTED", "TIMED-OUT"}:
+                        break
+                    if status == "SUCCEEDED":
+                        ds_final = await client.get(
+                            f"https://api.apify.com/v2/datasets/{dataset_id}/items",
+                            params={"format": "json", "clean": "true", "limit": 1},
+                            headers={"Authorization": f"Bearer {token}"},
+                        )
+                        if ds_final.status_code == 200:
+                            items = ds_final.json()
+                            if isinstance(items, list) and items and items[0]:
+                                return items[0]
+                        break
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        logging.warning("[social_media] Apify official HTTP %s: %s", code, exc.response.text[:200])
+        if code in (401, 403):
+            raise HTTPException(status_code=502, detail="Apify authentication failed")
+    except Exception as exc:
+        logging.warning("[social_media] Apify official actor fallback (%s): %s", username, exc)
+
+    if run_id:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                await client.post(
+                    f"https://api.apify.com/v2/actor-runs/{run_id}/abort",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except Exception:
+            pass
+    return None
+
+
+async def _run_apify(profile_url: str, username: str = "") -> dict:
     token = os.environ.get("APIFY_API_TOKEN", "").strip()
     if not token:
         raise HTTPException(status_code=500, detail="Apify token not configured")
+
+    target_user = username or urlparse(profile_url).path.strip("/").split("/")[0]
+    official_item = await _run_apify_official(target_user, token)
+    if official_item:
+        return official_item
 
     payload = {
         "instagramUsernames": [profile_url],
@@ -91,29 +183,30 @@ async def _run_apify(profile_url: str) -> dict:
 
 def _project(raw: dict, canonical_url: str, username: str) -> dict:
     latest = []
-    for p in (raw.get("latest_posts") or [])[:12]:
+    raw_posts = raw.get("latestPosts") or raw.get("latest_posts") or []
+    for p in raw_posts[:12]:
         latest.append({
-            "id": p.get("id") or p.get("pk") or p.get("shortcode"),
+            "id": p.get("id") or p.get("pk") or p.get("shortCode") or p.get("shortcode"),
             "url": p.get("url"),
-            "shortcode": p.get("shortcode"),
+            "shortcode": p.get("shortCode") or p.get("shortcode"),
             "type": p.get("type") or p.get("media_type"),
             "caption": (p.get("caption") or {}).get("text") if isinstance(p.get("caption"), dict) else p.get("caption"),
-            "like_count": p.get("like_count") or p.get("likes_count"),
-            "comment_count": p.get("comment_count") or p.get("comments_count"),
-            "video_view_count": p.get("video_view_count"),
-            "thumbnail": p.get("display_url") or p.get("thumbnail_url"),
+            "like_count": p.get("likesCount") if p.get("likesCount") is not None else (p.get("like_count") or p.get("likes_count")),
+            "comment_count": p.get("commentsCount") if p.get("commentsCount") is not None else (p.get("comment_count") or p.get("comments_count")),
+            "video_view_count": p.get("videoViewCount") if p.get("videoViewCount") is not None else (p.get("videoPlayCount") if p.get("videoPlayCount") is not None else p.get("video_view_count")),
+            "thumbnail": p.get("displayUrl") or p.get("display_url") or p.get("thumbnail_url"),
             "posted_at": p.get("timestamp") or p.get("taken_at"),
         })
     return {
         "profile_url": canonical_url,
         "username": raw.get("username") or username,
-        "full_name": raw.get("full_name") or raw.get("name"),
+        "full_name": raw.get("fullName") or raw.get("full_name") or raw.get("name"),
         "biography": raw.get("biography") or raw.get("bio"),
         "verified": bool(raw.get("verified") or raw.get("is_verified")),
-        "profile_pic": raw.get("profile_pic_url_hd") or raw.get("profile_pic_url"),
-        "followers": raw.get("followers"),
-        "following": raw.get("following"),
-        "post_count": raw.get("post_count") or raw.get("posts_count"),
+        "profile_pic": raw.get("profilePicUrlHD") or raw.get("profilePicUrl") or raw.get("profile_pic_url_hd") or raw.get("profile_pic_url"),
+        "followers": raw.get("followersCount") if raw.get("followersCount") is not None else raw.get("followers"),
+        "following": raw.get("followsCount") if raw.get("followsCount") is not None else raw.get("following"),
+        "post_count": raw.get("postsCount") if raw.get("postsCount") is not None else (raw.get("post_count") or raw.get("posts_count")),
         "latest_posts": latest,
     }
 
@@ -140,7 +233,7 @@ async def get_instagram_stats(
             cached["cached"] = True
             return cached
 
-    raw = await _run_apify(canonical_url)
+    raw = await _run_apify(canonical_url, username)
     projected = _project(raw, canonical_url, username)
 
     doc = {
@@ -187,7 +280,7 @@ async def snapshot_instagram_profile(profile_url: str = DEFAULT_PROFILE_URL) -> 
     """
     username, canonical_url = _normalise(profile_url)
     try:
-        raw = await _run_apify(canonical_url)
+        raw = await _run_apify(canonical_url, username)
     except HTTPException as e:
         logging.warning("[social_media] snapshot skipped for %s: %s", username, e.detail)
         return {"ok": False, "error": e.detail}
@@ -315,9 +408,10 @@ YT_CHANNEL_ID   = os.environ.get("YOUTUBE_CHANNEL_ID", "").strip()
 
 def _build_yt_client(service: str, version: str, scopes: list = None):
     from googleapiclient.discovery import build
-    if not YT_API_KEY:
+    api_key = (os.environ.get("YOUTUBE_API_KEY", "") or YT_API_KEY).strip()
+    if not api_key:
         raise HTTPException(status_code=500, detail="YOUTUBE_API_KEY not configured")
-    return build(service, version, developerKey=YT_API_KEY, cache_discovery=False)
+    return build(service, version, developerKey=api_key, cache_discovery=False)
 
 
 def _fmt_iso_duration(d: str) -> int:
