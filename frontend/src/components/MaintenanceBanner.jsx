@@ -94,7 +94,7 @@ export default function MaintenanceBanner() {
     <div
       role="alert"
       data-testid="site-maintenance-banner"
-      className="sticky top-0 z-[60] w-full bg-gradient-to-r from-amber-500 via-orange-500 to-red-600 text-white shadow-md border-b border-amber-300/40"
+      className="sticky top-0 z-[1000] w-full bg-gradient-to-r from-amber-500 via-orange-500 to-red-600 text-white shadow-md border-b border-amber-300/40"
     >
       <div className="max-w-7xl mx-auto px-4 py-2 flex items-center justify-between gap-3 text-xs sm:text-sm">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
