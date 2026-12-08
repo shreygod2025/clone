@@ -5,7 +5,7 @@ import { useFranchiseCRM } from '../../context/FranchiseCRMContext';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2, Users, Phone, Video, Calendar, Clock, CheckCircle2,
-  AlertCircle, Search, Filter, Plus, ChevronRight, UserCheck,
+  AlertCircle, Search, Filter, Plus, ChevronLeft, ChevronRight, UserCheck,
   UserPlus, MessageSquare, BarChart3, ArrowUpDown, RefreshCw,
   ExternalLink, Eye, Check, X, Shield, Star, Award, TrendingUp,
   MapPin, Mail, Briefcase, FileText, ChevronDown, Send, ArrowRight,
@@ -156,6 +156,8 @@ export default function AdminFranchiseCRM() {
   const [selectedCity, setSelectedCity] = useState('all');
   const [selectedOffering, setSelectedOffering] = useState('all');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'budget_desc'
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   // Date / Month Filter state (shared across Dashboard, Leads & Reports)
   const monthOptions = useMemo(() => getMonthOptions(), []);
@@ -468,6 +470,26 @@ export default function AdminFranchiseCRM() {
 
     return result;
   }, [leads, selectedStage, selectedCity, selectedOffering, selectedAssignee, search, sortBy]);
+
+  // Pagination helpers (reset to page 1 when filters/page size change)
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedStage, selectedCity, selectedOffering, selectedAssignee, debouncedSearch, sortBy, dateFrom, dateTo, pageSize]);
+
+  const numericPageSize = pageSize === 'all' ? (filteredLeads.length || 1) : Number(pageSize);
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / numericPageSize));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const pageOffset = pageSize === 'all' ? 0 : (currentPage - 1) * numericPageSize;
+  const paginatedLeads = useMemo(() => {
+    if (pageSize === 'all') return filteredLeads;
+    return filteredLeads.slice(pageOffset, pageOffset + numericPageSize);
+  }, [filteredLeads, pageSize, pageOffset, numericPageSize]);
 
   // Export CSV
   const handleExportCSV = () => {
@@ -1497,7 +1519,7 @@ export default function AdminFranchiseCRM() {
               </button>
             </div>
 
-            {/* 2. Stage Pills + View Switcher Row */}
+            {/* 2. Stage Pills + Top-Right Pagination & View Switcher Row (just above table) */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 scrollbar-none flex-1 min-w-0">
                 {STAGES.map((s) => {
@@ -1527,34 +1549,87 @@ export default function AdminFranchiseCRM() {
                 })}
               </div>
 
-              {selectedStage !== 'new' && (
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    className={`px-2.5 py-1 text-xs font-bold rounded-md flex items-center gap-1 transition ${
-                      viewMode === 'grid'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+              <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                {selectedStage !== 'new' && (
+                  <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('grid')}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-md flex items-center gap-1 transition ${
+                        viewMode === 'grid'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Cards</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('list')}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-md flex items-center gap-1 transition ${
+                        viewMode === 'list'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <List className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Table</span>
+                    </button>
+                  </div>
+                )}
+
+                {filteredLeads.length > 0 && (
+                  <div
+                    className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1 shadow-xs text-xs"
+                    data-testid="franchise-pagination"
                   >
-                    <LayoutGrid className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Cards</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
-                    className={`px-2.5 py-1 text-xs font-bold rounded-md flex items-center gap-1 transition ${
-                      viewMode === 'list'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Table</span>
-                  </button>
-                </div>
-              )}
+                    <span className="text-[11px] text-slate-600 font-medium tabular-nums whitespace-nowrap">
+                      {pageOffset + 1}–{Math.min(pageOffset + paginatedLeads.length, filteredLeads.length)} of{' '}
+                      <span className="font-bold text-slate-800">{filteredLeads.length}</span>
+                    </span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => setPageSize(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                      className="h-6 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded text-slate-700 font-semibold focus:outline-none"
+                      aria-label="Rows per page"
+                      data-testid="franchise-page-size"
+                    >
+                      <option value={25}>25 / page</option>
+                      <option value={50}>50 / page</option>
+                      <option value={100}>100 / page</option>
+                      <option value="all">All</option>
+                    </select>
+                    {pageSize !== 'all' && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={currentPage <= 1}
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label="Previous page"
+                          data-testid="franchise-page-prev"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-[11px] font-semibold text-slate-700 px-1 tabular-nums whitespace-nowrap">
+                          {currentPage} / {totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={currentPage >= totalPages}
+                          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label="Next page"
+                          data-testid="franchise-page-next"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* 5. Main Content: Telecalling-style Table for New Leads, Grid or List for other stages */}
@@ -1571,7 +1646,8 @@ export default function AdminFranchiseCRM() {
               </div>
             ) : selectedStage === 'new' ? (
               <FranchiseNewLeadsTable
-                leads={filteredLeads}
+                leads={paginatedLeads}
+                pageOffset={pageOffset}
                 isManager={isManager}
                 assignees={assignees}
                 selectedLeadIds={selectedLeadIds}
@@ -1581,12 +1657,15 @@ export default function AdminFranchiseCRM() {
                   )
                 }
                 onToggleSelectAll={() => {
-                  const allVisibleSelected = filteredLeads.every((l) =>
+                  const allVisibleSelected = paginatedLeads.every((l) =>
                     selectedLeadIds.includes(l.id)
                   );
-                  setSelectedLeadIds(
-                    allVisibleSelected ? [] : filteredLeads.map((l) => l.id)
-                  );
+                  if (allVisibleSelected) {
+                    const pageIds = new Set(paginatedLeads.map((l) => l.id));
+                    setSelectedLeadIds((prev) => prev.filter((id) => !pageIds.has(id)));
+                  } else {
+                    setSelectedLeadIds((prev) => Array.from(new Set([...prev, ...paginatedLeads.map((l) => l.id)])));
+                  }
                 }}
                 onInlinePatch={handleInlinePatchLead}
                 onOpenDetails={setActiveLeadDetails}
@@ -1597,7 +1676,7 @@ export default function AdminFranchiseCRM() {
             ) : viewMode === 'grid' ? (
               /* ── Grid View Cards (3 Columns - Just Like School CRM Screenshot) ── */
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredLeads.map((lead) => (
+                {paginatedLeads.map((lead) => (
                   <div
                     key={lead.id}
                     className="border border-slate-200/90 rounded-2xl bg-white p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between text-left"
@@ -1860,7 +1939,7 @@ export default function AdminFranchiseCRM() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredLeads.map((lead) => {
+                      {paginatedLeads.map((lead) => {
                         const isOnline = lead.demo_type === 'online' || lead.demo_type === 'online_meet';
                         return (
                           <tr key={lead.id} className="hover:bg-slate-50/80 transition">

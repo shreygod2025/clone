@@ -325,6 +325,7 @@ const FranchiseNewLeadRow = React.memo(({
 
 export default function FranchiseNewLeadsTable({
   leads,
+  pageOffset = 0,
   isManager,
   assignees,
   selectedLeadIds,
@@ -378,7 +379,7 @@ export default function FranchiseNewLeadsTable({
               <FranchiseNewLeadRow
                 key={lead.id}
                 lead={lead}
-                idx={idx}
+                idx={pageOffset + idx}
                 isManager={isManager}
                 assignees={assignees}
                 selected={selectedLeadIds.includes(lead.id)}
