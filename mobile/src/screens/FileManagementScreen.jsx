@@ -25,6 +25,7 @@ import PdfViewer, { prewarmPdfAssets } from '../components/PdfViewer';
 
 let FileSystem = null;
 let Sharing = null;
+let IntentLauncher = null;
 if (Platform.OS !== 'web') {
   try {
     FileSystem = require('expo-file-system/legacy');
@@ -35,6 +36,13 @@ if (Platform.OS !== 'web') {
     Sharing = require('expo-sharing');
   } catch {
     Sharing = null;
+  }
+  if (Platform.OS === 'android') {
+    try {
+      IntentLauncher = require('expo-intent-launcher');
+    } catch {
+      IntentLauncher = null;
+    }
   }
 }
 
@@ -637,6 +645,21 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
         throw new Error(dlRes.error || 'Could not download file.');
       }
       const localUri = dlRes.localUri;
+
+      if (Platform.OS === 'android' && FileSystem.getContentUriAsync && IntentLauncher?.startActivityAsync) {
+        try {
+          const contentUri = await FileSystem.getContentUriAsync(localUri);
+          await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+            data: contentUri,
+            type: item.mime_type || 'application/pdf',
+            // Android Intent.FLAG_GRANT_READ_URI_PERMISSION
+            flags: 1,
+          });
+          return;
+        } catch {
+          // Fall back to the share sheet if no installed app can view this file.
+        }
+      }
 
       if (Sharing?.isAvailableAsync && Sharing?.shareAsync) {
         const canShare = await Sharing.isAvailableAsync();
