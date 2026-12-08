@@ -24,11 +24,11 @@ const PRIORITIES = [
 ];
 
 const STATUSES = [
-  // { id: 'pending', label: 'Pending', color: '#B45309', bg: '#FEF3C7' },
+  { id: 'pending', label: 'Pending', color: '#475569', bg: '#F1F5F9' },
   { id: 'in_progress', label: 'In Progress', color: '#1D4ED8', bg: '#DBEAFE' },
-  { id: 'pending_approval', label: 'Pending Approval', color: '#1D4ED8', bg: '#DBEAFE' },
-  { id: 'completed', label: 'Completed', color: '#1D4ED8', bg: '#DBEAFE' },
-  { id: 'rejected', label: 'Rejected', color: '#B91C1C', bg: '#FEE2E2' },
+  { id: 'pending_approval', label: 'Pending Approval', color: '#B45309', bg: '#FEF3C7' },
+  { id: 'completed', label: 'Completed', color: '#182858', bg: '#DBEAFE' },
+  { id: 'rejected', label: 'Rejected', color: '#C82020', bg: '#FEE2E2' },
 ];
 
 const normalizeTaskStatus = (status) =>
@@ -38,7 +38,7 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeFilter, setActiveFilter] = useState('all'); // 'all', 'pending', 'in_progress', 'completed'
+  const [activeFilter, setActiveFilter] = useState('all'); // 'all', 'pending', 'in_progress', 'pending_approval', 'completed', 'rejected'
   const [taskScope, setTaskScope] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -266,7 +266,7 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     setEditDescription(task.description || '');
     setEditPriority(task.priority || 'medium');
     setEditDueDate(task.due_date ? task.due_date.split('T')[0] : '');
-    setEditStatus(task.status || 'pending');
+    setEditStatus(normalizeTaskStatus(task.status));
     setEditAssigneeId(task.assigned_to || currentUserId);
     setEditAssigneeName(task.assigned_to_name || currentUserName);
     setEditModalVisible(true);
