@@ -1,29 +1,55 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, Platform, StatusBar, useWindowDimensions } from 'react-native';
+import { StyleSheet, View, Image, Platform, StatusBar, useWindowDimensions, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import MainScreen from './src/screens/MainScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import { COLORS } from './src/theme/colors';
 import { api } from './src/services/api';
-import { saveAuthSession, getAuthSession, clearAuthSession } from './src/utils/sessionStorage';
+import { saveAuthSession, getAuthSessionAsync, clearAuthSession } from './src/utils/sessionStorage';
 
 export default function App() {
   const isWeb = Platform.OS === 'web';
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
 
   // Authentication State
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
 
-  // Check 7-day persisted session/cookie on initial mount
+  // Restore persisted cookie/AsyncStorage session on initial mount
   useEffect(() => {
-    const session = getAuthSession();
-    if (session && session.user && session.token) {
-      setCurrentUser(session.user);
-      setIsAuthenticated(true);
-      api.setUser(session.user);
-      api.setToken(session.token);
-    }
+    let mounted = true;
+    (async () => {
+      try {
+        const session = await getAuthSessionAsync();
+        if (mounted && session && session.user && session.token) {
+          setCurrentUser(session.user);
+          setIsAuthenticated(true);
+          api.setUser(session.user);
+          api.setToken(session.token);
+
+          // Refresh profile silently in background; log out only if token was explicitly rejected (401)
+          api.getMe().then((meRes) => {
+            if (!mounted) return;
+            if (meRes?.success && meRes.user) {
+              setCurrentUser(meRes.user);
+              saveAuthSession(meRes.user, session.token, 30);
+            } else if (meRes?.status === 401) {
+              clearAuthSession();
+              setIsAuthenticated(false);
+              setCurrentUser(null);
+              api.setUser(null);
+              api.setToken(null);
+            }
+          }).catch(() => {});
+        }
+      } finally {
+        if (mounted) setIsCheckingAuth(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const handleLoginSuccess = (user, token) => {
@@ -31,7 +57,7 @@ export default function App() {
     setIsAuthenticated(true);
     api.setUser(user);
     api.setToken(token);
-    saveAuthSession(user, token, 7); // Persist for 7 days in cookie & storage
+    saveAuthSession(user, token, 30); // Persist for 30 days in cookie & AsyncStorage
   };
 
   const handleLogout = () => {
@@ -42,8 +68,21 @@ export default function App() {
     api.setToken(null);
   };
 
-  // Render Screen Content (LoginScreen or MainScreen)
+  // Render Screen Content (Splash / LoginScreen / MainScreen)
   const renderContent = () => {
+    if (isCheckingAuth) {
+      return (
+        <View style={styles.launchScreen}>
+          <Image
+            source={require('./assets/oll_panel_app_logo.png')}
+            style={styles.launchLogo}
+            resizeMode="contain"
+            accessibilityLabel="OLL Panel"
+          />
+          <ActivityIndicator size="large" color="#FFFFFF" />
+        </View>
+      );
+    }
     if (!isAuthenticated) {
       return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
     }
@@ -128,5 +167,16 @@ const styles = StyleSheet.create({
   nativeContainer: {
     flex: 1,
     backgroundColor: COLORS.headerBg,
+  },
+  launchScreen: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.headerBg,
+  },
+  launchLogo: {
+    width: 220,
+    height: 220,
+    marginBottom: 24,
   },
 });

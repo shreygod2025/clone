@@ -1,48 +1,48 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 
-export default function BottomTabBar({ activeTab, onTabChange, user }) {
+function BottomTabBar({ activeTab, onTabChange, user }) {
   const role = user?.role;
   const perms = Array.isArray(user?.permissions) ? user.permissions : [];
   const isAdmin = role === 'admin' || role === 'super_admin';
 
   const canFieldVisit = isAdmin || perms.includes('field_reports') || perms.includes('field_visit') || perms.includes('field_reports_admin');
-  const canSchoolCrm = isAdmin || perms.includes('schools');
 
-  const allTabs = [
-    {
-      id: 'field_visit',
-      label: 'Field Visit',
-      iconSet: 'Ionicons',
-      iconName: 'location-outline',
-      allowed: canFieldVisit,
-    },
-    {
-      id: 'ai_chat',
-      label: 'AI Chat',
-      iconSet: 'Ionicons',
-      iconName: 'chatbubbles',
-      allowed: true,
-    },
-    {
-      id: 'my_space',
-      label: 'Tasks',
-      iconSet: 'Feather',
-      iconName: 'check-square',
-      allowed: true,
-    },
-    {
-      id: 'schools',
-      label: 'School CRM',
-      iconSet: 'Ionicons',
-      iconName: 'school-outline',
-      allowed: canSchoolCrm,
-    },
-  ];
-
-  const tabs = allTabs.filter((tab) => tab.allowed);
+  const tabs = useMemo(() => {
+    const allTabs = [
+      {
+        id: 'field_visit',
+        label: 'Field Visit',
+        iconSet: 'Ionicons',
+        iconName: 'location-outline',
+        allowed: canFieldVisit,
+      },
+      {
+        id: 'ai_chat',
+        label: 'AI Chat',
+        iconSet: 'Ionicons',
+        iconName: 'chatbubbles',
+        allowed: true,
+      },
+      {
+        id: 'my_space',
+        label: 'Tasks',
+        iconSet: 'Feather',
+        iconName: 'check-square',
+        allowed: true,
+      },
+      {
+        id: 'file_management',
+        label: 'Files',
+        iconSet: 'Ionicons',
+        iconName: 'folder-outline',
+        allowed: true,
+      },
+    ];
+    return allTabs.filter((tab) => tab.allowed);
+  }, [canFieldVisit]);
 
   const renderIcon = (tab, isActive) => {
     const color = isActive ? COLORS.tabActive : COLORS.tabInactive;
@@ -68,10 +68,10 @@ export default function BottomTabBar({ activeTab, onTabChange, user }) {
       );
     }
 
-    if (tab.id === 'schools') {
+    if (tab.id === 'file_management') {
       return (
         <Ionicons
-          name={isActive ? 'school' : 'school-outline'}
+          name={isActive ? 'folder-open' : 'folder-outline'}
           size={size}
           color={color}
         />
@@ -141,3 +141,5 @@ const styles = StyleSheet.create({
     color: COLORS.tabInactive,
   },
 });
+
+export default React.memo(BottomTabBar);

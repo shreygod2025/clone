@@ -1,12 +1,12 @@
 export const COLORS = {
-  headerBg: '#063D2E',
-  headerSubtle: '#094B39',
-  headerBorder: '#0F5C46',
-  brandMint: '#38E5A3',
-  brandGreen: '#22C55E',
-  brandEmerald: '#064E3B',
-  brandDark: '#042E23',
-  liveGreen: '#86EFAC',
+  headerBg: '#182858',
+  headerSubtle: '#223673',
+  headerBorder: '#2D468F',
+  brandRed: '#C82020',
+  brandRedBright: '#DC2626',
+  brandNavy: '#182858',
+  brandDark: '#FFFFFF',
+  liveBlue: '#BFDBFE',
   
   bgMain: '#F8FAFC',
   cardBg: '#FFFFFF',
@@ -18,26 +18,26 @@ export const COLORS = {
   textMuted: '#94A3B8',
   textWhite: '#FFFFFF',
   
-  whatsAppGreen: '#10B981',
-  whatsAppBorder: '#10B981',
-  whatsAppText: '#064E3B',
+  whatsAppRed: '#C82020',
+  whatsAppBorder: '#1D4ED8',
+  whatsAppText: '#182858',
   
-  iconBgFollowUp: '#E6F7F2',
-  iconColorFollowUp: '#0D9488',
+  iconBgFollowUp: '#DBEAFE',
+  iconColorFollowUp: '#1D4ED8',
   
-  iconBgLead: '#E8F9F1',
-  iconColorLead: '#059669',
+  iconBgLead: '#FEE2E2',
+  iconColorLead: '#C82020',
   
   iconBgProposal: '#EEF2FF',
-  iconColorProposal: '#6366F1',
+  iconColorProposal: '#4338CA',
   
   iconBgSchools: '#FEF3C7',
   iconColorSchools: '#D97706',
   
   iconBgEmail: '#FFE4E6',
-  iconColorEmail: '#E11D48',
+  iconColorEmail: '#C82020',
   
-  tabActive: '#064E3B',
+  tabActive: '#182858',
   tabInactive: '#64748B',
   tabBorder: '#E2E8F0',
 };

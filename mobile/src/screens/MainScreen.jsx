@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   StyleSheet,
@@ -19,7 +19,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, FontAwesome, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 import Header from '../components/Header';
-import QuickActionsStrip from '../components/QuickActionsStrip';
 import WelcomeSection from '../components/WelcomeSection';
 import SuggestedActionCard from '../components/SuggestedActionCard';
 import ProTipBanner from '../components/ProTipBanner';
@@ -27,11 +26,12 @@ import ChatInput from '../components/ChatInput';
 import BottomTabBar from '../components/BottomTabBar';
 import ComingSoonView from '../components/ComingSoonView';
 import ChatMessagesView from '../components/ChatMessagesView';
-import SchoolsCrmScreen from './SchoolsCrmScreen';
+import FileManagementScreen from './FileManagementScreen';
 import FieldVisitScreen from './FieldVisitScreen';
 import TasksScreen from './TasksScreen';
 import { SUGGESTED_ACTIONS, MOCK_RESPONSES } from '../data/suggestedActions';
 import { api } from '../services/api';
+import { getChatSessionIdAsync, saveChatSessionId } from '../utils/sessionStorage';
 
 const CONTACT_ROLES = [
   'Principal',
@@ -77,7 +77,7 @@ function AccessDeniedView({ moduleName, onBackToChat }) {
       <TouchableOpacity
         activeOpacity={0.8}
         style={{
-          backgroundColor: '#059669',
+          backgroundColor: '#2563EB',
           paddingHorizontal: 22,
           paddingVertical: 11,
           borderRadius: 12,
@@ -96,7 +96,12 @@ function AccessDeniedView({ moduleName, onBackToChat }) {
 
 export default function MainScreen({ user, onLogout }) {
   const [activeTab, setActiveTab] = useState('ai_chat');
+  const [visitedTabs, setVisitedTabs] = useState(() => ({ ai_chat: true }));
   const [chatMode, setChatMode] = useState(false);
+  const [chatSessionId, setChatSessionId] = useState(
+    () => `mob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  );
+  const chatHistoryLoadedRef = useRef(false);
   const [inputText, setInputText] = useState('');
   const [messages, setMessages] = useState([]);
   const [isTyping, setIsTyping] = useState(false);
@@ -265,25 +270,96 @@ export default function MainScreen({ user, onLogout }) {
     }
   }, []);
 
-  const effectiveUser = currentUser || user;
+  // Restore saved AI chat messages from MongoDB (`db.ai_chat_sessions`) on mount
+  useEffect(() => {
+    if (chatHistoryLoadedRef.current) return;
+    const uid = effectiveUser?.id || effectiveUser?.user_id || effectiveUser?.email;
+    if (!uid) return;
+    chatHistoryLoadedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const formatMsgTime = (ts) => {
+          if (!ts) return '';
+          try {
+            return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+          } catch {
+            return '';
+          }
+        };
+
+        let targetSessionId = null;
+        const sessionsRes = await api.fetchAiSessions();
+        if (sessionsRes?.success && sessionsRes.sessions.length > 0) {
+          targetSessionId = sessionsRes.sessions[0].session_id;
+        } else {
+          targetSessionId = await getChatSessionIdAsync(uid);
+        }
+
+        if (!targetSessionId || cancelled) return;
+
+        setChatSessionId(targetSessionId);
+        saveChatSessionId(uid, targetSessionId);
+
+        const histRes = await api.fetchAiHistory(targetSessionId);
+        if (!cancelled && histRes?.success && histRes.messages.length > 0) {
+          const restored = histRes.messages
+            .filter((m) => m && (m.content || (Array.isArray(m.actions) && m.actions.length > 0)))
+            .map((m) => ({
+              id: m.id,
+              sender: m.role === 'user' ? 'user' : 'ai',
+              provider: 'gemini',
+              text: m.content || '',
+              executedActions: Array.isArray(m.actions) ? m.actions : [],
+              time: formatMsgTime(m.timestamp) || 'Saved',
+            }));
+          if (restored.length > 0) {
+            setMessages(restored);
+            setChatMode(true);
+          }
+        }
+      } catch {
+        // Non-blocking: start cleanly if history unavailable
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveUser]);
+
+  const effectiveUser = useMemo(() => currentUser || user, [currentUser, user]);
   const userRole = effectiveUser?.role;
-  const userPerms = Array.isArray(effectiveUser?.permissions) ? effectiveUser.permissions : [];
+  const userPerms = useMemo(
+    () => (Array.isArray(effectiveUser?.permissions) ? effectiveUser.permissions : []),
+    [effectiveUser]
+  );
   const isUserAdmin = userRole === 'admin' || userRole === 'super_admin';
-  const canAccessFieldVisit = isUserAdmin || userPerms.includes('field_reports') || userPerms.includes('field_visit') || userPerms.includes('field_reports_admin');
+  const canAccessFieldVisit =
+    isUserAdmin ||
+    userPerms.includes('field_reports') ||
+    userPerms.includes('field_visit') ||
+    userPerms.includes('field_reports_admin');
   const canAccessSchoolCrm = isUserAdmin || userPerms.includes('schools');
 
   const currentUserId = effectiveUser?.id || effectiveUser?.user_id || '';
   const currentUserName = effectiveUser?.name || effectiveUser?.email || 'Myself';
 
   // Subordinates calculation
-  const managedUsers = (assignableUsers || []).filter(
-    (u) => !u.is_self && u.id !== currentUserId
+  const managedUsers = useMemo(
+    () => (assignableUsers || []).filter((u) => !u.is_self && u.id !== currentUserId),
+    [assignableUsers, currentUserId]
   );
-  const managedUserIds = managedUsers.map((u) => u.id);
+  const managedUserIds = useMemo(() => managedUsers.map((u) => u.id), [managedUsers]);
   const canAssignToOthers = isUserAdmin || managedUsers.length > 0;
+  const chatTeamUsers = useMemo(
+    () => (assignableUsers.length > 0 ? assignableUsers : teamUsers),
+    [assignableUsers, teamUsers]
+  );
 
   // Determine whether current user can edit/delete a particular task
-  const canEditTask = (task) => {
+  const canEditTask = useCallback((task) => {
     if (!task) return false;
     if (isUserAdmin) return true;
 
@@ -304,7 +380,16 @@ export default function MainScreen({ user, onLogout }) {
     }
 
     return false;
-  };
+  }, [isUserAdmin, currentUserId, managedUserIds]);
+
+  const handleTabChange = useCallback((tabId) => {
+    setActiveTab(tabId);
+    setVisitedTabs((prev) => (prev[tabId] ? prev : { ...prev, [tabId]: true }));
+  }, []);
+
+  const handleBackToChat = useCallback(() => {
+    setActiveTab('ai_chat');
+  }, []);
 
   const getTaskActionChips = () => {
     return ['Create Task'];
@@ -785,9 +870,9 @@ export default function MainScreen({ user, onLogout }) {
       case 'followup':
         return { label: 'Follow-up Set', color: '#EA580C', bg: '#FFF7ED', border: '#FB923C', icon: 'clock' };
       case 'converted':
-        return { label: 'Partnered / Won', color: '#059669', bg: '#ECFDF5', border: '#34D399', icon: 'check-circle' };
+        return { label: 'Partnered / Won', color: '#2563EB', bg: '#EFF6FF', border: '#3B82F6', icon: 'check-circle' };
       case 'onboarding_step':
-        return { label: 'Onboarding Step', color: '#0D9488', bg: '#F0FDFA', border: '#2DD4BF', icon: 'layers' };
+        return { label: 'Onboarding Step', color: '#1D4ED8', bg: '#EFF6FF', border: '#93C5FD', icon: 'layers' };
       case 'ticket':
         return { label: 'Ticket Raised', color: '#DC2626', bg: '#FEF2F2', border: '#F87171', icon: 'alert-circle' };
       case 'note':
@@ -2877,31 +2962,9 @@ export default function MainScreen({ user, onLogout }) {
 
   // ── Handle Action Card Press ────────────────────────────────────────────────
   const handleActionCardPress = async (action) => {
-    setChatMode(true);
-    const userMsg = {
-      sender: 'user',
-      text: action.prompt,
-      time: 'Just now',
-    };
-
-    setMessages([userMsg]);
-    setIsTyping(true);
-
-    if (['create_lead', 'retrieve_leads', 'follow_up'].includes(action.id) && !canAccessSchoolCrm) {
-      setIsTyping(false);
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: 'ai',
-          text: 'Access denied.',
-          time: 'Just now',
-        },
-      ]);
-      return;
-    }
-
     if (action.id === 'create_lead') {
-      if (!isUserAdmin) {
+      setChatMode(true);
+      if (!canAccessSchoolCrm || !isUserAdmin) {
         setIsTyping(false);
         setMessages((prev) => [
           ...prev,
@@ -2925,125 +2988,13 @@ export default function MainScreen({ user, onLogout }) {
         student_count_tier: '1500+',
       });
       return;
-    } else if (action.id === 'retrieve_leads') {
-      const res = await api.fetchSchoolInquiries(50);
+    }
+
+    // Route Suggested Action prompts through handleSend -> MongoDB-backed AI chat
+    if (action?.prompt) {
       setIsTyping(false);
-
-      if (res.success && Array.isArray(res.inquiries) && res.inquiries.length > 0) {
-        const leadLines = res.inquiries.slice(0, 15).map((l, idx) => {
-          if (!l) return '';
-          const sName = l.school_name || l.schoolName || l.name || 'School';
-          const statusBadge = (l.status || 'new').toUpperCase();
-          const contact = l.contact_name ? `${l.contact_name} (${l.contact_role || 'Contact'})` : 'Principal';
-          const loc = l.location || l.city || 'Mumbai';
-          const board = l.board || 'CBSE';
-          const phone = l.phone || l.mobile || 'N/A';
-          return `${idx + 1}. **${sName}** • \`${statusBadge}\`\n   📍 ${loc} • 🎓 ${board}\n   👤 ${contact} • 📞 \`${phone}\``;
-        }).filter(Boolean).join('\n\n');
-
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: `📋 **Live CRM School Leads (${res.inquiries.length} Total):**\n\n${leadLines}\n\n*Tip: To inspect or take actions on any school, type "Show lead [School Name]" or "Retrieve lead for [School Name]".*`,
-            nextActions: isUserAdmin ? ['Add School Lead'] : ['Tasks'],
-            time: 'Just now',
-          },
-        ]);
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: `📋 **No School Leads Found:** No active inquiries currently recorded in your CRM pipeline.`,
-            nextActions: isUserAdmin ? ['Add School Lead'] : ['Tasks'],
-            time: 'Just now',
-          },
-        ]);
-      }
+      handleSend(action.prompt);
       return;
-    } else if (action.id === 'follow_up') {
-      const res = await api.fetchSchoolInquiries(5);
-      setIsTyping(false);
-
-      if (res.success && res.inquiries && res.inquiries.length > 0) {
-        const liveLeads = res.inquiries.slice(0, 4).map((inq) => ({
-          name: inq.school_name,
-          campus: inq.location || 'Mumbai Region',
-          stage: inq.status === 'new' ? 'New Lead' : inq.status,
-          value: '₹5,20,000',
-          task: `Follow up with ${inq.contact_name || 'Principal'} (${inq.phone || 'Pending'})`,
-          urgency: inq.status === 'new' ? 'High' : 'Normal',
-        }));
-
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: `📊 **Live CRM Leads:** Found ${res.inquiries.length} active entries in your database:`,
-            followUpList: liveLeads,
-            nextActions: isUserAdmin ? ['Add School Lead'] : ['Tasks'],
-            time: 'Just now',
-          },
-        ]);
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: res.error || 'No follow-up leads found for your account.',
-            nextActions: isUserAdmin ? ['Add School Lead'] : ['Tasks'],
-            time: 'Just now',
-          },
-        ]);
-      }
-    } else if (action.id === 'my_tasks') {
-      const res = await api.fetchTasks('my');
-      setIsTyping(false);
-      let tasksList = (res.success && Array.isArray(res.tasks)) ? res.tasks : [];
-      const taskCount = tasksList.length;
-      const pendingCount = tasksList.filter((t) => t.status !== 'completed').length;
-      const completedCount = taskCount - pendingCount;
-
-      const myTasksText = taskCount > 0
-        ? `📋 **OLL Mission Control — My Tasks (${taskCount}):**\nYou have **${pendingCount} active / pending** tasks and **${completedCount} completed** tasks:`
-        : `📋 **Mission Control Tasks:** You currently have no tasks assigned to you. Tap **Create Task** to add one.`;
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: 'ai',
-          text: myTasksText,
-          taskListCard: {
-            title: 'Assigned Mission Tasks',
-            subtitle: `${pendingCount} active • ${completedCount} completed`,
-            tasks: tasksList,
-          },
-          nextActions: isUserAdmin ? ['Create Task', "Today's Tasks", 'Add School Lead'] : ['Create Task', "Today's Tasks"],
-          time: 'Just now',
-        },
-      ]);
-      return;
-    } else {
-      setTimeout(() => {
-        setIsTyping(false);
-        const data = MOCK_RESPONSES[action.id] || {
-          text: `Processed "${action.title}". Your CRM records for Mumbai region are updated.`,
-          nextActions: ['View Detailed Logs', 'Sync to CRM'],
-        };
-
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: data.text,
-            proposal: data.proposal,
-            email: data.email,
-            nextActions: data.nextActions,
-            time: 'Just now',
-          },
-        ]);
-      }, 1000);
     }
   };
 
@@ -3138,6 +3089,74 @@ export default function MainScreen({ user, onLogout }) {
         {
           sender: 'ai',
           text: 'Access denied.',
+          time: 'Just now',
+        },
+      ]);
+      return;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // ── GEMINI LLM AGENTIC CHAT (CRM + Task Management powered by GEMINI_API_KEY)
+    // ══════════════════════════════════════════════════════════════════════════
+    const isDirectInlineTaskForm =
+      hasOverride && (lower === 'create task' || lower === 'add task');
+
+    if (!isDirectInlineTaskForm) {
+      const geminiRes = await api.sendAiMessage(userText, chatSessionId);
+      setIsTyping(false);
+
+      if (geminiRes.success && geminiRes.data) {
+        if (geminiRes.data.session_id) {
+          setChatSessionId(geminiRes.data.session_id);
+          const uid = effectiveUser?.id || effectiveUser?.user_id || effectiveUser?.email;
+          if (uid) saveChatSessionId(uid, geminiRes.data.session_id);
+        }
+        const executedActions = Array.isArray(geminiRes.data.actions)
+          ? geminiRes.data.actions
+          : [];
+        const replyText =
+          (geminiRes.data.message || '').trim() ||
+          (executedActions.length > 0
+            ? 'Action completed via Gemini AI.'
+            : 'Done.');
+
+        // Suggest contextual quick follow-up chips based on executed actions
+        const actionTypes = new Set(executedActions.map((a) => a?.type));
+        let nextActions = ['My Tasks', "Today's Tasks", 'Create Task'];
+        if (
+          canAccessSchoolCrm &&
+          (actionTypes.has('create_lead') ||
+            actionTypes.has('update_lead') ||
+            actionTypes.has('schedule_meeting') ||
+            actionTypes.has('add_note') ||
+            isCrmIntent)
+        ) {
+          nextActions = ['Show all school leads', 'Schedule follow-up', 'Create Task'];
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            provider: geminiRes.provider || 'gemini',
+            text: replyText,
+            executedActions,
+            nextActions,
+            time: 'Just now',
+          },
+        ]);
+        return;
+      }
+
+      // Surface Gemini configuration or API errors clearly
+      setMessages((prev) => [
+        ...prev,
+        {
+          sender: 'ai',
+          provider: 'gemini',
+          text: `⚠️ **Gemini AI Chat Error:** ${
+            geminiRes.error || 'Could not reach Gemini LLM service.'
+          }\n\nPlease ensure \`GEMINI_API_KEY\` is set on the backend server (or \`EXPO_PUBLIC_GEMINI_API_KEY\` in \`mobile/.env\`) and try again.`,
           time: 'Just now',
         },
       ]);
@@ -5120,7 +5139,7 @@ export default function MainScreen({ user, onLogout }) {
       if (res.success && res.inquiries && res.inquiries.length > 0) {
         const liveLeads = res.inquiries.slice(0, 3).map((inq) => ({
           name: inq.school_name,
-          campus: inq.location || 'Mumbai Region',
+          campus: inq.location || 'India',
           stage: inq.status === 'new' ? 'New Lead' : inq.status,
           value: '₹5,00,000',
           task: `Follow up with ${inq.contact_name || 'Contact'} (${inq.phone || 'No phone'})`,
@@ -5173,13 +5192,6 @@ export default function MainScreen({ user, onLogout }) {
     setInputText(
       'MOM: Met with Principal Dr. Arvind Mehta at St. Xavier’s World Academy Mumbai. Interested in AI & Robotics lab for 1200 students. Contact: +91 98201 44921, email: arvind@xavier-mumbai.edu.in. Action: Send quote by Friday.'
     );
-  };
-
-  const handleNewChat = () => {
-    setChatMode(false);
-    setMessages([]);
-    setInputText('');
-    setActiveTab('ai_chat');
   };
 
   // ── Action Chip Handler: Executes Immediately On Tap ────────────────────────
@@ -5407,7 +5419,7 @@ export default function MainScreen({ user, onLogout }) {
     if (!SpeechRecognition) {
       Alert.alert(
         'Speech Recognition',
-        'Direct microphone speech-to-text is available on web engines. You can tap any of the categorized voice commands below to execute them instantly in OLL CRM.'
+        'Direct microphone speech-to-text is available on web engines. You can tap any of the categorized voice commands below to execute them instantly in OLL Panel.'
       );
       return;
     }
@@ -5462,11 +5474,10 @@ export default function MainScreen({ user, onLogout }) {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.headerBg} />
 
-      {/* Top Dark Green Header (hidden when Schools CRM, Field Visit, or Tasks is active, as they have dedicated headers) */}
-      {activeTab !== 'schools' && activeTab !== 'field_visit' && activeTab !== 'my_space' && (
+      {/* Top Navy Header (hidden when File Management, Field Visit, or Tasks is active, as they have dedicated headers) */}
+      {activeTab !== 'file_management' && activeTab !== 'field_visit' && activeTab !== 'my_space' && (
         <Header
-          onNewChatPress={handleNewChat}
-          user={user}
+          user={effectiveUser}
           onLogout={onLogout}
         />
       )}
@@ -5477,141 +5488,143 @@ export default function MainScreen({ user, onLogout }) {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
       >
-        {/* Content Area Based on Active Tab */}
-        {activeTab === 'ai_chat' ? (
-          <View style={styles.chatTabContainer}>
-            {/* Quick Actions Strip (Region) */}
-            <QuickActionsStrip
-              region="Mumbai Region"
+        {/* Content Area Based on Active Tab (kept mounted after first visit to preserve state and avoid refetching) */}
+        <View style={[styles.chatTabContainer, activeTab !== 'ai_chat' && styles.hiddenTabPane]}>
+          {chatMode ? (
+            /* Active Chat Message Stream */
+            <ChatMessagesView
+              messages={messages}
+              isTyping={isTyping}
+              onActionChipPress={handleActionChip}
+              onEditLead={openEditLeadModal}
+              onSendEmail={openSendEmailModal}
+              onSendWhatsApp={openSendWhatsAppModal}
+              onViewLead={openViewLeadModal}
+              onGenerateProposal={handleGenerateProposalForLead}
+              onCallLead={handleCallLead}
+              onMeetingDone={handleMarkMeetingDone}
+              onScheduleMeeting={openScheduleMeetingModal}
+              onRaiseTicket={openRaiseTicketModal}
+              onFollowup={openFollowupModal}
+              onDocs={handleDocs}
+              onAssign={openAssignLeadModal}
+              onNote={openNoteModal}
+              onDeleteLead={handleDeleteLead}
+              onLostLead={openLostLeadModal}
+              onArchiveLead={handleArchiveLead}
+              onUnarchiveLead={handleUnarchiveLead}
+              onConfirmAction={executeConfirmedAction}
+              onCancelAction={executeCancelledAction}
+              onSelectDisambiguatedSchool={handleSelectDisambiguatedSchool}
+              onSubmitInlineMeeting={({ lead, date, time, mode, location, notes }) =>
+                promptScheduleMeetingConfirmation(lead, { date, time, mode, location, notes })
+              }
+              onSubmitInlineNote={(lead, noteText) => promptAddNoteConfirmation(lead, noteText)}
+              onCompleteTask={handleCompleteTask}
+              onStartTask={handleStartTask}
+              onEditTask={openEditTaskModal}
+              onDeleteTask={handleDeleteTask}
+              onCommentTask={handleCommentTask}
+              onSubmitInlineTask={handleSubmitInlineTask}
+              teamUsers={chatTeamUsers}
+              canAssignToOthers={canAssignToOthers}
+              canEditTask={canEditTask}
+              isUserAdmin={isUserAdmin}
+              onCreateTaskPress={() => handleSend('Create Task')}
+              onAddTaskPress={() => handleSend('Create Task')}
             />
+          ) : (
+            /* Default Suggestions Landing Screen */
+            <ScrollView
+              ref={landingScrollRef}
+              style={styles.scrollArea}
+              contentContainerStyle={styles.scrollContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
+              {/* Center Glowing Icon & Welcome Header */}
+              <WelcomeSection />
 
-            {chatMode ? (
-              /* Active Chat Message Stream */
-              <ChatMessagesView
-                messages={messages}
-                isTyping={isTyping}
-                onActionChipPress={handleActionChip}
-                onEditLead={openEditLeadModal}
-                onSendEmail={openSendEmailModal}
-                onSendWhatsApp={openSendWhatsAppModal}
-                onViewLead={openViewLeadModal}
-                onGenerateProposal={handleGenerateProposalForLead}
-                onCallLead={handleCallLead}
-                onMeetingDone={handleMarkMeetingDone}
-                onScheduleMeeting={openScheduleMeetingModal}
-                onRaiseTicket={openRaiseTicketModal}
-                onFollowup={openFollowupModal}
-                onDocs={handleDocs}
-                onAssign={openAssignLeadModal}
-                onNote={openNoteModal}
-                onDeleteLead={handleDeleteLead}
-                onLostLead={openLostLeadModal}
-                onArchiveLead={handleArchiveLead}
-                onUnarchiveLead={handleUnarchiveLead}
-                onConfirmAction={executeConfirmedAction}
-                onCancelAction={executeCancelledAction}
-                onSelectDisambiguatedSchool={handleSelectDisambiguatedSchool}
-                onSubmitInlineMeeting={({ lead, date, time, mode, location, notes }) =>
-                  promptScheduleMeetingConfirmation(lead, { date, time, mode, location, notes })
-                }
-                onSubmitInlineNote={(lead, noteText) => promptAddNoteConfirmation(lead, noteText)}
-                onCompleteTask={handleCompleteTask}
-                onStartTask={handleStartTask}
-                onEditTask={openEditTaskModal}
-                onDeleteTask={handleDeleteTask}
-                onCommentTask={handleCommentTask}
-                onSubmitInlineTask={handleSubmitInlineTask}
-                teamUsers={assignableUsers.length > 0 ? assignableUsers : teamUsers}
-                canAssignToOthers={canAssignToOthers}
-                canEditTask={canEditTask}
-                isUserAdmin={isUserAdmin}
-                onCreateTaskPress={() => handleSend('Create Task')}
-                onAddTaskPress={() => handleSend('Create Task')}
+              {/* 5 Suggested Action Cards */}
+              <View style={styles.cardsList}>
+                {SUGGESTED_ACTIONS.map((action) => (
+                  <SuggestedActionCard
+                    key={action.id}
+                    action={action}
+                    onPress={handleActionCardPress}
+                  />
+                ))}
+              </View>
+
+              {/* Pro Tip Card */}
+              <ProTipBanner onPasteSampleMom={handlePasteSampleMom} />
+            </ScrollView>
+          )}
+
+          {/* Bottom Floating Chat Input */}
+          <ChatInput
+            value={inputText}
+            onChangeText={setInputText}
+            onSend={handleSend}
+            onMicPress={handleMicPress}
+            isRecording={isRecording}
+            onFocus={handleInputFocus}
+          />
+        </View>
+
+        {visitedTabs.field_visit && (
+          <View style={[styles.tabPane, activeTab !== 'field_visit' && styles.hiddenTabPane]}>
+            {canAccessFieldVisit ? (
+              <FieldVisitScreen
+                user={effectiveUser}
+                onBackToChat={handleBackToChat}
+                onLogout={onLogout}
               />
             ) : (
-              /* Default Suggestions Landing Screen */
-              <ScrollView
-                ref={landingScrollRef}
-                style={styles.scrollArea}
-                contentContainerStyle={styles.scrollContent}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                keyboardDismissMode="on-drag"
-              >
-                {/* Center Glowing Icon & Welcome Header */}
-                <WelcomeSection />
-
-                {/* 5 Suggested Action Cards */}
-                <View style={styles.cardsList}>
-                  {SUGGESTED_ACTIONS.map((action) => (
-                    <SuggestedActionCard
-                      key={action.id}
-                      action={action}
-                      onPress={handleActionCardPress}
-                    />
-                  ))}
-                </View>
-
-                {/* Pro Tip Card */}
-                <ProTipBanner onPasteSampleMom={handlePasteSampleMom} />
-              </ScrollView>
+              <AccessDeniedView
+                moduleName="Field Visit"
+                onBackToChat={handleBackToChat}
+              />
             )}
+          </View>
+        )}
 
-            {/* Bottom Floating Chat Input */}
-            <ChatInput
-              value={inputText}
-              onChangeText={setInputText}
-              onSend={handleSend}
-              onMicPress={handleMicPress}
-              isRecording={isRecording}
-              onFocus={handleInputFocus}
+        {visitedTabs.file_management && (
+          <View style={[styles.tabPane, activeTab !== 'file_management' && styles.hiddenTabPane]}>
+            <FileManagementScreen
+              user={effectiveUser}
+              onBackToChat={handleBackToChat}
+              onLogout={onLogout}
             />
           </View>
-        ) : activeTab === 'field_visit' ? (
-          canAccessFieldVisit ? (
-            <FieldVisitScreen
-              user={effectiveUser}
-              onBackToChat={() => setActiveTab('ai_chat')}
-              onLogout={onLogout}
-            />
-          ) : (
-            <AccessDeniedView
-              moduleName="Field Visit"
-              onBackToChat={() => setActiveTab('ai_chat')}
-            />
-          )
-        ) : activeTab === 'schools' ? (
-          canAccessSchoolCrm ? (
-            <SchoolsCrmScreen
-              user={effectiveUser}
-              onBackToChat={() => setActiveTab('ai_chat')}
-              onLogout={onLogout}
-            />
-          ) : (
-            <AccessDeniedView
-              moduleName="School CRM"
-              onBackToChat={() => setActiveTab('ai_chat')}
-            />
-          )
-        ) : activeTab === 'my_space' ? (
-          <TasksScreen
-            user={effectiveUser}
-            onBackToChat={() => setActiveTab('ai_chat')}
-            onLogout={onLogout}
-          />
-        ) : (
-          /* Animated Coming Soon View for other tabs */
-          <ComingSoonView
-            tabName={activeTab}
-            onBackToChat={() => setActiveTab('ai_chat')}
-          />
         )}
+
+        {visitedTabs.my_space && (
+          <View style={[styles.tabPane, activeTab !== 'my_space' && styles.hiddenTabPane]}>
+            <TasksScreen
+              user={effectiveUser}
+              onBackToChat={handleBackToChat}
+              onLogout={onLogout}
+            />
+          </View>
+        )}
+
+        {activeTab !== 'ai_chat' &&
+          activeTab !== 'field_visit' &&
+          activeTab !== 'file_management' &&
+          activeTab !== 'my_space' && (
+            <ComingSoonView
+              tabName={activeTab}
+              onBackToChat={handleBackToChat}
+            />
+          )}
 
         {/* Bottom Tab Navigation Bar - smoothly hidden while virtual keyboard is active to maximize input space */}
         {!isKeyboardVisible && (
           <BottomTabBar
             activeTab={activeTab}
-            onTabChange={(tabId) => setActiveTab(tabId)}
+            onTabChange={handleTabChange}
             user={effectiveUser}
           />
         )}
@@ -5628,7 +5641,7 @@ export default function MainScreen({ user, onLogout }) {
           <View style={styles.modalLargeCard}>
             <View style={styles.modalHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Ionicons name="school" size={20} color={COLORS.brandEmerald} style={{ marginRight: 8 }} />
+                <Ionicons name="school" size={20} color={COLORS.brandNavy} style={{ marginRight: 8 }} />
                 <Text style={styles.modalLargeTitle}>+ Add New School Lead</Text>
               </View>
               <TouchableOpacity onPress={() => setAddLeadModalVisible(false)}>
@@ -5892,7 +5905,7 @@ export default function MainScreen({ user, onLogout }) {
           <View style={styles.modalLargeCard}>
             <View style={styles.modalHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Feather name="edit-3" size={20} color={COLORS.brandEmerald} style={{ marginRight: 8 }} />
+                <Feather name="edit-3" size={20} color={COLORS.brandNavy} style={{ marginRight: 8 }} />
                 <Text style={styles.modalLargeTitle}>✏️ Edit School Lead</Text>
               </View>
               <TouchableOpacity onPress={() => setEditModalVisible(false)}>
@@ -6267,7 +6280,7 @@ export default function MainScreen({ user, onLogout }) {
 
             <TouchableOpacity
               activeOpacity={0.8}
-              style={[styles.modalPrimaryBtn, { backgroundColor: '#16A34A' }]}
+              style={[styles.modalPrimaryBtn, { backgroundColor: '#1D4ED8' }]}
               onPress={handleSendWhatsAppSubmit}
             >
               <FontAwesome name="whatsapp" size={17} color="#FFFFFF" style={{ marginRight: 6 }} />
@@ -6287,11 +6300,11 @@ export default function MainScreen({ user, onLogout }) {
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalIconCircle}>
-              <FontAwesome name="whatsapp" size={32} color={COLORS.whatsAppGreen} />
+              <FontAwesome name="whatsapp" size={32} color={COLORS.whatsAppRed} />
             </View>
             <Text style={styles.modalTitle}>WhatsApp CRM Connected</Text>
             <Text style={styles.modalSubtitle}>
-              Your WhatsApp Business account is active for Mumbai Region. Automated lead notifications and follow-up templates are synced.
+              Your WhatsApp Business account is active. Automated lead notifications and follow-up templates are synced.
             </Text>
             <TouchableOpacity
               activeOpacity={0.8}
@@ -6566,7 +6579,7 @@ export default function MainScreen({ user, onLogout }) {
 
             <TouchableOpacity
               activeOpacity={0.8}
-              style={[styles.modalPrimaryBtn, { backgroundColor: '#0D9488' }]}
+              style={[styles.modalPrimaryBtn, { backgroundColor: '#1D4ED8' }]}
               onPress={handleFollowupSubmit}
               disabled={isSavingFollowup}
             >
@@ -6748,7 +6761,7 @@ export default function MainScreen({ user, onLogout }) {
 
             <TouchableOpacity
               activeOpacity={0.8}
-              style={[styles.modalPrimaryBtn, { backgroundColor: '#059669' }]}
+              style={[styles.modalPrimaryBtn, { backgroundColor: '#2563EB' }]}
               onPress={handleNoteSubmit}
               disabled={isSavingNote}
             >
@@ -6850,7 +6863,7 @@ export default function MainScreen({ user, onLogout }) {
                     styles.viewStatusBadge,
                     viewTargetLead?.status === 'archived' ? { backgroundColor: '#F1F5F9' } :
                     viewTargetLead?.status === 'lost' ? { backgroundColor: '#FFE4E6' } :
-                    viewTargetLead?.status === 'meeting_done' ? { backgroundColor: '#ECFDF5' } :
+                    viewTargetLead?.status === 'meeting_done' ? { backgroundColor: '#EFF6FF' } :
                     viewTargetLead?.status === 'meeting_scheduled' ? { backgroundColor: '#F5F3FF' } :
                     { backgroundColor: '#EFF6FF' }
                   ]}>
@@ -6858,7 +6871,7 @@ export default function MainScreen({ user, onLogout }) {
                       styles.viewStatusBadgeText,
                       viewTargetLead?.status === 'archived' ? { color: '#64748B' } :
                       viewTargetLead?.status === 'lost' ? { color: '#E11D48' } :
-                      viewTargetLead?.status === 'meeting_done' ? { color: '#059669' } :
+                      viewTargetLead?.status === 'meeting_done' ? { color: '#2563EB' } :
                       viewTargetLead?.status === 'meeting_scheduled' ? { color: '#7C3AED' } :
                       { color: '#2563EB' }
                     ]}>
@@ -6967,8 +6980,8 @@ export default function MainScreen({ user, onLogout }) {
                   onPress={() => setViewHistoryCollapsed(!viewHistoryCollapsed)}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Feather name="clock" size={14} color="#0D9488" style={{ marginRight: 6 }} />
-                    <Text style={[styles.viewSectionTitle, { color: '#115E59' }]}>
+                    <Feather name="clock" size={14} color="#1D4ED8" style={{ marginRight: 6 }} />
+                    <Text style={[styles.viewSectionTitle, { color: '#1E3A8A' }]}>
                       Activity History ({viewHistoryList.length})
                     </Text>
                   </View>
@@ -6983,7 +6996,7 @@ export default function MainScreen({ user, onLogout }) {
                   <View style={{ marginTop: 8 }}>
                     {isLoadingHistory ? (
                       <View style={{ paddingVertical: 14, alignItems: 'center' }}>
-                        <ActivityIndicator size="small" color="#0D9488" />
+                        <ActivityIndicator size="small" color="#1D4ED8" />
                         <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Loading history...</Text>
                       </View>
                     ) : viewHistoryList.length > 0 ? (
@@ -7038,14 +7051,14 @@ export default function MainScreen({ user, onLogout }) {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8, marginBottom: 4 }}>
               <TouchableOpacity
                 activeOpacity={0.8}
-                style={{ flex: 1, minWidth: 70, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 8, borderRadius: 10, borderWidth: 1, backgroundColor: '#F0FDF4', borderColor: '#86EFAC' }}
+                style={{ flex: 1, minWidth: 70, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 8, borderRadius: 10, borderWidth: 1, backgroundColor: '#F0F6FF', borderColor: '#93C5FD' }}
                 onPress={() => {
                   setViewModalVisible(false);
                   handleCallLead(viewTargetLead);
                 }}
               >
-                <Feather name="phone" size={13} color="#16A34A" />
-                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#16A34A' }}>Call</Text>
+                <Feather name="phone" size={13} color="#1D4ED8" />
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#1D4ED8' }}>Call</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -7087,7 +7100,7 @@ export default function MainScreen({ user, onLogout }) {
 
             <TouchableOpacity
               activeOpacity={0.8}
-              style={[styles.modalPrimaryBtn, { backgroundColor: '#0D9488', marginTop: 8, paddingVertical: 11 }]}
+              style={[styles.modalPrimaryBtn, { backgroundColor: '#1D4ED8', marginTop: 8, paddingVertical: 11 }]}
               onPress={() => setViewModalVisible(false)}
             >
               <Text style={styles.modalPrimaryBtnText}>Close Dossier</Text>
@@ -7252,7 +7265,7 @@ export default function MainScreen({ user, onLogout }) {
             <View style={styles.modalHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <View style={[styles.voiceModalMicHeader, isRecording && { backgroundColor: '#FEE2E2' }]}>
-                  <Feather name="mic" size={18} color={isRecording ? '#E11D48' : '#059669'} />
+                  <Feather name="mic" size={18} color={isRecording ? '#E11D48' : '#2563EB'} />
                 </View>
                 <View style={{ marginLeft: 8 }}>
                   <Text style={styles.modalLargeTitle}>Voice Commands</Text>
@@ -7287,7 +7300,7 @@ export default function MainScreen({ user, onLogout }) {
                 <Feather
                   name="mic"
                   size={32}
-                  color={isRecording ? '#FFFFFF' : '#059669'}
+                  color={isRecording ? '#FFFFFF' : '#2563EB'}
                 />
               </TouchableOpacity>
               <Text style={[styles.voiceStatusText, isRecording && { color: '#E11D48', fontWeight: '700' }]}>
@@ -7326,7 +7339,7 @@ export default function MainScreen({ user, onLogout }) {
                   onPress={() => handleExecuteVoiceCommand(cmd.label)}
                 >
                   <View style={styles.voiceItemIconCircle}>
-                    <Feather name="mic" size={12} color="#059669" />
+                    <Feather name="mic" size={12} color="#2563EB" />
                   </View>
                   <View style={{ flex: 1, marginLeft: 8 }}>
                     <Text style={styles.voiceItemCommandText}>"{cmd.label}"</Text>
@@ -7405,6 +7418,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.bgMain,
   },
+  tabPane: {
+    flex: 1,
+    backgroundColor: COLORS.bgMain,
+  },
+  hiddenTabPane: {
+    display: 'none',
+  },
   scrollArea: {
     flex: 1,
     backgroundColor: COLORS.bgMain,
@@ -7479,8 +7499,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   statusOptionPillActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#059669',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
   },
   statusOptionText: {
     fontSize: 11,
@@ -7488,10 +7508,10 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   statusOptionTextActive: {
-    color: '#059669',
+    color: '#2563EB',
   },
   modalPrimaryBtn: {
-    backgroundColor: COLORS.brandEmerald,
+    backgroundColor: COLORS.brandNavy,
     borderRadius: 16,
     paddingVertical: 13,
     alignItems: 'center',
@@ -7515,7 +7535,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
@@ -7535,7 +7555,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   modalCloseButton: {
-    backgroundColor: COLORS.brandEmerald,
+    backgroundColor: COLORS.brandNavy,
     borderRadius: 20,
     paddingVertical: 12,
     paddingHorizontal: 36,
@@ -7655,7 +7675,7 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   viewAddCommentBtn: {
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -7700,7 +7720,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -7708,12 +7728,12 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     borderWidth: 3,
-    borderColor: '#A7F3D0',
+    borderColor: '#BFDBFE',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#059669',
+    shadowColor: '#2563EB',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
@@ -7757,7 +7777,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.brandEmerald,
+    backgroundColor: COLORS.brandNavy,
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 14,
@@ -7779,7 +7799,7 @@ const styles = StyleSheet.create({
   voiceCategoryLabel: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
     marginBottom: 6,
   },
   voiceCommandItem: {
@@ -7796,7 +7816,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },

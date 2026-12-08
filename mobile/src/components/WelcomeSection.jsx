@@ -27,18 +27,18 @@ export default function WelcomeSection() {
 
   return (
     <View style={styles.container}>
-      {/* Centered Logo with Clean, Polished Green Shadow & Halo Frame */}
+      {/* Centered Logo with Clean, Polished Blue and Red Shadow & Halo Frame */}
       <Animated.View style={[styles.iconWrapper, { transform: [{ translateY: floatAnim }] }]}>
-        {/* Layer 1: Soft diffuse green drop-shadow */}
-        <View style={styles.softGreenGlow} />
+        {/* Layer 1: Soft diffuse crimson/blue drop-shadow */}
+        <View style={styles.softBrandGlow} />
 
-        {/* Layer 2: Translucent Emerald Halo Frame (matches design screenshot) */}
+        {/* Layer 2: Translucent Royal Halo Frame */}
         <View style={styles.haloFrame} />
 
         {/* Layer 3: Central Gradient Squircle with Sparkles/Wand Icon */}
         <View style={styles.squircleShadow}>
           <LinearGradient
-            colors={['#1E40AF', '#0284C7', '#0D9488', '#10B981']}
+            colors={['#182858', '#1D4ED8', '#B91C1C', '#C82020']}
             start={{ x: 0.1, y: 0.1 }}
             end={{ x: 0.95, y: 0.95 }}
             style={styles.gradientSquircle}
@@ -49,7 +49,7 @@ export default function WelcomeSection() {
       </Animated.View>
 
       {/* Main Title */}
-      <Text style={styles.title}>OLL CRM AI Assistant</Text>
+      <Text style={styles.title}>OLL Panel AI Assistant</Text>
 
       {/* Subtitle Description */}
       <Text style={styles.subtitle}>
@@ -61,7 +61,7 @@ export default function WelcomeSection() {
       <View style={styles.suggestedHeaderRow}>
         <Text style={styles.suggestedActionsLabel}>SUGGESTED ACTIONS</Text>
         <View style={styles.tapToRunRow}>
-          <Feather name="zap" size={13} color={COLORS.whatsAppGreen} style={styles.zapIcon} />
+          <Feather name="zap" size={13} color={COLORS.whatsAppRed} style={styles.zapIcon} />
           <Text style={styles.tapToRunText}>Tap to run</Text>
         </View>
       </View>
@@ -85,42 +85,42 @@ const styles = StyleSheet.create({
     height: 82,
   },
 
-  /* Soft, smooth green glow right behind the logo */
-  softGreenGlow: {
+  /* Soft, smooth blue/red glow right behind the logo */
+  softBrandGlow: {
     position: 'absolute',
     width: 76,
     height: 76,
     borderRadius: 26,
-    backgroundColor: 'rgba(56, 229, 163, 0.35)',
+    backgroundColor: 'rgba(37, 99, 235, 0.25)',
     ...(Platform.OS === 'web'
       ? {
           filter: 'blur(12px)',
-          boxShadow: '0 4px 20px rgba(34, 197, 94, 0.45)',
+          boxShadow: '0 4px 20px rgba(200, 32, 32, 0.35)',
         }
       : {
-          shadowColor: '#10B981',
+          shadowColor: '#C82020',
           shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.5,
+          shadowOpacity: 0.45,
           shadowRadius: 14,
           elevation: 8,
         }),
   },
 
-  /* Clean outer rounded halo frame matching the screenshot */
+  /* Clean outer rounded halo frame matching the logo */
   haloFrame: {
     position: 'absolute',
     width: 80,
     height: 80,
     borderRadius: 26,
-    backgroundColor: 'rgba(56, 229, 163, 0.18)',
+    backgroundColor: 'rgba(37, 99, 235, 0.12)',
     borderWidth: 1.5,
-    borderColor: 'rgba(56, 229, 163, 0.55)',
+    borderColor: 'rgba(200, 32, 32, 0.45)',
     ...(Platform.OS === 'web'
       ? {
-          boxShadow: '0 0 12px rgba(56, 229, 163, 0.35)',
+          boxShadow: '0 0 12px rgba(24, 40, 88, 0.28)',
         }
       : {
-          shadowColor: '#22C55E',
+          shadowColor: '#2563EB',
           shadowOffset: { width: 0, height: 0 },
           shadowOpacity: 0.3,
           shadowRadius: 6,
@@ -130,14 +130,14 @@ const styles = StyleSheet.create({
 
   /* Elevated squircle container */
   squircleShadow: {
-    shadowColor: '#064E3B',
+    shadowColor: '#182858',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.28,
     shadowRadius: 8,
     elevation: 6,
     ...(Platform.OS === 'web'
       ? {
-          boxShadow: '0 6px 14px rgba(6, 78, 59, 0.25)',
+          boxShadow: '0 6px 14px rgba(24, 40, 88, 0.3)',
         }
       : {}),
   },
@@ -190,6 +190,6 @@ const styles = StyleSheet.create({
   tapToRunText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: COLORS.whatsAppGreen,
+    color: COLORS.whatsAppRed,
   },
 });

@@ -132,7 +132,7 @@ const LeadCard = React.memo(function LeadCard({
           onPress={() => onCallPhone(lead.phone)}
         >
           <Feather name="phone" size={13} color="#64748B" />
-          <Text style={[styles.metaText, { color: '#059669', fontWeight: '600' }]}>
+          <Text style={[styles.metaText, { color: '#2563EB', fontWeight: '600' }]}>
             {lead.phone || 'No phone'}
           </Text>
         </TouchableOpacity>
@@ -226,8 +226,8 @@ const LeadCard = React.memo(function LeadCard({
             style={[styles.actionGridBtn, styles.btnMeetingDone]}
             onPress={() => onMeetingDone(lead)}
           >
-            <View style={isMeetingDone ? styles.tinyGreenDot : styles.tinyPurpleDot} />
-            <Text style={[styles.actionGridText, { color: isMeetingDone ? '#059669' : '#7C3AED' }]}>
+            <View style={isMeetingDone ? styles.tinyBlueDot : styles.tinyPurpleDot} />
+            <Text style={[styles.actionGridText, { color: isMeetingDone ? '#2563EB' : '#7C3AED' }]}>
               {isMeetingDone ? 'Meeting Done ✓' : 'Meeting Done'}
             </Text>
           </TouchableOpacity>
@@ -276,8 +276,8 @@ const LeadCard = React.memo(function LeadCard({
             style={[styles.actionGridBtn, styles.btnFollowup]}
             onPress={() => onScheduleMeeting(lead)}
           >
-            <Feather name="phone-call" size={11} color="#0D9488" style={{ marginRight: 3 }} />
-            <Text style={[styles.actionGridText, { color: '#0D9488' }]}>Followup</Text>
+            <Feather name="phone-call" size={11} color="#1D4ED8" style={{ marginRight: 3 }} />
+            <Text style={[styles.actionGridText, { color: '#1D4ED8' }]}>Followup</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -411,13 +411,13 @@ const LeadTableRow = React.memo(function LeadTableRow({
         <View style={[
           styles.tableStatusBadge,
           {
-            backgroundColor: isLost ? '#FEE2E2' : isDeleted ? '#F1F5F9' : isMeetingDone ? '#EDE9FE' : isMeetingScheduled ? '#DBEAFE' : '#ECFDF5',
+            backgroundColor: isLost ? '#FEE2E2' : isDeleted ? '#F1F5F9' : isMeetingDone ? '#EDE9FE' : isMeetingScheduled ? '#DBEAFE' : '#EFF6FF',
           }
         ]}>
           <Text style={[
             styles.tableStatusText,
             {
-              color: isLost ? '#DC2626' : isDeleted ? '#64748B' : isMeetingDone ? '#7C3AED' : isMeetingScheduled ? '#2563EB' : '#059669',
+              color: isLost ? '#DC2626' : isDeleted ? '#64748B' : isMeetingDone ? '#7C3AED' : isMeetingScheduled ? '#2563EB' : '#2563EB',
             }
           ]}>
             {isLost ? 'Lost' : isDeleted ? 'Deleted' : isMeetingDone ? 'Meeting Done' : isMeetingScheduled ? 'Scheduled' : (lead.status || 'Active')}
@@ -450,7 +450,7 @@ const LeadTableRow = React.memo(function LeadTableRow({
           onPress={() => onCallPhone(lead.phone)}
           accessibilityLabel="Call"
         >
-          <Feather name="phone" size={13} color="#059669" />
+          <Feather name="phone" size={13} color="#2563EB" />
         </TouchableOpacity>
 
         {!isLost && (
@@ -489,7 +489,7 @@ const LeadTableRow = React.memo(function LeadTableRow({
             onPress={() => onNote(lead)}
             accessibilityLabel="Note"
           >
-            <Feather name="file-text" size={13} color="#0D9488" />
+            <Feather name="file-text" size={13} color="#1D4ED8" />
           </TouchableOpacity>
         )}
 
@@ -1078,9 +1078,9 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
       case 'followup':
         return { label: 'Follow-up Set', color: '#EA580C', bg: '#FFF7ED', border: '#FB923C', icon: 'clock' };
       case 'converted':
-        return { label: 'Converted / Won', color: '#059669', bg: '#ECFDF5', border: '#34D399', icon: 'check-circle' };
+        return { label: 'Converted / Won', color: '#2563EB', bg: '#EFF6FF', border: '#3B82F6', icon: 'check-circle' };
       case 'onboarding_step':
-        return { label: 'Onboarding Step', color: '#0D9488', bg: '#F0FDFA', border: '#2DD4BF', icon: 'layers' };
+        return { label: 'Onboarding Step', color: '#1D4ED8', bg: '#EFF6FF', border: '#93C5FD', icon: 'layers' };
       case 'ticket':
         return { label: 'Ticket Raised', color: '#DC2626', bg: '#FEF2F2', border: '#F87171', icon: 'alert-circle' };
       case 'note':
@@ -1238,9 +1238,9 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
     { id: 'new', label: 'New Leads', count: stageCounts.new, color: '#1E293B' },
     { id: 'meeting_done', label: 'Meeting Done', count: stageCounts.meeting_done, color: '#7C3AED' },
     { id: 'converted', label: 'Converted', count: stageCounts.converted, color: '#D97706' },
-    { id: 'active', label: 'Active Schools', count: stageCounts.active, color: '#10B981' },
+    { id: 'active', label: 'Active Schools', count: stageCounts.active, color: '#2563EB' },
     { id: 'renewal_meeting', label: 'Renewal Meeting', count: stageCounts.renewal_meeting, color: '#06B6D4' },
-    { id: 'renewed', label: 'Renewed', count: stageCounts.renewed, color: '#059669' },
+    { id: 'renewed', label: 'Renewed', count: stageCounts.renewed, color: '#2563EB' },
     { id: 'lost', label: 'Lost', count: stageCounts.lost, color: '#EF4444' },
     { id: 'archived', label: 'Archived', count: stageCounts.archived, color: '#64748B' },
   ];
@@ -1313,7 +1313,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
           style={styles.mainScrollView}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#059669']} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#2563EB']} />}
         >
           {/* ── Search Bar Row ─────────────────────────────────────────────────── */}
           <View style={styles.searchBarRow}>
@@ -1456,7 +1456,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                 style={[styles.viewSwitcherBtn, viewMode === 'grid' && styles.viewSwitcherBtnActive]}
                 onPress={() => setViewMode('grid')}
               >
-                <Feather name="grid" size={13} color={viewMode === 'grid' ? '#059669' : '#64748B'} style={{ marginRight: 4 }} />
+                <Feather name="grid" size={13} color={viewMode === 'grid' ? '#2563EB' : '#64748B'} style={{ marginRight: 4 }} />
                 <Text style={[styles.viewSwitcherBtnText, viewMode === 'grid' && styles.viewSwitcherBtnTextActive]}>
                   Grid View
                 </Text>
@@ -1466,7 +1466,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                 style={[styles.viewSwitcherBtn, viewMode === 'table' && styles.viewSwitcherBtnActive]}
                 onPress={() => setViewMode('table')}
               >
-                <Feather name="list" size={13} color={viewMode === 'table' ? '#059669' : '#64748B'} style={{ marginRight: 4 }} />
+                <Feather name="list" size={13} color={viewMode === 'table' ? '#2563EB' : '#64748B'} style={{ marginRight: 4 }} />
                 <Text style={[styles.viewSwitcherBtnText, viewMode === 'table' && styles.viewSwitcherBtnTextActive]}>
                   Table View
                 </Text>
@@ -1477,7 +1477,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
           {/* ── Leads Content Display (Grid or Table) ─────────────────────────── */}
           {loading ? (
             <View style={styles.centerBox}>
-              <ActivityIndicator color={COLORS.brandEmerald} size="large" />
+              <ActivityIndicator color={COLORS.brandNavy} size="large" />
               <Text style={styles.loadingText}>Loading School CRM records...</Text>
             </View>
           ) : filteredLeads.length === 0 ? (
@@ -1579,7 +1579,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
           </View>
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>Active Partner Campuses</Text>
-            <Text style={[styles.metricVal, { color: '#059669' }]}>33</Text>
+            <Text style={[styles.metricVal, { color: '#2563EB' }]}>33</Text>
             <Text style={styles.metricSub}>All western zone schools accredited</Text>
           </View>
           <View style={styles.metricCard}>
@@ -1607,7 +1607,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                 style={styles.contactCallBtn}
                 onPress={() => handleCallPhone(l.phone)}
               >
-                <Feather name="phone" size={15} color="#059669" />
+                <Feather name="phone" size={15} color="#2563EB" />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.contactMailBtn}
@@ -1977,18 +1977,18 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                     styles.dossierStatusPill,
                     selectedLead?.status === 'archived' ? { backgroundColor: '#F1F5F9' } :
                     selectedLead?.status === 'lost' ? { backgroundColor: '#FFE4E6' } :
-                    selectedLead?.status === 'meeting_done' ? { backgroundColor: '#ECFDF5' } :
+                    selectedLead?.status === 'meeting_done' ? { backgroundColor: '#EFF6FF' } :
                     selectedLead?.status === 'converted' ? { backgroundColor: '#FEF3C7' } :
-                    selectedLead?.status === 'active' ? { backgroundColor: '#DCFCE7' } :
+                    selectedLead?.status === 'active' ? { backgroundColor: '#DBEAFE' } :
                     { backgroundColor: '#EFF6FF' }
                   ]}>
                     <Text style={[
                       styles.dossierStatusPillText,
                       selectedLead?.status === 'archived' ? { color: '#64748B' } :
                       selectedLead?.status === 'lost' ? { color: '#E11D48' } :
-                      selectedLead?.status === 'meeting_done' ? { color: '#059669' } :
+                      selectedLead?.status === 'meeting_done' ? { color: '#2563EB' } :
                       selectedLead?.status === 'converted' ? { color: '#D97706' } :
-                      selectedLead?.status === 'active' ? { color: '#16A34A' } :
+                      selectedLead?.status === 'active' ? { color: '#1D4ED8' } :
                       { color: '#2563EB' }
                     ]}>
                       {(selectedLead?.status || 'new').toUpperCase()}
@@ -2020,7 +2020,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                   onPress={() => handleCallPhone(selectedLead?.phone)}
                 >
                   <Text style={styles.dossierGridLabel}>Phone Number</Text>
-                  <Text style={[styles.dossierGridVal, { color: '#059669', fontWeight: '700' }]}>
+                  <Text style={[styles.dossierGridVal, { color: '#2563EB', fontWeight: '700' }]}>
                     📞 {selectedLead?.phone || 'N/A'}
                   </Text>
                 </TouchableOpacity>
@@ -2136,8 +2136,8 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                   onPress={() => setDossierHistoryCollapsed(!dossierHistoryCollapsed)}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Feather name="clock" size={14} color="#0D9488" style={{ marginRight: 6 }} />
-                    <Text style={[styles.dossierSectionTitle, { color: '#115E59' }]}>
+                    <Feather name="clock" size={14} color="#1D4ED8" style={{ marginRight: 6 }} />
+                    <Text style={[styles.dossierSectionTitle, { color: '#1E3A8A' }]}>
                       Activity History ({dossierHistory.length})
                     </Text>
                   </View>
@@ -2152,7 +2152,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
                   <View style={{ marginTop: 8 }}>
                     {loadingDossierHistory ? (
                       <View style={{ paddingVertical: 14, alignItems: 'center' }}>
-                        <ActivityIndicator size="small" color="#0D9488" />
+                        <ActivityIndicator size="small" color="#1D4ED8" />
                         <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Loading history...</Text>
                       </View>
                     ) : dossierHistory.length > 0 ? (
@@ -2206,14 +2206,14 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
               <View style={styles.dossierActionRow}>
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  style={[styles.dossierActionBtn, { backgroundColor: '#F0FDF4', borderColor: '#86EFAC' }]}
+                  style={[styles.dossierActionBtn, { backgroundColor: '#F0F6FF', borderColor: '#93C5FD' }]}
                   onPress={() => {
                     setViewDetailsModalVisible(false);
                     handleCallPhone(selectedLead?.phone);
                   }}
                 >
-                  <Feather name="phone" size={13} color="#16A34A" />
-                  <Text style={[styles.dossierActionBtnText, { color: '#16A34A' }]}>Call</Text>
+                  <Feather name="phone" size={13} color="#1D4ED8" />
+                  <Text style={[styles.dossierActionBtnText, { color: '#1D4ED8' }]}>Call</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -2256,7 +2256,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
 
             <TouchableOpacity
               activeOpacity={0.8}
-              style={[styles.primaryModalBtn, { backgroundColor: '#064E3B', marginTop: 10, paddingVertical: 11 }]}
+              style={[styles.primaryModalBtn, { backgroundColor: '#182858', marginTop: 10, paddingVertical: 11 }]}
               onPress={() => setViewDetailsModalVisible(false)}
             >
               <Text style={styles.primaryModalBtnText}>Close Dossier</Text>
@@ -2310,11 +2310,11 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
               <Text style={styles.modalSub}>Live Status of School Deployments</Text>
 
               <View style={styles.trackerStepRow}>
-                <Ionicons name="checkmark-circle" size={16} color="#059669" />
+                <Ionicons name="checkmark-circle" size={16} color="#2563EB" />
                 <Text style={styles.trackerStepText}>1. Lead Intake & Verification</Text>
               </View>
               <View style={styles.trackerStepRow}>
-                <Ionicons name="checkmark-circle" size={16} color="#059669" />
+                <Ionicons name="checkmark-circle" size={16} color="#2563EB" />
                 <Text style={styles.trackerStepText}>2. Campus Demo & Decision</Text>
               </View>
               <View style={styles.trackerStepRow}>
@@ -2537,7 +2537,7 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   viewSwitcherBtnTextActive: {
-    color: '#059669',
+    color: '#2563EB',
     fontWeight: '800',
   },
   tableScrollView: {
@@ -2607,7 +2607,7 @@ const styles = StyleSheet.create({
   tablePhoneText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#059669',
+    color: '#2563EB',
   },
   tableSubText: {
     fontSize: 10.5,
@@ -2755,7 +2755,7 @@ const styles = StyleSheet.create({
   exportCsvBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#10B981',
+    backgroundColor: '#2563EB',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -3039,11 +3039,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#7C3AED',
     marginRight: 4,
   },
-  tinyGreenDot: {
+  tinyBlueDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     marginRight: 4,
   },
   btnMeetingLocked: {
@@ -3095,8 +3095,8 @@ const styles = StyleSheet.create({
     borderColor: '#FED7AA',
   },
   btnFollowup: {
-    backgroundColor: '#F0FDFA',
-    borderColor: '#99F6E4',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
   },
   btnDocs: {
     backgroundColor: '#ECFEFF',
@@ -3165,14 +3165,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   contactAvatarText: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#059669',
+    color: '#2563EB',
   },
   contactPersonName: {
     fontSize: 14,
@@ -3185,12 +3185,12 @@ const styles = StyleSheet.create({
   },
   contactPersonPhone: {
     fontSize: 11.5,
-    color: '#059669',
+    color: '#2563EB',
   },
   contactCallBtn: {
     padding: 8,
     borderRadius: 8,
-    backgroundColor: '#F0FDF4',
+    backgroundColor: '#F0F6FF',
     marginRight: 6,
   },
   contactMailBtn: {
@@ -3273,8 +3273,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   statusChoicePillActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#059669',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
   },
   statusChoiceText: {
     fontSize: 10.5,
@@ -3282,10 +3282,10 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   statusChoiceTextActive: {
-    color: '#059669',
+    color: '#2563EB',
   },
   primaryModalBtn: {
-    backgroundColor: '#064E3B',
+    backgroundColor: '#182858',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
@@ -3320,7 +3320,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#064E3B',
+    backgroundColor: '#182858',
     alignItems: 'center',
   },
   confirmBtnText: {
@@ -3551,7 +3551,7 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   dossierAddCommentBtn: {
-    backgroundColor: '#064E3B',
+    backgroundColor: '#182858',
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -3641,7 +3641,7 @@ const styles = StyleSheet.create({
   loadMoreBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 8,

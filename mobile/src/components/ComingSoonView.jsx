@@ -58,7 +58,7 @@ export default function ComingSoonView({ tabName, onBackToChat }) {
           subtitle: 'Live School Conversion Funnels, Revenue Forecasts, and Outreach Analytics are coming in the next update.',
           icon: 'bar-chart-2',
           iconSet: 'Feather',
-          colors: ['#065F46', '#059669', '#34D399'],
+          colors: ['#1E3A8A', '#2563EB', '#3B82F6'],
         };
       case 'my_space':
         return {
@@ -82,7 +82,7 @@ export default function ComingSoonView({ tabName, onBackToChat }) {
           subtitle: 'This feature is being crafted with Agentic AI precision.',
           icon: 'clock',
           iconSet: 'Feather',
-          colors: ['#065F46', '#059669', '#34D399'],
+          colors: ['#1E3A8A', '#2563EB', '#3B82F6'],
         };
     }
   };
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 60,
-    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+    backgroundColor: 'rgba(37, 99, 235, 0.16)',
   },
   gradientCircle: {
     width: 90,
@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
     borderRadius: 45,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#059669',
+    shadowColor: '#2563EB',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.35,
     shadowRadius: 16,
@@ -184,9 +184,9 @@ const styles = StyleSheet.create({
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#E8F5E9',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#C8E6C9',
+    borderColor: '#BFDBFE',
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 20,
@@ -196,13 +196,13 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#2E7D32',
+    backgroundColor: '#1D4ED8',
     marginRight: 6,
   },
   statusPillText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#2E7D32',
+    color: '#1D4ED8',
     letterSpacing: 0.8,
   },
   title: {
@@ -229,10 +229,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     width: '85%',
-    backgroundColor: COLORS.brandEmerald,
+    backgroundColor: COLORS.brandNavy,
     paddingVertical: 14,
     borderRadius: 24,
-    shadowColor: COLORS.brandEmerald,
+    shadowColor: COLORS.brandNavy,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,

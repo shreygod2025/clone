@@ -65,19 +65,19 @@ export default function LoginScreen({ onLoginSuccess }) {
           <View style={styles.logoBadge}>
             <Text style={styles.logoText}>OLL</Text>
           </View>
-          <Text style={styles.appTitle}>OLL CRM</Text>
+          <Text style={styles.appTitle}>OLL Panel</Text>
           <View style={styles.agenticPill}>
             <View style={styles.liveDot} />
             <Text style={styles.agenticPillText}>Admin Portal • AI Live</Text>
           </View>
           <Text style={styles.subtitle}>
-            Sign in to access your School CRM, live pipeline leads & agentic actions.
+            Sign in to access your Files, tasks and AI Chat.
           </Text>
         </View>
 
         {/* Form Card */}
         <View style={styles.formCard}>
-          <Text style={styles.formTitle}>Administrator Sign In</Text>
+          <Text style={styles.formTitle}>Sign In</Text>
 
           {/* Error Banner */}
           {errorMessage ? (
@@ -140,7 +140,7 @@ export default function LoginScreen({ onLoginSuccess }) {
             disabled={loading}
           >
             <LinearGradient
-              colors={['#064E3B', '#047857']}
+              colors={['#182858', '#1E40AF']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.gradientButton}
@@ -149,7 +149,7 @@ export default function LoginScreen({ onLoginSuccess }) {
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
                 <>
-                  <Text style={styles.submitButtonText}>Sign In to AI CRM</Text>
+                  <Text style={styles.submitButtonText}>Sign In</Text>
                   <Feather name="arrow-right" size={18} color="#FFFFFF" style={{ marginLeft: 8 }} />
                 </>
               )}
@@ -181,11 +181,11 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 20,
-    backgroundColor: COLORS.brandMint,
+    backgroundColor: COLORS.brandRed,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
-    shadowColor: COLORS.brandMint,
+    shadowColor: COLORS.brandRed,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 10,
@@ -206,9 +206,9 @@ const styles = StyleSheet.create({
   agenticPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(56, 229, 163, 0.15)',
+    backgroundColor: 'rgba(200, 32, 32, 0.22)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 229, 163, 0.35)',
+    borderColor: 'rgba(248, 113, 113, 0.45)',
     borderRadius: 20,
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -219,18 +219,18 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: COLORS.brandGreen,
+    backgroundColor: COLORS.brandRedBright,
     marginRight: 6,
   },
   agenticPillText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: COLORS.brandMint,
+    color: '#FECACA',
   },
   subtitle: {
     fontSize: 13.5,
     lineHeight: 20,
-    color: '#A7F3D0',
+    color: '#BFDBFE',
     textAlign: 'center',
     paddingHorizontal: 16,
   },
@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
   submitButton: {
     borderRadius: 16,
     overflow: 'hidden',
-    shadowColor: COLORS.brandEmerald,
+    shadowColor: COLORS.brandNavy,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,

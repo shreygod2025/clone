@@ -419,7 +419,7 @@ const styles = StyleSheet.create({
   },
   inlineCodeAi: {
     backgroundColor: '#F1F5F9',
-    color: '#0F766E',
+    color: '#1D4ED8',
     fontWeight: '600',
   },
   inlineCodeUser: {
@@ -465,7 +465,7 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     marginTop: 7,
     marginRight: 8,
   },
@@ -483,7 +483,7 @@ const styles = StyleSheet.create({
   },
   numberedPrefix: {
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
     marginRight: 4,
     lineHeight: 20,
   },
@@ -501,8 +501,8 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   quoteBoxAi: {
-    borderLeftColor: '#059669',
-    backgroundColor: '#F0FDF4',
+    borderLeftColor: '#2563EB',
+    backgroundColor: '#F0F6FF',
   },
   quoteBoxUser: {
     borderLeftColor: '#FFFFFF',

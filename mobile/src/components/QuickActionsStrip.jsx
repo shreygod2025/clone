@@ -3,7 +3,8 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 
-export default function QuickActionsStrip({ region = 'Mumbai Region' }) {
+export default function QuickActionsStrip({ region = '' }) {
+  if (!region) return null;
   return (
     <View style={styles.container}>
       {/* Region Indicator */}

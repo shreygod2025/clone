@@ -24,16 +24,22 @@ const PRIORITIES = [
 ];
 
 const STATUSES = [
-  { id: 'pending', label: 'Pending', color: '#B45309', bg: '#FEF3C7' },
+  // { id: 'pending', label: 'Pending', color: '#B45309', bg: '#FEF3C7' },
   { id: 'in_progress', label: 'In Progress', color: '#1D4ED8', bg: '#DBEAFE' },
-  { id: 'completed', label: 'Completed', color: '#15803D', bg: '#DCFCE7' },
+  { id: 'pending_approval', label: 'Pending Approval', color: '#1D4ED8', bg: '#DBEAFE' },
+  { id: 'completed', label: 'Completed', color: '#1D4ED8', bg: '#DBEAFE' },
+  { id: 'rejected', label: 'Rejected', color: '#B91C1C', bg: '#FEE2E2' },
 ];
 
-export default function TasksScreen({ user, onBackToChat, onLogout }) {
+const normalizeTaskStatus = (status) =>
+  String(status || 'pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+function TasksScreen({ user, onBackToChat, onLogout }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [activeFilter, setActiveFilter] = useState('all'); // 'all', 'pending', 'in_progress', 'completed'
+  const [taskScope, setTaskScope] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   // User and permission state
@@ -90,6 +96,18 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
   const currentUserId = effectiveUser?.id || effectiveUser?.user_id || '';
   const currentUserName = effectiveUser?.name || effectiveUser?.email || 'Myself';
   const isUserAdmin = effectiveUser?.role === 'admin' || effectiveUser?.role === 'super_admin';
+  const selectedTaskScope = taskScope || (isUserAdmin ? 'team' : 'all');
+  const taskScopeOptions = isUserAdmin
+    ? [
+        { id: 'team', label: 'All Team' },
+        { id: 'my', label: 'Assigned to me' },
+        { id: 'by_me', label: 'Assigned by me' },
+      ]
+    : [
+        { id: 'all', label: 'All Tasks' },
+        { id: 'my', label: 'Assigned to me' },
+        { id: 'by_me', label: 'Assigned by me' },
+      ];
 
   // Only users who can manage subordinates or are admin have permission to assign to others
   const managedUsers = useMemo(() => {
@@ -130,7 +148,7 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
   const loadTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.fetchTasks('my');
+      const res = await api.fetchTasks(selectedTaskScope);
       if (res.success && Array.isArray(res.tasks)) {
         setTasks(res.tasks);
       } else {
@@ -143,22 +161,22 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [selectedTaskScope]);
 
   useEffect(() => {
     loadTasks();
   }, [loadTasks]);
 
-  const handleRefresh = () => {
+  const handleRefresh = useCallback(() => {
     setRefreshing(true);
     loadTasks();
-  };
+  }, [loadTasks]);
 
   // Filtered task list
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (activeFilter !== 'all') {
-        const st = (t.status || 'pending').toLowerCase();
+        const st = normalizeTaskStatus(t.status);
         if (st !== activeFilter) return false;
       }
       if (searchQuery.trim()) {
@@ -345,11 +363,11 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
   };
 
   const getPriorityInfo = (p = 'medium') => {
-    return PRIORITIES.find((x) => x.id === p.toLowerCase()) || PRIORITIES[1];
+    return PRIORITIES.find((x) => x.id === String(p || 'medium').trim().toLowerCase()) || PRIORITIES[1];
   };
 
   const getStatusInfo = (s = 'pending') => {
-    return STATUSES.find((x) => x.id === s.toLowerCase()) || STATUSES[0];
+    return STATUSES.find((x) => x.id === normalizeTaskStatus(s)) || STATUSES[0];
   };
 
   return (
@@ -393,6 +411,25 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
 
       {/* ── Search & Filter Tabs ── */}
       <View style={styles.filterSection}>
+        <View style={styles.scopeRow}>
+          <Text style={styles.scopeLabel}>Show:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {taskScopeOptions.map((option) => {
+              const isSelected = selectedTaskScope === option.id;
+              return (
+                <TouchableOpacity
+                  key={option.id}
+                  style={[styles.scopePill, isSelected && styles.scopePillActive]}
+                  onPress={() => setTaskScope(option.id)}
+                >
+                  <Text style={[styles.scopePillText, isSelected && styles.scopePillTextActive]}>
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
         <View style={styles.searchBox}>
           <Feather name="search" size={14} color="#94A3B8" style={{ marginRight: 8 }} />
           <TextInput
@@ -412,9 +449,10 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsRow}>
           {[
             { id: 'all', label: `All (${tasks.length})` },
-            { id: 'pending', label: `Pending (${tasks.filter((t) => t.status === 'pending').length})` },
-            { id: 'in_progress', label: `In Progress (${tasks.filter((t) => t.status === 'in_progress').length})` },
-            { id: 'completed', label: `Completed (${tasks.filter((t) => t.status === 'completed').length})` },
+            ...STATUSES.map(({ id, label }) => ({
+              id,
+              label: `${label} (${tasks.filter((t) => normalizeTaskStatus(t.status) === id).length})`,
+            })),
           ].map((tab) => {
             const isActive = activeFilter === tab.id;
             return (
@@ -435,7 +473,7 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
       {/* ── Task List ── */}
       {loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color="#059669" />
+          <ActivityIndicator size="large" color="#2563EB" />
           <Text style={styles.loadingText}>Fetching tasks...</Text>
         </View>
       ) : (
@@ -444,7 +482,7 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
           contentContainerStyle={styles.taskListContent}
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#059669']} />
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#2563EB']} />
           }
         >
           {filteredTasks.length === 0 ? (
@@ -470,7 +508,7 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
             filteredTasks.map((task) => {
               const priority = getPriorityInfo(task.priority);
               const status = getStatusInfo(task.status);
-              const isCompleted = (task.status || '').toLowerCase() === 'completed';
+              const isCompleted = normalizeTaskStatus(task.status) === 'completed';
               const canEdit = canEditTask(task);
 
               return (
@@ -528,8 +566,8 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
                         style={[styles.taskActionBtn, styles.btnComplete]}
                         onPress={() => handleCompleteTask(task)}
                       >
-                        <Feather name="check" size={12} color="#059669" style={{ marginRight: 4 }} />
-                        <Text style={[styles.taskActionText, { color: '#059669' }]}>Complete</Text>
+                        <Feather name="check" size={12} color="#2563EB" style={{ marginRight: 4 }} />
+                        <Text style={[styles.taskActionText, { color: '#2563EB' }]}>Complete</Text>
                       </TouchableOpacity>
                     )}
 
@@ -919,7 +957,7 @@ export default function TasksScreen({ user, onBackToChat, onLogout }) {
               <Feather
                 name={confirmActionType === 'create' ? 'check-circle' : 'refresh-cw'}
                 size={24}
-                color="#059669"
+                color="#2563EB"
               />
             </View>
 
@@ -1026,7 +1064,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#064E3B',
+    backgroundColor: '#182858',
     paddingTop: Platform.OS === 'ios' ? 12 : 8,
     paddingBottom: 8,
     paddingHorizontal: 12,
@@ -1042,7 +1080,7 @@ const styles = StyleSheet.create({
   },
   headerSubtitle: {
     fontSize: 11,
-    color: '#A7F3D0',
+    color: '#BFDBFE',
     marginTop: 1,
   },
   refreshBtn: {
@@ -1068,13 +1106,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   btnMyTasks: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   btnMyTasksText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
   },
   btnAddTaskForMe: {
     backgroundColor: '#EFF6FF',
@@ -1086,8 +1124,8 @@ const styles = StyleSheet.create({
     color: '#2563EB',
   },
   btnAddTask: {
-    backgroundColor: '#059669',
-    borderColor: '#047857',
+    backgroundColor: '#2563EB',
+    borderColor: '#1E40AF',
   },
   btnAddTaskText: {
     fontSize: 13,
@@ -1100,6 +1138,37 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+  },
+  scopeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  scopeLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+    marginRight: 8,
+  },
+  scopePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    marginRight: 7,
+  },
+  scopePillActive: {
+    backgroundColor: '#182858',
+  },
+  scopePillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  scopePillTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   searchBox: {
     flexDirection: 'row',
@@ -1127,7 +1196,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   tabPillActive: {
-    backgroundColor: '#064E3B',
+    backgroundColor: '#182858',
   },
   tabPillText: {
     fontSize: 12,
@@ -1186,7 +1255,7 @@ const styles = StyleSheet.create({
   emptyCreateBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 12,
@@ -1285,8 +1354,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   btnComplete: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   btnEdit: {
     backgroundColor: '#F0F9FF',
@@ -1371,8 +1440,8 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   assigneePillActive: {
-    backgroundColor: '#059669',
-    borderColor: '#047857',
+    backgroundColor: '#2563EB',
+    borderColor: '#1E40AF',
   },
   assigneePillText: {
     fontSize: 12,
@@ -1449,7 +1518,7 @@ const styles = StyleSheet.create({
   submitReviewBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     paddingHorizontal: 20,
     paddingVertical: 11,
     borderRadius: 12,
@@ -1483,7 +1552,7 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
@@ -1537,7 +1606,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     borderRadius: 12,
     paddingVertical: 12,
     width: '100%',
@@ -1559,3 +1628,5 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
 });
+
+export default React.memo(TasksScreen);

@@ -1,19 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Animated, Platform, Modal } from 'react-native';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 
-export default function Header({ onNewChatPress, user, onLogout }) {
+function Header({ user, onLogout }) {
   const [profileModalVisible, setProfileModalVisible] = useState(false);
 
-  const getInitials = () => {
+  const initials = useMemo(() => {
     if (!user || !user.name) return 'YL';
     const parts = user.name.trim().split(/\s+/);
     if (parts.length >= 2) {
       return (parts[0][0] + parts[1][0]).toUpperCase();
     }
     return parts[0].substring(0, 2).toUpperCase();
-  };
+  }, [user]);
 
   return (
     <View style={styles.headerWrapper}>
@@ -29,7 +29,7 @@ export default function Header({ onNewChatPress, user, onLogout }) {
           {/* Text Details */}
           <View style={styles.titleColumn}>
             <View style={styles.nameAndBadgeRow}>
-              <Text style={styles.brandName}>OLL CRM</Text>
+              <Text style={styles.brandName}>OLL Panel</Text>
             </View>
 
             <View style={styles.statusRow}>
@@ -38,23 +38,14 @@ export default function Header({ onNewChatPress, user, onLogout }) {
           </View>
         </View>
 
-        {/* Right side: + New Chat button, User Avatar & Logout */}
+        {/* Right side: User Avatar & Logout */}
         <View style={styles.actionsRow}>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={styles.newChatButton}
-            onPress={onNewChatPress}
-          >
-            <Feather name="plus" size={13} color={COLORS.brandMint} style={styles.plusIcon} />
-            <Text style={styles.newChatText}>New Chat</Text>
-          </TouchableOpacity>
-
           <TouchableOpacity
             activeOpacity={0.8}
             style={styles.avatarCircle}
             onPress={() => setProfileModalVisible(true)}
           >
-            <Text style={styles.avatarText}>{getInitials()}</Text>
+            <Text style={styles.avatarText}>{initials}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -83,7 +74,7 @@ export default function Header({ onNewChatPress, user, onLogout }) {
         >
           <View style={styles.profileCard}>
             <View style={styles.profileAvatarLarge}>
-              <Text style={styles.profileAvatarTextLarge}>{getInitials()}</Text>
+              <Text style={styles.profileAvatarTextLarge}>{initials}</Text>
             </View>
             <Text style={styles.profileName}>{user?.name || 'Administrator'}</Text>
             <Text style={styles.profileEmail}>{user?.email || 'it@oll.co'}</Text>
@@ -139,10 +130,10 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: COLORS.brandMint,
+    backgroundColor: COLORS.brandRed,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: COLORS.brandMint,
+    shadowColor: COLORS.brandRed,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,
     shadowRadius: 3,
@@ -175,7 +166,7 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 10,
     fontWeight: '500',
-    color: '#A7F3D0',
+    color: '#BFDBFE',
   },
   actionsRow: {
     flexDirection: 'row',
@@ -183,38 +174,20 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     gap: 5,
   },
-  newChatButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.headerSubtle,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 229, 163, 0.25)',
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  plusIcon: {
-    marginRight: 2,
-  },
-  newChatText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textWhite,
-  },
   avatarCircle: {
     width: 26,
     height: 26,
     borderRadius: 13,
     backgroundColor: COLORS.headerSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(56, 229, 163, 0.25)',
+    borderColor: 'rgba(147, 197, 253, 0.35)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: COLORS.brandMint,
+    color: '#DBEAFE',
   },
   headerLogoutBtn: {
     flexDirection: 'row',
@@ -264,7 +237,7 @@ const styles = StyleSheet.create({
   profileAvatarTextLarge: {
     fontSize: 20,
     fontWeight: '800',
-    color: COLORS.brandMint,
+    color: '#FFFFFF',
   },
   profileName: {
     fontSize: 17,
@@ -278,7 +251,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   roleBadge: {
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 3,
@@ -287,7 +260,7 @@ const styles = StyleSheet.create({
   roleBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
   },
   divider: {
     width: '100%',
@@ -310,3 +283,5 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
 });
+
+export default React.memo(Header);

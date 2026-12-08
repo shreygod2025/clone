@@ -31,7 +31,7 @@ function getPriorityBadge(priority = 'medium') {
 
 function getStatusBadge(status = 'pending') {
   const s = (status || 'pending').toLowerCase();
-  if (s === 'completed') return { label: '✓ Completed', bg: '#DCFCE7', color: '#15803D' };
+  if (s === 'completed') return { label: '✓ Completed', bg: '#DBEAFE', color: '#1D4ED8' };
   if (s === 'in_progress') return { label: '⏳ In Progress', bg: '#DBEAFE', color: '#1D4ED8' };
   if (s === 'pending_approval') return { label: '📋 Pending Approval', bg: '#F3E8FF', color: '#7E22CE' };
   if (s === 'rejected') return { label: '✕ Rejected', bg: '#FEE2E2', color: '#DC2626' };
@@ -113,8 +113,8 @@ function TaskItemCard({
             style={[styles.taskActionBtn, styles.taskBtnComplete]}
             onPress={() => onCompleteTask && onCompleteTask(task)}
           >
-            <Feather name="check" size={11} color="#059669" style={{ marginRight: 3 }} />
-            <Text style={[styles.taskActionBtnText, { color: '#059669' }]}>Complete</Text>
+            <Feather name="check" size={11} color="#2563EB" style={{ marginRight: 3 }} />
+            <Text style={[styles.taskActionBtnText, { color: '#2563EB' }]}>Complete</Text>
           </TouchableOpacity>
         )}
 
@@ -203,7 +203,7 @@ function TaskListCard({
     <View style={styles.taskListCardContainer}>
       <View style={styles.taskListHeader}>
         <View style={styles.taskListIconBubble}>
-          <Feather name="check-square" size={16} color="#059669" />
+          <Feather name="check-square" size={16} color="#2563EB" />
         </View>
         <View style={{ flex: 1, marginLeft: 9 }}>
           <Text style={styles.taskListTitle}>{title || `Tasks (${tasks.length})`}</Text>
@@ -284,7 +284,7 @@ function InlineTaskCreationCard({
     <View style={styles.taskCreationCard}>
       <View style={styles.taskCreationHeader}>
         <View style={styles.taskCreationIconWrap}>
-          <Feather name="plus-circle" size={15} color="#059669" />
+          <Feather name="plus-circle" size={15} color="#2563EB" />
         </View>
         <View style={{ marginLeft: 8 }}>
           <Text style={styles.taskCreationTitle}>Create Task</Text>
@@ -487,10 +487,12 @@ export default function ChatMessagesView({
                 </View>
                 <View>
                   <View style={styles.aiNameRow}>
-                    <Text style={styles.aiName}>OLL CRM AI</Text>
+                    <Text style={styles.aiName}>OLL Panel AI</Text>
                     <View style={styles.agenticBadge}>
                       <View style={styles.liveDot} />
-                      <Text style={styles.agenticText}>AI</Text>
+                      {/* <Text style={styles.agenticText}>
+                        {msg.provider === 'gemini' ? 'Gemini AI' : 'AI'}
+                      </Text> */}
                     </View>
                   </View>
                 </View>
@@ -499,6 +501,52 @@ export default function ChatMessagesView({
               {/* AI Bubble Body */}
               <View style={styles.aiBubble}>
                 <MarkdownView content={msg.text} baseStyle={styles.aiText} isUser={false} />
+
+                {/* Render Executed Gemini CRM / Task Actions if present */}
+                {Array.isArray(msg.executedActions) && msg.executedActions.length > 0 && (
+                  <View style={styles.executedActionsWrap}>
+                    <Text style={styles.executedActionsHeader}>Executed Actions</Text>
+                    {msg.executedActions.map((act, idx) => {
+                      const exec = act.execution || {};
+                      const isOk = exec.status === 'success';
+                      const label = String(act.type || 'action')
+                        .replace(/_/g, ' ')
+                        .replace(/\b\w/g, (c) => c.toUpperCase());
+                      const detail =
+                        exec.detail ||
+                        act.school_name ||
+                        act.title ||
+                        (isOk ? 'Completed' : 'Could not execute');
+                      return (
+                        <View
+                          key={`${act.type || 'act'}-${idx}`}
+                          style={[
+                            styles.executedActionCard,
+                            isOk ? styles.executedActionOk : styles.executedActionErr,
+                          ]}
+                        >
+                          <Feather
+                            name={isOk ? 'check-circle' : 'alert-circle'}
+                            size={14}
+                            color={isOk ? '#2563EB' : '#DC2626'}
+                            style={{ marginRight: 8, marginTop: 1 }}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.executedActionTitle,
+                                { color: isOk ? '#1E3A8A' : '#991B1B' },
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                            <Text style={styles.executedActionDetail}>{detail}</Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
 
                 {/* Render Rich Lead Card if present */}
                 {msg.leadCard && (() => {
@@ -513,7 +561,7 @@ export default function ChatMessagesView({
                     <View style={styles.leadCardContainer}>
                       <View style={styles.cardHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                          <Ionicons name="school" size={17} color={isLost ? '#EF4444' : isDeleted ? '#64748B' : isArchived ? '#475569' : '#059669'} style={{ marginRight: 6 }} />
+                          <Ionicons name="school" size={17} color={isLost ? '#EF4444' : isDeleted ? '#64748B' : isArchived ? '#475569' : '#2563EB'} style={{ marginRight: 6 }} />
                           <Text style={styles.schoolName} numberOfLines={1}>{lead.schoolName || lead.school_name}</Text>
                         </View>
                       </View>
@@ -609,8 +657,8 @@ export default function ChatMessagesView({
                           onCallLead && onCallLead(lead);
                         }}
                       >
-                        <Feather name="phone" size={14} color="#059669" />
-                        <Text style={[styles.infoText, { color: '#059669', fontWeight: '600' }]}>
+                        <Feather name="phone" size={14} color="#2563EB" />
+                        <Text style={[styles.infoText, { color: '#2563EB', fontWeight: '600' }]}>
                           {lead.phone} <Text style={{ fontSize: 11, color: '#94A3B8' }}>(Tap to Call)</Text>
                         </Text>
                       </TouchableOpacity>
@@ -619,7 +667,7 @@ export default function ChatMessagesView({
                       <View style={styles.latestNoteCard}>
                         <View style={styles.noteTitleRow}>
                           <View style={styles.noteAiPill}>
-                            <Ionicons name="sparkles" size={10} color="#065F46" />
+                            <Ionicons name="sparkles" size={10} color="#1E3A8A" />
                             <Text style={styles.noteAiPillText}>Assistant</Text>
                           </View>
                           <Text style={styles.latestNoteTitle}>Latest Note:</Text>
@@ -634,7 +682,7 @@ export default function ChatMessagesView({
                       {Array.isArray(lead.comments) && lead.comments.length > 0 ? (
                         <View style={styles.activityLogContainer}>
                           <View style={styles.activityLogHeader}>
-                            <Feather name="clock" size={11} color="#059669" style={{ marginRight: 5 }} />
+                            <Feather name="clock" size={11} color="#2563EB" style={{ marginRight: 5 }} />
                             <Text style={styles.activityLogTitle}>CRM Comments & Activity Log ({lead.comments.length}):</Text>
                           </View>
                           {lead.comments.slice(-3).reverse().map((c, i) => (
@@ -657,7 +705,7 @@ export default function ChatMessagesView({
                           <Text style={styles.followupBoxTitle}>Auto-Scheduled Follow-up Reminders:</Text>
                           {lead.followup_tasks.slice(0, 4).map((task, idx) => (
                             <View key={idx} style={styles.taskMiniRow}>
-                              <Feather name="calendar" size={12} color="#059669" style={{ marginRight: 6 }} />
+                              <Feather name="calendar" size={12} color="#2563EB" style={{ marginRight: 6 }} />
                               <Text style={styles.taskMiniText}>
                                 Step {task.number}: {task.email_type} scheduled for {task.scheduled_date}
                               </Text>
@@ -702,7 +750,7 @@ export default function ChatMessagesView({
                               style={[styles.archiveBtn, styles.btnUnarchive]}
                               onPress={() => onUnarchiveLead && onUnarchiveLead(lead)}
                             >
-                              <Feather name="rotate-ccw" size={12} color="#059669" style={{ marginRight: 5 }} />
+                              <Feather name="rotate-ccw" size={12} color="#2563EB" style={{ marginRight: 5 }} />
                               <Text style={styles.btnUnarchiveText}>Unarchive Lead</Text>
                             </TouchableOpacity>
 
@@ -740,15 +788,15 @@ export default function ChatMessagesView({
                             activeOpacity={0.8}
                             style={[
                               styles.leadActionButton,
-                              isMeetingDone ? { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' } : styles.btnMeetingDone,
+                              isMeetingDone ? { backgroundColor: '#F0F6FF', borderColor: '#BFDBFE' } : styles.btnMeetingDone,
                             ]}
                             onPress={() => onMeetingDone && onMeetingDone(lead)}
                           >
-                            <View style={isMeetingDone ? styles.tinyGreenDot : styles.tinyPurpleDot} />
+                            <View style={isMeetingDone ? styles.tinyBlueDot : styles.tinyPurpleDot} />
                             <Text
                               style={[
                                 styles.leadActionText,
-                                { color: isMeetingDone ? '#059669' : '#7C3AED', fontWeight: isMeetingDone ? '700' : '600' },
+                                { color: isMeetingDone ? '#2563EB' : '#7C3AED', fontWeight: isMeetingDone ? '700' : '600' },
                               ]}
                             >
                               {isMeetingDone ? 'Meeting Done ✓' : 'Meeting Done'}
@@ -801,8 +849,8 @@ export default function ChatMessagesView({
                             style={[styles.leadActionButton, styles.btnFollowup]}
                             onPress={() => onFollowup && onFollowup(lead)}
                           >
-                            <Feather name="phone-call" size={11} color="#0D9488" style={{ marginRight: 3 }} />
-                            <Text style={[styles.leadActionText, { color: '#0D9488' }]}>Followup</Text>
+                            <Feather name="phone-call" size={11} color="#1D4ED8" style={{ marginRight: 3 }} />
+                            <Text style={[styles.leadActionText, { color: '#1D4ED8' }]}>Followup</Text>
                           </TouchableOpacity>
 
                           <TouchableOpacity
@@ -828,8 +876,8 @@ export default function ChatMessagesView({
                             style={[styles.leadActionButton, styles.btnView]}
                             onPress={() => onViewLead && onViewLead(lead)}
                           >
-                            <Feather name="eye" size={11} color="#0D9488" style={{ marginRight: 3 }} />
-                            <Text style={[styles.leadActionText, { color: '#0D9488' }]}>View</Text>
+                            <Feather name="eye" size={11} color="#1D4ED8" style={{ marginRight: 3 }} />
+                            <Text style={[styles.leadActionText, { color: '#1D4ED8' }]}>View</Text>
                           </TouchableOpacity>
 
                           <TouchableOpacity
@@ -967,7 +1015,7 @@ export default function ChatMessagesView({
                               📍 {c.location || 'Mumbai'} • 👤 {c.contact_name || c.contactPerson || 'Principal'} • 🎓 {c.board || 'CBSE'}
                             </Text>
                           </View>
-                          <Feather name="chevron-right" size={16} color="#059669" />
+                          <Feather name="chevron-right" size={16} color="#2563EB" />
                         </TouchableOpacity>
                       ))}
                     </View>
@@ -1017,7 +1065,7 @@ export default function ChatMessagesView({
                             'edit-3'
                           }
                           size={16}
-                          color={msg.confirmationCard.danger ? '#DC2626' : '#059669'}
+                          color={msg.confirmationCard.danger ? '#DC2626' : '#2563EB'}
                         />
                       </View>
                       <View style={{ flex: 1 }}>
@@ -1066,7 +1114,7 @@ export default function ChatMessagesView({
                       </View>
                     ) : msg.confirmationCard.status === 'confirmed' ? (
                       <View style={styles.confirmStatusBannerSuccess}>
-                        <Feather name="check-circle" size={14} color="#059669" style={{ marginRight: 6 }} />
+                        <Feather name="check-circle" size={14} color="#2563EB" style={{ marginRight: 6 }} />
                         <Text style={styles.confirmStatusTextSuccess}>Action Confirmed & Executed</Text>
                       </View>
                     ) : (
@@ -1141,7 +1189,7 @@ export default function ChatMessagesView({
                           style={styles.chipButton}
                           onPress={() => onActionChipPress && onActionChipPress(chip)}
                         >
-                          <Feather name="chevron-right" size={13} color={COLORS.brandEmerald} style={{ marginRight: 3 }} />
+                          <Feather name="chevron-right" size={13} color={COLORS.brandNavy} style={{ marginRight: 3 }} />
                           <Text style={styles.chipText}>{chip}</Text>
                         </TouchableOpacity>
                       ))}
@@ -1284,7 +1332,7 @@ function InlineNoteInput({ lead, onSubmit }) {
   return (
     <View style={styles.inlineFormCard}>
       <View style={styles.inlineFormHeader}>
-        <Feather name="edit-3" size={15} color="#059669" style={{ marginRight: 6 }} />
+        <Feather name="edit-3" size={15} color="#2563EB" style={{ marginRight: 6 }} />
         <Text style={styles.inlineFormTitle}>Add Note: {lead?.schoolName || lead?.school_name}</Text>
       </View>
       <TextInput
@@ -1296,7 +1344,7 @@ function InlineNoteInput({ lead, onSubmit }) {
         multiline
       />
       <TouchableOpacity
-        style={[styles.inlineSubmitBtn, { backgroundColor: '#059669' }]}
+        style={[styles.inlineSubmitBtn, { backgroundColor: '#2563EB' }]}
         activeOpacity={0.8}
         onPress={() => {
           if (noteText.trim()) {
@@ -1379,13 +1427,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   userBubble: {
-    backgroundColor: COLORS.brandEmerald,
+    backgroundColor: COLORS.brandNavy,
     borderRadius: 20,
     borderBottomRightRadius: 4,
     paddingHorizontal: 16,
     paddingVertical: 12,
     maxWidth: '85%',
-    shadowColor: COLORS.brandEmerald,
+    shadowColor: COLORS.brandNavy,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.15,
     shadowRadius: 3,
@@ -1415,7 +1463,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 9,
-    backgroundColor: COLORS.brandMint,
+    backgroundColor: COLORS.brandRed,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
@@ -1439,7 +1487,7 @@ const styles = StyleSheet.create({
   agenticBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#E8F5E9',
+    backgroundColor: '#EFF6FF',
     borderRadius: 10,
     paddingHorizontal: 6,
     paddingVertical: 1,
@@ -1448,13 +1496,13 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: COLORS.brandGreen,
+    backgroundColor: COLORS.brandRedBright,
     marginRight: 4,
   },
   agenticText: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   aiBubble: {
     backgroundColor: '#FFFFFF',
@@ -1475,6 +1523,42 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: COLORS.textPrimary,
     marginBottom: 8,
+  },
+  executedActionsWrap: {
+    marginTop: 6,
+    marginBottom: 8,
+    gap: 6,
+  },
+  executedActionsHeader: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  executedActionCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  executedActionOk: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  executedActionErr: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  executedActionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  executedActionDetail: {
+    fontSize: 11.5,
+    color: '#334155',
+    marginTop: 1,
   },
   leadCardContainer: {
     backgroundColor: '#F8FAFC',
@@ -1515,7 +1599,7 @@ const styles = StyleSheet.create({
     color: '#4F46E5',
   },
   scoreBadge: {
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -1524,7 +1608,7 @@ const styles = StyleSheet.create({
   scoreBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
   },
   dbIdBadge: {
     backgroundColor: '#F1F5F9',
@@ -1548,9 +1632,9 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   latestNoteCard: {
-    backgroundColor: '#F0FDF4',
+    backgroundColor: '#F0F6FF',
     borderWidth: 1,
-    borderColor: '#BBF7D0',
+    borderColor: '#BFDBFE',
     borderRadius: 12,
     padding: 10,
     marginTop: 8,
@@ -1565,7 +1649,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: '#D1FAE5',
+    backgroundColor: '#DBEAFE',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -1574,12 +1658,12 @@ const styles = StyleSheet.create({
   noteAiPillText: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   latestNoteTitle: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   latestNoteBody: {
     fontSize: 12.5,
@@ -1632,8 +1716,8 @@ const styles = StyleSheet.create({
     borderColor: '#FECDD3',
   },
   waBtn: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
+    backgroundColor: '#F0F6FF',
+    borderColor: '#BFDBFE',
   },
   callBtn: {
     backgroundColor: '#FEF3C7',
@@ -1675,8 +1759,8 @@ const styles = StyleSheet.create({
     borderColor: '#FED7AA',
   },
   btnFollowup: {
-    backgroundColor: '#F0FDFA',
-    borderColor: '#99F6E4',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
   },
   btnDocs: {
     backgroundColor: '#ECFEFF',
@@ -1687,12 +1771,12 @@ const styles = StyleSheet.create({
     borderColor: '#BAE6FD',
   },
   btnView: {
-    backgroundColor: '#F0FDFA',
-    borderColor: '#99F6E4',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
   },
   btnWa: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
+    backgroundColor: '#F0F6FF',
+    borderColor: '#BFDBFE',
   },
   btnAssign: {
     backgroundColor: '#EEF2FF',
@@ -1718,11 +1802,11 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
   },
-  tinyGreenDot: {
+  tinyBlueDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     marginRight: 4,
   },
   btnMeetingLocked: {
@@ -1798,13 +1882,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   btnUnarchive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   btnUnarchiveText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   btnDeleteArchive: {
     backgroundColor: '#FEF2F2',
@@ -1888,7 +1972,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   priceContainer: {
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     borderRadius: 10,
     padding: 10,
     marginTop: 8,
@@ -1897,7 +1981,7 @@ const styles = StyleSheet.create({
   priceText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   schoolsListContainer: {
     marginTop: 6,
@@ -1927,7 +2011,7 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   statusPillSmall: {
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -1935,7 +2019,7 @@ const styles = StyleSheet.create({
   statusPillSmallText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
   },
   emailContainer: {
     backgroundColor: '#F8FAFC',
@@ -1968,9 +2052,9 @@ const styles = StyleSheet.create({
   chipButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0FDF4',
+    backgroundColor: '#F0F6FF',
     borderWidth: 1,
-    borderColor: '#BBF7D0',
+    borderColor: '#BFDBFE',
     borderRadius: 16,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -1980,7 +2064,7 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.brandEmerald,
+    color: COLORS.brandNavy,
   },
   typingContainer: {
     flexDirection: 'row',
@@ -1991,7 +2075,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 8,
-    backgroundColor: COLORS.brandMint,
+    backgroundColor: COLORS.brandRed,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
@@ -2020,7 +2104,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
   },
   // ── Conversational Confirmation Card ───────────────────────────────────────
   confirmationCard: {
@@ -2037,7 +2121,7 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   confirmationCardPrimary: {
-    borderColor: '#BBF7D0',
+    borderColor: '#BFDBFE',
     backgroundColor: '#FAFCFA',
   },
   confirmationCardDanger: {
@@ -2045,8 +2129,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFBFB',
   },
   confirmationCardConfirmed: {
-    borderColor: '#A7F3D0',
-    backgroundColor: '#F0FDF4',
+    borderColor: '#BFDBFE',
+    backgroundColor: '#F0F6FF',
   },
   confirmationCardCancelled: {
     borderColor: '#CBD5E1',
@@ -2067,7 +2151,7 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   confirmIconPrimary: {
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
   },
   confirmIconDanger: {
     backgroundColor: '#FEE2E2',
@@ -2124,7 +2208,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   confirmBtnPrimary: {
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
   },
   confirmBtnDanger: {
     backgroundColor: '#DC2626',
@@ -2148,9 +2232,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: '#BFDBFE',
     paddingVertical: 8,
     borderRadius: 8,
     marginTop: 4,
@@ -2158,7 +2242,7 @@ const styles = StyleSheet.create({
   confirmStatusTextSuccess: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   confirmStatusBannerCancelled: {
     flexDirection: 'row',
@@ -2317,9 +2401,9 @@ const styles = StyleSheet.create({
 
   // ── CRM Activity Log & Comments History in Lead Card ───────────────────────
   activityLogContainer: {
-    backgroundColor: '#F0FDF4',
+    backgroundColor: '#F0F6FF',
     borderWidth: 1,
-    borderColor: '#DCFCE7',
+    borderColor: '#DBEAFE',
     borderRadius: 10,
     padding: 10,
     marginTop: 8,
@@ -2333,20 +2417,20 @@ const styles = StyleSheet.create({
   activityLogTitle: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#1E3A8A',
   },
   activityLogRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingVertical: 3,
     borderTopWidth: 1,
-    borderTopColor: '#DCFCE7',
+    borderTopColor: '#DBEAFE',
   },
   activityLogBullet: {
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     marginTop: 6,
     marginRight: 6,
   },
@@ -2393,7 +2477,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2426,13 +2510,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   btnMyTaskSmall: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   btnMyTaskSmallText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2563EB',
   },
   btnAddTaskForMeSmall: {
     backgroundColor: '#EFF6FF',
@@ -2444,8 +2528,8 @@ const styles = StyleSheet.create({
     color: '#2563EB',
   },
   btnAddTaskSmall: {
-    backgroundColor: '#059669',
-    borderColor: '#047857',
+    backgroundColor: '#2563EB',
+    borderColor: '#1E40AF',
   },
   btnAddTaskSmallText: {
     fontSize: 11,
@@ -2544,8 +2628,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   taskBtnComplete: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   taskBtnStart: {
     backgroundColor: '#EFF6FF',
@@ -2588,7 +2672,7 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   sendCommentBtn: {
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -2628,7 +2712,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 7,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2673,8 +2757,8 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   selectorPillActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#059669',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
   },
   selectorPillText: {
     fontSize: 10.5,
@@ -2682,14 +2766,14 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   selectorPillTextActive: {
-    color: '#059669',
+    color: '#2563EB',
     fontWeight: '800',
   },
   createTaskSubmitBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#059669',
+    backgroundColor: '#2563EB',
     borderRadius: 8,
     paddingVertical: 9,
     marginTop: 12,

@@ -5,9 +5,9 @@ export const SUGGESTED_ACTIONS = [
     subtitle: 'Pipeline review & pending tasks',
     iconType: 'users',
     iconSet: 'Feather',
-    iconBg: '#E6F7F2',
-    iconColor: '#0D9488',
-    prompt: 'Show me all follow-up leads for Mumbai region',
+    iconBg: '#DBEAFE',
+    iconColor: '#1D4ED8',
+    prompt: 'Show me all follow-up leads',
   },
   {
     id: 'create_lead',
@@ -15,8 +15,8 @@ export const SUGGESTED_ACTIONS = [
     subtitle: 'Auto-fill Mumbai location & contact',
     iconType: 'plus-circle',
     iconSet: 'Feather',
-    iconBg: '#E8F9F1',
-    iconColor: '#059669',
+    iconBg: '#FEE2E2',
+    iconColor: '#2563EB',
     prompt: 'Create a new lead for ABC International School in Mumbai with primary contact details',
   },
   {
@@ -35,15 +35,15 @@ export const SUGGESTED_ACTIONS = [
     subtitle: 'Mission Control tasks & approvals',
     iconType: 'check-square',
     iconSet: 'Feather',
-    iconBg: '#F0FDF4',
-    iconColor: '#16A34A',
+    iconBg: '#F0F6FF',
+    iconColor: '#1D4ED8',
     prompt: 'Show my tasks',
   },
 ];
 
 export const MOCK_RESPONSES = {
   follow_up: {
-    text: "Here is your current pipeline review for Mumbai Region. You have **4 priority follow-ups** scheduled for today:",
+    text: "Here is your current pipeline review. You have **4 priority follow-ups** scheduled for today:",
     data: [
       {
         name: "Bombay Scottish School",

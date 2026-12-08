@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 // Reads backend URL dynamically from mobile/.env (EXPO_PUBLIC_BACKEND_URL)
 const CONFIGURED_BACKEND_URL = (
   process.env.EXPO_PUBLIC_BACKEND_URL ||
-  'https://clone-x386.onrender.com'
+  'https://api.oll.co'
 ).replace(/\/$/, '');
 
 class ApiService {
@@ -323,8 +323,47 @@ class ApiService {
     }
   }
 
+  // 6a. List AI Chat Sessions from MongoDB: GET /api/ai-chat/sessions
+  async fetchAiSessions() {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/ai-chat/sessions`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, sessions: Array.isArray(data.sessions) ? data.sessions : [] };
+      }
+      return { success: false, sessions: [] };
+    } catch (err) {
+      return { success: false, sessions: [], error: err.message };
+    }
+  }
+
+  // 6b. Fetch AI Chat Message History from MongoDB: GET /api/ai-chat/history/{sessionId}
+  async fetchAiHistory(sessionId) {
+    if (!sessionId) return { success: false, messages: [] };
+    try {
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/ai-chat/history/${encodeURIComponent(sessionId)}`,
+        {
+          method: 'GET',
+          headers: this.getHeaders(),
+        },
+        15000
+      );
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, messages: Array.isArray(data.messages) ? data.messages : [] };
+      }
+      return { success: false, messages: [] };
+    } catch (err) {
+      return { success: false, messages: [], error: err.message };
+    }
+  }
+
   // 6. Send Message to Agentic AI Assistant: POST /api/ai-chat/message
-  async sendAiMessage(message, sessionId) {
+  async sendAiMessage(message, sessionId, attachments = []) {
     try {
       const response = await this.fetchWithTimeout(`${this.baseUrl}/api/ai-chat/message`, {
         method: 'POST',
@@ -332,16 +371,271 @@ class ApiService {
         body: JSON.stringify({
           message,
           session_id: sessionId,
+          attachments,
         }),
-      }, 15000);
+      }, 45000);
 
       if (response.ok) {
         const data = await response.json();
-        return { success: true, data };
+        return { success: true, data, provider: data.provider || 'gemini' };
       }
-      return { success: false, status: response.status };
+
+      const errData = await response.json().catch(() => ({}));
+      return {
+        success: false,
+        status: response.status,
+        error: errData.detail || `AI service error (${response.status})`,
+      };
     } catch (err) {
-      return { success: false, error: err.message };
+      // Network/timeout error — if client Gemini key is present, try direct Gemini fallback
+      const clientGeminiKey = (
+        process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
+        process.env.GEMINI_API_KEY ||
+        ''
+      ).trim();
+      if (clientGeminiKey) {
+        return await this.sendDirectGeminiMessage(message, sessionId, clientGeminiKey);
+      }
+      return { success: false, error: err.message || 'Failed to reach AI server' };
+    }
+  }
+
+  // 6b. Direct Gemini REST fallback when EXPO_PUBLIC_GEMINI_API_KEY is configured locally
+  async sendDirectGeminiMessage(message, sessionId, apiKey, history = []) {
+    try {
+      // Load live CRM leads + Tasks context for grounded responses & actions
+      const [leadsRes, tasksRes, usersRes] = await Promise.all([
+        this.fetchSchoolInquiries(25).catch(() => ({ success: false, inquiries: [] })),
+        this.fetchTasks('my').catch(() => ({ success: false, tasks: [] })),
+        this.fetchAssignableUsers().catch(() => ({ success: false, users: [] })),
+      ]);
+
+      const leadsSummary = (leadsRes.inquiries || []).slice(0, 20).map((l) => ({
+        id: l.id,
+        school_name: l.school_name,
+        contact_name: l.contact_name,
+        phone: l.phone,
+        email: l.email,
+        location: l.location,
+        status: l.status,
+      }));
+      const tasksSummary = (tasksRes.tasks || []).slice(0, 25).map((t) => ({
+        id: t.id,
+        code: t.code,
+        title: t.title,
+        status: t.status,
+        priority: t.priority,
+        due_date: t.due_date,
+        assigned_to_name: t.assigned_to_name,
+      }));
+      const teamSummary = (usersRes.users || []).slice(0, 25).map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+      }));
+
+      const todayIso = new Date().toISOString().split('T')[0];
+      const systemPrompt = [
+        'You are the OLL Mobile Agentic AI Assistant for School CRM and Task Management.',
+        `Current date: ${todayIso}. Current user: ${this.currentUser?.name || 'User'} (${this.currentUser?.role || 'team_member'}).`,
+        'ALWAYS respond ONLY with valid JSON: {"message": "<concise helpful markdown response>", "actions": [<optional list of actions to execute>]}.',
+        'Supported action types:',
+        '- {"type":"create_lead","school_name":"...","contact_name":"...","phone":"...","email":"...","location":"...","board":"CBSE","notes":"..."}',
+        '- {"type":"update_lead","school_id":"<id from CRM>","school_name":"...","updates":{"status":"...","notes":"..."}}',
+        '- {"type":"change_status","school_id":"<id>","school_name":"...","status":"new|contacted|meeting_scheduled|meeting_done|proposal_sent|negotiation|won|lost"}',
+        '- {"type":"add_note","school_id":"<id>","school_name":"...","note":"..."}',
+        '- {"type":"schedule_meeting","school_id":"<id>","school_name":"...","date":"YYYY-MM-DD","time":"HH:MM","notes":"..."}',
+        '- {"type":"schedule_followup","school_id":"<id>","school_name":"...","date":"YYYY-MM-DD","notes":"..."}',
+        '- {"type":"raise_ticket","school_id":"<id>","school_name":"...","subject":"...","description":"...","priority":"medium"}',
+        '- {"type":"create_task","title":"...","description":"...","priority":"low|medium|high|urgent","due_date":"YYYY-MM-DD","assigned_to":"<user id or empty for self>"}',
+        '- {"type":"update_task","task_id":"<id from tasks>","title":"...","status":"pending|in_progress|completed","priority":"low|medium|high|urgent","due_date":"YYYY-MM-DD"}',
+        '- {"type":"delete_task","task_id":"<id from tasks>","title":"..."}',
+        'If the user only asks a question (e.g. list tasks, check leads, summarize pipeline), answer directly using the live data below with "actions": [].',
+        `LIVE SCHOOL CRM LEADS: ${JSON.stringify(leadsSummary)}`,
+        `LIVE TASKS: ${JSON.stringify(tasksSummary)}`,
+        `TEAM USERS: ${JSON.stringify(teamSummary)}`,
+      ].join('\n');
+
+      const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      let rawText = '';
+      let lastErr = '';
+
+      const contents = [];
+      for (const h of (history || []).slice(-10)) {
+        if (!h?.text) continue;
+        contents.push({
+          role: h.sender === 'user' ? 'user' : 'model',
+          parts: [{ text: h.text }],
+        });
+      }
+      contents.push({ role: 'user', parts: [{ text: message }] });
+
+      for (const model of models) {
+        const resp = await this.fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: {
+                temperature: 0.2,
+                maxOutputTokens: 2048,
+                responseMimeType: 'application/json',
+              },
+            }),
+          },
+          30000
+        );
+
+        if (resp.ok) {
+          const json = await resp.json();
+          const parts = json?.candidates?.[0]?.content?.parts || [];
+          rawText = parts.map((p) => p.text || '').join('').trim();
+          if (rawText) break;
+        } else {
+          const errJson = await resp.json().catch(() => ({}));
+          lastErr = errJson?.error?.message || `Gemini HTTP ${resp.status}`;
+          if (resp.status === 401 || resp.status === 403) break;
+        }
+      }
+
+      if (!rawText) {
+        return { success: false, error: lastErr || 'Gemini did not return a response' };
+      }
+
+      let parsed = { message: rawText, actions: [] };
+      try {
+        const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        parsed = JSON.parse(cleaned);
+      } catch {
+        parsed = { message: rawText, actions: [] };
+      }
+
+      const actions = Array.isArray(parsed.actions) ? parsed.actions : [];
+      const executed = [];
+
+      for (const act of actions) {
+        const res = await this._executeClientGeminiAction(act);
+        executed.push({ ...act, execution: res });
+      }
+
+      return {
+        success: true,
+        provider: 'gemini',
+        data: {
+          session_id: sessionId,
+          message: parsed.message || rawText,
+          actions: executed,
+          provider: 'gemini',
+        },
+      };
+    } catch (err) {
+      return { success: false, error: err.message || 'Direct Gemini call failed' };
+    }
+  }
+
+  async _executeClientGeminiAction(action) {
+    if (!action || !action.type) return { status: 'error', detail: 'Invalid action' };
+    try {
+      switch (action.type) {
+        case 'create_lead': {
+          const r = await this.createSchoolLead(action);
+          return r.success
+            ? { status: 'success', school_id: r.lead?.id, detail: `Created lead: ${action.school_name || r.lead?.school_name}` }
+            : { status: 'error', detail: r.error || 'Failed to create lead' };
+        }
+        case 'update_lead': {
+          if (!action.school_id) return { status: 'error', detail: 'Missing school_id' };
+          const r = await this.updateSchoolInquiry(action.school_id, action.updates || {});
+          return r.success
+            ? { status: 'success', detail: `Updated ${action.school_name || 'lead'}` }
+            : { status: 'error', detail: r.error || 'Failed to update lead' };
+        }
+        case 'change_status': {
+          if (!action.school_id) return { status: 'error', detail: 'Missing school_id' };
+          const r = await this.updateSchoolInquiry(action.school_id, { status: action.status || 'contacted' });
+          return r.success
+            ? { status: 'success', detail: `Status changed to ${action.status}` }
+            : { status: 'error', detail: r.error || 'Failed to change status' };
+        }
+        case 'add_note': {
+          if (!action.school_id) return { status: 'error', detail: 'Missing school_id' };
+          const r = await this.addSchoolComment(action.school_id, action.note || '', this.currentUser?.name || 'Mobile AI');
+          return r.success
+            ? { status: 'success', detail: `Added note to ${action.school_name || 'school'}` }
+            : { status: 'error', detail: r.error || 'Failed to add note' };
+        }
+        case 'schedule_meeting': {
+          if (!action.school_id) return { status: 'error', detail: 'Missing school_id' };
+          const r = await this.updateSchoolInquiry(action.school_id, {
+            status: 'meeting_scheduled',
+            meeting_date: action.date,
+            meeting_time: action.time,
+            notes: action.notes,
+          });
+          return r.success
+            ? { status: 'success', detail: `Scheduled meeting on ${action.date || ''}` }
+            : { status: 'error', detail: r.error || 'Failed to schedule meeting' };
+        }
+        case 'schedule_followup': {
+          if (!action.school_id) return { status: 'error', detail: 'Missing school_id' };
+          const r = await this.updateSchoolInquiry(action.school_id, {
+            next_followup_date: action.date,
+            notes: action.notes,
+          });
+          return r.success
+            ? { status: 'success', detail: `Follow-up set for ${action.date || ''}` }
+            : { status: 'error', detail: r.error || 'Failed to set follow-up' };
+        }
+        case 'raise_ticket': {
+          const r = await this.raiseSchoolTicket(action.school_id || '', {
+            subject: action.subject || 'CRM Support Query',
+            description: action.description || '',
+            priority: action.priority || 'medium',
+          });
+          return r.success
+            ? { status: 'success', detail: 'Support ticket raised' }
+            : { status: 'error', detail: r.error || 'Failed to raise ticket' };
+        }
+        case 'create_task': {
+          const r = await this.createTask({
+            title: action.title || 'New Task',
+            description: action.description || '',
+            priority: action.priority || 'medium',
+            due_date: action.due_date || null,
+            assigned_to: action.assigned_to || this.currentUser?.id || null,
+          });
+          return r.success
+            ? { status: 'success', task_id: r.task?.id, detail: `Created task: ${action.title}` }
+            : { status: 'error', detail: r.error || 'Failed to create task' };
+        }
+        case 'update_task': {
+          if (!action.task_id) return { status: 'error', detail: 'Missing task_id' };
+          const payload = {};
+          if (action.status) payload.status = action.status;
+          if (action.priority) payload.priority = action.priority;
+          if (action.due_date) payload.due_date = action.due_date;
+          if (action.title) payload.title = action.title;
+          const r = await this.updateTask(action.task_id, payload);
+          return r.success
+            ? { status: 'success', detail: `Updated task ${action.title || ''}` }
+            : { status: 'error', detail: r.error || 'Failed to update task' };
+        }
+        case 'delete_task': {
+          if (!action.task_id) return { status: 'error', detail: 'Missing task_id' };
+          const r = await this.deleteTask(action.task_id);
+          return r.success
+            ? { status: 'success', detail: `Deleted task ${action.title || ''}` }
+            : { status: 'error', detail: r.error || 'Failed to delete task' };
+        }
+        default:
+          return { status: 'skipped', detail: `Unsupported action: ${action.type}` };
+      }
+    } catch (err) {
+      return { status: 'error', detail: err.message || 'Action execution failed' };
     }
   }
 
@@ -667,10 +961,11 @@ class ApiService {
     }
   }
 
-  // Fetch all field reports: GET /api/field-reports
-  async fetchFieldReports() {
+  // Fetch field reports: GET /api/field-reports (optionally scoped to userId)
+  async fetchFieldReports(userId = null) {
     try {
-      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/field-reports`, {
+      const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : '';
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/field-reports${qs}`, {
         method: 'GET',
         headers: this.getHeaders(),
       }, 15000);
@@ -722,6 +1017,103 @@ class ApiService {
       return { success: false, error: err.detail || `Failed to add school visit (${response.status})` };
     } catch (err) {
       return { success: false, error: err.message || 'Network error adding school visit' };
+    }
+  }
+
+  // Update School Visit: PATCH /api/field-reports/{report_id}/school-visits/{visit_id}
+  async updateFieldSchoolVisit(reportId, visitId, visitData) {
+    try {
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/field-reports/${reportId}/school-visits/${visitId}`,
+        {
+          method: 'PATCH',
+          headers: this.getHeaders(),
+          body: JSON.stringify(visitData),
+        },
+        15000
+      );
+
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, visit: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Failed to update school visit (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Network error updating school visit' };
+    }
+  }
+
+  // Upsert Meeting Note on a School Visit: POST /api/field-reports/{report_id}/school-visits/{visit_id}/meeting
+  async addFieldVisitMeeting(reportId, visitId, meetingData) {
+    try {
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/field-reports/${reportId}/school-visits/${visitId}/meeting`,
+        {
+          method: 'POST',
+          headers: this.getHeaders(),
+          body: JSON.stringify(meetingData),
+        },
+        15000
+      );
+
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, meeting: data.meeting || data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Failed to save meeting note (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Network error saving meeting note' };
+    }
+  }
+
+  // Add follow-up to linked school inquiry: PATCH /api/schools/inquiry/{school_inquiry_id}
+  async updateSchoolFollowup(schoolInquiryId, followupDate, followupNote = '') {
+    try {
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/schools/inquiry/${schoolInquiryId}`,
+        {
+          method: 'PATCH',
+          headers: this.getHeaders(),
+          body: JSON.stringify({
+            followup_date: followupDate,
+            followup_comment: followupNote,
+          }),
+        },
+        15000
+      );
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Failed to save follow-up (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Network error saving follow-up' };
+    }
+  }
+
+  // Send email from Field Visit: POST /api/emails/send
+  async sendFieldVisitEmail({ to, subject, body_html, body_text }) {
+    try {
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/emails/send`,
+        {
+          method: 'POST',
+          headers: this.getHeaders(),
+          body: JSON.stringify({ to, subject, body_html, body_text }),
+        },
+        15000
+      );
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Failed to send email (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Network error sending email' };
     }
   }
 
@@ -801,7 +1193,16 @@ class ApiService {
 
       if (response.ok) {
         const data = await response.json();
-        return { success: true, tasks: Array.isArray(data) ? data : [] };
+        const taskList = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.tasks)
+            ? data.tasks
+            : Array.isArray(data?.data)
+              ? data.data
+              : Array.isArray(data?.items)
+                ? data.items
+                : [];
+        return { success: true, tasks: taskList };
       }
       const err = await response.json().catch(() => ({}));
       return { success: false, error: err.detail || `Failed to fetch tasks (${response.status})`, tasks: [] };
@@ -1026,6 +1427,393 @@ class ApiService {
       return { success: false, users: [] };
     } catch (err) {
       return { success: false, users: [], error: err.message };
+    }
+  }
+
+  // ── FILE MANAGEMENT (DRIVE) APIs ───────────────────────────────────────────
+
+  async getFileManagementStatus(refresh = false) {
+    try {
+      const qs = refresh ? '?refresh=true' : '';
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/status${qs}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, status: data };
+      }
+      return { success: false };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async listFileItems({ parentId = null, search = '', scope = 'all' } = {}) {
+    try {
+      const params = [];
+      if (parentId) params.push(`parent_id=${encodeURIComponent(parentId)}`);
+      if (search && search.trim()) params.push(`search=${encodeURIComponent(search.trim())}`);
+      if (scope) params.push(`scope=${encodeURIComponent(scope)}`);
+      const qs = params.length ? `?${params.join('&')}` : '';
+
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items${qs}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 15000);
+
+      if (response.ok) {
+        const data = await response.json();
+        return {
+          success: true,
+          items: Array.isArray(data.items) ? data.items : [],
+          breadcrumbs: Array.isArray(data.breadcrumbs) ? data.breadcrumbs : [],
+          isAdmin: !!data.is_admin,
+          r2Configured: !!data.r2_configured,
+        };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, items: [], breadcrumbs: [], error: err.detail || `Error (${response.status})` };
+    } catch (err) {
+      return { success: false, items: [], breadcrumbs: [], error: err.message || 'Network error' };
+    }
+  }
+
+  async createFileFolder(name, parentId = null) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/folders`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ name: name.trim(), parent_id: parentId || null }),
+      }, 15000);
+
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, item: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to create folder' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async createFileDocument(name, content = '', parentId = null, mimeType = 'text/plain') {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/files/create`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({
+          name: name.trim(),
+          content,
+          parent_id: parentId || null,
+          mime_type: mimeType,
+        }),
+      }, 20000);
+
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, item: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to create file' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async createFileLink(name, url, description = '', parentId = null) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/links`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({
+          name: name.trim(),
+          url: url.trim(),
+          description: (description || '').trim(),
+          parent_id: parentId || null,
+        }),
+      }, 15000);
+
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, item: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to add link' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async uploadFileItem(fileAsset, parentId = null) {
+    try {
+      if (!fileAsset || (!fileAsset.file && !fileAsset.uri)) {
+        return { success: false, error: 'No file selected' };
+      }
+
+      const inferMime = (name, candidate) => {
+        if (candidate && typeof candidate === 'string' && candidate.includes('/')) {
+          return candidate;
+        }
+        const lower = (name || '').toLowerCase();
+        if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+        if (lower.endsWith('.png')) return 'image/png';
+        if (lower.endsWith('.gif')) return 'image/gif';
+        if (lower.endsWith('.webp')) return 'image/webp';
+        if (lower.endsWith('.pdf')) return 'application/pdf';
+        if (lower.endsWith('.txt')) return 'text/plain';
+        if (lower.endsWith('.csv')) return 'text/csv';
+        if (lower.endsWith('.md')) return 'text/markdown';
+        if (lower.endsWith('.json')) return 'application/json';
+        if (lower.endsWith('.doc')) return 'application/msword';
+        if (lower.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        if (lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+        if (lower.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        if (lower.endsWith('.ppt')) return 'application/vnd.ms-powerpoint';
+        if (lower.endsWith('.pptx')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+        if (lower.endsWith('.mp4')) return 'video/mp4';
+        if (lower.endsWith('.mov')) return 'video/quicktime';
+        if (lower.endsWith('.mp3')) return 'audio/mpeg';
+        if (lower.endsWith('.zip')) return 'application/zip';
+        if (candidate === 'image') return 'image/jpeg';
+        if (candidate === 'video') return 'video/mp4';
+        return 'application/octet-stream';
+      };
+
+      const rawName = (
+        fileAsset.name ||
+        fileAsset.fileName ||
+        (fileAsset.file && fileAsset.file.name) ||
+        (fileAsset.uri ? decodeURIComponent(fileAsset.uri.split('?')[0].split('/').pop() || '') : '') ||
+        `upload_${Date.now()}`
+      ).replace(/[\\/]/g, '_');
+
+      const mimeType = inferMime(rawName, fileAsset.mimeType || (fileAsset.file && fileAsset.file.type) || fileAsset.type);
+      let fileName = rawName;
+      if (!fileName.includes('.')) {
+        const extMap = {
+          'image/jpeg': '.jpg',
+          'image/png': '.png',
+          'application/pdf': '.pdf',
+          'video/mp4': '.mp4',
+          'text/plain': '.txt',
+        };
+        fileName += extMap[mimeType] || '';
+      }
+
+      const formData = new FormData();
+      if (Platform.OS === 'web') {
+        if (fileAsset.file) {
+          formData.append('file', fileAsset.file, fileName);
+        } else if (fileAsset.uri) {
+          const blobResp = await fetch(fileAsset.uri);
+          const blob = await blobResp.blob();
+          formData.append('file', blob, fileName);
+        }
+      } else {
+        formData.append('file', {
+          uri: fileAsset.uri,
+          name: fileName,
+          type: mimeType,
+        });
+      }
+
+      if (parentId) {
+        formData.append('parent_id', String(parentId));
+      }
+
+      const url = `${this.baseUrl}/api/file-management/files/upload`;
+
+      // On React Native (Android/iOS), XMLHttpRequest handles multipart FormData {uri, name, type}
+      // more reliably than fetch() + AbortController (avoids OkHttp "Network request failed").
+      if (Platform.OS !== 'web' && typeof XMLHttpRequest !== 'undefined') {
+        return await new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', url);
+          xhr.timeout = 120000;
+          xhr.setRequestHeader('Accept', 'application/json');
+          if (this.token) {
+            xhr.setRequestHeader('Authorization', `Bearer ${this.token}`);
+          }
+          xhr.onload = () => {
+            let parsed = {};
+            try {
+              parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+            } catch {
+              parsed = {};
+            }
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve({ success: true, item: parsed });
+            } else {
+              resolve({
+                success: false,
+                status: xhr.status,
+                error: parsed.detail || `Upload failed (${xhr.status})`,
+              });
+            }
+          };
+          xhr.onerror = () => {
+            resolve({ success: false, error: 'Network error while uploading file' });
+          };
+          xhr.ontimeout = () => {
+            resolve({ success: false, error: 'Upload timed out — please try again' });
+          };
+          xhr.send(formData);
+        });
+      }
+
+      const headers = { Accept: 'application/json' };
+      if (this.token) {
+        headers['Authorization'] = `Bearer ${this.token}`;
+      }
+
+      const response = await this.fetchWithTimeout(url, {
+        method: 'POST',
+        headers,
+        body: formData,
+      }, 120000);
+
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, item: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Upload failed (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Upload failed' };
+    }
+  }
+
+  async getFileItem(itemId) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items/${itemId}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, item: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to load item' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  getFileDownloadUrl(itemId, inline = false) {
+    return `${this.baseUrl}/api/file-management/items/${itemId}/download?inline=${inline ? 'true' : 'false'}`;
+  }
+
+  async previewOfficeFile(itemId) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items/${itemId}/preview-doc`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 25000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, preview: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Preview unavailable' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async fetchFileAsDataUrl(itemId) {
+    try {
+      const url = this.getFileDownloadUrl(itemId, true);
+      const headers = {};
+      if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+      const response = await this.fetchWithTimeout(url, { method: 'GET', headers }, 25000);
+      if (!response.ok) {
+        return { success: false, error: `Failed to fetch preview (${response.status})` };
+      }
+      const blob = await response.blob();
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      return { success: true, dataUrl };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async updateFileItem(itemId, payload) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items/${itemId}`, {
+        method: 'PUT',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      }, 20000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, item: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to update item' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async updateFilePermissions(itemId, permissions) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items/${itemId}/permissions`, {
+        method: 'PUT',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ permissions }),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to update permissions' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async deleteFileItem(itemId) {
+    try {
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items/${itemId}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Failed to delete item' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async listFileLogs({ itemId = null, action = null, limit = 100 } = {}) {
+    try {
+      const params = [`limit=${limit}`];
+      if (itemId) params.push(`item_id=${encodeURIComponent(itemId)}`);
+      if (action && action !== 'all') params.push(`action=${encodeURIComponent(action)}`);
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/logs?${params.join('&')}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, logs: Array.isArray(data.logs) ? data.logs : [] };
+      }
+      return { success: false, logs: [] };
+    } catch (err) {
+      return { success: false, logs: [], error: err.message };
     }
   }
 }

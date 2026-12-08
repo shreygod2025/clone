@@ -26,11 +26,11 @@ export default function ChatInput({
         <TextInput
           style={styles.textInput}
           placeholder={isRecording ? "Listening... Speak your command..." : "Ask anything or say a command..."}
-          placeholderTextColor={isRecording ? '#059669' : '#94A3B8'}
+          placeholderTextColor={isRecording ? '#2563EB' : '#94A3B8'}
           value={value}
           onChangeText={onChangeText}
           multiline={true}
-          selectionColor={COLORS.brandEmerald}
+          selectionColor={COLORS.brandNavy}
           blurOnSubmit={false}
           returnKeyType="default"
           onKeyPress={handleKeyDown}
@@ -51,7 +51,7 @@ export default function ChatInput({
           <Feather
             name="mic"
             size={18}
-            color={isRecording ? '#FFFFFF' : '#059669'}
+            color={isRecording ? '#FFFFFF' : '#2563EB'}
           />
         </TouchableOpacity>
 
@@ -60,7 +60,7 @@ export default function ChatInput({
           activeOpacity={0.8}
           style={[
             styles.sendButton,
-            { backgroundColor: value && value.trim().length > 0 ? COLORS.brandEmerald : COLORS.brandEmerald },
+            { backgroundColor: value && value.trim().length > 0 ? COLORS.brandNavy : COLORS.brandNavy },
           ]}
           onPress={() => onSend && onSend()}
           accessibilityLabel="Send Message"
@@ -96,8 +96,8 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   pillContainerRecording: {
-    borderColor: '#059669',
-    backgroundColor: '#F0FDF4',
+    borderColor: '#2563EB',
+    backgroundColor: '#F0F6FF',
   },
   textInput: {
     flex: 1,
@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 4,
@@ -125,10 +125,10 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: COLORS.brandEmerald,
+    backgroundColor: COLORS.brandNavy,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: COLORS.brandEmerald,
+    shadowColor: COLORS.brandNavy,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 4,

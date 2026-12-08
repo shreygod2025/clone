@@ -1,28 +1,32 @@
 {
   "expo": {
-    "name": "mobile",
+    "name": "OLL Panel",
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/oll_panel_app_logo.png",
+    "splash": {
+      "image": "./assets/oll_panel_app_logo.png",
+      "imageWidth": 240,
+      "resizeMode": "contain",
+      "backgroundColor": "#182858"
+    },
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#182858",
+        "foregroundImage": "./assets/oll_panel_app_logo.png"
       },
       "package": "com.onlinelivelearning.mobile"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/oll_panel_app_logo.png"
     },
     "extra": {
-      "apiUrl": "https://clone-x386.onrender.com",
+      "apiUrl": "https://api.oll.co",
       "eas": {
         "projectId": "1dc58d20-1246-49c1-838e-863228284a89"
       }
