@@ -21,7 +21,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { COLORS } from '../theme/colors';
 import { api } from '../services/api';
-import PdfViewer from '../components/PdfViewer';
+import PdfViewer, { prewarmPdfAssets } from '../components/PdfViewer';
 
 let FileSystem = null;
 let Sharing = null;
@@ -153,8 +153,16 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
   const [editContent, setEditContent] = useState('');
   const [editName, setEditName] = useState('');
   const [imageDataUrl, setImageDataUrl] = useState(null);
+  const [pdfLocalUri, setPdfLocalUri] = useState(null);
   const [pdfDataUrl, setPdfDataUrl] = useState(null);
   const [downloadingExternal, setDownloadingExternal] = useState(false);
+
+  // Silently pre-cache pdf.js assets once when Files tab opens
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      prewarmPdfAssets().catch(() => {});
+    }
+  }, []);
   const [officePreview, setOfficePreview] = useState(null);
   const [sheetIndex, setSheetIndex] = useState(0);
   const [savingFile, setSavingFile] = useState(false);
@@ -475,6 +483,7 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
     setEditName(item.name || '');
     setEditContent('');
     setImageDataUrl(null);
+    setPdfLocalUri(null);
     setPdfDataUrl(null);
     setOfficePreview(null);
     setSheetIndex(0);
@@ -487,6 +496,7 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
         setEditContent(cached.fullItem.text_content || '');
       }
       if (cached.imageDataUrl) setImageDataUrl(cached.imageDataUrl);
+      if (cached.pdfLocalUri) setPdfLocalUri(cached.pdfLocalUri);
       if (cached.pdfDataUrl) setPdfDataUrl(cached.pdfDataUrl);
       if (cached.officePreview) setOfficePreview(cached.officePreview);
       setViewerLoading(false);
@@ -497,10 +507,19 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
 
     setViewerLoading(true);
 
-    // Fetch metadata + preview payload in parallel to cut wait time in half
+    // Fetch metadata + file/preview payload concurrently
+    const previewOpts = {
+      skipBase64OnNative: true,
+      nameHint: item.name || '',
+      versionTag: item.updated_at || item.size_bytes || '',
+    };
     const previewPromise =
       kindGuess === 'image' || kindGuess === 'pdf'
-        ? api.fetchFileAsDataUrl(item.id, item.mime_type || (kindGuess === 'pdf' ? 'application/pdf' : 'image/jpeg'))
+        ? api.fetchFileAsDataUrl(
+            item.id,
+            item.mime_type || (kindGuess === 'pdf' ? 'application/pdf' : 'image/jpeg'),
+            previewOpts
+          )
         : kindGuess === 'docx' || kindGuess === 'spreadsheet'
           ? api.previewOfficeFile(item.id)
           : Promise.resolve(null);
@@ -517,23 +536,29 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
 
     const kind = detectPreviewKind(fullItem);
     let finalRes = previewRes;
-    // Fallback if metadata revealed a different preview kind than initial guess
     if (kind !== kindGuess) {
       if (kind === 'image' || kind === 'pdf') {
-        finalRes = await api.fetchFileAsDataUrl(fullItem.id, fullItem.mime_type);
+        finalRes = await api.fetchFileAsDataUrl(fullItem.id, fullItem.mime_type, previewOpts);
       } else if (kind === 'docx' || kind === 'spreadsheet') {
         finalRes = await api.previewOfficeFile(fullItem.id);
       }
     }
 
     const cacheEntry = { fullItem };
-    if (kind === 'image' && finalRes?.success && finalRes.dataUrl) {
-      setImageDataUrl(finalRes.dataUrl);
-      cacheEntry.imageDataUrl = finalRes.dataUrl;
+    if (kind === 'image' && finalRes?.success && (finalRes.localUri || finalRes.dataUrl)) {
+      const imgUri = finalRes.localUri || finalRes.dataUrl;
+      setImageDataUrl(imgUri);
+      cacheEntry.imageDataUrl = imgUri;
     } else if (kind === 'pdf') {
-      if (finalRes?.success && finalRes.dataUrl) {
-        setPdfDataUrl(finalRes.dataUrl);
-        cacheEntry.pdfDataUrl = finalRes.dataUrl;
+      if (finalRes?.success && (finalRes.localUri || finalRes.dataUrl)) {
+        if (finalRes.localUri) {
+          setPdfLocalUri(finalRes.localUri);
+          cacheEntry.pdfLocalUri = finalRes.localUri;
+        }
+        if (finalRes.dataUrl) {
+          setPdfDataUrl(finalRes.dataUrl);
+          cacheEntry.pdfDataUrl = finalRes.dataUrl;
+        }
       } else {
         Alert.alert('PDF Load Failed', finalRes?.error || 'Could not load PDF file.');
       }
@@ -602,20 +627,16 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
 
     setDownloadingExternal(true);
     try {
-      const safeName = (item.name || `file_${item.id}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
-      const targetUri = `${FileSystem.cacheDirectory}${safeName}`;
-      const info = FileSystem.getInfoAsync ? await FileSystem.getInfoAsync(targetUri) : null;
-      let localUri = targetUri;
-
-      if (!info?.exists) {
-        const dlUrl = api.getFileDownloadUrl(item.id, false);
-        const headers = api.token ? { Authorization: `Bearer ${api.token}` } : {};
-        const dlRes = await FileSystem.downloadAsync(dlUrl, targetUri, { headers });
-        if (!dlRes || dlRes.status >= 400) {
-          throw new Error(`Download failed (HTTP ${dlRes?.status || 'unknown'})`);
-        }
-        localUri = dlRes.uri;
+      // Reuse the exact cached file downloaded for preview (instant open, zero re-download)
+      const dlRes = await api.downloadFileToCache(
+        item.id,
+        item.name || `file_${item.id}.pdf`,
+        item.updated_at || item.size_bytes || ''
+      );
+      if (!dlRes.success || !dlRes.localUri) {
+        throw new Error(dlRes.error || 'Could not download file.');
       }
+      const localUri = dlRes.localUri;
 
       // On Android: try opening via content:// URI directly in the PDF viewer app first (avoids forced Share sheet)
       if (Platform.OS === 'android' && FileSystem.getContentUriAsync) {
@@ -1598,6 +1619,7 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
             </View>
           ) : activeKind === 'pdf' ? (
             <PdfViewer
+              pdfLocalUri={pdfLocalUri}
               pdfDataUrl={pdfDataUrl}
               fileName={activeFile?.name}
               onOpenExternal={() => handleOpenExternalDownload(activeFile)}

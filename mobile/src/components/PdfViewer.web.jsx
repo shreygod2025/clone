@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 
+export function prewarmPdfAssets() {
+  return Promise.resolve();
+}
+
 export default function PdfViewer({ pdfDataUrl, fileName, onOpenExternal }) {
   const [blobUrl, setBlobUrl] = useState(null);
 

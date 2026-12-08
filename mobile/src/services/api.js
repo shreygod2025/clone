@@ -12,6 +12,7 @@ class ApiService {
     this.baseUrl = CONFIGURED_BACKEND_URL;
     this.token = null;
     this.currentUser = null;
+    this._inFlightDownloads = {};
   }
 
   getBackendUrl() {
@@ -1806,39 +1807,91 @@ class ApiService {
     }
   }
 
-  async fetchFileAsDataUrl(itemId, mimeHint = 'application/octet-stream') {
+  // Unified cached binary download on native (shared between inline viewer & external app open — zero double download)
+  async downloadFileToCache(itemId, nameHint = '', versionTag = '') {
+    try {
+      const FS = require('expo-file-system/legacy');
+      if (!FS?.downloadAsync || !FS?.cacheDirectory) {
+        return { success: false, error: 'Native file system unavailable' };
+      }
+
+      const safeId = String(itemId).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeVer = String(versionTag || 'v1').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const safeName = (nameHint || `file_${safeId}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const targetUri = `${FS.cacheDirectory}oll_dl_${safeId}_${safeVer}_${safeName}`;
+
+      if (FS.getInfoAsync) {
+        const info = await FS.getInfoAsync(targetUri).catch(() => null);
+        if (info?.exists && (info.size === undefined || info.size > 0)) {
+          return { success: true, localUri: targetUri, cached: true };
+        }
+      }
+
+      if (this._inFlightDownloads[targetUri]) {
+        return await this._inFlightDownloads[targetUri];
+      }
+
+      const url = this.getFileDownloadUrl(itemId, true);
+      const headers = {};
+      if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+
+      const dlPromise = (async () => {
+        try {
+          const dl = await FS.downloadAsync(url, targetUri, { headers });
+          if (dl && dl.status >= 200 && dl.status < 300) {
+            return { success: true, localUri: dl.uri, cached: false };
+          }
+          return { success: false, error: `Download failed (HTTP ${dl?.status || 'unknown'})` };
+        } catch (err) {
+          return { success: false, error: err?.message || 'Download failed' };
+        } finally {
+          delete this._inFlightDownloads[targetUri];
+        }
+      })();
+
+      this._inFlightDownloads[targetUri] = dlPromise;
+      return await dlPromise;
+    } catch (err) {
+      return { success: false, error: err?.message || 'Native file system error' };
+    }
+  }
+
+  async fetchFileAsDataUrl(
+    itemId,
+    mimeHint = 'application/octet-stream',
+    { skipBase64OnNative = false, nameHint = '', versionTag = '' } = {}
+  ) {
     try {
       const url = this.getFileDownloadUrl(itemId, true);
       const headers = {};
       if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
 
-      // Fast native path: download with OkHttp directly to cache & read base64 in native code
       if (Platform.OS !== 'web') {
-        try {
-          const FS = require('expo-file-system/legacy');
-          if (FS?.downloadAsync && FS?.readAsStringAsync && FS?.cacheDirectory) {
-            const safeId = String(itemId).replace(/[^a-zA-Z0-9_-]/g, '_');
-            const cachePath = `${FS.cacheDirectory}preview_${safeId}`;
-            const dl = await FS.downloadAsync(url, cachePath, { headers });
-            if (dl && dl.status >= 200 && dl.status < 300) {
-              const b64 = await FS.readAsStringAsync(dl.uri, { encoding: 'base64' });
-              const detectedMime =
-                (dl.headers && (dl.headers['content-type'] || dl.headers['Content-Type'])) ||
-                mimeHint ||
-                'application/octet-stream';
+        const dlRes = await this.downloadFileToCache(itemId, nameHint, versionTag);
+        if (dlRes.success && dlRes.localUri) {
+          if (skipBase64OnNative) {
+            return { success: true, localUri: dlRes.localUri, dataUrl: null };
+          }
+          try {
+            const FS = require('expo-file-system/legacy');
+            if (FS?.readAsStringAsync) {
+              const b64 = await FS.readAsStringAsync(dlRes.uri || dlRes.localUri, {
+                encoding: 'base64',
+              });
+              const cleanMime = (mimeHint || 'application/octet-stream').split(';')[0];
               return {
                 success: true,
-                dataUrl: `data:${detectedMime.split(';')[0]};base64,${b64}`,
-                localUri: dl.uri,
+                dataUrl: `data:${cleanMime};base64,${b64}`,
+                localUri: dlRes.localUri,
               };
             }
+          } catch {
+            return { success: true, localUri: dlRes.localUri, dataUrl: null };
           }
-        } catch {
-          // Fall back cleanly to fetch + FileReader below
         }
       }
 
-      const response = await this.fetchWithTimeout(url, { method: 'GET', headers }, 30000);
+      const response = await this.fetchWithTimeout(url, { method: 'GET', headers }, 45000);
       if (!response.ok) {
         return { success: false, error: `Failed to fetch preview (${response.status})` };
       }
