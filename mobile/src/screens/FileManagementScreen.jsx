@@ -591,11 +591,11 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
       return;
     }
 
-    // Native (Android / iOS): download with Authorization Bearer header into app cache & open/share
-    if (!FileSystem?.downloadAsync || !Sharing?.shareAsync) {
+    // Native (Android / iOS): download with Authorization Bearer header into app cache & open directly
+    if (!FileSystem?.downloadAsync) {
       Alert.alert(
         'Rebuild Required',
-        'External PDF opening requires the latest APK build with file-system & sharing support.'
+        'External PDF opening requires the latest APK build with file-system support.'
       );
       return;
     }
@@ -604,23 +604,63 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
     try {
       const safeName = (item.name || `file_${item.id}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
       const targetUri = `${FileSystem.cacheDirectory}${safeName}`;
-      const dlUrl = api.getFileDownloadUrl(item.id, false);
-      const headers = api.token ? { Authorization: `Bearer ${api.token}` } : {};
-      const dlRes = await FileSystem.downloadAsync(dlUrl, targetUri, { headers });
-      if (!dlRes || dlRes.status >= 400) {
-        throw new Error(`Download failed (HTTP ${dlRes?.status || 'unknown'})`);
+      const info = FileSystem.getInfoAsync ? await FileSystem.getInfoAsync(targetUri) : null;
+      let localUri = targetUri;
+
+      if (!info?.exists) {
+        const dlUrl = api.getFileDownloadUrl(item.id, false);
+        const headers = api.token ? { Authorization: `Bearer ${api.token}` } : {};
+        const dlRes = await FileSystem.downloadAsync(dlUrl, targetUri, { headers });
+        if (!dlRes || dlRes.status >= 400) {
+          throw new Error(`Download failed (HTTP ${dlRes?.status || 'unknown'})`);
+        }
+        localUri = dlRes.uri;
       }
-      const canShare = await Sharing.isAvailableAsync();
-      if (!canShare) {
-        Alert.alert('Downloaded', `Saved to: ${dlRes.uri}`);
-        return;
+
+      // On Android: try opening via content:// URI directly in the PDF viewer app first (avoids forced Share sheet)
+      if (Platform.OS === 'android' && FileSystem.getContentUriAsync) {
+        try {
+          const contentUri = await FileSystem.getContentUriAsync(localUri);
+          await Linking.openURL(contentUri);
+          return;
+        } catch {
+          // Some Android OS versions require user confirmation before falling back to share/save sheet
+        }
       }
-      await Sharing.shareAsync(dlRes.uri, {
-        mimeType: item.mime_type || 'application/pdf',
-        dialogTitle: item.name || 'Open File',
-      });
+
+      if (Sharing?.isAvailableAsync && Sharing?.shareAsync) {
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          if (Platform.OS === 'android') {
+            Alert.alert(
+              'Open or Save File',
+              `"${item.name}" is downloaded. Choose "Open / Save Copy" to select a PDF viewer or save it.`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Open / Save Copy',
+                  onPress: () => {
+                    Sharing.shareAsync(localUri, {
+                      mimeType: item.mime_type || 'application/pdf',
+                      dialogTitle: item.name || 'Open File',
+                    }).catch(() => {});
+                  },
+                },
+              ]
+            );
+            return;
+          }
+          await Sharing.shareAsync(localUri, {
+            mimeType: item.mime_type || 'application/pdf',
+            UTI: 'com.adobe.pdf',
+            dialogTitle: item.name || 'Open File',
+          });
+          return;
+        }
+      }
+      Alert.alert('Downloaded', `Saved to cache: ${localUri}`);
     } catch (err) {
-      Alert.alert('Open Failed', err?.message || 'Unable to open or share this file.');
+      Alert.alert('Open Failed', err?.message || 'Unable to open this file.');
     } finally {
       setDownloadingExternal(false);
     }
