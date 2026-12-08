@@ -31,6 +31,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import ScheduleCalendar from '../../components/ScheduleCalendar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -1593,6 +1594,13 @@ export default function AdminTelecalling() {
   const [selected, setSelected] = useState(new Set());
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
   const [bulkAssignUser, setBulkAssignUser] = useState('');
+  // Calendar state
+  const [calendarEvents, setCalendarEvents] = useState([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [calendarAssignee, setCalendarAssignee] = useState('all');
+  const [calFollowupContact, setCalFollowupContact] = useState(null);
+  const [calFollowupAt, setCalFollowupAt] = useState('');
+  const [savingCalFollowup, setSavingCalFollowup] = useState(false);
 
   // Debounce search input by 250ms so typing never lags or spams the backend
   useEffect(() => {
@@ -1656,10 +1664,26 @@ export default function AdminTelecalling() {
     } catch { /* silent */ }
   }, [getAuthHeaders, isAdmin]);
 
+  const loadCalendar = useCallback(async () => {
+    setCalendarLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (isAdmin && calendarAssignee !== 'all') params.set('assigned_to', calendarAssignee);
+      if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
+      const r = await fetchClient.get(`${API}/telecalling/calendar?${params}`, { headers: getAuthHeaders() });
+      setCalendarEvents(r.data?.events || []);
+    } catch {
+      toast.error('Failed to load telecalling calendar');
+    } finally {
+      setCalendarLoading(false);
+    }
+  }, [getAuthHeaders, isAdmin, calendarAssignee, activeBatch]);
+
   useEffect(() => { loadUsers(); }, [loadUsers]);
   useEffect(() => { loadContacts(); }, [loadContacts]);
   useEffect(() => { loadBatches(); }, [loadBatches]);
   useEffect(() => { loadCallers(); }, [loadCallers]);
+  useEffect(() => { if (tab === 'calendar') loadCalendar(); }, [tab, loadCalendar]);
 
   // ── Bulk / batch operations ──────────────────────────────────
   const toggleSelected = (id) => setSelected(s => {
@@ -1803,6 +1827,7 @@ export default function AdminTelecalling() {
           <div className="flex items-center gap-2">
             <div className="flex bg-slate-100 rounded-lg p-1">
               <button className={`px-3 py-1.5 text-sm font-medium rounded ${tab === 'queue' ? 'bg-white shadow' : 'text-slate-600'}`} onClick={() => setTab('queue')} data-testid="tc-tab-queue">Queue &amp; Sheets</button>
+              <button className={`px-3 py-1.5 text-sm font-medium rounded flex items-center gap-1 ${tab === 'calendar' ? 'bg-white shadow' : 'text-slate-600'}`} onClick={() => setTab('calendar')} data-testid="tc-tab-calendar"><Calendar className="w-3.5 h-3.5" /> Calendar</button>
               <button className={`px-3 py-1.5 text-sm font-medium rounded ${tab === 'reports' ? 'bg-white shadow' : 'text-slate-600'}`} onClick={() => setTab('reports')} data-testid="tc-tab-reports">Reports &amp; KPIs</button>
             </div>
             <Button
@@ -2200,6 +2225,60 @@ export default function AdminTelecalling() {
           </div>
         )}
 
+        {tab === 'calendar' && (
+          <ScheduleCalendar
+            events={calendarEvents}
+            loading={calendarLoading}
+            onRefresh={loadCalendar}
+            assignees={isAdmin ? users : []}
+            assigneeFilter={calendarAssignee}
+            onAssigneeFilterChange={setCalendarAssignee}
+            demoLabel="Meetings"
+            emptyHint="Set a Meeting or Follow-up on any contact in Queue & Sheets and it will appear here automatically."
+            testidPrefix="tc-cal"
+            renderEventActions={(ev, closeModal) => {
+              const contactObj = ev.raw || { id: ev.contact_id, name: ev.name, phone: ev.phone };
+              return (
+                <>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      closeModal();
+                      setInterestedRow(contactObj);
+                    }}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                  >
+                    <PenSquare className="w-3.5 h-3.5 mr-1" /> Edit Meeting / Lead
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      closeModal();
+                      setCalFollowupContact(contactObj);
+                      setCalFollowupAt((contactObj.followup_at || '').slice(0, 16));
+                    }}
+                    className="bg-teal-600 hover:bg-teal-700 text-white text-xs"
+                  >
+                    <Clock className="w-3.5 h-3.5 mr-1" /> Set Follow-up
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      closeModal();
+                      setSearch(ev.phone || ev.name || '');
+                      setTab('queue');
+                    }}
+                    className="text-xs"
+                  >
+                    <Search className="w-3.5 h-3.5 mr-1" /> Open in Queue
+                  </Button>
+                </>
+              );
+            }}
+          />
+        )}
+
         {tab === 'reports' && (
           <ReportsTab
             onOpenCallerSheet={(callerId) => {
@@ -2217,6 +2296,7 @@ export default function AdminTelecalling() {
           loadContacts();
           loadCallers();
           loadBatches();
+          if (tab === 'calendar') loadCalendar();
         }}
         users={users}
         isAdmin={isAdmin}
@@ -2224,7 +2304,53 @@ export default function AdminTelecalling() {
         batches={batches}
       />
       <ImportModal open={showImport} onClose={() => setShowImport(false)} onDone={() => { loadContacts(); loadBatches(); loadCallers(); }} users={users} isAdmin={isAdmin} />
-      <InterestedLeadModal open={!!interestedRow} contact={interestedRow} onClose={() => setInterestedRow(null)} onSaved={() => { loadContacts(); loadCallers(); }} />
+      <InterestedLeadModal open={!!interestedRow} contact={interestedRow} onClose={() => setInterestedRow(null)} onSaved={() => { loadContacts(); loadCallers(); if (tab === 'calendar') loadCalendar(); }} />
+
+      {/* Calendar quick reschedule follow-up modal */}
+      <Dialog open={!!calFollowupContact} onOpenChange={() => setCalFollowupContact(null)}>
+        <DialogContent className="max-w-sm" data-testid="tc-cal-followup-modal">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-slate-900">
+              <Clock className="w-4 h-4 text-teal-600" /> Set Follow-up — {calFollowupContact?.name || calFollowupContact?.phone}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 pt-1">
+            <div>
+              <label className="text-xs font-semibold text-slate-600 mb-1 block">Follow-up Date &amp; Time</label>
+              <Input
+                type="datetime-local"
+                value={calFollowupAt}
+                onChange={(e) => setCalFollowupAt(e.target.value)}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t">
+              <Button variant="outline" size="sm" onClick={() => setCalFollowupContact(null)}>Cancel</Button>
+              <Button
+                size="sm"
+                disabled={savingCalFollowup || !calFollowupAt}
+                className="bg-teal-600 hover:bg-teal-700 text-white"
+                onClick={async () => {
+                  if (!calFollowupContact || !calFollowupAt) return;
+                  setSavingCalFollowup(true);
+                  try {
+                    await patchRow(calFollowupContact.id, { followup_at: calFollowupAt });
+                    toast.success('Follow-up updated');
+                    setCalFollowupContact(null);
+                    loadCalendar();
+                  } catch {
+                    toast.error('Failed to update follow-up');
+                  } finally {
+                    setSavingCalFollowup(false);
+                  }
+                }}
+              >
+                {savingCalFollowup ? 'Saving...' : 'Save Follow-up'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Bulk-assign modal */}
       <Dialog open={bulkAssignOpen} onOpenChange={setBulkAssignOpen}>

@@ -969,25 +969,19 @@ async def list_telecallers_summary(user: dict = Depends(get_current_user)):
 
 
 # ── List / Filter ────────────────────────────────────────────────
-@router.get("/telecalling/contacts")
-async def list_contacts(
+def _build_telecalling_base_scope(
+    user: dict,
     assigned_to: Optional[str] = None,
-    status:      Optional[str] = None,   # 'unworked' | 'picked' | 'interested' | 'not_interested'
-    search:      Optional[str] = None,
-    batch_id:    Optional[str] = None,
-    call_type:   Optional[str] = None,   # 'all' | 'b2b' | 'b2c' | 'franchise'
-    limit:       int = 2000,
-    user: dict = Depends(get_current_user),
-):
-    conditions: List[dict] = []
+    batch_id: Optional[str] = None,
+) -> List[dict]:
+    """Build role-scoped Mongo filter clauses shared by contact list and calendar queries."""
     base_scope: List[dict] = []
     curr_uid = str(_uid(user) or "")
 
     if _is_super_admin(user):
-        if assigned_to:
+        if assigned_to and assigned_to != "all":
             base_scope.append({"assigned_to": assigned_to if assigned_to != "unassigned" else None})
     elif _is_franchise_manager(user):
-        # Franchise Manager: strictly sees only their own leads and leads they assigned to callers
         fm_filter = {
             "$or": [
                 {"assigned_to": curr_uid},
@@ -996,17 +990,16 @@ async def list_contacts(
                 {"franchise_manager_id": curr_uid},
             ]
         }
-        if assigned_to:
+        if assigned_to and assigned_to != "all":
             base_scope.append({
                 "$and": [
                     fm_filter,
-                    {"assigned_to": assigned_to if assigned_to != "unassigned" else None}
+                    {"assigned_to": assigned_to if assigned_to != "unassigned" else None},
                 ]
             })
         else:
             base_scope.append(fm_filter)
     else:
-        # Regular telecaller / B2B / B2C caller / Business Development Executive: ONLY contacts assigned directly to them or imported/created by them
         base_scope.append({
             "$or": [
                 {"assigned_to": curr_uid},
@@ -1018,7 +1011,21 @@ async def list_contacts(
     if batch_id and batch_id != "all":
         base_scope.append({"batch_id": batch_id})
 
-    conditions.extend(base_scope)
+    return base_scope
+
+
+@router.get("/telecalling/contacts")
+async def list_contacts(
+    assigned_to: Optional[str] = None,
+    status:      Optional[str] = None,   # 'unworked' | 'picked' | 'interested' | 'not_interested'
+    search:      Optional[str] = None,
+    batch_id:    Optional[str] = None,
+    call_type:   Optional[str] = None,   # 'all' | 'b2b' | 'b2c' | 'franchise'
+    limit:       int = 2000,
+    user: dict = Depends(get_current_user),
+):
+    base_scope = _build_telecalling_base_scope(user, assigned_to=assigned_to, batch_id=batch_id)
+    conditions: List[dict] = list(base_scope)
 
     if status in {"new", "follow_up", "no_answer", "interested"}:
         conditions.append({"status": status})
@@ -1575,3 +1582,78 @@ async def telecalling_reports(
         "summary": summary,
         "rows": rows,
     }
+
+
+@router.get("/telecalling/calendar")
+async def get_telecalling_calendar(
+    assigned_to: Optional[str] = None,
+    batch_id: Optional[str] = None,
+    include_closed: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    """Return scheduled telecalling meetings and follow-ups as calendar events."""
+    if not _has_telecalling_access(user):
+        raise HTTPException(status_code=403, detail="Telecalling access required")
+
+    clauses: List[dict] = _build_telecalling_base_scope(user, assigned_to=assigned_to, batch_id=batch_id)
+    clauses.append({
+        "$or": [
+            {"meeting_at": {"$nin": [None, ""]}},
+            {"followup_at": {"$nin": [None, ""]}},
+        ]
+    })
+    if not include_closed:
+        clauses.append({"status": {"$nin": ["lost", "archived"]}})
+
+    q = {"$and": clauses} if len(clauses) > 1 else clauses[0]
+    contacts = await db.telecalling_contacts.find(q, {"_id": 0}).limit(2000).to_list(2000)
+
+    events: List[Dict[str, Any]] = []
+    for c in contacts:
+        display_name = c.get("name") or c.get("school_name") or c.get("phone") or "Telecalling Lead"
+        base_meta = {
+            "contact_id": c.get("id"),
+            "name": display_name,
+            "school_name": c.get("school_name") or "",
+            "phone": c.get("phone") or "",
+            "email": c.get("email") or "",
+            "city": c.get("city") or "",
+            "status": c.get("status") or "new",
+            "call_type": c.get("call_type") or "b2b",
+            "assigned_to": c.get("assigned_to") or "",
+            "assigned_to_name": c.get("assigned_to_name") or "",
+            "raw": c,
+        }
+        meeting_at = (c.get("meeting_at") or "").strip()
+        followup_at = (c.get("followup_at") or "").strip()
+
+        if meeting_at:
+            events.append({
+                **base_meta,
+                "id": f"tc-meeting-{c.get('id')}",
+                "event_type": "meeting",
+                "event_label": "Meeting / Demo",
+                "title": f"Meeting: {display_name}",
+                "start_at": meeting_at,
+                "mode": c.get("meeting_mode") or "offline",
+                "link": c.get("meeting_link") or c.get("meeting_address") or "",
+                "notes": c.get("notes") or "",
+                "completed": c.get("status") == "converted",
+            })
+
+        if followup_at:
+            events.append({
+                **base_meta,
+                "id": f"tc-followup-{c.get('id')}",
+                "event_type": "followup",
+                "event_label": "Follow-up",
+                "title": f"Follow-up: {display_name}",
+                "start_at": followup_at,
+                "mode": "",
+                "link": "",
+                "notes": c.get("notes") or "",
+                "completed": c.get("status") == "converted",
+            })
+
+    events.sort(key=lambda e: e.get("start_at") or "")
+    return {"total": len(events), "events": events}

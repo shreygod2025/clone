@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import FranchiseNewLeadsTable from './FranchiseNewLeadsTable';
+import ScheduleCalendar from '../../components/ScheduleCalendar';
 
 const STAGES = [
   { value: 'all', label: 'All Leads', dotColor: 'bg-slate-400' },
@@ -100,9 +101,12 @@ export default function AdminFranchiseCRM() {
     loadingAssignees,
     reportsData,
     reportsLoading,
+    calendarEvents,
+    calendarLoading,
     fetchLeads: fetchLeadsFromContext,
     fetchAssignees: fetchAssigneesFromContext,
     fetchReports: fetchReportsFromContext,
+    fetchCalendarEvents,
     downloadSampleTemplate: downloadSampleTemplateBlob,
     createLead,
     updateLead,
@@ -135,8 +139,9 @@ export default function AdminFranchiseCRM() {
   const hasAccess = isAdmin || isGPManager;
   const isManager = hasAccess || Boolean(user?.is_manager);
 
-  // Sub-navigation tabs: 'leads' | 'dashboard' | 'reports'
+  // Sub-navigation tabs: 'leads' | 'dashboard' | 'calendar' | 'reports'
   const [activeSubTab, setActiveSubTab] = useState('leads');
+  const [calendarAssignee, setCalendarAssignee] = useState('all');
 
   // View mode: 'grid' | 'list'
   const [viewMode, setViewMode] = useState('grid');
@@ -320,11 +325,25 @@ export default function AdminFranchiseCRM() {
     fetchAssignees();
   }, [fetchAssignees]);
 
+  const loadCalendar = useCallback(async () => {
+    try {
+      await fetchCalendarEvents({ assignedTo: calendarAssignee });
+    } catch (err) {
+      toast.error(err?.message || 'Failed to load Franchise calendar');
+    }
+  }, [fetchCalendarEvents, calendarAssignee]);
+
   useEffect(() => {
     if (activeSubTab === 'reports') {
       loadReports();
     }
   }, [activeSubTab, loadReports]);
+
+  useEffect(() => {
+    if (activeSubTab === 'calendar') {
+      loadCalendar();
+    }
+  }, [activeSubTab, loadCalendar, leads]);
 
   // Normalized stage counts (uses server `stage_counts` with safe fallback from `statusCounts`)
   const resolvedStageCounts = useMemo(() => {
@@ -1055,6 +1074,18 @@ export default function AdminFranchiseCRM() {
           >
             <Users className="w-4 h-4" /> Leads & Franchises
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('calendar')}
+            className={`pb-2.5 flex items-center gap-1.5 transition ${
+              activeSubTab === 'calendar'
+                ? 'text-slate-900 border-b-2 border-slate-900 font-bold'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+            data-testid="franchise-calendar-tab"
+          >
+            <Calendar className="w-4 h-4" /> Calendar
+          </button>
           {isManager && (
             <button
               type="button"
@@ -1072,6 +1103,7 @@ export default function AdminFranchiseCRM() {
         </div>
 
         {/* ── Global Date / Month Filter Strip ──────────────────────── */}
+        {activeSubTab !== 'calendar' && (
         <div className="flex flex-wrap items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-xs text-xs" data-testid="franchise-date-filter-bar">
           <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
             <Calendar className="w-3.5 h-3.5 text-slate-400" /> Period:
@@ -1140,6 +1172,7 @@ export default function AdminFranchiseCRM() {
             </>
           )}
         </div>
+        )}
 
         {/* ════════════════════ VIEW: DASHBOARD KPI SUMMARY ════════════════════ */}
         {activeSubTab === 'dashboard' && (
@@ -1325,6 +1358,83 @@ export default function AdminFranchiseCRM() {
               </>
             )}
           </div>
+        )}
+
+        {/* ════════════════════ VIEW: TASK CALENDAR (GOOGLE CALENDAR STYLE) ════════════════════ */}
+        {activeSubTab === 'calendar' && (
+          <ScheduleCalendar
+            events={calendarEvents}
+            loading={calendarLoading}
+            onRefresh={loadCalendar}
+            assignees={isManager ? assignees : []}
+            assigneeFilter={calendarAssignee}
+            onAssigneeFilterChange={setCalendarAssignee}
+            demoLabel="Demos"
+            emptyHint="Schedule a Demo or Follow-up from any lead card/table and it will appear here."
+            testidPrefix="franchise-cal"
+            renderEventActions={(ev, closeModal) => {
+              const leadObj = ev.raw || { id: ev.lead_id, name: ev.name, phone: ev.phone, status: ev.status };
+              return (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      closeModal();
+                      setActiveLeadDetails(leadObj);
+                    }}
+                    className="text-xs"
+                  >
+                    <Eye className="w-3.5 h-3.5 mr-1" /> Lead Details
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      closeModal();
+                      openScheduleMeetingModal(leadObj);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs"
+                  >
+                    <CalendarClock className="w-3.5 h-3.5 mr-1" /> {leadObj.scheduled_demo_at ? 'Reschedule Demo' : 'Schedule Demo'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      closeModal();
+                      openFollowupModal(leadObj);
+                    }}
+                    className="bg-teal-600 hover:bg-teal-700 text-white text-xs"
+                  >
+                    <Clock className="w-3.5 h-3.5 mr-1" /> Schedule Follow-up
+                  </Button>
+                  {ev.event_type === 'demo' && !ev.completed && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        closeModal();
+                        openMeetingDoneModal(leadObj);
+                      }}
+                      className="bg-purple-600 hover:bg-purple-700 text-white text-xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Demo Done
+                    </Button>
+                  )}
+                  {!['converted', 'won', 'active'].includes(leadObj.status) && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        closeModal();
+                        handleMarkConverted(leadObj);
+                      }}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Convert
+                    </Button>
+                  )}
+                </>
+              );
+            }}
+          />
         )}
 
         {/* ════════════════════ VIEW: LEADS & FRANCHISES (MAIN) ════════════════════ */}

@@ -64,6 +64,10 @@ export const FranchiseCRMProvider = ({ children }) => {
   const [tracksheetData, setTracksheetData] = useState(null);
   const [tracksheetLoading, setTracksheetLoading] = useState(false);
 
+  // Calendar events state
+  const [calendarEvents, setCalendarEvents] = useState([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+
   // AbortController ref to cancel stale in-flight lead requests
   const leadsAbortRef = useRef(null);
 
@@ -235,6 +239,27 @@ export const FranchiseCRMProvider = ({ children }) => {
     [crmFetch]
   );
 
+  const fetchCalendarEvents = useCallback(
+    async ({ assignedTo, includeClosed = false } = {}) => {
+      setCalendarLoading(true);
+      try {
+        const data = await crmFetch('/calendar', {
+          method: 'GET',
+          params: {
+            assigned_to: assignedTo && assignedTo !== 'all' ? assignedTo : undefined,
+            include_closed: includeClosed ? true : undefined,
+          },
+        });
+        const evs = data?.events || [];
+        setCalendarEvents(evs);
+        return evs;
+      } finally {
+        setCalendarLoading(false);
+      }
+    },
+    [crmFetch]
+  );
+
   const downloadSampleTemplate = useCallback(async () => {
     return crmFetch('/sample-template.xlsx', {
       method: 'GET',
@@ -375,12 +400,15 @@ export const FranchiseCRMProvider = ({ children }) => {
         tracksheetLoading,
         reportsData: tracksheetData,
         reportsLoading: tracksheetLoading,
+        calendarEvents,
+        calendarLoading,
 
         // Queries
         fetchLeads,
         fetchAssignees,
         fetchTracksheet,
         fetchReports: fetchTracksheet,
+        fetchCalendarEvents,
         downloadSampleTemplate,
 
         // Mutations

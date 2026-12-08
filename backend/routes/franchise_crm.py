@@ -2409,6 +2409,112 @@ async def get_franchise_tracksheet(
     }
 
 
+@router.get("/calendar")
+async def get_franchise_calendar(
+    assigned_to: Optional[str] = None,
+    include_closed: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    """Return scheduled demos, follow-ups, and calls as calendar events."""
+    _require_franchise_access(user)
+    curr_uid = str(user.get("id") or user.get("_id") or "")
+
+    clauses: List[Dict[str, Any]] = [
+        {
+            "$or": [
+                {"scheduled_demo_at": {"$nin": [None, ""]}},
+                {"next_followup_at": {"$nin": [None, ""]}},
+                {"scheduled_call_at": {"$nin": [None, ""]}},
+            ]
+        }
+    ]
+
+    if not _has_full_franchise_access(user):
+        clauses.append({
+            "$or": [
+                {"assigned_to": curr_uid},
+                {"assigned_by": curr_uid},
+                {"created_by": curr_uid},
+                {"franchise_manager_id": curr_uid},
+                {"assigned_to_email": user.get("email")},
+            ]
+        })
+
+    if assigned_to and assigned_to != "all":
+        if assigned_to == "unassigned":
+            clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]})
+        else:
+            clauses.append({"assigned_to": assigned_to})
+
+    if not include_closed:
+        clauses.append({"status": {"$nin": ["lost", "lost_lead", "archived"]}})
+
+    query = {"$and": clauses} if len(clauses) > 1 else clauses[0]
+    leads = await db.franchise_leads.find(query, {"_id": 0}).limit(2000).to_list(2000)
+
+    events: List[Dict[str, Any]] = []
+    for lead in leads:
+        base_meta = {
+            "lead_id": lead.get("id"),
+            "name": lead.get("name") or "Franchise Lead",
+            "phone": lead.get("phone") or "",
+            "email": lead.get("email") or "",
+            "city": lead.get("city") or "",
+            "status": lead.get("status") or "new",
+            "assigned_to": lead.get("assigned_to") or "",
+            "assigned_to_name": lead.get("assigned_to_name") or "",
+            "raw": lead,
+        }
+        demo_at = (lead.get("scheduled_demo_at") or "").strip()
+        followup_at = (lead.get("next_followup_at") or "").strip()
+        call_at = (lead.get("scheduled_call_at") or "").strip()
+
+        if demo_at:
+            events.append({
+                **base_meta,
+                "id": f"demo-{lead.get('id')}",
+                "event_type": "demo",
+                "event_label": "Demo Scheduled",
+                "title": f"Demo: {base_meta['name']}",
+                "start_at": demo_at,
+                "mode": lead.get("demo_type") or "offline",
+                "link": lead.get("demo_link") or "",
+                "notes": lead.get("demo_notes") or lead.get("notes") or "",
+                "completed": lead.get("demo_status") == "completed",
+            })
+
+        if followup_at:
+            events.append({
+                **base_meta,
+                "id": f"followup-{lead.get('id')}",
+                "event_type": "followup",
+                "event_label": "Follow-up",
+                "title": f"Follow-up: {base_meta['name']}",
+                "start_at": followup_at,
+                "mode": "",
+                "link": "",
+                "notes": lead.get("followup_notes") or lead.get("notes") or "",
+                "completed": lead.get("followup_status") == "completed" or base_meta["status"] in ("converted", "won", "active"),
+            })
+
+        if call_at and call_at != demo_at and call_at != followup_at:
+            events.append({
+                **base_meta,
+                "id": f"call-{lead.get('id')}",
+                "event_type": "followup",
+                "event_label": "Scheduled Call",
+                "title": f"Call: {base_meta['name']}",
+                "start_at": call_at,
+                "mode": "",
+                "link": "",
+                "notes": lead.get("call_notes") or lead.get("notes") or "",
+                "completed": lead.get("call_status") == "completed",
+            })
+
+    events.sort(key=lambda e: e.get("start_at") or "")
+    return {"total": len(events), "events": events}
+
+
 @router.delete("/leads/{lead_id}")
 async def delete_franchise_lead(
     lead_id: str,
