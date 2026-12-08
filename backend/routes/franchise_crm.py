@@ -32,7 +32,17 @@ router = APIRouter(prefix="/franchise-crm", tags=["Franchise CRM"])
 GP_MANAGER_ROLE_ID = "8741cb57-bbae-4cb1-9241-c90a9b54cd6d"
 
 FRANCHISE_XLSX_COLUMNS: List[Tuple[str, List[str]]] = [
-    ("name",              ["name", "full_name", "full name", "partner_name", "partner name", "contact_person", "contact person", "lead_name", "lead name", "client_name"]),
+    ("name",              [
+        "name", "full_name", "full name", "fullname",
+        "first_name", "first name", "fname",
+        "contact_name", "contact name", "contactname",
+        "partner_name", "partner name", "contact_person", "contact person",
+        "lead_name", "lead name", "client_name", "client name",
+        "applicant_name", "applicant name", "your_name", "your name",
+        "customer_name", "customer name", "person_name", "person name",
+        "owner_name", "owner name", "user_name", "username",
+        "enter_your_name", "enter name",
+    ]),
     ("phone",             [
         "phone", "mobile", "phone_number", "phone number", "contact", "number",
         "contact_no", "contact no", "contact no.", "contactno", "contact_number", "contact number",
@@ -846,9 +856,29 @@ async def import_franchise_excel(
                     continue
                 if ch in phone_kws or any(pk in ch for pk in ("phone", "mobile", "contact", "number", "whatsapp", "calling")) or ch.startswith("ph") or ch.startswith("mob"):
                     return i
+        # 4. Fallback for name: any header containing "name"/"applicant"/"partner" not belonging to metadata/company
+        if canonical_key == "name":
+            excluded_name_kws = ("campaign", "adset", "adname", "ad_", "form", "page", "batch", "sheet", "platform", "company", "school", "org", "city", "state", "source", "file")
+            for i, ch in enumerate(clean_headers):
+                if not ch:
+                    continue
+                raw_l = headers[i] if i < len(headers) else ch
+                if any(ex in ch or ex in raw_l for ex in excluded_name_kws) or ch == "ad":
+                    continue
+                if "name" in ch or ch in ("applicant", "person", "partner", "lead", "client", "firstname"):
+                    return i
         return None
 
     idx = {k: col_idx(k) for k, _ in FRANCHISE_XLSX_COLUMNS}
+
+    # Optional separate first_name / last_name columns (Meta Lead Ads / Forms)
+    idx_first = None
+    idx_last = None
+    for i, ch in enumerate(clean_headers):
+        if ch in ("firstname", "fname", "first") or ("first" in ch and "name" in ch):
+            idx_first = i
+        elif ch in ("lastname", "lname", "surname") or ("last" in ch and "name" in ch):
+            idx_last = i
 
     # 4. Content Inspection Fallback for phone: if header wasn't matched, check cell data!
     if idx.get("phone") is None and data_rows:
@@ -871,6 +901,44 @@ async def import_franchise_excel(
     if idx["phone"] is None:
         raise HTTPException(status_code=400, detail="Missing required 'phone' column in spreadsheet")
 
+    # 4b. Content Inspection Fallback for name: if no header matched, infer the best human-name column
+    if idx.get("name") is None and idx_first is None and data_rows:
+        mapped_cols = {c for c in idx.values() if c is not None}
+        best_name_col = None
+        best_name_score = 0.0
+        for c_i in range(len(header_labels_raw)):
+            if c_i in mapped_cols:
+                continue
+            ch = clean_headers[c_i] if c_i < len(clean_headers) else ""
+            if any(skip in ch for skip in ("id", "date", "time", "created", "campaign", "adset", "ad", "form", "platform", "status", "budget", "space", "source")):
+                continue
+            name_hits = 0
+            non_empty = 0
+            for dr in data_rows[:35]:
+                if c_i >= len(dr):
+                    continue
+                v = str(dr[c_i] or "").strip()
+                if not v:
+                    continue
+                non_empty += 1
+                if (
+                    "@" not in v
+                    and "http" not in v.lower()
+                    and not _is_phone_like(v)
+                    and not re.match(r"^(?:l|ag|ad|f|p):|\d{4}-\d{2}-\d{2}", v, re.I)
+                    and 2 <= len(v) <= 60
+                    and re.search(r"[A-Za-z]{2,}", v)
+                    and sum(c.isdigit() for c in v) <= 2
+                ):
+                    name_hits += 1
+            if non_empty > 0:
+                score = name_hits / non_empty
+                if score >= 0.6 and score > best_name_score:
+                    best_name_score = score
+                    best_name_col = c_i
+        if best_name_col is not None:
+            idx["name"] = best_name_col
+
     # Build assignee pool
     pool_ids = [p.strip() for p in (auto_pool or "").split(",") if p.strip()]
     pool_users = []
@@ -891,16 +959,19 @@ async def import_franchise_excel(
 
     default_batch_name = (batch_name or "").strip() or (file.filename or "").rsplit(".", 1)[0].strip() or "Franchise Excel Import"
 
-    # Duplicate check on phone
-    existing_phones = set()
-    raw_existing = await db.franchise_leads.distinct("phone")
-    for p in raw_existing:
-        norm = _norm_phone(p)
-        if norm:
-            existing_phones.add(norm)
+    # Duplicate check on phone (and auto-repair placeholder names like "Partner 6668" on re-upload)
+    existing_by_phone: Dict[str, dict] = {}
+    existing_docs = await db.franchise_leads.find(
+        {}, {"_id": 0, "id": 1, "name": 1, "phone": 1, "email": 1, "city": 1, "state": 1, "occupation": 1}
+    ).to_list(10000)
+    for ed in existing_docs:
+        norm = _norm_phone(ed.get("phone"))
+        if norm and norm not in existing_by_phone:
+            existing_by_phone[norm] = ed
 
     seen_now: set[str] = set()
     inserted = 0
+    updated = 0
     duplicates = 0
     skipped = 0
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -911,14 +982,12 @@ async def import_franchise_excel(
             skipped += 1
             continue
         raw_phone = str(r[idx["phone"]] or "").strip()
+        # Strip Meta Lead Ads "p:" prefix (e.g. "p:+919878886668" -> "+919878886668")
+        raw_phone = re.sub(r"^(?:p|ph|phone|mob|mobile)\s*:\s*", "", raw_phone, flags=re.I).strip()
         norm = _norm_phone(raw_phone)
         if not norm or len(norm) < 7:
             skipped += 1
             continue
-        if norm in existing_phones or norm in seen_now:
-            duplicates += 1
-            continue
-        seen_now.add(norm)
 
         def _val(k: str) -> str:
             i = idx.get(k)
@@ -926,13 +995,59 @@ async def import_franchise_excel(
                 return ""
             return str(r[i] or "").strip()
 
+        def _extract_name() -> str:
+            primary = _val("name")
+            if primary:
+                if idx_last is not None and idx_first == idx.get("name") and idx_last < len(r):
+                    last_part = str(r[idx_last] or "").strip()
+                    if last_part and last_part.lower() not in primary.lower():
+                        return f"{primary} {last_part}".strip()
+                return primary
+            parts = []
+            if idx_first is not None and idx_first < len(r) and str(r[idx_first] or "").strip():
+                parts.append(str(r[idx_first]).strip())
+            if idx_last is not None and idx_last < len(r) and str(r[idx_last] or "").strip():
+                parts.append(str(r[idx_last]).strip())
+            return " ".join(parts).strip()
+
+        parsed_name = _extract_name()
+
+        if norm in seen_now:
+            duplicates += 1
+            continue
+        seen_now.add(norm)
+
+        if norm in existing_by_phone:
+            ex = existing_by_phone[norm]
+            ex_name = str(ex.get("name") or "").strip()
+            ex_phone = str(ex.get("phone") or "").strip()
+            patch_fields: Dict[str, Any] = {}
+            is_fallback_name = not ex_name or bool(re.match(r"^Partner \d{4}$", ex_name))
+            if parsed_name and is_fallback_name:
+                patch_fields["name"] = parsed_name
+            if raw_phone and ex_phone.lower().startswith("p:"):
+                patch_fields["phone"] = raw_phone
+            for fld in ("email", "city", "state", "occupation"):
+                if not ex.get(fld) and _val(fld):
+                    patch_fields[fld] = _val(fld)
+            if patch_fields:
+                patch_fields["updated_at"] = now_iso
+                await db.franchise_leads.update_one({"id": ex["id"]}, {"$set": patch_fields})
+                refreshed = await db.franchise_leads.find_one({"id": ex["id"]}, {"_id": 0})
+                if refreshed:
+                    await _sync_to_telecalling(refreshed)
+                updated += 1
+            else:
+                duplicates += 1
+            continue
+
         assignee = None
         if assign_mode == "single" and single_user:
             assignee = single_user
         elif assign_mode == "auto" and pool_users:
             assignee = pool_users[inserted % len(pool_users)]
 
-        contact_name = _val("name") or f"Partner {norm[-4:]}"
+        contact_name = parsed_name or f"Partner {norm[-4:]}"
         lead_id = str(uuid.uuid4())
         doc = {
             "id":                     lead_id,
@@ -995,6 +1110,7 @@ async def import_franchise_excel(
     return {
         "ok":         True,
         "inserted":   inserted,
+        "updated":    updated,
         "duplicates": duplicates,
         "skipped":    skipped,
         "batch_name": default_batch_name,

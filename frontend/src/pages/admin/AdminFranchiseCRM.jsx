@@ -961,14 +961,15 @@ export default function AdminFranchiseCRM() {
       if (importBatchName.trim()) fd.append('batch_name', importBatchName.trim());
 
       const data = await importExcelLeads(fd);
+      const upd = data?.updated ? `, ${data.updated} existing leads updated` : '';
       const dup = data?.duplicates ? `, ${data.duplicates} duplicates skipped` : '';
-      toast.success(`Imported ${data?.inserted || 0} Franchise leads into "${data?.batch_name}"${dup}`);
+      toast.success(`Imported ${data?.inserted || 0} Franchise leads into "${data?.batch_name}"${upd}${dup}`);
       setShowImportModal(false);
       setImportFile(null);
       setImportBatchName('');
       setImportAssignedTo('');
       setImportAutoPool([]);
-      fetchLeads();
+      await fetchLeads({ force: true });
       fetchAssignees();
     } catch (err) {
       toast.error(err?.message || 'Excel import failed');

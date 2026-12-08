@@ -688,6 +688,9 @@ const AdminDashboard = () => {
     todays_student_demos: [],
     todays_school_meetings: [],
     todays_educator_demos: [],
+    upcoming_franchise: [],
+    upcoming_telecalling: [],
+    total_upcoming: 0,
     is_team_member: false
   }));
   const [loading, setLoading] = useState(() => !hasCachedData('/dashboard/stats'));
@@ -872,6 +875,152 @@ const AdminDashboard = () => {
                             <Phone className="w-3 h-3" />
                             {demo.phone}
                             {demo.skills?.length > 0 && <span className="ml-2 text-red-600">• {demo.skills.slice(0, 2).join(', ')}</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Upcoming Franchise CRM & Telecalling Demos / Follow-ups (Green & Yellow) */}
+          {stats.total_upcoming > 0 && (
+            <div className="mb-8" data-testid="dashboard-upcoming-crm-section">
+              <h3 className="font-semibold text-emerald-700 mb-4 flex items-center gap-2 flex-wrap">
+                <Calendar className="w-5 h-5" />
+                Upcoming Demos &amp; Follow-ups ({stats.total_upcoming})
+                <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">
+                  Scheduled
+                </span>
+              </h3>
+              <div className="grid md:grid-cols-2 gap-4">
+                {/* Upcoming Franchise CRM */}
+                {stats.upcoming_franchise?.length > 0 && (
+                  <div className="bg-gradient-to-br from-emerald-50 to-amber-50/70 rounded-2xl p-5 border border-emerald-200">
+                    <div className="flex items-center justify-between gap-2 mb-4">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center">
+                          <Building className="w-4 h-4 text-emerald-700" />
+                        </div>
+                        <div>
+                          <h4 className="font-medium text-emerald-900">Franchise CRM</h4>
+                          <p className="text-xs text-emerald-700">{stats.upcoming_franchise.length} upcoming</p>
+                        </div>
+                      </div>
+                      <Link
+                        to="/admin/franchise-crm"
+                        className="text-xs font-semibold text-emerald-800 hover:underline"
+                      >
+                        Open CRM →
+                      </Link>
+                    </div>
+                    <div className="space-y-2 max-h-[220px] overflow-y-auto">
+                      {stats.upcoming_franchise.map((item, idx) => (
+                        <div
+                          key={`${item.id || idx}-${item.kind}`}
+                          className={`bg-white rounded-lg p-3 border transition-colors ${
+                            item.is_today
+                              ? 'border-amber-200 hover:border-amber-400'
+                              : 'border-emerald-100 hover:border-emerald-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-sm text-slate-800 truncate">{item.name}</span>
+                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                item.kind === 'Demo'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {item.kind}
+                              </span>
+                            </div>
+                            <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 font-semibold ${
+                              item.is_today
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}>
+                              {item.is_today ? `Today${item.time ? ` · ${item.time}` : ''}` : `${item.date}${item.time ? ` · ${item.time}` : ''}`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+                            {item.phone && (
+                              <span className="flex items-center gap-1">
+                                <Phone className="w-3 h-3" /> {item.phone}
+                              </span>
+                            )}
+                            {item.city && <span className="text-emerald-700">• {item.city}</span>}
+                            {item.assigned_to_name && <span className="text-slate-400">• {item.assigned_to_name}</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Upcoming Telecalling */}
+                {stats.upcoming_telecalling?.length > 0 && (
+                  <div className="bg-gradient-to-br from-amber-50/80 to-emerald-50 rounded-2xl p-5 border border-amber-200">
+                    <div className="flex items-center justify-between gap-2 mb-4">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center">
+                          <Phone className="w-4 h-4 text-amber-700" />
+                        </div>
+                        <div>
+                          <h4 className="font-medium text-amber-900">Telecalling</h4>
+                          <p className="text-xs text-amber-700">{stats.upcoming_telecalling.length} upcoming</p>
+                        </div>
+                      </div>
+                      <Link
+                        to="/admin/telecalling"
+                        className="text-xs font-semibold text-amber-800 hover:underline"
+                      >
+                        Open Telecalling →
+                      </Link>
+                    </div>
+                    <div className="space-y-2 max-h-[220px] overflow-y-auto">
+                      {stats.upcoming_telecalling.map((item, idx) => (
+                        <div
+                          key={`${item.id || idx}-${item.kind}`}
+                          className={`bg-white rounded-lg p-3 border transition-colors ${
+                            item.is_today
+                              ? 'border-amber-200 hover:border-amber-400'
+                              : 'border-emerald-100 hover:border-emerald-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-sm text-slate-800 truncate">{item.name}</span>
+                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                item.kind === 'Meeting'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {item.kind}
+                              </span>
+                            </div>
+                            <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 font-semibold ${
+                              item.is_today
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}>
+                              {item.is_today ? `Today${item.time ? ` · ${item.time}` : ''}` : `${item.date}${item.time ? ` · ${item.time}` : ''}`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+                            {item.phone && (
+                              <span className="flex items-center gap-1">
+                                <Phone className="w-3 h-3" /> {item.phone}
+                              </span>
+                            )}
+                            {(item.school_name || item.city) && (
+                              <span className="text-amber-700">
+                                • {[item.school_name, item.city].filter(Boolean).join(', ')}
+                              </span>
+                            )}
+                            {item.assigned_to_name && <span className="text-slate-400">• {item.assigned_to_name}</span>}
                           </div>
                         </div>
                       ))}

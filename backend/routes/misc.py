@@ -702,6 +702,111 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
             "overdue_educators": overdue_educators,
             "total_overdue": len(overdue_students) + len(overdue_schools) + len(overdue_educators)
         }
+
+    today_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
+
+    async def get_upcoming_crm_schedules(user_filter=None):
+        """Get upcoming (today & future) demos, meetings, and follow-ups from Franchise CRM and Telecalling."""
+        fr_q: dict = {
+            "status": {"$nin": ["lost", "lost_lead", "archived", "converted", "won", "active"]},
+            "$or": [
+                {"scheduled_demo_at": {"$gte": today_ist}},
+                {"next_followup_at": {"$gte": today_ist}},
+                {"scheduled_call_at": {"$gte": today_ist}},
+            ],
+        }
+        tc_q: dict = {
+            "status": {"$nin": ["lost", "archived", "converted"]},
+            "$or": [
+                {"meeting_at": {"$gte": today_ist}},
+                {"followup_at": {"$gte": today_ist}},
+            ],
+        }
+        if user_filter:
+            fr_q["$and"] = [{"$or": [{"assigned_to": user_filter}, {"created_by": user_filter}]}]
+            tc_q["$and"] = [{"$or": [{"assigned_to": user_filter}, {"imported_by": user_filter}, {"created_by": user_filter}]}]
+
+        fr_docs, tc_docs = await asyncio.gather(
+            db.franchise_leads.find(fr_q, {
+                "_id": 0, "id": 1, "name": 1, "phone": 1, "city": 1, "status": 1,
+                "scheduled_demo_at": 1, "demo_status": 1, "demo_type": 1,
+                "next_followup_at": 1, "followup_status": 1,
+                "scheduled_call_at": 1, "call_status": 1, "assigned_to_name": 1,
+            }).limit(100).to_list(100),
+            db.telecalling_contacts.find(tc_q, {
+                "_id": 0, "id": 1, "name": 1, "school_name": 1, "phone": 1, "city": 1,
+                "status": 1, "call_type": 1, "meeting_at": 1, "meeting_mode": 1,
+                "followup_at": 1, "assigned_to_name": 1,
+            }).limit(100).to_list(100),
+        )
+
+        upcoming_franchise = []
+        for ld in fr_docs:
+            base = {
+                "id": ld.get("id"),
+                "name": ld.get("name") or "Franchise Lead",
+                "phone": ld.get("phone") or "",
+                "city": ld.get("city") or "",
+                "assigned_to_name": ld.get("assigned_to_name") or "",
+            }
+            for field, kind, status_key, mode_val in (
+                ("scheduled_demo_at", "Demo", "demo_status", ld.get("demo_type") or ""),
+                ("next_followup_at", "Follow-up", "followup_status", ""),
+                ("scheduled_call_at", "Call", "call_status", ""),
+            ):
+                raw_dt = str(ld.get(field) or "").strip()
+                if not raw_dt or ld.get(status_key) == "completed" or raw_dt[:10] < today_ist:
+                    continue
+                if field == "scheduled_call_at" and raw_dt == str(ld.get("scheduled_demo_at") or "").strip():
+                    continue
+                upcoming_franchise.append({
+                    **base,
+                    "kind": kind,
+                    "scheduled_at": raw_dt,
+                    "date": raw_dt[:10],
+                    "time": raw_dt[11:16] if len(raw_dt) >= 16 and "T" in raw_dt else "",
+                    "mode": mode_val,
+                    "is_today": raw_dt[:10] == today_ist,
+                })
+
+        upcoming_telecalling = []
+        for c in tc_docs:
+            display = c.get("name") or c.get("school_name") or c.get("phone") or "Telecalling Lead"
+            base = {
+                "id": c.get("id"),
+                "name": display,
+                "school_name": c.get("school_name") or "",
+                "phone": c.get("phone") or "",
+                "city": c.get("city") or "",
+                "call_type": c.get("call_type") or "b2b",
+                "assigned_to_name": c.get("assigned_to_name") or "",
+            }
+            for field, kind, mode_val in (
+                ("meeting_at", "Meeting", c.get("meeting_mode") or ""),
+                ("followup_at", "Follow-up", ""),
+            ):
+                raw_dt = str(c.get(field) or "").strip()
+                if not raw_dt or raw_dt[:10] < today_ist:
+                    continue
+                upcoming_telecalling.append({
+                    **base,
+                    "kind": kind,
+                    "scheduled_at": raw_dt,
+                    "date": raw_dt[:10],
+                    "time": raw_dt[11:16] if len(raw_dt) >= 16 and "T" in raw_dt else "",
+                    "mode": mode_val,
+                    "is_today": raw_dt[:10] == today_ist,
+                })
+
+        upcoming_franchise.sort(key=lambda x: x.get("scheduled_at") or "")
+        upcoming_telecalling.sort(key=lambda x: x.get("scheduled_at") or "")
+        upcoming_franchise = upcoming_franchise[:25]
+        upcoming_telecalling = upcoming_telecalling[:25]
+        return {
+            "upcoming_franchise": upcoming_franchise,
+            "upcoming_telecalling": upcoming_telecalling,
+            "total_upcoming": len(upcoming_franchise) + len(upcoming_telecalling),
+        }
     
     # If team member, filter by assigned_to
     if is_team_member and user_id:
@@ -722,6 +827,7 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
             todays_school_meetings,
             todays_educator_demos,
             overdue_data,
+            upcoming_crm,
             success_count
         ) = await asyncio.gather(
             db.student_inquiries.count_documents({"assigned_to": user_id}),
@@ -752,6 +858,7 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
                 {"_id": 0, "name": 1, "phone": 1, "demo_time": 1, "skills": 1}
             ).to_list(20),
             get_overdue_items(user_id),
+            get_upcoming_crm_schedules(user_id),
             db.success_stories.count_documents({"is_published": True})
         )
         
@@ -775,6 +882,9 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
             "overdue_schools": overdue_data["overdue_schools"],
             "overdue_educators": overdue_data["overdue_educators"],
             "total_overdue": overdue_data["total_overdue"],
+            "upcoming_franchise": upcoming_crm["upcoming_franchise"],
+            "upcoming_telecalling": upcoming_crm["upcoming_telecalling"],
+            "total_upcoming": upcoming_crm["total_upcoming"],
             "success_stories_count": success_count,
             "is_team_member": True
         }
@@ -793,6 +903,7 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
         todays_school_meetings,
         todays_educator_demos,
         overdue_data,
+        upcoming_crm,
         success_count
     ) = await asyncio.gather(
         db.student_inquiries.count_documents({}),
@@ -816,6 +927,7 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
             {"_id": 0, "name": 1, "phone": 1, "demo_time": 1, "skills": 1, "assigned_to": 1}
         ).to_list(50),
         get_overdue_items(None),
+        get_upcoming_crm_schedules(None),
         db.success_stories.count_documents({"is_published": True})
     )
     
@@ -835,6 +947,9 @@ async def get_dashboard_stats(user: dict = Depends(get_current_user)):
         "overdue_schools": overdue_data["overdue_schools"],
         "overdue_educators": overdue_data["overdue_educators"],
         "total_overdue": overdue_data["total_overdue"],
+        "upcoming_franchise": upcoming_crm["upcoming_franchise"],
+        "upcoming_telecalling": upcoming_crm["upcoming_telecalling"],
+        "total_upcoming": upcoming_crm["total_upcoming"],
         "success_stories_count": success_count,
         "is_team_member": False
     }
