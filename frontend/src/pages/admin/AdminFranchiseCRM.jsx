@@ -30,6 +30,54 @@ const STAGES = [
   { value: 'archived', label: 'Archived', dotColor: 'bg-slate-500' },
 ];
 
+const getMonthOptions = () => {
+  const opts = [];
+  const now = new Date();
+  for (let i = 0; i < 18; i += 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+    opts.push({ value: val, label });
+  }
+  return opts;
+};
+
+const computeDateRange = (preset, monthVal, customFrom, customTo) => {
+  const pad = (n) => String(n).padStart(2, '0');
+  const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const now = new Date();
+  if (preset === 'today') {
+    const t = fmt(now);
+    return { dateFrom: t, dateTo: t };
+  }
+  if (preset === 'week') {
+    const day = now.getDay();
+    const diffToMon = (day + 6) % 7;
+    const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMon);
+    return { dateFrom: fmt(mon), dateTo: fmt(now) };
+  }
+  if (preset === 'this_month') {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { dateFrom: fmt(start), dateTo: fmt(end) };
+  }
+  if (preset === 'last_month') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { dateFrom: fmt(start), dateTo: fmt(end) };
+  }
+  if (preset === 'month' && monthVal) {
+    const [y, m] = monthVal.split('-').map(Number);
+    if (y && m) {
+      return { dateFrom: fmt(new Date(y, m - 1, 1)), dateTo: fmt(new Date(y, m, 0)) };
+    }
+  }
+  if (preset === 'custom') {
+    return { dateFrom: customFrom || '', dateTo: customTo || '' };
+  }
+  return { dateFrom: '', dateTo: '' };
+};
+
 const INVESTMENT_BUDGET_OPTIONS = [
   '₹50,000',
   '₹1,00,000',
@@ -45,11 +93,16 @@ export default function AdminFranchiseCRM() {
     leads,
     loading,
     totalLeads,
+    totalAllLeads,
     statusCounts,
+    stageCounts,
     assignees,
     loadingAssignees,
+    reportsData,
+    reportsLoading,
     fetchLeads: fetchLeadsFromContext,
     fetchAssignees: fetchAssigneesFromContext,
+    fetchReports: fetchReportsFromContext,
     downloadSampleTemplate: downloadSampleTemplateBlob,
     createLead,
     updateLead,
@@ -82,7 +135,7 @@ export default function AdminFranchiseCRM() {
   const hasAccess = isAdmin || isGPManager;
   const isManager = hasAccess || Boolean(user?.is_manager);
 
-  // Sub-navigation tabs: 'leads' | 'dashboard'
+  // Sub-navigation tabs: 'leads' | 'dashboard' | 'reports'
   const [activeSubTab, setActiveSubTab] = useState('leads');
 
   // View mode: 'grid' | 'list'
@@ -99,6 +152,19 @@ export default function AdminFranchiseCRM() {
   const [selectedCity, setSelectedCity] = useState('all');
   const [selectedOffering, setSelectedOffering] = useState('all');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'budget_desc'
+
+  // Date / Month Filter state (shared across Dashboard, Leads & Reports)
+  const monthOptions = useMemo(() => getMonthOptions(), []);
+  const [datePreset, setDatePreset] = useState('all'); // 'all' | 'today' | 'week' | 'this_month' | 'last_month' | 'month' | 'custom'
+  const [selectedMonth, setSelectedMonth] = useState(() => getMonthOptions()[0]?.value || '');
+  const [customDateFrom, setCustomDateFrom] = useState('');
+  const [customDateTo, setCustomDateTo] = useState('');
+  const [reportUserFilter, setReportUserFilter] = useState('all');
+
+  const { dateFrom, dateTo } = useMemo(
+    () => computeDateRange(datePreset, selectedMonth, customDateFrom, customDateTo),
+    [datePreset, selectedMonth, customDateFrom, customDateTo],
+  );
 
   // Multi-select for bulk assign
   const [selectedLeadIds, setSelectedLeadIds] = useState([]);
@@ -210,6 +276,10 @@ export default function AdminFranchiseCRM() {
         search: debouncedSearch || undefined,
         stage: selectedStage,
         assignee: selectedAssignee,
+        city: selectedCity,
+        offering: selectedOffering,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
         limit: 500,
         ...opts,
       });
@@ -217,7 +287,7 @@ export default function AdminFranchiseCRM() {
       console.error('Failed to load franchise leads:', err);
       toast.error(err?.message || 'Failed to load franchise leads');
     }
-  }, [fetchLeadsFromContext, debouncedSearch, selectedStage, selectedAssignee]);
+  }, [fetchLeadsFromContext, debouncedSearch, selectedStage, selectedAssignee, selectedCity, selectedOffering, dateFrom, dateTo]);
 
   // Fetch assignees via FranchiseCRMContext
   const fetchAssignees = useCallback(async () => {
@@ -228,6 +298,20 @@ export default function AdminFranchiseCRM() {
     }
   }, [fetchAssigneesFromContext]);
 
+  const loadReports = useCallback(async () => {
+    if (!isManager) return;
+    try {
+      await fetchReportsFromContext({
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        allTime: !dateFrom && !dateTo,
+        userId: reportUserFilter,
+      });
+    } catch (err) {
+      toast.error(err?.message || 'Failed to load Franchise reports');
+    }
+  }, [isManager, fetchReportsFromContext, dateFrom, dateTo, reportUserFilter]);
+
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
@@ -235,6 +319,64 @@ export default function AdminFranchiseCRM() {
   useEffect(() => {
     fetchAssignees();
   }, [fetchAssignees]);
+
+  useEffect(() => {
+    if (activeSubTab === 'reports') {
+      loadReports();
+    }
+  }, [activeSubTab, loadReports]);
+
+  // Normalized stage counts (uses server `stage_counts` with safe fallback from `statusCounts`)
+  const resolvedStageCounts = useMemo(() => {
+    const newCnt = stageCounts?.new ?? (
+      (statusCounts.new || 0) + (statusCounts.interested || 0) + (statusCounts.no_answer || 0) + (statusCounts[''] || 0)
+    );
+    const demoCnt = stageCounts?.demo_scheduled ?? (
+      (statusCounts.demo_scheduled || 0) + (statusCounts.call_scheduled || 0)
+    );
+    const followUpCnt = stageCounts?.follow_up ?? (
+      (statusCounts.follow_up || 0) + (statusCounts.followup || 0) + (statusCounts.demo_completed || 0) + (statusCounts.meeting_done || 0)
+    );
+    const convertedCnt = stageCounts?.converted ?? (
+      (statusCounts.converted || 0) + (statusCounts.won || 0) + (statusCounts.active || 0)
+    );
+    const lostCnt = stageCounts?.lost ?? (
+      (statusCounts.lost || 0) + (statusCounts.lost_lead || 0)
+    );
+    const archivedCnt = stageCounts?.archived ?? (statusCounts.archived || 0);
+    const sumFromStatus = Object.values(statusCounts || {}).reduce((s, n) => s + Number(n || 0), 0);
+    const allCnt = stageCounts?.all ?? (totalAllLeads || sumFromStatus || totalLeads || 0);
+    return {
+      all: allCnt,
+      new: newCnt,
+      demo_scheduled: demoCnt,
+      follow_up: followUpCnt,
+      converted: convertedCnt,
+      lost: lostCnt,
+      archived: archivedCnt,
+    };
+  }, [stageCounts, statusCounts, totalAllLeads, totalLeads]);
+
+  const handleExportReportsCSV = () => {
+    const execs = reportsData?.executives || [];
+    if (!execs.length) {
+      toast.info('No report rows to export');
+      return;
+    }
+    const headers = ['Name', 'Email', 'Role', 'Assigned Leads', 'Calls Scheduled', 'Calls Completed', 'Demos Scheduled', 'Demos Completed', 'Follow-ups Done', 'Conversions', 'Conversion Rate (%)'];
+    const rows = execs.map((e) => [
+      e.name, e.email, e.role, e.assigned_leads, e.calls_scheduled, e.calls_completed,
+      e.demos_scheduled, e.demos_completed, e.followups_done, e.conversions, e.conversion_rate,
+    ]);
+    const csv = [headers, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `franchise-report-${dateFrom || 'all'}-${dateTo || 'all'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Unique cities list for dropdown
   const uniqueCities = useMemo(() => {
@@ -849,11 +991,15 @@ export default function AdminFranchiseCRM() {
             {isManager && (
               <button
                 type="button"
-                onClick={() => setActiveSubTab(activeSubTab === 'tracksheet' ? 'leads' : 'tracksheet')}
-                className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition"
-                data-testid="tracksheet-btn"
+                onClick={() => setActiveSubTab(activeSubTab === 'reports' ? 'leads' : 'reports')}
+                className={`text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition ${
+                  activeSubTab === 'reports'
+                    ? 'bg-indigo-700 text-white ring-2 ring-indigo-300'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                }`}
+                data-testid="franchise-reports-btn"
               >
-                <BarChart3 className="w-3.5 h-3.5" /> TRACK SHEET
+                <BarChart3 className="w-3.5 h-3.5" /> REPORTS
               </button>
             )}
           </div>
@@ -883,29 +1029,275 @@ export default function AdminFranchiseCRM() {
           >
             <Users className="w-4 h-4" /> Leads & Franchises
           </button>
+          {isManager && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('reports')}
+              className={`pb-2.5 flex items-center gap-1.5 transition ${
+                activeSubTab === 'reports'
+                  ? 'text-slate-900 border-b-2 border-slate-900 font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+              data-testid="franchise-reports-tab"
+            >
+              <FileText className="w-4 h-4" /> Reports
+            </button>
+          )}
+        </div>
+
+        {/* ── Global Date / Month Filter Strip ──────────────────────── */}
+        <div className="flex flex-wrap items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-xs text-xs" data-testid="franchise-date-filter-bar">
+          <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" /> Period:
+          </span>
+          <select
+            value={datePreset}
+            onChange={(e) => setDatePreset(e.target.value)}
+            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 font-medium focus:outline-none"
+            data-testid="franchise-date-preset"
+          >
+            <option value="all">All Time</option>
+            <option value="today">Today</option>
+            <option value="week">This Week</option>
+            <option value="this_month">This Month</option>
+            <option value="last_month">Last Month</option>
+            <option value="month">By Month</option>
+            <option value="custom">Custom Range</option>
+          </select>
+
+          {datePreset === 'month' && (
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="h-8 px-2.5 bg-white border border-slate-200 rounded-lg text-slate-700 font-medium focus:outline-none"
+              data-testid="franchise-month-select"
+            >
+              {monthOptions.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
+          )}
+
+          {datePreset === 'custom' && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <input
+                type="date"
+                value={customDateFrom}
+                onChange={(e) => setCustomDateFrom(e.target.value)}
+                className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-700 font-medium"
+                data-testid="franchise-date-from"
+              />
+              <span className="text-slate-400">to</span>
+              <input
+                type="date"
+                value={customDateTo}
+                onChange={(e) => setCustomDateTo(e.target.value)}
+                className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-700 font-medium"
+                data-testid="franchise-date-to"
+              />
+            </div>
+          )}
+
+          {(dateFrom || dateTo) && (
+            <>
+              <span className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full font-semibold">
+                {dateFrom || '…'} → {dateTo || '…'}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setDatePreset('all'); setCustomDateFrom(''); setCustomDateTo(''); }}
+                className="text-[11px] text-slate-500 hover:text-slate-800 underline ml-1"
+                data-testid="franchise-date-clear"
+              >
+                Clear
+              </button>
+            </>
+          )}
         </div>
 
         {/* ════════════════════ VIEW: DASHBOARD KPI SUMMARY ════════════════════ */}
         {activeSubTab === 'dashboard' && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <p className="text-xs text-slate-500 font-medium uppercase">Total Franchise Leads</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{totalLeads}</p>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm cursor-pointer hover:border-slate-300" onClick={() => { setSelectedStage('all'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-slate-500 font-medium uppercase">Total Franchise Leads</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{resolvedStageCounts.all}</p>
+              </div>
+              <div className="p-4 bg-white rounded-xl border border-blue-200 bg-blue-50/20 shadow-sm cursor-pointer hover:border-blue-300" onClick={() => { setSelectedStage('new'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-blue-700 font-medium uppercase">New Leads</p>
+                <p className="text-2xl font-bold text-blue-900 mt-1">{resolvedStageCounts.new}</p>
+              </div>
+              <div className="p-4 bg-white rounded-xl border border-teal-200 bg-teal-50/20 shadow-sm cursor-pointer hover:border-teal-300" onClick={() => { setSelectedStage('follow_up'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-teal-700 font-medium uppercase">Follow Up</p>
+                <p className="text-2xl font-bold text-teal-900 mt-1">{resolvedStageCounts.follow_up}</p>
+              </div>
+              <div className="p-4 bg-white rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-sm cursor-pointer hover:border-emerald-300" onClick={() => { setSelectedStage('converted'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-emerald-700 font-medium uppercase">Converted Partners</p>
+                <p className="text-2xl font-bold text-emerald-800 mt-1">{resolvedStageCounts.converted}</p>
+              </div>
             </div>
-            <div className="p-4 bg-white rounded-xl border border-blue-200 bg-blue-50/20 shadow-sm">
-              <p className="text-xs text-blue-700 font-medium uppercase">New Leads</p>
-              <p className="text-2xl font-bold text-blue-900 mt-1">{statusCounts.new || 0}</p>
+            <div className="grid grid-cols-3 gap-4">
+              <div className="p-4 bg-white rounded-xl border border-amber-200 bg-amber-50/20 shadow-sm cursor-pointer hover:border-amber-300" onClick={() => { setSelectedStage('demo_scheduled'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-amber-700 font-medium uppercase">Demo Scheduled</p>
+                <p className="text-xl font-bold text-amber-900 mt-1">{resolvedStageCounts.demo_scheduled}</p>
+              </div>
+              <div className="p-4 bg-white rounded-xl border border-rose-200 bg-rose-50/20 shadow-sm cursor-pointer hover:border-rose-300" onClick={() => { setSelectedStage('lost'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-rose-700 font-medium uppercase">Lost</p>
+                <p className="text-xl font-bold text-rose-900 mt-1">{resolvedStageCounts.lost}</p>
+              </div>
+              <div className="p-4 bg-white rounded-xl border border-slate-200 bg-slate-50/40 shadow-sm cursor-pointer hover:border-slate-300" onClick={() => { setSelectedStage('archived'); setActiveSubTab('leads'); }}>
+                <p className="text-xs text-slate-600 font-medium uppercase">Archived</p>
+                <p className="text-xl font-bold text-slate-800 mt-1">{resolvedStageCounts.archived}</p>
+              </div>
             </div>
-            <div className="p-4 bg-white rounded-xl border border-teal-200 bg-teal-50/20 shadow-sm">
-              <p className="text-xs text-teal-700 font-medium uppercase">Follow Up</p>
-              <p className="text-2xl font-bold text-teal-900 mt-1">
-                {(statusCounts.follow_up || 0) + (statusCounts.followup || 0) + (statusCounts.demo_completed || 0) + (statusCounts.meeting_done || 0)}
-              </p>
+          </div>
+        )}
+
+        {/* ════════════════════ VIEW: REPORTS ════════════════════ */}
+        {activeSubTab === 'reports' && isManager && (
+          <div className="space-y-4" data-testid="franchise-reports-view">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-semibold text-slate-600">Executive:</span>
+                <select
+                  value={reportUserFilter}
+                  onChange={(e) => setReportUserFilter(e.target.value)}
+                  className="h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-medium"
+                  data-testid="franchise-reports-user-filter"
+                >
+                  <option value="all">All Executives</option>
+                  {assignees.map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={loadReports} disabled={reportsLoading} className="h-8 text-xs">
+                  <RefreshCw className={`w-3.5 h-3.5 mr-1 ${reportsLoading ? 'animate-spin' : ''}`} /> Refresh
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={handleExportReportsCSV} disabled={!(reportsData?.executives || []).length} className="h-8 text-xs" data-testid="franchise-reports-export-btn">
+                  <Download className="w-3.5 h-3.5 mr-1" /> Export Report CSV
+                </Button>
+              </div>
             </div>
-            <div className="p-4 bg-white rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-sm">
-              <p className="text-xs text-emerald-700 font-medium uppercase">Converted Partners</p>
-              <p className="text-2xl font-bold text-emerald-800 mt-1">{statusCounts.converted || 0}</p>
-            </div>
+
+            {reportsLoading && !reportsData ? (
+              <div className="py-16 text-center text-slate-400 text-sm bg-white rounded-xl border border-slate-200">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-500" />
+                Loading Franchise Reports…
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                  {[
+                    { label: 'Leads in Period', value: reportsData?.summary?.total_leads ?? 0, tone: 'border-slate-200 bg-white text-slate-900' },
+                    { label: 'Assigned', value: reportsData?.summary?.total_leads_assigned ?? 0, tone: 'border-blue-200 bg-blue-50/40 text-blue-900' },
+                    { label: 'Unassigned', value: reportsData?.summary?.unassigned_leads ?? 0, tone: 'border-amber-200 bg-amber-50/40 text-amber-900' },
+                    { label: 'Calls Done', value: reportsData?.summary?.total_calls_completed ?? 0, tone: 'border-indigo-200 bg-indigo-50/40 text-indigo-900' },
+                    { label: 'Demos Done', value: reportsData?.summary?.total_demos_completed ?? 0, tone: 'border-purple-200 bg-purple-50/40 text-purple-900' },
+                    { label: 'Follow-ups', value: reportsData?.summary?.total_followups ?? 0, tone: 'border-teal-200 bg-teal-50/40 text-teal-900' },
+                    { label: 'Converted', value: `${reportsData?.summary?.total_conversions ?? 0} (${reportsData?.summary?.overall_conversion_rate ?? 0}%)`, tone: 'border-emerald-200 bg-emerald-50/40 text-emerald-900' },
+                  ].map((c) => (
+                    <div key={c.label} className={`p-3 rounded-xl border shadow-xs ${c.tone}`}>
+                      <div className="text-[10px] font-bold uppercase tracking-wider opacity-75">{c.label}</div>
+                      <div className="text-lg font-bold mt-1">{c.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Stage, City & Source Breakdowns */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3">Stage Breakdown</h3>
+                    <div className="space-y-2 text-xs">
+                      {Object.entries(reportsData?.stage_breakdown || {}).map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between">
+                          <span className="capitalize text-slate-700 font-medium">{k.replace('_', ' ')}</span>
+                          <span className="font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-full">{v}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3">Top Cities</h3>
+                    {(reportsData?.city_breakdown || []).length === 0 ? (
+                      <p className="text-xs text-slate-400">No leads in this period</p>
+                    ) : (
+                      <div className="space-y-2 text-xs max-h-48 overflow-y-auto">
+                        {(reportsData?.city_breakdown || []).map((c) => (
+                          <div key={c.city} className="flex items-center justify-between">
+                            <span className="text-slate-700 truncate">{c.city}</span>
+                            <span className="font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-full">{c.count}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3">Lead Sources</h3>
+                    {(reportsData?.source_breakdown || []).length === 0 ? (
+                      <p className="text-xs text-slate-400">No leads in this period</p>
+                    ) : (
+                      <div className="space-y-2 text-xs max-h-48 overflow-y-auto">
+                        {(reportsData?.source_breakdown || []).map((s) => (
+                          <div key={s.source} className="flex items-center justify-between">
+                            <span className="capitalize text-slate-700 truncate">{s.source.replace(/_/g, ' ')}</span>
+                            <span className="font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-full">{s.count}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Executive Performance Table */}
+                <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-800">Executive Performance</h3>
+                    <span className="text-xs text-slate-500">{(reportsData?.executives || []).length} team member(s)</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="text-left px-3 py-2.5 font-bold">Executive</th>
+                          <th className="text-left px-3 py-2.5 font-bold">Role</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Assigned</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Calls</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Demos Sched</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Demos Done</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Follow-ups</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Converted</th>
+                          <th className="text-right px-3 py-2.5 font-bold">Conv %</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(reportsData?.executives || []).length === 0 ? (
+                          <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">No executive activity in this period.</td></tr>
+                        ) : (
+                          (reportsData?.executives || []).map((ex) => (
+                            <tr key={ex.user_id} className="hover:bg-slate-50">
+                              <td className="px-3 py-2.5 font-semibold text-slate-800">
+                                {ex.name}
+                                {ex.email && <div className="text-[11px] font-normal text-slate-400">{ex.email}</div>}
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">{ex.role}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums font-semibold">{ex.assigned_leads}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">{ex.calls_completed}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">{ex.demos_scheduled}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">{ex.demos_completed}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">{ex.followups_done}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums font-bold text-emerald-700">{ex.conversions}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">{ex.conversion_rate}%</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -1058,19 +1450,7 @@ export default function AdminFranchiseCRM() {
             <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
               {STAGES.map((s) => {
                 const isActive = selectedStage === s.value;
-                const count = s.value === 'all'
-                  ? totalLeads
-                  : s.value === 'new'
-                  ? ((statusCounts.new || 0) + (statusCounts.interested || 0) + (statusCounts.no_answer || 0))
-                  : s.value === 'demo_scheduled'
-                  ? (statusCounts.demo_scheduled || statusCounts.call_scheduled || 0)
-                  : s.value === 'follow_up'
-                  ? ((statusCounts.follow_up || 0) + (statusCounts.followup || 0) + (statusCounts.demo_completed || 0) + (statusCounts.meeting_done || 0))
-                  : s.value === 'converted'
-                  ? (statusCounts.converted || 0)
-                  : s.value === 'lost'
-                  ? (statusCounts.lost || 0)
-                  : (statusCounts[s.value] || 0);
+                const count = resolvedStageCounts[s.value] ?? 0;
 
                 return (
                   <button

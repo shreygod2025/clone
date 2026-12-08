@@ -1012,6 +1012,8 @@ async def list_franchise_leads(
     stage: Optional[str] = None,
     assigned_to: Optional[str] = None,
     assignee: Optional[str] = None,
+    city: Optional[str] = None,
+    offering: Optional[str] = None,
     search: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
@@ -1020,7 +1022,7 @@ async def list_franchise_leads(
     force_sync: bool = False,
     user: dict = Depends(get_current_user),
 ):
-    """List franchise CRM leads with status, assignee, and date range filters.
+    """List franchise CRM leads with status, assignee, city, offering, and date range filters.
     Managers/Admins see all leads. Non-managers only see leads assigned to them.
     """
     _require_franchise_access(user)
@@ -1038,12 +1040,11 @@ async def list_franchise_leads(
     effective_status = status or stage
     effective_assigned_to = assigned_to or assignee
 
-    query: Dict[str, Any] = {}
-    and_clauses: List[Dict[str, Any]] = []
+    base_clauses: List[Dict[str, Any]] = []
     curr_uid = str(user.get("id") or user.get("_id") or "")
 
-    # Super admins see all leads.
-    # Franchise / GP Managers see only their leads and leads assigned by them.
+    # Super admins / full-access users see all leads.
+    # Franchise / GP Managers without full_access see only their leads and leads assigned by them.
     fm_scope = {
         "$or": [
             {"assigned_to": curr_uid},
@@ -1054,67 +1055,123 @@ async def list_franchise_leads(
         ]
     }
     if not _has_full_franchise_access(user):
-        and_clauses.append(fm_scope)
+        base_clauses.append(fm_scope)
 
     if effective_assigned_to and effective_assigned_to != "all":
         if effective_assigned_to == "unassigned":
-            and_clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]})
+            base_clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}, {"assigned_to": {"$exists": False}}]})
         else:
-            and_clauses.append({"assigned_to": effective_assigned_to})
+            base_clauses.append({"assigned_to": effective_assigned_to})
 
-    if effective_status and effective_status != "all":
-        if effective_status == "new":
-            query["status"] = {"$in": ["new", "interested", "no_answer"]}
-        else:
-            query["status"] = effective_status
+    if city and city != "all":
+        base_clauses.append({"city": {"$regex": f"^{re.escape(city.strip())}$", "$options": "i"}})
+
+    if offering and offering != "all":
+        off = offering.strip()
+        base_clauses.append({
+            "$or": [
+                {"investment_budget": {"$regex": re.escape(off), "$options": "i"}},
+                {"has_space": off},
+            ]
+        })
 
     if search:
-        s = search.strip()
-        and_clauses.append({
+        s = re.escape(search.strip())
+        base_clauses.append({
             "$or": [
                 {"name": {"$regex": s, "$options": "i"}},
                 {"phone": {"$regex": s, "$options": "i"}},
                 {"email": {"$regex": s, "$options": "i"}},
                 {"city": {"$regex": s, "$options": "i"}},
+                {"notes": {"$regex": s, "$options": "i"}},
             ]
         })
-
-    if and_clauses:
-        if len(and_clauses) == 1:
-            query.update(and_clauses[0])
-        else:
-            query["$and"] = and_clauses
 
     if date_from or date_to:
         date_q: Dict[str, Any] = {}
         if date_from:
             date_q["$gte"] = date_from
         if date_to:
-            date_q["$lte"] = date_to + "T23:59:59"
-        query["created_at"] = date_q
+            date_q["$lte"] = f"{date_to}\uffff"
+        base_clauses.append({"created_at": date_q})
+
+    def _combine(clauses: List[Dict[str, Any]]) -> Dict[str, Any]:
+        if not clauses:
+            return {}
+        if len(clauses) == 1:
+            return dict(clauses[0])
+        return {"$and": clauses}
+
+    stats_match = _combine(base_clauses)
+
+    stage_clauses = list(base_clauses)
+    if effective_status and effective_status != "all":
+        if effective_status == "new":
+            stage_clauses.append({"$or": [{"status": {"$in": ["new", "interested", "no_answer", "", None]}}, {"status": {"$exists": False}}]})
+        elif effective_status in ("demo_scheduled", "call_scheduled"):
+            stage_clauses.append({"$or": [{"status": {"$in": ["demo_scheduled", "call_scheduled"]}}, {"scheduled_demo_at": {"$nin": [None, ""]}}]})
+        elif effective_status == "follow_up":
+            stage_clauses.append({"status": {"$in": ["follow_up", "followup", "demo_completed", "meeting_done"]}})
+        elif effective_status == "converted":
+            stage_clauses.append({"status": {"$in": ["converted", "won", "active"]}})
+        elif effective_status == "lost":
+            stage_clauses.append({"status": {"$in": ["lost", "lost_lead"]}})
+        else:
+            stage_clauses.append({"status": effective_status})
+
+    query = _combine(stage_clauses)
 
     skip = (page - 1) * limit
-    stats_match = {} if _has_full_franchise_access(user) else (fm_scope if is_mgr else {"assigned_to": curr_uid})
     stats_pipeline = [
         {"$match": stats_match},
-        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
+        {"$group": {
+            "_id": {
+                "status": {"$ifNull": ["$status", "new"]},
+                "has_demo": {"$gt": [{"$strLenCP": {"$ifNull": ["$scheduled_demo_at", ""]}}, 0]},
+            },
+            "count": {"$sum": 1},
+        }},
     ]
 
     # Run count, leads fetch, and status stats concurrently in 1 round-trip window
     total_count, leads, status_counts_raw = await asyncio.gather(
         db.franchise_leads.count_documents(query),
         db.franchise_leads.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit),
-        db.franchise_leads.aggregate(stats_pipeline).to_list(20),
+        db.franchise_leads.aggregate(stats_pipeline).to_list(50),
     )
-    status_counts = {item["_id"]: item["count"] for item in status_counts_raw if item.get("_id")}
+
+    status_counts: Dict[str, int] = {}
+    total_all = 0
+    demo_scheduled_count = 0
+    for item in status_counts_raw:
+        gid = item.get("_id") or {}
+        st = (gid.get("status") or "new") if isinstance(gid, dict) else (gid or "new")
+        has_demo = bool(gid.get("has_demo")) if isinstance(gid, dict) else False
+        cnt = int(item.get("count") or 0)
+        total_all += cnt
+        status_counts[st] = status_counts.get(st, 0) + cnt
+        if st in ("demo_scheduled", "call_scheduled") or has_demo:
+            demo_scheduled_count += cnt
+
+    stage_counts = {
+        "all": total_all,
+        "new": status_counts.get("new", 0) + status_counts.get("interested", 0) + status_counts.get("no_answer", 0) + status_counts.get("", 0),
+        "demo_scheduled": demo_scheduled_count,
+        "follow_up": status_counts.get("follow_up", 0) + status_counts.get("followup", 0) + status_counts.get("demo_completed", 0) + status_counts.get("meeting_done", 0),
+        "converted": status_counts.get("converted", 0) + status_counts.get("won", 0) + status_counts.get("active", 0),
+        "lost": status_counts.get("lost", 0) + status_counts.get("lost_lead", 0),
+        "archived": status_counts.get("archived", 0),
+    }
 
     return {
         "leads": leads,
         "total": total_count,
+        "total_all": total_all,
         "page": page,
         "limit": limit,
         "is_manager": is_mgr,
         "status_counts": status_counts,
+        "stage_counts": stage_counts,
     }
 
 
@@ -2124,57 +2181,77 @@ async def list_franchise_assignees(
     return {"assignees": formatted}
 
 
+@router.get("/reports")
 @router.get("/tracksheet")
 async def get_franchise_tracksheet(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    all_time: bool = False,
     user_id: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
-    """Admin & GP Manager Tracksheet Report.
-    Returns per-person activity metrics (calls, demos, follow-ups, conversions)
-    and detailed activity stream for persons working on Franchise CRM.
+    """Admin & GP Manager Franchise Reports (and legacy /tracksheet alias).
+    Returns summary KPIs, stage/city/source breakdowns, per-person activity metrics,
+    and detailed activity stream for Franchise CRM.
     """
     _require_manager(user)
 
     now = datetime.now(timezone.utc)
-    if not date_from:
-        # Default to first day of current month
-        date_from = now.date().replace(day=1).isoformat()
-    if not date_to:
-        date_to = now.date().isoformat()
+    eff_from = date_from or from_date
+    eff_to = date_to or to_date
+    if not all_time:
+        if not eff_from:
+            eff_from = now.date().replace(day=1).isoformat()
+        if not eff_to:
+            eff_to = now.date().isoformat()
 
     # Activity query by day / date range
-    activity_query: Dict[str, Any] = {
-        "day": {"$gte": date_from, "$lte": date_to}
-    }
+    activity_query: Dict[str, Any] = {}
+    if eff_from or eff_to:
+        day_q: Dict[str, Any] = {}
+        if eff_from:
+            day_q["$gte"] = eff_from
+        if eff_to:
+            day_q["$lte"] = eff_to
+        activity_query["day"] = day_q
     if user_id and user_id != "all":
         activity_query["user_id"] = user_id
 
     activities = await db.franchise_crm_activities.find(
         activity_query,
         {"_id": 0}
-    ).sort("timestamp", -1).to_list(1000)
+    ).sort("timestamp", -1).to_list(2000)
 
-    # Lead metrics query: leads assigned in this timeframe or worked on
-    leads_query: Dict[str, Any] = {}
+    # Lead metrics query
+    lead_clauses: List[Dict[str, Any]] = []
     curr_uid = str(user.get("id") or user.get("_id") or "")
     if not _has_full_franchise_access(user):
-        fm_track_filter = {
+        lead_clauses.append({
             "$or": [
                 {"assigned_to": curr_uid},
                 {"assigned_by": curr_uid},
                 {"created_by": curr_uid},
             ]
-        }
-        if user_id and user_id != "all":
-            leads_query = {"$and": [fm_track_filter, {"assigned_to": user_id}]}
-        else:
-            leads_query = fm_track_filter
-    elif user_id and user_id != "all":
-        leads_query["assigned_to"] = user_id
+        })
+    if user_id and user_id != "all":
+        lead_clauses.append({"assigned_to": user_id})
+    if eff_from or eff_to:
+        created_q: Dict[str, Any] = {}
+        if eff_from:
+            created_q["$gte"] = eff_from
+        if eff_to:
+            created_q["$lte"] = f"{eff_to}\uffff"
+        lead_clauses.append({"created_at": created_q})
 
-    leads = await db.franchise_leads.find(leads_query, {"_id": 0}).to_list(1000)
+    leads_query: Dict[str, Any] = {}
+    if len(lead_clauses) == 1:
+        leads_query = lead_clauses[0]
+    elif len(lead_clauses) > 1:
+        leads_query = {"$and": lead_clauses}
+
+    leads = await db.franchise_leads.find(leads_query, {"_id": 0}).to_list(10000)
 
     # Also map user names and roles
     team_users = await db.team_users.find({}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_id": 1}).to_list(200)
@@ -2188,6 +2265,41 @@ async def get_franchise_tracksheet(
             "email": u.get("email"),
             "role": role_map.get(u.get("role_id") or "") or u.get("role") or "Executive",
         }
+
+    # Stage / city / source breakdown across matching leads
+    stage_breakdown: Dict[str, int] = {
+        "new": 0, "demo_scheduled": 0, "follow_up": 0, "converted": 0, "lost": 0, "archived": 0,
+    }
+    city_counts: Dict[str, int] = {}
+    source_counts: Dict[str, int] = {}
+    for l in leads:
+        st = (l.get("status") or "new").lower()
+        if st in ("new", "interested", "no_answer", ""):
+            stage_breakdown["new"] += 1
+        elif st in ("demo_scheduled", "call_scheduled"):
+            stage_breakdown["demo_scheduled"] += 1
+        elif st in ("follow_up", "followup", "demo_completed", "meeting_done"):
+            stage_breakdown["follow_up"] += 1
+        elif st in ("converted", "won", "active"):
+            stage_breakdown["converted"] += 1
+        elif st in ("lost", "lost_lead"):
+            stage_breakdown["lost"] += 1
+        elif st == "archived":
+            stage_breakdown["archived"] += 1
+
+        c_name = (l.get("city") or "").strip() or "Unspecified"
+        city_counts[c_name] = city_counts.get(c_name, 0) + 1
+        src_name = (l.get("source") or "").strip() or "direct"
+        source_counts[src_name] = source_counts.get(src_name, 0) + 1
+
+    city_breakdown = [
+        {"city": k, "count": v}
+        for k, v in sorted(city_counts.items(), key=lambda kv: kv[1], reverse=True)[:12]
+    ]
+    source_breakdown = [
+        {"source": k, "count": v}
+        for k, v in sorted(source_counts.items(), key=lambda kv: kv[1], reverse=True)
+    ]
 
     # Aggregate performance by user
     person_metrics: Dict[str, Dict[str, Any]] = {}
@@ -2217,7 +2329,7 @@ async def get_franchise_tracksheet(
         if aid:
             _ensure_person(aid, l.get("assigned_to_name", "Unknown"), l.get("assigned_to_email", ""))
             person_metrics[aid]["assigned_leads"] += 1
-            if l.get("status") == "converted":
+            if l.get("status") in ("converted", "won", "active"):
                 person_metrics[aid]["conversions"] += 1
 
     # 2. Count actions from activity logs
@@ -2258,23 +2370,30 @@ async def get_franchise_tracksheet(
     total_calls_completed = sum(r["calls_completed"] for r in track_rows)
     total_demos_completed = sum(r["demos_completed"] for r in track_rows)
     total_followups = sum(r["followups_done"] for r in track_rows)
-    total_conversions = sum(r["conversions"] for r in track_rows)
+    total_conversions = stage_breakdown["converted"]
     total_leads_assigned = sum(r["assigned_leads"] for r in track_rows)
+    total_leads_count = len(leads)
 
     summary = {
-        "date_from": date_from,
-        "date_to": date_to,
+        "date_from": eff_from or "",
+        "date_to": eff_to or "",
+        "all_time": all_time,
+        "total_leads": total_leads_count,
+        "unassigned_leads": total_leads_count - total_leads_assigned,
         "total_team_members": len(track_rows),
         "total_leads_assigned": total_leads_assigned,
         "total_calls_completed": total_calls_completed,
         "total_demos_completed": total_demos_completed,
         "total_followups": total_followups,
         "total_conversions": total_conversions,
-        "overall_conversion_rate": round((total_conversions / total_leads_assigned * 100), 1) if total_leads_assigned > 0 else 0.0,
+        "overall_conversion_rate": round((total_conversions / total_leads_count * 100), 1) if total_leads_count > 0 else 0.0,
     }
 
     return {
         "summary": summary,
+        "stage_breakdown": stage_breakdown,
+        "city_breakdown": city_breakdown,
+        "source_breakdown": source_breakdown,
         "executives": track_rows,
         "recent_activities": activities[:100],
     }

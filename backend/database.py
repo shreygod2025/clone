@@ -293,8 +293,10 @@ class VirtualCollection:
             return self._merge_doc(update)
         set_keys = set((update.get("$set") or {}).keys())
         extra = {}
-        for k, v in {**self._filter, **self._meta}.items():
-            if k not in set_keys:
+        # Discriminator filter keys are already applied on insert via the merged
+        # equality filter, so only meta fields need $setOnInsert.
+        for k, v in self._meta.items():
+            if k not in set_keys and k not in self._filter:
                 extra[k] = v
         if not extra:
             return update

@@ -51,7 +51,9 @@ export const FranchiseCRMProvider = ({ children }) => {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(false);
   const [totalLeads, setTotalLeads] = useState(0);
+  const [totalAllLeads, setTotalAllLeads] = useState(0);
   const [statusCounts, setStatusCounts] = useState({});
+  const [stageCounts, setStageCounts] = useState({});
   const [error, setError] = useState(null);
 
   // Assignees state
@@ -126,23 +128,35 @@ export const FranchiseCRMProvider = ({ children }) => {
   // ── Queries ──────────────────────────────────────────────────────────
 
   const fetchLeads = useCallback(
-    async ({ search, stage, assignee, limit = 500, page, force = false, forceSync = false } = {}) => {
+    async ({ search, stage, assignee, city, offering, dateFrom, dateTo, limit = 500, page, force = false, forceSync = false } = {}) => {
       const params = {
         search: search || undefined,
         status: stage && stage !== 'all' ? stage : undefined,
         assigned_to: assignee && assignee !== 'all' ? assignee : undefined,
+        city: city && city !== 'all' ? city : undefined,
+        offering: offering && offering !== 'all' ? offering : undefined,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
         page: page || undefined,
         limit,
         force_sync: forceSync ? true : undefined,
+      };
+
+      const applyResponse = (payload) => {
+        const sc = payload?.status_counts || {};
+        const fallbackAll = Object.values(sc).reduce((s, n) => s + Number(n || 0), 0);
+        setLeads(payload?.leads || []);
+        setTotalLeads(payload?.total || 0);
+        setTotalAllLeads(payload?.total_all ?? fallbackAll);
+        setStatusCounts(sc);
+        setStageCounts(payload?.stage_counts || {});
       };
 
       // Serve immediately from in-memory cache when fresh (0ms latency)
       if (!force && !forceSync) {
         const cached = getCachedData('/franchise-crm/leads', params);
         if (cached) {
-          setLeads(cached.leads || []);
-          setTotalLeads(cached.total || 0);
-          setStatusCounts(cached.status_counts || {});
+          applyResponse(cached);
           setLoading(false);
           return cached;
         }
@@ -163,9 +177,7 @@ export const FranchiseCRMProvider = ({ children }) => {
           params,
           signal: controller.signal,
         });
-        setLeads(data?.leads || []);
-        setTotalLeads(data?.total || 0);
-        setStatusCounts(data?.status_counts || {});
+        applyResponse(data);
         setCachedData('/franchise-crm/leads', data, LEADS_CACHE_TTL_MS, params);
         return data;
       } catch (err) {
@@ -202,15 +214,15 @@ export const FranchiseCRMProvider = ({ children }) => {
   }, [crmFetch]);
 
   const fetchTracksheet = useCallback(
-    async ({ range = 'month', fromDate, toDate, userId } = {}) => {
+    async ({ dateFrom, dateTo, allTime = false, userId } = {}) => {
       setTracksheetLoading(true);
       try {
-        const data = await crmFetch('/tracksheet', {
+        const data = await crmFetch('/reports', {
           method: 'GET',
           params: {
-            range,
-            from_date: range === 'custom' ? fromDate : undefined,
-            to_date: range === 'custom' ? toDate : undefined,
+            date_from: dateFrom || undefined,
+            date_to: dateTo || undefined,
+            all_time: allTime ? true : undefined,
             user_id: userId && userId !== 'all' ? userId : undefined,
           },
         });
@@ -353,17 +365,22 @@ export const FranchiseCRMProvider = ({ children }) => {
         leads,
         loading,
         totalLeads,
+        totalAllLeads,
         statusCounts,
+        stageCounts,
         error,
         assignees,
         loadingAssignees,
         tracksheetData,
         tracksheetLoading,
+        reportsData: tracksheetData,
+        reportsLoading: tracksheetLoading,
 
         // Queries
         fetchLeads,
         fetchAssignees,
         fetchTracksheet,
+        fetchReports: fetchTracksheet,
         downloadSampleTemplate,
 
         // Mutations
