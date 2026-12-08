@@ -14,8 +14,8 @@ import json
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any, Union
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Query, BackgroundTasks, Request, Header
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Query, BackgroundTasks, Request, Header, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
 from .shared import db, get_current_user, get_next_ticket_number, is_school_admin_or_manager
@@ -2522,37 +2522,31 @@ async def proxy_file(
 
 
 # ── Site Maintenance / Warning Banner ─────────────────────────────────────────
-def _compute_banner_active(doc: Optional[dict]) -> bool:
-    if not doc or not doc.get("enabled"):
+def _parse_banner_time(value: str) -> Optional[datetime]:
+    if not value:
+        return None
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(normalized)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+
+
+def _compute_banner_active(doc: dict) -> bool:
+    if not doc.get("enabled"):
         return False
-    end_raw = (doc.get("end_time") or "").strip()
-    if end_raw:
-        try:
-            s = end_raw[:-1] + "+00:00" if end_raw.endswith("Z") else end_raw
-            end_dt = datetime.fromisoformat(s)
-            if end_dt.tzinfo is None:
-                # Treat naive datetime-local values as IST (+05:30)
-                end_dt = end_dt.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
-            if datetime.now(timezone.utc) > end_dt.astimezone(timezone.utc):
-                return False
-        except Exception:
-            pass
-    return True
+    try:
+        start = _parse_banner_time((doc.get("start_time") or "").strip())
+        end = _parse_banner_time((doc.get("end_time") or "").strip())
+    except ValueError:
+        return False
+    now = datetime.now(timezone.utc)
+    return (start is None or start <= now) and (end is None or now < end)
 
 
 @router.get("/site-banner")
-async def get_site_banner():
+async def get_site_banner(response: Response):
     """Public endpoint polled by the frontend to show/hide the maintenance warning banner live."""
-    doc = await db.system_state.find_one({"_id": "maintenance_banner"}, {"_id": 0})
-    if not doc:
-        return {
-            "enabled": False,
-            "is_active": False,
-            "message": "",
-            "start_time": "",
-            "end_time": "",
-            "updated_at": None,
-        }
+    response.headers["Cache-Control"] = "no-store"
+    doc = await db.system_state.find_one({"_id": "maintenance_banner"}, {"_id": 0}) or {}
     return {
         "enabled": bool(doc.get("enabled")),
         "is_active": _compute_banner_active(doc),
@@ -2588,6 +2582,14 @@ async def update_site_banner(
         "updated_at": now_iso,
         "updated_by": user.get("email") or user.get("name") or "admin",
     }
+    if payload.enabled:
+        try:
+            start = _parse_banner_time(doc["start_time"])
+            end = _parse_banner_time(doc["end_time"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Choose a valid start and end date and time.") from exc
+        if start is not None and end is not None and end <= start:
+            raise HTTPException(status_code=422, detail="End date and time must be after the start.")
     await db.system_state.update_one(
         {"_id": "maintenance_banner"},
         {"$set": doc},
