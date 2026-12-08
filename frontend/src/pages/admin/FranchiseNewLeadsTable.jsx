@@ -13,8 +13,8 @@ const FRANCHISE_NEW_STATUS_OPTIONS = [
 ];
 
 // Excel-like table styles matching AdminTelecalling
-const CELL = 'px-3 py-2 border-r border-slate-200 border-b align-middle text-slate-800 bg-white';
-const HEAD = 'px-3 py-2.5 text-left border-r border-slate-200 border-b bg-slate-100 text-[11px] uppercase font-bold text-slate-600 whitespace-nowrap tracking-wider sticky top-0 z-10 shadow-[0_1px_0_0_#cbd5e1]';
+const CELL = 'px-2.5 py-1.5 border-r border-slate-200 border-b align-middle text-slate-800 bg-white';
+const HEAD = 'px-2.5 py-2 text-left border-r border-slate-200 border-b bg-slate-100 text-[11px] uppercase font-bold text-slate-600 whitespace-nowrap tracking-wider sticky top-0 z-10 shadow-[0_1px_0_0_#cbd5e1]';
 
 const YN = ({ value, onChange, testid }) => (
   <div className="flex items-center justify-center gap-1" data-testid={testid}>
@@ -340,10 +340,10 @@ export default function FranchiseNewLeadsTable({
     leads.length > 0 && leads.every((l) => selectedLeadIds.includes(l.id));
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="overflow-x-auto max-h-[72vh]">
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="overflow-x-auto max-h-[calc(100vh-225px)] min-h-[420px]">
         <table
-          className="w-full min-w-[1600px] text-xs border-collapse divide-y divide-slate-200"
+          className="w-full min-w-[1480px] text-xs border-collapse divide-y divide-slate-200"
           data-testid="franchise-new-leads-tc-table"
         >
           <thead>
