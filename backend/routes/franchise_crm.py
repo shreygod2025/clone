@@ -962,7 +962,7 @@ async def import_franchise_excel(
     # Duplicate check on phone (and auto-repair placeholder names like "Partner 6668" on re-upload)
     existing_by_phone: Dict[str, dict] = {}
     existing_docs = await db.franchise_leads.find(
-        {}, {"_id": 0, "id": 1, "name": 1, "phone": 1, "email": 1, "city": 1, "state": 1, "occupation": 1}
+        {}, {"_id": 0, "id": 1, "name": 1, "phone": 1, "email": 1, "city": 1, "state": 1, "occupation": 1, "batch_name": 1}
     ).to_list(10000)
     for ed in existing_docs:
         norm = _norm_phone(ed.get("phone"))
@@ -974,10 +974,12 @@ async def import_franchise_excel(
     updated = 0
     duplicates = 0
     skipped = 0
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
     leads_to_insert = []
 
-    for r in data_rows:
+    for row_idx, r in enumerate(data_rows):
+        row_created_iso = (now_dt - timedelta(milliseconds=row_idx * 10)).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
         if not r:
             skipped += 1
             continue
@@ -1031,11 +1033,19 @@ async def import_franchise_excel(
                 if not ex.get(fld) and _val(fld):
                     patch_fields[fld] = _val(fld)
             if patch_fields:
+                patch_fields["created_at"] = row_created_iso
                 patch_fields["updated_at"] = now_iso
                 await db.franchise_leads.update_one({"id": ex["id"]}, {"$set": patch_fields})
                 refreshed = await db.franchise_leads.find_one({"id": ex["id"]}, {"_id": 0})
                 if refreshed:
                     await _sync_to_telecalling(refreshed)
+                updated += 1
+            elif ex.get("batch_name") == default_batch_name:
+                # Re-uploading same batch also restores exact Excel row order
+                await db.franchise_leads.update_one(
+                    {"id": ex["id"]},
+                    {"$set": {"created_at": row_created_iso, "updated_at": now_iso}},
+                )
                 updated += 1
             else:
                 duplicates += 1
@@ -1088,7 +1098,7 @@ async def import_franchise_excel(
             "followups_count":        0,
             "comments":               [],
             "batch_name":             default_batch_name,
-            "created_at":             now_iso,
+            "created_at":             row_created_iso,
             "updated_at":             now_iso,
         }
         leads_to_insert.append(doc)
