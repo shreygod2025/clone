@@ -155,6 +155,26 @@ async def get_instagram_stats(
         doc,
         upsert=True,
     )
+    # Keep today's daily snapshot up to date so KPI growth & trend charts stay current
+    posts = projected.get("latest_posts") or []
+    date_str = now.strftime("%Y-%m-%d")
+    await db.social_media_snapshots.replace_one(
+        {"provider": "instagram", "profile_key": username, "date": date_str},
+        {
+            "provider": "instagram",
+            "profile_key": username,
+            "date": date_str,
+            "captured_at": now,
+            "followers": projected.get("followers"),
+            "following": projected.get("following"),
+            "post_count": projected.get("post_count"),
+            "sample_size": len(posts),
+            "latest_total_likes": sum((p.get("like_count") or 0) for p in posts),
+            "latest_total_comments": sum((p.get("comment_count") or 0) for p in posts),
+            "latest_total_views": sum((p.get("video_view_count") or 0) for p in posts),
+        },
+        upsert=True,
+    )
     doc["cached"] = False
     return doc
 
@@ -406,6 +426,26 @@ async def get_youtube_stats(
     await db.social_media_cache.replace_one(
         {"provider": "youtube", "profile_key": cid},
         doc,
+        upsert=True,
+    )
+    # Keep today's daily snapshot up to date so KPI growth & trend charts stay current
+    date_str = now.strftime("%Y-%m-%d")
+    await db.social_media_snapshots.replace_one(
+        {"provider": "youtube", "profile_key": cid, "date": date_str},
+        {
+            "provider": "youtube",
+            "profile_key": cid,
+            "date": date_str,
+            "captured_at": now,
+            "followers": doc["subscribers"],
+            "following": None,
+            "post_count": doc["video_count"],
+            "sample_size": len(latest_videos),
+            "latest_total_likes": sum((v.get("like_count") or 0) for v in latest_videos),
+            "latest_total_comments": sum((v.get("comment_count") or 0) for v in latest_videos),
+            "latest_total_views": sum((v.get("view_count") or 0) for v in latest_videos),
+            "views_total": doc["views_total"],
+        },
         upsert=True,
     )
     doc["cached"] = False
