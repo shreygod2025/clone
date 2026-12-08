@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  FlatList,
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
@@ -34,7 +35,111 @@ const STATUSES = [
 const normalizeTaskStatus = (status) =>
   String(status || 'pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
 
+const getPriorityInfo = (p = 'medium') =>
+  PRIORITIES.find((x) => x.id === String(p || 'medium').trim().toLowerCase()) || PRIORITIES[1];
+
+const getStatusInfo = (s = 'pending') =>
+  STATUSES.find((x) => x.id === normalizeTaskStatus(s)) || STATUSES[0];
+
+const TaskCard = React.memo(function TaskCard({
+  task,
+  canEdit,
+  onComplete,
+  onEdit,
+  onDelete,
+}) {
+  const priority = getPriorityInfo(task.priority);
+  const status = getStatusInfo(task.status);
+  const isCompleted = normalizeTaskStatus(task.status) === 'completed';
+
+  return (
+    <View style={styles.taskCard}>
+      {/* Card Header */}
+      <View style={styles.cardHeaderRow}>
+        <View style={styles.codeBadge}>
+          <Text style={styles.codeBadgeText}>{task.code || 'TSK'}</Text>
+        </View>
+        <View style={styles.badgesGroup}>
+          <View style={[styles.pillBadge, { backgroundColor: priority.bg }]}>
+            <Text style={[styles.pillBadgeText, { color: priority.color }]}>
+              {priority.label}
+            </Text>
+          </View>
+          <View style={[styles.pillBadge, { backgroundColor: status.bg }]}>
+            <Text style={[styles.pillBadgeText, { color: status.color }]}>
+              {status.label}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Title & Description */}
+      <Text style={styles.taskTitle}>{task.title}</Text>
+      {task.description ? (
+        <Text style={styles.taskDesc} numberOfLines={2}>
+          {task.description}
+        </Text>
+      ) : null}
+
+      {/* Metadata Row */}
+      <View style={styles.metaRow}>
+        <View style={styles.metaItem}>
+          <Feather name="user" size={12} color="#64748B" style={{ marginRight: 4 }} />
+          <Text style={styles.metaText} numberOfLines={1}>
+            {task.assigned_to_name || 'Assigned User'}
+          </Text>
+        </View>
+        {task.due_date ? (
+          <View style={styles.metaItem}>
+            <Feather name="calendar" size={12} color="#64748B" style={{ marginRight: 4 }} />
+            <Text style={styles.metaText}>
+              Due: {String(task.due_date).split('T')[0]}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Actions Row */}
+      <View style={styles.cardActionsRow}>
+        {!isCompleted && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={[styles.taskActionBtn, styles.btnComplete]}
+            onPress={() => onComplete(task)}
+          >
+            <Feather name="check" size={12} color="#2563EB" style={{ marginRight: 4 }} />
+            <Text style={[styles.taskActionText, { color: '#2563EB' }]}>Complete</Text>
+          </TouchableOpacity>
+        )}
+
+        {canEdit && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={[styles.taskActionBtn, styles.btnEdit]}
+            onPress={() => onEdit(task)}
+          >
+            <Feather name="edit-2" size={12} color="#0284C7" style={{ marginRight: 4 }} />
+            <Text style={[styles.taskActionText, { color: '#0284C7' }]}>Edit</Text>
+          </TouchableOpacity>
+        )}
+
+        {canEdit && !isCompleted && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={[styles.taskActionBtn, styles.btnDelete]}
+            onPress={() => onDelete(task)}
+          >
+            <Feather name="trash-2" size={12} color="#EF4444" style={{ marginRight: 4 }} />
+            <Text style={[styles.taskActionText, { color: '#EF4444' }]}>Delete</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+});
+
 function TasksScreen({ user, onBackToChat, onLogout }) {
+  const tasksCacheRef = useRef({});
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,9 +180,10 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
 
   // Fetch current user & assignable users on mount
   useEffect(() => {
-    if (typeof api?.getMe === 'function') {
+    let mounted = true;
+    if (!user?.id && !user?.user_id && typeof api?.getMe === 'function') {
       api.getMe().then((res) => {
-        if (res?.success && res.user) {
+        if (mounted && res?.success && res.user) {
           setCurrentUser(res.user);
         }
       }).catch(() => {});
@@ -85,12 +191,15 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
 
     if (typeof api?.fetchAssignableUsers === 'function') {
       api.fetchAssignableUsers().then((res) => {
-        if (res?.success && Array.isArray(res.users)) {
+        if (mounted && res?.success && Array.isArray(res.users)) {
           setAssignableUsers(res.users);
         }
       }).catch(() => {});
     }
-  }, []);
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id, user?.user_id]);
 
   const effectiveUser = currentUser || user;
   const currentUserId = effectiveUser?.id || effectiveUser?.user_id || '';
@@ -144,19 +253,30 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     return false;
   }, [isUserAdmin, currentUserId, managedUserIds]);
 
-  // Load user's tasks
-  const loadTasks = useCallback(async () => {
-    setLoading(true);
+  // Load user's tasks (uses in-memory scope cache unless forceRefresh = true)
+  const loadTasks = useCallback(async (forceRefresh = false) => {
+    const cached = tasksCacheRef.current[selectedTaskScope];
+    if (!forceRefresh && Array.isArray(cached)) {
+      setTasks(cached);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
+    if (!cached) {
+      setLoading(true);
+    }
     try {
       const res = await api.fetchTasks(selectedTaskScope);
       if (res.success && Array.isArray(res.tasks)) {
+        tasksCacheRef.current[selectedTaskScope] = res.tasks;
         setTasks(res.tasks);
-      } else {
+      } else if (!cached) {
         setTasks([]);
       }
     } catch (err) {
       console.warn('Failed to fetch tasks:', err);
-      setTasks([]);
+      if (!cached) setTasks([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -164,13 +284,34 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
   }, [selectedTaskScope]);
 
   useEffect(() => {
-    loadTasks();
+    loadTasks(false);
   }, [loadTasks]);
 
   const handleRefresh = useCallback(() => {
     setRefreshing(true);
-    loadTasks();
+    loadTasks(true);
   }, [loadTasks]);
+
+  // Single-pass status counts for filter tabs
+  const statusCounts = useMemo(() => {
+    const counts = {
+      all: tasks.length,
+      pending: 0,
+      in_progress: 0,
+      pending_approval: 0,
+      completed: 0,
+      rejected: 0,
+    };
+    for (let i = 0; i < tasks.length; i += 1) {
+      const st = normalizeTaskStatus(tasks[i]?.status);
+      if (counts[st] !== undefined) {
+        counts[st] += 1;
+      } else {
+        counts.pending += 1;
+      }
+    }
+    return counts;
+  }, [tasks]);
 
   // Filtered task list
   const filteredTasks = useMemo(() => {
@@ -240,12 +381,13 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     const res = await api.createTask(payload);
     setIsSubmitting(false);
 
-    if (res.success && res.task) {
-      setConfirmModalVisible(false);
-      setCreateModalVisible(false);
-      await loadTasks();
-      Alert.alert('Success', `Task "${res.task.title}" created successfully!`);
-    } else {
+      if (res.success && res.task) {
+        setConfirmModalVisible(false);
+        setCreateModalVisible(false);
+        tasksCacheRef.current = {};
+        await loadTasks(true);
+        Alert.alert('Success', `Task "${res.task.title}" created successfully!`);
+      } else {
       setConfirmModalVisible(false);
       if (res.status === 403 || (res.error && res.error.toLowerCase().includes('access denied'))) {
         Alert.alert('Access Denied', 'Access denied.');
@@ -256,7 +398,7 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
   };
 
   // ── Open Edit Task Modal ──
-  const openEditTask = (task) => {
+  const openEditTask = useCallback((task) => {
     if (!canEditTask(task)) {
       Alert.alert('Access Denied', 'You do not have permission to edit this task.');
       return;
@@ -270,7 +412,7 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     setEditAssigneeId(task.assigned_to || currentUserId);
     setEditAssigneeName(task.assigned_to_name || currentUserName);
     setEditModalVisible(true);
-  };
+  }, [canEditTask, currentUserId, currentUserName]);
 
   // ── On Clicking Submit in Edit Modal: Trigger Confirmation Dialog ──
   const handleReviewUpdateTask = () => {
@@ -302,7 +444,8 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     if (res.success && res.task) {
       setConfirmModalVisible(false);
       setEditModalVisible(false);
-      await loadTasks();
+      tasksCacheRef.current = {};
+      await loadTasks(true);
       Alert.alert('Updated', `Task "${res.task.title}" updated successfully.`);
     } else {
       setConfirmModalVisible(false);
@@ -315,10 +458,11 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
   };
 
   // ── Mark Task Completed ──
-  const handleCompleteTask = async (task) => {
+  const handleCompleteTask = useCallback(async (task) => {
     try {
       const res = await api.updateTask(task.id, { status: 'completed' });
       if (res.success) {
+        tasksCacheRef.current = {};
         setTasks((prev) =>
           prev.map((t) => (t.id === task.id ? { ...t, status: 'completed' } : t))
         );
@@ -328,10 +472,10 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     } catch (e) {
       Alert.alert('Error', 'Network error completing task.');
     }
-  };
+  }, []);
 
   // ── Delete Task with confirmation ──
-  const handleDeleteTask = (task) => {
+  const handleDeleteTask = useCallback((task) => {
     if ((task?.status || '').toLowerCase() === 'completed') {
       Alert.alert('Cannot Delete', 'Completed tasks cannot be deleted.');
       return;
@@ -351,6 +495,7 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
           onPress: async () => {
             const res = await api.deleteTask(task.id);
             if (res.success) {
+              tasksCacheRef.current = {};
               setTasks((prev) => prev.filter((t) => t.id !== task.id));
               Alert.alert('Deleted', 'Task has been deleted.');
             } else {
@@ -360,15 +505,22 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
         },
       ]
     );
-  };
+  }, [canEditTask]);
 
-  const getPriorityInfo = (p = 'medium') => {
-    return PRIORITIES.find((x) => x.id === String(p || 'medium').trim().toLowerCase()) || PRIORITIES[1];
-  };
+  const renderTaskItem = useCallback(
+    ({ item }) => (
+      <TaskCard
+        task={item}
+        canEdit={canEditTask(item)}
+        onComplete={handleCompleteTask}
+        onEdit={openEditTask}
+        onDelete={handleDeleteTask}
+      />
+    ),
+    [canEditTask, handleCompleteTask, openEditTask, handleDeleteTask]
+  );
 
-  const getStatusInfo = (s = 'pending') => {
-    return STATUSES.find((x) => x.id === normalizeTaskStatus(s)) || STATUSES[0];
-  };
+  const keyExtractor = useCallback((item, idx) => String(item.id || idx), []);
 
   return (
     <View style={styles.container}>
@@ -448,10 +600,10 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsRow}>
           {[
-            { id: 'all', label: `All (${tasks.length})` },
+            { id: 'all', label: `All (${statusCounts.all})` },
             ...STATUSES.map(({ id, label }) => ({
               id,
-              label: `${label} (${tasks.filter((t) => normalizeTaskStatus(t.status) === id).length})`,
+              label: `${label} (${statusCounts[id] || 0})`,
             })),
           ].map((tab) => {
             const isActive = activeFilter === tab.id;
@@ -470,22 +622,28 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
         </ScrollView>
       </View>
 
-      {/* ── Task List ── */}
+      {/* ── Task List (Virtualized FlatList to prevent Android UI hang on large lists) ── */}
       {loading ? (
         <View style={styles.centered}>
           <ActivityIndicator size="large" color="#2563EB" />
           <Text style={styles.loadingText}>Fetching tasks...</Text>
         </View>
       ) : (
-        <ScrollView
+        <FlatList
           style={styles.taskListContainer}
           contentContainerStyle={styles.taskListContent}
+          data={filteredTasks}
+          renderItem={renderTaskItem}
+          keyExtractor={keyExtractor}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS !== 'web'}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#2563EB']} />
           }
-        >
-          {filteredTasks.length === 0 ? (
+          ListEmptyComponent={
             <View style={styles.emptyState}>
               <View style={styles.emptyIconCircle}>
                 <Feather name="clipboard" size={28} color="#94A3B8" />
@@ -504,102 +662,8 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
                 <Text style={styles.emptyCreateBtnText}>Create Task</Text>
               </TouchableOpacity>
             </View>
-          ) : (
-            filteredTasks.map((task) => {
-              const priority = getPriorityInfo(task.priority);
-              const status = getStatusInfo(task.status);
-              const isCompleted = normalizeTaskStatus(task.status) === 'completed';
-              const canEdit = canEditTask(task);
-
-              return (
-                <View key={task.id} style={styles.taskCard}>
-                  {/* Card Header */}
-                  <View style={styles.cardHeaderRow}>
-                    <View style={styles.codeBadge}>
-                      <Text style={styles.codeBadgeText}>{task.code || 'TSK'}</Text>
-                    </View>
-                    <View style={styles.badgesGroup}>
-                      <View style={[styles.pillBadge, { backgroundColor: priority.bg }]}>
-                        <Text style={[styles.pillBadgeText, { color: priority.color }]}>
-                          {priority.label}
-                        </Text>
-                      </View>
-                      <View style={[styles.pillBadge, { backgroundColor: status.bg }]}>
-                        <Text style={[styles.pillBadgeText, { color: status.color }]}>
-                          {status.label}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* Title & Description */}
-                  <Text style={styles.taskTitle}>{task.title}</Text>
-                  {task.description ? (
-                    <Text style={styles.taskDesc} numberOfLines={2}>
-                      {task.description}
-                    </Text>
-                  ) : null}
-
-                  {/* Metadata Row */}
-                  <View style={styles.metaRow}>
-                    <View style={styles.metaItem}>
-                      <Feather name="user" size={12} color="#64748B" style={{ marginRight: 4 }} />
-                      <Text style={styles.metaText} numberOfLines={1}>
-                        {task.assigned_to_name || 'Assigned User'}
-                      </Text>
-                    </View>
-                    {task.due_date ? (
-                      <View style={styles.metaItem}>
-                        <Feather name="calendar" size={12} color="#64748B" style={{ marginRight: 4 }} />
-                        <Text style={styles.metaText}>
-                          Due: {task.due_date.split('T')[0]}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {/* Actions Row */}
-                  <View style={styles.cardActionsRow}>
-                    {!isCompleted && (
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        style={[styles.taskActionBtn, styles.btnComplete]}
-                        onPress={() => handleCompleteTask(task)}
-                      >
-                        <Feather name="check" size={12} color="#2563EB" style={{ marginRight: 4 }} />
-                        <Text style={[styles.taskActionText, { color: '#2563EB' }]}>Complete</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {/* Edit Option: ONLY Displayed if Authorized */}
-                    {canEdit && (
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        style={[styles.taskActionBtn, styles.btnEdit]}
-                        onPress={() => openEditTask(task)}
-                      >
-                        <Feather name="edit-2" size={12} color="#0284C7" style={{ marginRight: 4 }} />
-                        <Text style={[styles.taskActionText, { color: '#0284C7' }]}>Edit</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {/* Delete Option: ONLY Displayed if Authorized and Task NOT Completed */}
-                    {canEdit && !isCompleted && (
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        style={[styles.taskActionBtn, styles.btnDelete]}
-                        onPress={() => handleDeleteTask(task)}
-                      >
-                        <Feather name="trash-2" size={12} color="#EF4444" style={{ marginRight: 4 }} />
-                        <Text style={[styles.taskActionText, { color: '#EF4444' }]}>Delete</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+          }
+        />
       )}
 
       {/* ── TASK CREATION MODAL (Add Task for Me / Add Task) ── */}

@@ -21,6 +21,22 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { COLORS } from '../theme/colors';
 import { api } from '../services/api';
+import PdfViewer from '../components/PdfViewer';
+
+let FileSystem = null;
+let Sharing = null;
+if (Platform.OS !== 'web') {
+  try {
+    FileSystem = require('expo-file-system/legacy');
+  } catch {
+    FileSystem = null;
+  }
+  try {
+    Sharing = require('expo-sharing');
+  } catch {
+    Sharing = null;
+  }
+}
 
 const SCOPES = [
   { id: 'all', label: 'All Files', icon: 'layers' },
@@ -136,6 +152,8 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
   const [editContent, setEditContent] = useState('');
   const [editName, setEditName] = useState('');
   const [imageDataUrl, setImageDataUrl] = useState(null);
+  const [pdfDataUrl, setPdfDataUrl] = useState(null);
+  const [downloadingExternal, setDownloadingExternal] = useState(false);
   const [officePreview, setOfficePreview] = useState(null);
   const [sheetIndex, setSheetIndex] = useState(0);
   const [savingFile, setSavingFile] = useState(false);
@@ -452,6 +470,7 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
     setEditName(item.name || '');
     setEditContent('');
     setImageDataUrl(null);
+    setPdfDataUrl(null);
     setOfficePreview(null);
     setSheetIndex(0);
     setViewerVisible(true);
@@ -468,6 +487,13 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
       const imgRes = await api.fetchFileAsDataUrl(fullItem.id);
       if (imgRes.success && imgRes.dataUrl) {
         setImageDataUrl(imgRes.dataUrl);
+      }
+    } else if (kind === 'pdf') {
+      const pdfRes = await api.fetchFileAsDataUrl(fullItem.id);
+      if (pdfRes.success && pdfRes.dataUrl) {
+        setPdfDataUrl(pdfRes.dataUrl);
+      } else {
+        Alert.alert('PDF Load Failed', pdfRes.error || 'Could not load PDF file.');
       }
     } else if (kind === 'docx' || kind === 'spreadsheet') {
       const docRes = await api.previewOfficeFile(fullItem.id);
@@ -496,12 +522,64 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
     }
   };
 
-  const handleOpenExternalDownload = (item) => {
-    if (!item) return;
-    const url = item.file_url || api.getFileDownloadUrl(item.id, true);
-    Linking.openURL(url).catch(() =>
-      Alert.alert('Download', 'Unable to open this file externally.')
-    );
+  const handleOpenExternalDownload = async (item) => {
+    if (!item || downloadingExternal) return;
+
+    if (Platform.OS === 'web') {
+      setDownloadingExternal(true);
+      try {
+        const res = await api.fetchFileAsDataUrl(item.id);
+        if (res.success && res.dataUrl) {
+          const link = document.createElement('a');
+          link.href = res.dataUrl;
+          link.download = item.name || 'file';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } else {
+          Alert.alert('Download Failed', res.error || 'Could not download file.');
+        }
+      } catch (err) {
+        Alert.alert('Download Failed', err?.message || 'Unable to download file.');
+      } finally {
+        setDownloadingExternal(false);
+      }
+      return;
+    }
+
+    // Native (Android / iOS): download with Authorization Bearer header into app cache & open/share
+    if (!FileSystem?.downloadAsync || !Sharing?.shareAsync) {
+      Alert.alert(
+        'Rebuild Required',
+        'External PDF opening requires the latest APK build with file-system & sharing support.'
+      );
+      return;
+    }
+
+    setDownloadingExternal(true);
+    try {
+      const safeName = (item.name || `file_${item.id}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const targetUri = `${FileSystem.cacheDirectory}${safeName}`;
+      const dlUrl = api.getFileDownloadUrl(item.id, false);
+      const headers = api.token ? { Authorization: `Bearer ${api.token}` } : {};
+      const dlRes = await FileSystem.downloadAsync(dlUrl, targetUri, { headers });
+      if (!dlRes || dlRes.status >= 400) {
+        throw new Error(`Download failed (HTTP ${dlRes?.status || 'unknown'})`);
+      }
+      const canShare = await Sharing.isAvailableAsync();
+      if (!canShare) {
+        Alert.alert('Downloaded', `Saved to: ${dlRes.uri}`);
+        return;
+      }
+      await Sharing.shareAsync(dlRes.uri, {
+        mimeType: item.mime_type || 'application/pdf',
+        dialogTitle: item.name || 'Open File',
+      });
+    } catch (err) {
+      Alert.alert('Open Failed', err?.message || 'Unable to open or share this file.');
+    } finally {
+      setDownloadingExternal(false);
+    }
   };
 
   // ── Rename / Share / Delete ────────────────────────────────────────────────
@@ -1376,8 +1454,13 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
             <TouchableOpacity
               style={styles.viewerDlBtn}
               onPress={() => handleOpenExternalDownload(activeFile)}
+              disabled={downloadingExternal}
             >
-              <Feather name="external-link" size={16} color="#FFFFFF" />
+              {downloadingExternal ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Feather name="external-link" size={16} color="#FFFFFF" />
+              )}
             </TouchableOpacity>
           </View>
 
@@ -1429,6 +1512,12 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
                 resizeMode="contain"
               />
             </View>
+          ) : activeKind === 'pdf' ? (
+            <PdfViewer
+              pdfDataUrl={pdfDataUrl}
+              fileName={activeFile?.name}
+              onOpenExternal={() => handleOpenExternalDownload(activeFile)}
+            />
           ) : activeKind === 'docx' && officePreview ? (
             <ScrollView style={styles.docPreviewScroll} contentContainerStyle={{ padding: 16 }}>
               {(officePreview.paragraphs || []).map((p, idx) => (
