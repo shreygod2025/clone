@@ -17,15 +17,15 @@ function buildPdfHtml(base64Payload) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: #0f172a; font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 10px 8px 28px; }
-    #status { color: #cbd5e1; font-size: 13px; text-align: center; padding: 18px 12px; }
+    body { background: #0f172a; font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 8px 6px 64px; }
+    #status { color: #cbd5e1; font-size: 12px; text-align: center; padding: 8px 10px 10px; }
     #pages { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-    canvas { width: 100%; max-width: 900px; height: auto; background: #ffffff; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+    canvas { width: 100%; max-width: 900px; height: auto; background: #ffffff; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
   </style>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
-  <div id="status">Rendering PDF...</div>
+  <div id="status">Loading PDF...</div>
   <div id="pages"></div>
   <script>
     (function () {
@@ -41,26 +41,37 @@ function buildPdfHtml(base64Payload) {
           bytes[i] = raw.charCodeAt(i);
         }
         if (!window.pdfjsLib) {
-          document.getElementById('status').innerText = 'PDF renderer unavailable offline. Tap "Open in PDF App" below.';
+          document.getElementById('status').innerText = 'PDF renderer unavailable offline. Tap Open / Share PDF below.';
           if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage('PDFJS_MISSING');
           return;
         }
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        pdfjsLib.getDocument({ data: bytes }).promise.then(function (pdf) {
-          document.getElementById('status').innerText = pdf.numPages + (pdf.numPages === 1 ? ' page' : ' pages');
+        pdfjsLib.getDocument({ data: bytes, disableAutoFetch: true, disableStream: true }).promise.then(function (pdf) {
+          var total = pdf.numPages;
           var container = document.getElementById('pages');
+          var statusEl = document.getElementById('status');
+          statusEl.innerText = total + (total === 1 ? ' page' : ' pages');
+
           var renderPage = function (num) {
-            if (num > pdf.numPages) return;
+            if (num > total) {
+              statusEl.innerText = total + (total === 1 ? ' page' : ' pages');
+              return;
+            }
             pdf.getPage(num).then(function (page) {
-              var scale = 1.8;
+              var baseVp = page.getViewport({ scale: 1 });
+              var targetWidth = Math.min((window.innerWidth || 360) * 1.4, 960);
+              var scale = Math.max(1.1, Math.min(1.6, targetWidth / (baseVp.width || 600)));
               var viewport = page.getViewport({ scale: scale });
               var canvas = document.createElement('canvas');
-              var ctx = canvas.getContext('2d');
+              var ctx = canvas.getContext('2d', { alpha: false });
               canvas.width = viewport.width;
               canvas.height = viewport.height;
               container.appendChild(canvas);
               page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
-                renderPage(num + 1);
+                if (num === 1 && total > 1) {
+                  statusEl.innerText = total + ' pages (rendering ' + num + '/' + total + ')';
+                }
+                setTimeout(function () { renderPage(num + 1); }, 16);
               });
             });
           };
@@ -114,6 +125,8 @@ export default function PdfViewer({ pdfDataUrl, fileName, onOpenExternal }) {
         style={{ flex: 1, backgroundColor: '#0F172A' }}
         javaScriptEnabled
         domStorageEnabled
+        cacheEnabled
+        cacheMode="LOAD_CACHE_ELSE_NETWORK"
         startInLoadingState
         renderLoading={() => (
           <View style={styles.loadingOverlay}>

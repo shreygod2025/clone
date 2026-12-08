@@ -146,6 +146,7 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
   const [shareSearch, setShareSearch] = useState('');
 
   // Viewer / Editor Modal
+  const previewCacheRef = useRef({});
   const [viewerVisible, setViewerVisible] = useState(false);
   const [activeFile, setActiveFile] = useState(null);
   const [viewerLoading, setViewerLoading] = useState(false);
@@ -466,6 +467,10 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
       return;
     }
 
+    const kindGuess = detectPreviewKind(item);
+    const cacheKey = `${item.id}:${item.updated_at || item.size_bytes || ''}`;
+    const cached = previewCacheRef.current[cacheKey];
+
     setActiveFile(item);
     setEditName(item.name || '');
     setEditContent('');
@@ -474,32 +479,71 @@ function FileManagementScreen({ user, onBackToChat, onLogout }) {
     setOfficePreview(null);
     setSheetIndex(0);
     setViewerVisible(true);
+
+    if (cached) {
+      if (cached.fullItem) {
+        setActiveFile(cached.fullItem);
+        setEditName(cached.fullItem.name || '');
+        setEditContent(cached.fullItem.text_content || '');
+      }
+      if (cached.imageDataUrl) setImageDataUrl(cached.imageDataUrl);
+      if (cached.pdfDataUrl) setPdfDataUrl(cached.pdfDataUrl);
+      if (cached.officePreview) setOfficePreview(cached.officePreview);
+      setViewerLoading(false);
+      // Fire read log silently in background
+      api.getFileItem(item.id).catch(() => {});
+      return;
+    }
+
     setViewerLoading(true);
 
-    const detailRes = await api.getFileItem(item.id);
-    const fullItem = detailRes.success ? detailRes.item : item;
+    // Fetch metadata + preview payload in parallel to cut wait time in half
+    const previewPromise =
+      kindGuess === 'image' || kindGuess === 'pdf'
+        ? api.fetchFileAsDataUrl(item.id, item.mime_type || (kindGuess === 'pdf' ? 'application/pdf' : 'image/jpeg'))
+        : kindGuess === 'docx' || kindGuess === 'spreadsheet'
+          ? api.previewOfficeFile(item.id)
+          : Promise.resolve(null);
+
+    const [detailRes, previewRes] = await Promise.all([
+      api.getFileItem(item.id),
+      previewPromise,
+    ]);
+
+    const fullItem = detailRes?.success ? detailRes.item : item;
     setActiveFile(fullItem);
     setEditName(fullItem.name || '');
     setEditContent(fullItem.text_content || '');
 
     const kind = detectPreviewKind(fullItem);
-    if (kind === 'image') {
-      const imgRes = await api.fetchFileAsDataUrl(fullItem.id);
-      if (imgRes.success && imgRes.dataUrl) {
-        setImageDataUrl(imgRes.dataUrl);
+    let finalRes = previewRes;
+    // Fallback if metadata revealed a different preview kind than initial guess
+    if (kind !== kindGuess) {
+      if (kind === 'image' || kind === 'pdf') {
+        finalRes = await api.fetchFileAsDataUrl(fullItem.id, fullItem.mime_type);
+      } else if (kind === 'docx' || kind === 'spreadsheet') {
+        finalRes = await api.previewOfficeFile(fullItem.id);
       }
+    }
+
+    const cacheEntry = { fullItem };
+    if (kind === 'image' && finalRes?.success && finalRes.dataUrl) {
+      setImageDataUrl(finalRes.dataUrl);
+      cacheEntry.imageDataUrl = finalRes.dataUrl;
     } else if (kind === 'pdf') {
-      const pdfRes = await api.fetchFileAsDataUrl(fullItem.id);
-      if (pdfRes.success && pdfRes.dataUrl) {
-        setPdfDataUrl(pdfRes.dataUrl);
+      if (finalRes?.success && finalRes.dataUrl) {
+        setPdfDataUrl(finalRes.dataUrl);
+        cacheEntry.pdfDataUrl = finalRes.dataUrl;
       } else {
-        Alert.alert('PDF Load Failed', pdfRes.error || 'Could not load PDF file.');
+        Alert.alert('PDF Load Failed', finalRes?.error || 'Could not load PDF file.');
       }
-    } else if (kind === 'docx' || kind === 'spreadsheet') {
-      const docRes = await api.previewOfficeFile(fullItem.id);
-      if (docRes.success && docRes.preview) {
-        setOfficePreview(docRes.preview);
-      }
+    } else if ((kind === 'docx' || kind === 'spreadsheet') && finalRes?.success && finalRes.preview) {
+      setOfficePreview(finalRes.preview);
+      cacheEntry.officePreview = finalRes.preview;
+    }
+
+    if (kind !== 'text') {
+      previewCacheRef.current[cacheKey] = cacheEntry;
     }
 
     setViewerLoading(false);

@@ -128,6 +128,41 @@ const getInitials = (name) => {
 const getProductLabel = (pid) =>
   OLL_PRODUCTS.find((p) => p.id === pid)?.label || pid;
 
+const dayKey = (iso) => (iso ? String(iso).slice(0, 10) : '');
+
+const formatDayHeading = (iso) => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleDateString('en-IN', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return iso;
+  }
+};
+
+const formatMonthDisplay = (ym) => {
+  if (!ym || !ym.includes('-')) return ym;
+  const [y, m] = ym.split('-').map(Number);
+  try {
+    return new Date(y, m - 1, 1).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+  } catch {
+    return ym;
+  }
+};
+
+const shiftMonthIso = (ym, delta) => {
+  const [y, m] = (ym || new Date().toISOString().slice(0, 7)).split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
 // Safe GPS coordinate capture + Nominatim reverse geocode (works on web and compatible RN runtimes)
 async function captureGpsLocation() {
   const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
@@ -397,8 +432,15 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
   const currentUserId = user?.id || user?.user_id || user?._id || null;
   const currentUserName = user?.name || user?.full_name || user?.email || 'Field Member';
   const currentUserEmail = user?.email || '';
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
 
-  // Strict user-level filter so the logged-in user ONLY ever sees their own field visits
+  // Reports & Calendar filters matching Web-Admin (AdminFieldReports.jsx)
+  const [monthFilter, setMonthFilter] = useState(() => new Date().toISOString().slice(0, 7));
+  const [userFilter, setUserFilter] = useState('all');
+  const [expandedDays, setExpandedDays] = useState({});
+  const [selectedCalDay, setSelectedCalDay] = useState(null);
+
+  // Strict user-level filter for "My Field Day" (and permissions check)
   const isOwnReport = useCallback(
     (r) => {
       if (!r) return false;
@@ -413,22 +455,19 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     [currentUserId, currentUserEmail]
   );
 
-  const currentMonthLabel = useMemo(() => {
-    try {
-      return new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-    } catch {
-      return 'This Month';
-    }
-  }, []);
+  const canDeleteReport = useCallback(
+    (r) => isAdmin || isOwnReport(r),
+    [isAdmin, isOwnReport]
+  );
 
   const loadReports = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await api.fetchFieldReports(currentUserId);
+      const res = await api.fetchFieldReports();
       if (res.success && Array.isArray(res.reports)) {
-        const ownReports = res.reports.filter(isOwnReport);
-        setReports(ownReports);
-        const openReport = ownReports.find((r) => !r.check_out);
+        setReports(res.reports);
+        const mine = res.reports.filter(isOwnReport);
+        const openReport = mine.find((r) => !r.check_out);
         setActiveReport(openReport || null);
       }
     } catch (err) {
@@ -437,7 +476,162 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [currentUserId, isOwnReport]);
+  }, [isOwnReport]);
+
+  // Derived Reports & Calendar memos matching Web-Admin
+  const teamUsers = useMemo(
+    () => [
+      ...new Map(
+        reports.map((r) => [
+          r.user_id,
+          { id: r.user_id, name: r.user_name || r.user_email || 'Team Member' },
+        ])
+      ).values(),
+    ],
+    [reports]
+  );
+
+  const filteredReports = useMemo(
+    () =>
+      reports.filter((r) => {
+        const key = dayKey(r.check_in?.at || r.created_at);
+        if (!key.startsWith(monthFilter)) return false;
+        if (userFilter !== 'all' && r.user_id !== userFilter) return false;
+        return true;
+      }),
+    [reports, monthFilter, userFilter]
+  );
+
+  const groupedByDay = useMemo(() => {
+    const byDay = {};
+    filteredReports.forEach((r) => {
+      const d = dayKey(r.check_in?.at || r.created_at);
+      (byDay[d] = byDay[d] || []).push(r);
+    });
+    return Object.entries(byDay).sort(([a], [b]) => b.localeCompare(a));
+  }, [filteredReports]);
+
+  const groupedByUser = useMemo(() => {
+    const byUser = {};
+    filteredReports.forEach((r) => {
+      const uid = r.user_id || 'unknown';
+      const name = r.user_name || r.user_email || 'Unknown user';
+      if (!byUser[uid]) byUser[uid] = { uid, name, reports: [] };
+      byUser[uid].reports.push(r);
+    });
+    const arr = Object.values(byUser).map((u) => {
+      const daysSet = new Set();
+      let visits = 0;
+      let entries = 0;
+      let interested = 0;
+      let km = 0;
+      const byDay = {};
+      u.reports.forEach((r) => {
+        const d = dayKey(r.check_in?.at || r.created_at);
+        daysSet.add(d);
+        km += Number(r.distance_km || 0);
+        (r.school_visits || []).forEach((v) => {
+          visits += 1;
+          if (v.got_entry === 'yes') entries += 1;
+          if (v.lead_interested === 'yes') interested += 1;
+        });
+        (byDay[d] = byDay[d] || []).push(r);
+      });
+      return {
+        ...u,
+        kpis: {
+          days: daysSet.size,
+          visits,
+          entries,
+          interested,
+          km: Math.round(km * 100) / 100,
+        },
+        days: Object.entries(byDay).sort(([a], [b]) => b.localeCompare(a)),
+      };
+    });
+    arr.sort((a, b) => b.kpis.visits - a.kpis.visits || a.name.localeCompare(b.name));
+    return arr;
+  }, [filteredReports]);
+
+  const kpis = useMemo(() => {
+    const daysSet = new Set();
+    let visits = 0;
+    let entries = 0;
+    let interested = 0;
+    let km = 0;
+    filteredReports.forEach((r) => {
+      daysSet.add(dayKey(r.check_in?.at || r.created_at));
+      km += Number(r.distance_km || 0);
+      (r.school_visits || []).forEach((v) => {
+        visits += 1;
+        if (v.got_entry === 'yes') entries += 1;
+        if (v.lead_interested === 'yes') interested += 1;
+      });
+    });
+    return {
+      days: daysSet.size,
+      visits,
+      entries,
+      interested,
+      km: Math.round(km * 100) / 100,
+    };
+  }, [filteredReports]);
+
+  const calendarCells = useMemo(() => {
+    const [y, m] = monthFilter.split('-').map(Number);
+    const firstDay = new Date(y, m - 1, 1);
+    const lastDate = new Date(y, m, 0).getDate();
+    const startCol = (firstDay.getDay() + 6) % 7; // Mon-first matching Web-Admin
+    const byDay = {};
+    filteredReports.forEach((r) => {
+      const d = dayKey(r.check_in?.at || r.created_at);
+      if (!d.startsWith(monthFilter)) return;
+      (byDay[d] = byDay[d] || []).push(r);
+    });
+    const cells = [];
+    for (let i = 0; i < startCol; i += 1) cells.push({ empty: true, key: `e-${i}` });
+    for (let d = 1; d <= lastDate; d += 1) {
+      const dk = `${monthFilter}-${String(d).padStart(2, '0')}`;
+      const dayReports = byDay[dk] || [];
+      const visits = dayReports.reduce((n, r) => n + (r.school_visits?.length || 0), 0);
+      const userInitials = [
+        ...new Set(dayReports.map((r) => r.user_name).filter(Boolean)),
+      ]
+        .slice(0, 3)
+        .map((name) => getInitials(name));
+      cells.push({ empty: false, key: dk, dk, d, dayReports, visits, userInitials });
+    }
+    return cells;
+  }, [monthFilter, filteredReports]);
+
+  const handleDeleteCheckin = (r) => {
+    if (!canDeleteReport(r)) {
+      Alert.alert('Access Denied', 'You can only delete your own check-ins.');
+      return;
+    }
+    Alert.alert(
+      'Delete Check-In',
+      `Delete the entire check-in session${r.user_name ? ` by ${r.user_name}` : ''}? All ${
+        r.school_visits?.length || 0
+      } school visit(s) will be removed.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const res = await api.deleteFieldReport(r.id);
+            if (res.success) {
+              setReports((prev) => prev.filter((item) => item.id !== r.id));
+              if (activeReport?.id === r.id) setActiveReport(null);
+            } else {
+              Alert.alert('Error', res.error || 'Failed to delete check-in');
+            }
+          },
+        },
+      ]
+    );
+  };
 
   useEffect(() => {
     loadReports();
@@ -1148,7 +1342,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
             <Ionicons name="location" size={17} color="#2563EB" />
           </View>
           <View style={{ marginLeft: 8 }}>
-            <Text style={styles.headerTitle}>My Field Visits</Text>
+            <Text style={styles.headerTitle}>Field Reports</Text>
             <Text style={styles.headerSubtitle}>{currentUserName}</Text>
           </View>
         </View>
@@ -1166,7 +1360,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
         </View>
       </View>
 
-      {/* Sub-Tabs Nav: strictly the user's own field visit sections */}
+      {/* Sub-Tabs Nav matching Web-Admin: My Field Day | Reports | Calendar */}
       <View style={styles.subTabsContainer}>
         <TouchableOpacity
           activeOpacity={0.8}
@@ -1207,7 +1401,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
               subTab === 'reports' && styles.subTabLabelActive,
             ]}
           >
-            My Reports
+            Reports
           </Text>
           {reports.length > 0 ? (
             <View style={styles.countBadge}>
@@ -1233,7 +1427,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
               subTab === 'calendar' && styles.subTabLabelActive,
             ]}
           >
-            My Calendar
+            Calendar
           </Text>
         </TouchableOpacity>
       </View>
@@ -1400,211 +1594,390 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
             </View>
           )}
 
-          {/* TAB 2: MY REPORTS HISTORY (strictly own reports) */}
-          {subTab === 'reports' && (
+          {/* TAB 2 & TAB 3: REPORTS & CALENDAR (matching Web-Admin) */}
+          {(subTab === 'reports' || subTab === 'calendar') && (
             <View style={styles.tabContentWrapper}>
-              <View style={styles.historyHeaderRow}>
-                <Text style={styles.sectionHeading}>My Field Reports ({reports.length})</Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  style={styles.refreshBtn}
-                  onPress={loadReports}
-                >
-                  <Feather name="refresh-cw" size={13} color="#2563EB" style={{ marginRight: 4 }} />
-                  <Text style={styles.refreshBtnText}>Refresh</Text>
-                </TouchableOpacity>
-              </View>
-
-              {reports.length === 0 ? (
-                <View style={styles.emptyVisitsBox}>
-                  <Ionicons name="folder-open-outline" size={38} color="#94A3B8" />
-                  <Text style={styles.emptyVisitsTitle}>No Field Reports Yet</Text>
-                  <Text style={styles.emptyVisitsSub}>
-                    Start your first field day on the "My Field Day" tab.
-                  </Text>
+              {/* Month & Team Member Filters */}
+              <View style={styles.filtersBarCard}>
+                <View style={styles.monthFilterRow}>
+                  <Text style={styles.filterMiniLabel}>MONTH</Text>
+                  <View style={styles.monthStepper}>
+                    <TouchableOpacity
+                      style={styles.monthStepBtn}
+                      onPress={() => {
+                        setMonthFilter((m) => shiftMonthIso(m, -1));
+                        setSelectedCalDay(null);
+                      }}
+                    >
+                      <Feather name="chevron-left" size={16} color="#182858" />
+                    </TouchableOpacity>
+                    <Text style={styles.monthStepValue}>
+                      {formatMonthDisplay(monthFilter)}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.monthStepBtn}
+                      onPress={() => {
+                        setMonthFilter((m) => shiftMonthIso(m, 1));
+                        setSelectedCalDay(null);
+                      }}
+                    >
+                      <Feather name="chevron-right" size={16} color="#182858" />
+                    </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity style={styles.refreshBtn} onPress={loadReports}>
+                    <Feather name="refresh-cw" size={12} color="#2563EB" />
+                  </TouchableOpacity>
                 </View>
-              ) : (
-                reports.map((item) => {
-                  const isClosed = Boolean(item.check_out);
-                  const visitsCount = item.school_visits?.length || 0;
 
-                  return (
-                    <View key={item.id} style={styles.reportHistoryCard}>
-                      <View style={styles.reportTopRow}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                          <View style={styles.attachedAvatar}>
-                            <Text style={styles.attachedAvatarText}>
-                              {getInitials(item.user_name || currentUserName)}
-                            </Text>
-                          </View>
-                          <View style={{ marginLeft: 9 }}>
-                            <Text style={styles.reportUserName}>
-                              {item.user_name || currentUserName}
-                            </Text>
-                            <Text style={styles.reportDateText}>
-                              {formatDate(item.created_at)} • {formatTime(item.check_in?.at)}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <View
+                {teamUsers.length > 1 && (
+                  <View style={{ marginTop: 10 }}>
+                    <Text style={styles.filterMiniLabel}>TEAM MEMBER</Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={{ marginTop: 4 }}
+                    >
+                      <TouchableOpacity
+                        style={[
+                          styles.memberFilterPill,
+                          userFilter === 'all' && styles.memberFilterPillActive,
+                        ]}
+                        onPress={() => setUserFilter('all')}
+                      >
+                        <Text
                           style={[
-                            styles.reportStatusBadge,
-                            isClosed ? styles.statusBadgeClosed : styles.statusBadgeOpen,
+                            styles.memberFilterText,
+                            userFilter === 'all' && styles.memberFilterTextActive,
                           ]}
                         >
-                          <Text
+                          All ({teamUsers.length})
+                        </Text>
+                      </TouchableOpacity>
+                      {teamUsers.map((u) => {
+                        const active = userFilter === u.id;
+                        return (
+                          <TouchableOpacity
+                            key={u.id}
                             style={[
-                              styles.reportStatusText,
-                              isClosed ? styles.statusTextClosed : styles.statusTextOpen,
+                              styles.memberFilterPill,
+                              active && styles.memberFilterPillActive,
                             ]}
+                            onPress={() => setUserFilter(u.id)}
                           >
-                            {isClosed ? 'Completed' : 'Active'}
-                          </Text>
-                        </View>
-                      </View>
+                            <Text
+                              style={[
+                                styles.memberFilterText,
+                                active && styles.memberFilterTextActive,
+                              ]}
+                            >
+                              {u.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
+              </View>
 
-                      <View style={styles.reportMetricsStrip}>
-                        <View style={styles.reportMetricCell}>
-                          <Text style={styles.reportMetricNum}>{visitsCount}</Text>
-                          <Text style={styles.reportMetricLabel}>Visits</Text>
-                        </View>
-                        <View style={styles.reportMetricDivider} />
-                        <View style={styles.reportMetricCell}>
-                          <Text style={styles.reportMetricNum}>
-                            {item.distance_km ? `${item.distance_km} km` : '0.0 km'}
-                          </Text>
-                          <Text style={styles.reportMetricLabel}>Distance</Text>
-                        </View>
-                        <View style={styles.reportMetricDivider} />
-                        <View style={styles.reportMetricCell}>
-                          <Text style={styles.reportMetricNum}>
-                            {item.school_visits?.filter((v) => v.lead_interested === 'yes').length || 0}
-                          </Text>
-                          <Text style={styles.reportMetricLabel}>Interested</Text>
-                        </View>
-                      </View>
+              {/* 5 KPI Cards matching Web-Admin */}
+              <View style={styles.kpiStripGrid}>
+                {[
+                  { label: 'Days on Field', val: kpis.days, bg: '#182858' },
+                  { label: 'Schools Visited', val: kpis.visits, bg: '#2563EB' },
+                  { label: 'Entries Gained', val: kpis.entries, bg: '#4338CA' },
+                  { label: 'Interested', val: kpis.interested, bg: '#D97706' },
+                  { label: 'Distance (km)', val: kpis.km, bg: '#C82020' },
+                ].map((c) => (
+                  <View key={c.label} style={[styles.kpiMiniCard, { backgroundColor: c.bg }]}>
+                    <Text style={styles.kpiMiniLabel}>{c.label}</Text>
+                    <Text style={styles.kpiMiniVal}>{c.val}</Text>
+                  </View>
+                ))}
+              </View>
 
-                      {item.check_in?.photo_url ? (
-                        <View style={{ marginTop: 10 }}>
-                          <PhotoCardWithUserAttached
-                            photoUrl={item.check_in.photo_url}
-                            userName={item.user_name || currentUserName}
-                            userEmail={item.user_email || currentUserEmail}
-                            timestamp={item.check_in.at}
-                            locationLabel={item.check_in.location_label}
-                            notes={item.check_in.notes}
-                            tagLabel="Check-In Photo"
-                            onPressImage={() =>
-                              setPreviewImageModal({
-                                visible: true,
-                                url: item.check_in.photo_url,
-                                title: `Check-In • ${formatDate(item.created_at)}`,
-                              })
-                            }
-                          />
-                        </View>
-                      ) : null}
+              {subTab === 'calendar' ? (
+                <View style={styles.calendarCard}>
+                  <View style={styles.calWeekRow}>
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => (
+                      <Text key={w} style={styles.calWeekHeader}>
+                        {w}
+                      </Text>
+                    ))}
+                  </View>
+                  <View style={styles.calGrid}>
+                    {calendarCells.map((c) =>
+                      c.empty ? (
+                        <View key={c.key} style={styles.calCellEmpty} />
+                      ) : (
+                        <TouchableOpacity
+                          key={c.key}
+                          activeOpacity={0.75}
+                          style={[
+                            styles.calCell,
+                            c.dayReports.length > 0 && styles.calCellHasVisits,
+                            selectedCalDay === c.dk && styles.calCellSelected,
+                          ]}
+                          onPress={() =>
+                            setSelectedCalDay((prev) => (prev === c.dk ? null : c.dk))
+                          }
+                        >
+                          <Text style={styles.calCellDayNum}>{c.d}</Text>
+                          {c.dayReports.length > 0 && (
+                            <View style={styles.calCellFooter}>
+                              <Text style={styles.calVisitsCount} numberOfLines={1}>
+                                {c.visits}v
+                              </Text>
+                              <View style={styles.calDotsRow}>
+                                {c.userInitials.map((ini, idx) => (
+                                  <View key={idx} style={styles.calUserDot}>
+                                    <Text style={styles.calUserDotText}>{ini}</Text>
+                                  </View>
+                                ))}
+                              </View>
+                            </View>
+                          )}
+                        </TouchableOpacity>
+                      )
+                    )}
+                  </View>
 
-                      {visitsCount > 0 && (
-                        <View style={styles.historyVisitsList}>
-                          <Text style={styles.historyVisitsTitle}>Schools Visited:</Text>
-                          <View style={styles.historyVisitsChipsRow}>
-                            {item.school_visits.map((sv, sIdx) => (
-                              <TouchableOpacity
-                                key={sv.id || sIdx}
-                                style={styles.historySchoolChip}
-                                onPress={() =>
-                                  setViewVisitModal({
-                                    visible: true,
-                                    reportId: item.id,
-                                    visit: sv,
-                                  })
-                                }
-                              >
-                                <Ionicons
-                                  name="school"
-                                  size={11}
-                                  color="#2563EB"
-                                  style={{ marginRight: 4 }}
-                                />
-                                <Text style={styles.historySchoolChipText}>{sv.school_name}</Text>
-                              </TouchableOpacity>
-                            ))}
+                  {selectedCalDay && (
+                    <View style={styles.selectedDayPanel}>
+                      <Text style={styles.agendaHeading}>
+                        {formatDayHeading(selectedCalDay)}
+                      </Text>
+                      {filteredReports
+                        .filter((r) => dayKey(r.check_in?.at || r.created_at) === selectedCalDay)
+                        .map((r) => (
+                          <View key={r.id} style={styles.dayReportBlock}>
+                            <View style={styles.dayReportUserRow}>
+                              <Feather name="user" size={13} color="#182858" style={{ marginRight: 5 }} />
+                              <Text style={styles.reportUserName}>{r.user_name || currentUserName}</Text>
+                              <Text style={styles.reportDateText}>
+                                {' '}
+                                • since {formatTime(r.check_in?.at)}
+                              </Text>
+                            </View>
+                            {(r.school_visits || []).length === 0 ? (
+                              <Text style={styles.emptyVisitsSub}>No visits logged in this session.</Text>
+                            ) : (
+                              r.school_visits.map((v, vIdx) => renderVisitCard(r.id, v, vIdx))
+                            )}
                           </View>
-                        </View>
-                      )}
+                        ))}
                     </View>
-                  );
-                })
-              )}
-            </View>
-          )}
-
-          {/* TAB 3: MY CALENDAR (strictly own activity) */}
-          {subTab === 'calendar' && (
-            <View style={styles.tabContentWrapper}>
-              <View style={styles.calendarCard}>
-                <View style={styles.calendarHeaderRow}>
-                  <Text style={styles.sectionHeading}>My Field Visits Calendar</Text>
-                  <View style={styles.currentMonthBadge}>
-                    <Text style={styles.currentMonthText}>{currentMonthLabel}</Text>
-                  </View>
-                </View>
-
-                <View style={styles.calendarStatsRow}>
-                  <View style={styles.calendarStatBox}>
-                    <Text style={styles.calendarStatNum}>{reports.length}</Text>
-                    <Text style={styles.calendarStatLabel}>Field Days</Text>
-                  </View>
-                  <View style={styles.calendarStatBox}>
-                    <Text style={styles.calendarStatNum}>
-                      {reports.reduce((acc, r) => acc + (r.school_visits?.length || 0), 0)}
-                    </Text>
-                    <Text style={styles.calendarStatLabel}>My Visits</Text>
-                  </View>
-                  <View style={styles.calendarStatBox}>
-                    <Text style={styles.calendarStatNum}>
-                      {reports.reduce((acc, r) => acc + Number(r.distance_km || 0), 0).toFixed(1)} km
-                    </Text>
-                    <Text style={styles.calendarStatLabel}>Distance</Text>
-                  </View>
-                </View>
-
-                <View style={styles.calendarAgendaList}>
-                  <Text style={styles.agendaHeading}>My Activity Timeline</Text>
-                  {reports.length === 0 ? (
-                    <Text style={styles.emptyVisitsSub}>No field visit days recorded yet.</Text>
-                  ) : (
-                    reports.slice(0, 10).map((r, i) => (
-                      <View key={r.id || i} style={styles.agendaItem}>
-                        <View style={styles.agendaDateBox}>
-                          <Text style={styles.agendaDateDay}>
-                            {new Date(r.created_at).getDate()}
-                          </Text>
-                          <Text style={styles.agendaDateMonth}>
-                            {new Date(r.created_at).toLocaleDateString('en-US', { month: 'short' })}
-                          </Text>
-                        </View>
-                        <View style={{ flex: 1, marginLeft: 12 }}>
-                          <Text style={styles.agendaItemTitle}>
-                            {formatDate(r.created_at)}
-                          </Text>
-                          <Text style={styles.agendaItemSub}>
-                            {r.school_visits?.length || 0} schools visited • {r.distance_km || 0} km
-                          </Text>
-                        </View>
-                        {r.check_in?.photo_url ? (
-                          <Image
-                            source={{ uri: r.check_in.photo_url }}
-                            style={styles.agendaThumbnail}
-                          />
-                        ) : null}
-                      </View>
-                    ))
                   )}
                 </View>
-              </View>
+              ) : filteredReports.length === 0 ? (
+                <View style={styles.emptyVisitsBox}>
+                  <Ionicons name="folder-open-outline" size={38} color="#94A3B8" />
+                  <Text style={styles.emptyVisitsTitle}>No Visits in This Window</Text>
+                  <Text style={styles.emptyVisitsSub}>
+                    No field reports found for {formatMonthDisplay(monthFilter)}.
+                  </Text>
+                </View>
+              ) : userFilter === 'all' && groupedByUser.length > 1 ? (
+                <View>
+                  {groupedByUser.map((u) => (
+                    <View key={u.uid} style={styles.userGroupBlock}>
+                      <View style={styles.userGroupHeader}>
+                        <View style={styles.userGroupAvatar}>
+                          <Text style={styles.userGroupAvatarText}>
+                            {getInitials(u.name)}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1, marginLeft: 10 }}>
+                          <Text style={styles.userGroupName}>{u.name}</Text>
+                          <Text style={styles.userGroupSub}>
+                            {u.kpis.days} day{u.kpis.days === 1 ? '' : 's'} • {u.reports.length} check-in
+                            {u.reports.length === 1 ? '' : 's'}
+                          </Text>
+                        </View>
+                        <View style={styles.userGroupBadge}>
+                          <Text style={styles.userGroupBadgeText}>{u.kpis.visits} visits</Text>
+                        </View>
+                      </View>
+
+                      <View style={{ padding: 10 }}>
+                        {u.days.map(([day, rows]) => {
+                          const expandKey = `${u.uid}-${day}`;
+                          const isOpen = !!expandedDays[expandKey];
+                          const dayVisits = rows.reduce(
+                            (n, r) => n + (r.school_visits?.length || 0),
+                            0
+                          );
+                          const dayKm = rows.reduce(
+                            (n, r) => n + Number(r.distance_km || 0),
+                            0
+                          );
+                          return (
+                            <View key={expandKey} style={styles.dayGroupCard}>
+                              <TouchableOpacity
+                                style={styles.dayGroupHeader}
+                                onPress={() =>
+                                  setExpandedDays((prev) => ({
+                                    ...prev,
+                                    [expandKey]: !prev[expandKey],
+                                  }))
+                                }
+                              >
+                                <Feather
+                                  name={isOpen ? 'chevron-down' : 'chevron-right'}
+                                  size={16}
+                                  color="#64748B"
+                                  style={{ marginRight: 6 }}
+                                />
+                                <View style={{ flex: 1 }}>
+                                  <Text style={styles.dayGroupDate}>
+                                    {formatDayHeading(day)}
+                                  </Text>
+                                  <Text style={styles.dayGroupMeta}>
+                                    {dayVisits} visits • {dayKm.toFixed(1)} km
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                              {isOpen && (
+                                <View style={styles.dayGroupBody}>
+                                  {rows.map((r) => (
+                                    <View key={r.id} style={styles.dayReportBlock}>
+                                      <View style={styles.dayReportUserRow}>
+                                        <Text style={styles.reportDateText}>
+                                          Since {formatTime(r.check_in?.at)} •{' '}
+                                          {r.check_out ? 'Closed' : 'Live'}
+                                        </Text>
+                                        {canDeleteReport(r) && (
+                                          <TouchableOpacity
+                                            onPress={() => handleDeleteCheckin(r)}
+                                            style={{ marginLeft: 'auto' }}
+                                          >
+                                            <Text style={styles.deleteCheckinText}>
+                                              Delete check-in
+                                            </Text>
+                                          </TouchableOpacity>
+                                        )}
+                                      </View>
+                                      {r.check_in?.photo_url ? (
+                                        <TouchableOpacity
+                                          onPress={() =>
+                                            setPreviewImageModal({
+                                              visible: true,
+                                              url: r.check_in.photo_url,
+                                              title: `Check-In • ${r.user_name || u.name}`,
+                                            })
+                                          }
+                                        >
+                                          <Image
+                                            source={{ uri: r.check_in.photo_url }}
+                                            style={styles.smallCheckinThumb}
+                                          />
+                                        </TouchableOpacity>
+                                      ) : null}
+                                      {(r.school_visits || []).length === 0 ? (
+                                        <Text style={styles.emptyVisitsSub}>
+                                          No visits logged in this session.
+                                        </Text>
+                                      ) : (
+                                        r.school_visits.map((v, vIdx) =>
+                                          renderVisitCard(r.id, v, vIdx)
+                                        )
+                                      )}
+                                    </View>
+                                  ))}
+                                </View>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View>
+                  {groupedByDay.map(([day, rows]) => {
+                    const isOpen = !!expandedDays[day];
+                    const dayVisits = rows.reduce(
+                      (n, r) => n + (r.school_visits?.length || 0),
+                      0
+                    );
+                    const dayKm = rows.reduce((n, r) => n + Number(r.distance_km || 0), 0);
+                    return (
+                      <View key={day} style={styles.dayGroupCard}>
+                        <TouchableOpacity
+                          style={styles.dayGroupHeader}
+                          onPress={() =>
+                            setExpandedDays((prev) => ({ ...prev, [day]: !prev[day] }))
+                          }
+                        >
+                          <Feather
+                            name={isOpen ? 'chevron-down' : 'chevron-right'}
+                            size={16}
+                            color="#64748B"
+                            style={{ marginRight: 6 }}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.dayGroupDate}>{formatDayHeading(day)}</Text>
+                            <Text style={styles.dayGroupMeta}>
+                              {dayVisits} visits • {dayKm.toFixed(1)} km
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                        {isOpen && (
+                          <View style={styles.dayGroupBody}>
+                            {rows.map((r) => (
+                              <View key={r.id} style={styles.dayReportBlock}>
+                                <View style={styles.dayReportUserRow}>
+                                  <Text style={styles.reportUserName}>
+                                    {r.user_name || currentUserName}
+                                  </Text>
+                                  <Text style={styles.reportDateText}>
+                                    {' '}
+                                    • since {formatTime(r.check_in?.at)}
+                                  </Text>
+                                  {canDeleteReport(r) && (
+                                    <TouchableOpacity
+                                      onPress={() => handleDeleteCheckin(r)}
+                                      style={{ marginLeft: 'auto' }}
+                                    >
+                                      <Text style={styles.deleteCheckinText}>Delete check-in</Text>
+                                    </TouchableOpacity>
+                                  )}
+                                </View>
+                                {r.check_in?.photo_url ? (
+                                  <TouchableOpacity
+                                    onPress={() =>
+                                      setPreviewImageModal({
+                                        visible: true,
+                                        url: r.check_in.photo_url,
+                                        title: `Check-In • ${r.user_name || currentUserName}`,
+                                      })
+                                    }
+                                  >
+                                    <Image
+                                      source={{ uri: r.check_in.photo_url }}
+                                      style={styles.smallCheckinThumb}
+                                    />
+                                  </TouchableOpacity>
+                                ) : null}
+                                {(r.school_visits || []).length === 0 ? (
+                                  <Text style={styles.emptyVisitsSub}>
+                                    No visits logged in this session.
+                                  </Text>
+                                ) : (
+                                  r.school_visits.map((v, vIdx) =>
+                                    renderVisitCard(r.id, v, vIdx)
+                                  )
+                                )}
+                              </View>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
             </View>
           )}
         </ScrollView>
@@ -3888,6 +4261,261 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     marginBottom: 4,
+  },
+
+  // ── Web-Admin matched Reports & Calendar styles ──────────────────────────
+  filtersBarCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginBottom: 12,
+  },
+  filterMiniLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.6,
+  },
+  monthFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  monthStepper: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  monthStepBtn: {
+    padding: 4,
+  },
+  monthStepValue: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  memberFilterPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+    marginRight: 6,
+  },
+  memberFilterPillActive: {
+    backgroundColor: '#182858',
+  },
+  memberFilterText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  memberFilterTextActive: {
+    color: '#FFFFFF',
+  },
+  kpiStripGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  kpiMiniCard: {
+    flexGrow: 1,
+    minWidth: '30%',
+    borderRadius: 10,
+    padding: 10,
+  },
+  kpiMiniLabel: {
+    fontSize: 10,
+    color: 'rgba(255,255,255,0.8)',
+    fontWeight: '600',
+  },
+  kpiMiniVal: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  calWeekRow: {
+    flexDirection: 'row',
+    marginBottom: 6,
+  },
+  calWeekHeader: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748B',
+    textTransform: 'uppercase',
+  },
+  calGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  calCellEmpty: {
+    width: '14.285%',
+    aspectRatio: 0.9,
+  },
+  calCell: {
+    width: '14.285%',
+    aspectRatio: 0.9,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 6,
+    padding: 3,
+    justifyContent: 'space-between',
+  },
+  calCellHasVisits: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  calCellSelected: {
+    borderColor: '#182858',
+    borderWidth: 2,
+  },
+  calCellDayNum: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  calCellFooter: {
+    alignItems: 'flex-start',
+  },
+  calVisitsCount: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#1D4ED8',
+  },
+  calDotsRow: {
+    flexDirection: 'row',
+    gap: 2,
+    marginTop: 1,
+  },
+  calUserDot: {
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calUserDotText: {
+    fontSize: 6.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  selectedDayPanel: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  userGroupBlock: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  userGroupHeader: {
+    backgroundColor: '#182858',
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  userGroupAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  userGroupAvatarText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  userGroupName: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  userGroupSub: {
+    color: '#BFDBFE',
+    fontSize: 11,
+  },
+  userGroupBadge: {
+    backgroundColor: '#C82020',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  userGroupBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  dayGroupCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  dayGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    backgroundColor: '#F8FAFC',
+  },
+  dayGroupDate: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  dayGroupMeta: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  dayGroupBody: {
+    padding: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  dayReportBlock: {
+    marginBottom: 12,
+  },
+  dayReportUserRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  deleteCheckinText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  smallCheckinThumb: {
+    width: 84,
+    height: 84,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 8,
   },
 });
 

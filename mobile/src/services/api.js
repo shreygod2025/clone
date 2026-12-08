@@ -851,18 +851,44 @@ class ApiService {
 
   /**
    * Uploads an image to Cloudinary via backend /api/upload?type=images
-   * Accepts Expo ImagePicker result/asset, URI string, or Blob/File
-   * Returns: { success: true, url, filename, public_id }
+   * Uses XMLHttpRequest on React Native to avoid fetch() "Unsupported FormData Part Implementation".
+   * Retries transient errors up to 3 times (matching Web-Admin).
    */
   async uploadPhotoToCloudinary(asset) {
     try {
-      const formData = new FormData();
-
       if (!asset) {
         throw new Error('No image provided for upload');
       }
 
+      const maxBytes = 10 * 1024 * 1024; // 10 MB limit matching Web-Admin
+      const assetSize = asset.fileSize || asset.size || asset.file?.size || 0;
+      if (assetSize > maxBytes) {
+        const sizeMb = (assetSize / (1024 * 1024)).toFixed(2);
+        throw new Error(`File is too large (${sizeMb} MB). Maximum allowed file size is 10 MB.`);
+      }
+
+      const inferImgMime = (name, candidate) => {
+        if (candidate && typeof candidate === 'string' && candidate.includes('/')) {
+          return candidate;
+        }
+        const lower = (name || '').toLowerCase();
+        if (lower.endsWith('.png')) return 'image/png';
+        if (lower.endsWith('.webp')) return 'image/webp';
+        if (lower.endsWith('.gif')) return 'image/gif';
+        return 'image/jpeg';
+      };
+
+      const url = `${this.baseUrl}/api/upload?type=images`;
+
       if (Platform.OS === 'web') {
+        if (typeof asset === 'string' && asset.startsWith('http')) {
+          return { success: true, url: asset, filename: 'remote', public_id: '' };
+        }
+        if (asset.uri && asset.uri.startsWith('http')) {
+          return { success: true, url: asset.uri, filename: 'remote', public_id: '' };
+        }
+
+        const formData = new FormData();
         if (asset.file) {
           formData.append('file', asset.file);
         } else if (typeof asset === 'string' && (asset.startsWith('blob:') || asset.startsWith('data:'))) {
@@ -878,54 +904,111 @@ class ApiService {
         } else if (asset instanceof Blob || (typeof File !== 'undefined' && asset instanceof File)) {
           formData.append('file', asset, asset.name || `field_photo_${Date.now()}.jpg`);
         } else {
-          // If already a remote url (e.g. cloudinary url), return it directly
-          if (typeof asset === 'string' && asset.startsWith('http')) {
-            return { success: true, url: asset, filename: 'remote', public_id: '' };
-          }
-          if (asset.uri && asset.uri.startsWith('http')) {
-            return { success: true, url: asset.uri, filename: 'remote', public_id: '' };
-          }
           throw new Error('Unsupported image format on web');
         }
-      } else {
-        // Native (iOS / Android)
-        const uri = typeof asset === 'string' ? asset : asset.uri;
-        if (uri.startsWith('http')) {
-          return { success: true, url: uri, filename: 'remote', public_id: '' };
+        formData.append('type', 'images');
+
+        const headers = {};
+        if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+
+        const response = await this.fetchWithTimeout(url, {
+          method: 'POST',
+          headers,
+          body: formData,
+        }, 30000);
+
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          throw new Error(err.detail || `Upload failed (${response.status})`);
         }
-        const fileName = asset.fileName || uri.split('/').pop() || `field_photo_${Date.now()}.jpg`;
-        const mimeType = asset.mimeType || (fileName.endsWith('.png') ? 'image/png' : 'image/jpeg');
 
-        formData.append('file', {
-          uri,
-          name: fileName,
-          type: mimeType,
+        const result = await response.json();
+        return {
+          success: true,
+          url: result.url,
+          filename: result.filename,
+          public_id: result.public_id,
+        };
+      }
+
+      // Native (iOS / Android)
+      const uri = typeof asset === 'string' ? asset : asset.uri;
+      if (!uri) {
+        throw new Error('No image URI found');
+      }
+      if (uri.startsWith('http')) {
+        return { success: true, url: uri, filename: 'remote', public_id: '' };
+      }
+
+      const rawName = (
+        asset.fileName ||
+        asset.name ||
+        decodeURIComponent(uri.split('?')[0].split('/').pop() || '') ||
+        `field_photo_${Date.now()}.jpg`
+      ).replace(/[\\/]/g, '_');
+
+      const mimeType = inferImgMime(rawName, asset.mimeType || asset.type);
+      let fileName = rawName;
+      if (!fileName.includes('.')) {
+        fileName += mimeType === 'image/png' ? '.png' : '.jpg';
+      }
+
+      const attemptXhrUpload = () =>
+        new Promise((resolve) => {
+          const formData = new FormData();
+          formData.append('file', {
+            uri: String(uri),
+            name: String(fileName),
+            type: String(mimeType),
+          });
+          formData.append('type', 'images');
+
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', url);
+          xhr.timeout = 45000;
+          xhr.setRequestHeader('Accept', 'application/json');
+          if (this.token) {
+            xhr.setRequestHeader('Authorization', `Bearer ${this.token}`);
+          }
+          xhr.onload = () => {
+            let parsed = {};
+            try {
+              parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+            } catch {
+              parsed = {};
+            }
+            if (xhr.status >= 200 && xhr.status < 300 && parsed.url) {
+              resolve({
+                success: true,
+                url: parsed.url,
+                filename: parsed.filename || fileName,
+                public_id: parsed.public_id || '',
+              });
+            } else {
+              resolve({
+                success: false,
+                status: xhr.status,
+                error: parsed.detail || `Photo upload failed (${xhr.status})`,
+              });
+            }
+          };
+          xhr.onerror = () => resolve({ success: false, status: 0, error: 'Network error uploading photo' });
+          xhr.ontimeout = () => resolve({ success: false, status: 408, error: 'Photo upload timed out' });
+          xhr.send(formData);
         });
+
+      let lastRes = { success: false, error: 'Photo upload failed' };
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        lastRes = await attemptXhrUpload();
+        if (lastRes.success) return lastRes;
+        if ([400, 401, 403, 413].includes(lastRes.status)) {
+          return lastRes;
+        }
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 400 * attempt));
+        }
       }
-
-      const headers = {};
-      if (this.token) {
-        headers['Authorization'] = `Bearer ${this.token}`;
-      }
-
-      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/upload?type=images`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      }, 30000);
-
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        throw new Error(err.detail || `Upload failed (${response.status})`);
-      }
-
-      const result = await response.json();
-      return {
-        success: true,
-        url: result.url,
-        filename: result.filename,
-        public_id: result.public_id,
-      };
+      return lastRes;
     } catch (err) {
       console.error('[ApiService] Cloudinary upload error:', err);
       return {
@@ -1723,12 +1806,39 @@ class ApiService {
     }
   }
 
-  async fetchFileAsDataUrl(itemId) {
+  async fetchFileAsDataUrl(itemId, mimeHint = 'application/octet-stream') {
     try {
       const url = this.getFileDownloadUrl(itemId, true);
       const headers = {};
       if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-      const response = await this.fetchWithTimeout(url, { method: 'GET', headers }, 25000);
+
+      // Fast native path: download with OkHttp directly to cache & read base64 in native code
+      if (Platform.OS !== 'web') {
+        try {
+          const FS = require('expo-file-system/legacy');
+          if (FS?.downloadAsync && FS?.readAsStringAsync && FS?.cacheDirectory) {
+            const safeId = String(itemId).replace(/[^a-zA-Z0-9_-]/g, '_');
+            const cachePath = `${FS.cacheDirectory}preview_${safeId}`;
+            const dl = await FS.downloadAsync(url, cachePath, { headers });
+            if (dl && dl.status >= 200 && dl.status < 300) {
+              const b64 = await FS.readAsStringAsync(dl.uri, { encoding: 'base64' });
+              const detectedMime =
+                (dl.headers && (dl.headers['content-type'] || dl.headers['Content-Type'])) ||
+                mimeHint ||
+                'application/octet-stream';
+              return {
+                success: true,
+                dataUrl: `data:${detectedMime.split(';')[0]};base64,${b64}`,
+                localUri: dl.uri,
+              };
+            }
+          }
+        } catch {
+          // Fall back cleanly to fetch + FileReader below
+        }
+      }
+
+      const response = await this.fetchWithTimeout(url, { method: 'GET', headers }, 30000);
       if (!response.ok) {
         return { success: false, error: `Failed to fetch preview (${response.status})` };
       }
