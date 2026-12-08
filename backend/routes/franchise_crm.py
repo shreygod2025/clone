@@ -1365,33 +1365,40 @@ async def update_franchise_lead(
 
     updates = {k: v for k, v in payload.model_dump().items() if v is not None}
 
+    new_stage_statuses = ("new", "interested", "no_answer", "contacted", "", None)
+
     # Handle demo scheduling updates
     if "demo_session_scheduled" in updates:
         if updates["demo_session_scheduled"]:
             updates["demo_status"] = "scheduled"
-            if not updates.get("status") and lead.get("status") in ("new", "contacted"):
+            if not updates.get("status") and lead.get("status") in new_stage_statuses:
                 updates["status"] = "demo_scheduled"
         else:
             updates["demo_status"] = "none"
             updates["scheduled_demo_at"] = None
     elif updates.get("scheduled_demo_at"):
         updates["demo_status"] = "scheduled"
-        if not updates.get("status") and lead.get("status") in ("new", "contacted"):
+        if not updates.get("status") and lead.get("status") in new_stage_statuses:
             updates["status"] = "demo_scheduled"
 
     # Handle follow-up updates
     if "followup_scheduled" in updates:
         if updates["followup_scheduled"]:
             updates["followup_status"] = "scheduled"
-            if not updates.get("status") and lead.get("status") in ("new", "contacted"):
+            if not updates.get("status") and lead.get("status") in new_stage_statuses:
                 updates["status"] = "follow_up"
         else:
             updates["followup_status"] = "none"
             updates["next_followup_at"] = None
     elif updates.get("next_followup_at"):
         updates["followup_status"] = "scheduled"
-        if not updates.get("status") and lead.get("status") in ("new", "contacted"):
+        if not updates.get("status") and lead.get("status") in new_stage_statuses:
             updates["status"] = "follow_up"
+
+    # When explicitly transitioning out of demo_scheduled (and not scheduling a demo in the same call),
+    # clear stale scheduled_demo_at so the lead no longer remains counted in Demo Scheduled.
+    if updates.get("status") and updates["status"] not in ("demo_scheduled", "call_scheduled") and not updates.get("scheduled_demo_at"):
+        updates["scheduled_demo_at"] = None
 
     prev_assigned = lead.get("assigned_to")
     new_assigned = updates.get("assigned_to")
@@ -1912,6 +1919,7 @@ async def schedule_franchise_followup(
                 "followup_status": "scheduled",
                 "next_followup_at": payload.next_followup_at,
                 "followup_notes": payload.followup_notes,
+                "scheduled_demo_at": None,
                 "status": "follow_up",
                 "updated_at": now_iso,
             },
@@ -2017,6 +2025,8 @@ async def update_franchise_lead_status(
         "status": payload.status,
         "updated_at": now_iso,
     }
+    if payload.status not in ("demo_scheduled", "call_scheduled"):
+        update_fields["scheduled_demo_at"] = None
     if payload.lost_reason:
         update_fields["lost_reason"] = payload.lost_reason
 

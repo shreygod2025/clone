@@ -5,9 +5,11 @@ const FRANCHISE_NEW_STATUS_OPTIONS = [
   { value: 'new',            label: 'New',            color: 'bg-slate-100 text-slate-700 border-slate-200' },
   { value: 'interested',     label: 'Interested',     color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
   { value: 'no_answer',      label: 'No Answer',      color: 'bg-amber-100 text-amber-700 border-amber-200' },
-  { value: 'follow_up',      label: 'Follow-up',      color: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
+  { value: 'follow_up',      label: 'Follow-up',      color: 'bg-teal-100 text-teal-700 border-teal-200' },
   { value: 'demo_scheduled', label: 'Demo Scheduled', color: 'bg-purple-100 text-purple-700 border-purple-200' },
+  { value: 'converted',      label: 'Converted',      color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
   { value: 'lost',           label: 'Lost',           color: 'bg-rose-100 text-rose-700 border-rose-200' },
+  { value: 'archived',       label: 'Archived',       color: 'bg-slate-200 text-slate-700 border-slate-300' },
 ];
 
 // Excel-like table styles matching AdminTelecalling
@@ -82,6 +84,16 @@ const FranchiseNewLeadRow = React.memo(({
   const commitNote = () => {
     if (note !== (lead.notes || '')) {
       onInlinePatch(lead.id, { notes: note });
+    }
+  };
+
+  const initialFollowup = lead.next_followup_at ? lead.next_followup_at.slice(0, 16) : '';
+  const commitFollowup = (val = followup) => {
+    if (val && val !== initialFollowup) {
+      onInlinePatch(lead.id, {
+        followup_scheduled: true,
+        next_followup_at: val,
+      });
     }
   };
 
@@ -226,23 +238,35 @@ const FranchiseNewLeadRow = React.memo(({
       </td>
 
       {/* Follow-up */}
-      <td className={`${CELL} min-w-[155px]`}>
-        <input
-          type="datetime-local"
-          value={followup}
-          onChange={(e) => {
-            const val = e.target.value;
-            setFollowup(val);
-            if (val) {
-              onInlinePatch(lead.id, {
-                followup_scheduled: true,
-                next_followup_at: val,
-              });
-            }
-          }}
-          className="h-7 px-1.5 text-[11px] border border-slate-200 rounded-md bg-white w-full focus:border-indigo-400 focus:outline-none"
-          data-testid={`franchise-tc-followup-${lead.id}`}
-        />
+      <td className={`${CELL} min-w-[175px]`}>
+        <div className="flex items-center gap-1">
+          <input
+            type="datetime-local"
+            value={followup}
+            onChange={(e) => setFollowup(e.target.value)}
+            onBlur={() => commitFollowup(followup)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitFollowup(followup);
+              }
+            }}
+            className="h-7 px-1.5 text-[11px] border border-slate-200 rounded-md bg-white w-full focus:border-indigo-400 focus:outline-none"
+            data-testid={`franchise-tc-followup-${lead.id}`}
+          />
+          {followup && followup !== initialFollowup && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => commitFollowup(followup)}
+              className="h-7 px-2 rounded-md bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold shrink-0"
+              title="Save follow-up & move to Follow Up"
+              data-testid={`franchise-tc-followup-save-${lead.id}`}
+            >
+              Set
+            </button>
+          )}
+        </div>
       </td>
 
       {/* Assignee */}
