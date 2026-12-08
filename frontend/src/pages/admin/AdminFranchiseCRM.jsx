@@ -460,9 +460,9 @@ export default function AdminFranchiseCRM() {
 
     // Sort
     if (sortBy === 'newest') {
-      result.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+      result.sort((a, b) => (new Date(b.created_at || 0) - new Date(a.created_at || 0)) || ((a.import_row_index ?? 0) - (b.import_row_index ?? 0)));
     } else if (sortBy === 'oldest') {
-      result.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+      result.sort((a, b) => (new Date(a.created_at || 0) - new Date(b.created_at || 0)) || ((a.import_row_index ?? 0) - (b.import_row_index ?? 0)));
     } else if (sortBy === 'name_asc') {
       result.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }

@@ -44,12 +44,13 @@ FRANCHISE_XLSX_COLUMNS: List[Tuple[str, List[str]]] = [
         "enter_your_name", "enter name",
     ]),
     ("phone",             [
-        "phone", "mobile", "phone_number", "phone number", "contact", "number",
+        "phone", "mobile", "phone_number", "phone number",
         "contact_no", "contact no", "contact no.", "contactno", "contact_number", "contact number",
         "phone_no", "phone no", "phone no.", "phoneno",
         "mobile_no", "mobile no", "mobile no.", "mobileno", "mobile_number", "mobile number",
         "cell", "cell_no", "cell no", "tel", "telephone", "whatsapp", "whatsapp_no", "whatsapp number",
-        "calling_number", "calling number", "primary phone", "primary contact"
+        "calling_number", "calling number", "primary phone", "primary contact",
+        "number", "contact",
     ]),
     ("email",             ["email", "mail", "e_mail", "e-mail", "email_id", "email id", "email_address", "email address"]),
     ("city",              ["city", "location", "town", "district"]),
@@ -398,6 +399,8 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
         })
 
         if existing:
+            if lead_doc.get("_sync_created_at") and lead_doc.get("created_at"):
+                update_fields["created_at"] = lead_doc["created_at"]
             await db.telecalling_contacts.update_one(
                 {"_id": existing["_id"]},
                 {"$set": update_fields}
@@ -834,38 +837,89 @@ async def import_franchise_excel(
     clean_headers = [_clean_str(h) for h in header_labels_raw]
     data_rows = rows[best_header_idx + 1:]
 
-    # 3. Column matching (Aliases + Prefix/Substring + Fallback Data-Driven Inspection)
+    # 3. Column matching (Aliases + Content-Aware Disambiguation + Fallbacks)
+    def _col_phone_ratio(c_i: int) -> Tuple[float, int]:
+        if c_i is None or not data_rows:
+            return 0.0, 0
+        hits = 0
+        total = 0
+        for dr in data_rows[:35]:
+            if c_i >= len(dr):
+                continue
+            val = dr[c_i]
+            if val is not None and str(val).strip():
+                total += 1
+                if _is_phone_like(val):
+                    hits += 1
+        return (hits / total if total else 0.0), total
+
+    def _find_phone_col() -> Optional[int]:
+        aliases = dict(FRANCHISE_XLSX_COLUMNS).get("phone", [])
+        ambiguous = {"contact", "number"}
+        candidates: List[int] = []
+        for al in aliases:
+            al_l = al.lower().strip()
+            for i, h in enumerate(headers):
+                if h == al_l and i not in candidates:
+                    candidates.append(i)
+        for al in aliases:
+            al_clean = _clean_str(al)
+            if not al_clean:
+                continue
+            for i, ch in enumerate(clean_headers):
+                if ch == al_clean and i not in candidates:
+                    candidates.append(i)
+        for i, ch in enumerate(clean_headers):
+            if not ch or i in candidates or any(ak in ch for ak in alt_kws):
+                continue
+            if ch in phone_kws or any(pk in ch for pk in ("phone", "mobile", "contact", "number", "whatsapp", "calling")) or ch.startswith("ph") or ch.startswith("mob"):
+                candidates.append(i)
+
+        # If data rows are available, prefer a candidate whose values actually look like phone numbers.
+        if data_rows and candidates:
+            for c_i in candidates:
+                ratio, non_empty = _col_phone_ratio(c_i)
+                if non_empty == 0 or ratio >= 0.35:
+                    return c_i
+        for c_i in candidates:
+            ch = clean_headers[c_i] if c_i < len(clean_headers) else ""
+            if ch not in ambiguous:
+                return c_i
+        return candidates[0] if candidates else None
+
+    phone_col = _find_phone_col()
+
     def col_idx(canonical_key: str) -> Optional[int]:
+        if canonical_key == "phone":
+            return phone_col
         aliases = dict(FRANCHISE_XLSX_COLUMNS).get(canonical_key, [])
         # 1. Exact lower-case match
         for al in aliases:
             al_l = al.lower().strip()
             if al_l in headers:
-                return headers.index(al_l)
+                c_i = headers.index(al_l)
+                if c_i != phone_col:
+                    return c_i
         # 2. Normalized alphanumeric match (removes spaces, dots, hyphens, etc.)
         for al in aliases:
             al_clean = _clean_str(al)
             if al_clean and al_clean in clean_headers:
-                return clean_headers.index(al_clean)
-        # 3. Fallback for phone: any column header that is or ends with "number", "contact", "mobile", "phone"
-        if canonical_key == "phone":
-            for i, ch in enumerate(clean_headers):
-                if not ch:
-                    continue
-                if any(ak in ch for ak in alt_kws):
-                    continue
-                if ch in phone_kws or any(pk in ch for pk in ("phone", "mobile", "contact", "number", "whatsapp", "calling")) or ch.startswith("ph") or ch.startswith("mob"):
-                    return i
-        # 4. Fallback for name: any header containing "name"/"applicant"/"partner" not belonging to metadata/company
+                c_i = clean_headers.index(al_clean)
+                if c_i != phone_col:
+                    return c_i
+        # 3. Fallback for name: recognize Contact / Partner / Lead / Lab / Client headers when not phone-like
         if canonical_key == "name":
             excluded_name_kws = ("campaign", "adset", "adname", "ad_", "form", "page", "batch", "sheet", "platform", "company", "school", "org", "city", "state", "source", "file")
             for i, ch in enumerate(clean_headers):
-                if not ch:
+                if not ch or i == phone_col:
                     continue
                 raw_l = headers[i] if i < len(headers) else ch
                 if any(ex in ch or ex in raw_l for ex in excluded_name_kws) or ch == "ad":
                     continue
-                if "name" in ch or ch in ("applicant", "person", "partner", "lead", "client", "firstname"):
+                ratio, non_empty = _col_phone_ratio(i)
+                if non_empty > 0 and ratio >= 0.35:
+                    continue
+                if "name" in ch or ch in ("contact", "applicant", "person", "partner", "lead", "client", "firstname", "lab", "center", "centre", "institute"):
                     return i
         return None
 
@@ -875,6 +929,8 @@ async def import_franchise_excel(
     idx_first = None
     idx_last = None
     for i, ch in enumerate(clean_headers):
+        if i == phone_col:
+            continue
         if ch in ("firstname", "fname", "first") or ("first" in ch and "name" in ch):
             idx_first = i
         elif ch in ("lastname", "lname", "surname") or ("last" in ch and "name" in ch):
@@ -884,19 +940,12 @@ async def import_franchise_excel(
     if idx.get("phone") is None and data_rows:
         col_phone_scores: Dict[int, float] = {}
         for c_i in range(len(header_labels_raw)):
-            phone_count = 0
-            non_empty_count = 0
-            for dr in data_rows[:35]:
-                if c_i < len(dr):
-                    val = dr[c_i]
-                    if val is not None and str(val).strip():
-                        non_empty_count += 1
-                        if _is_phone_like(val):
-                            phone_count += 1
-            if non_empty_count > 0 and (phone_count / non_empty_count) >= 0.35:
-                col_phone_scores[c_i] = phone_count / non_empty_count
+            ratio, non_empty = _col_phone_ratio(c_i)
+            if non_empty > 0 and ratio >= 0.35:
+                col_phone_scores[c_i] = ratio
         if col_phone_scores:
             idx["phone"] = max(col_phone_scores, key=col_phone_scores.get)
+            phone_col = idx["phone"]
 
     if idx["phone"] is None:
         raise HTTPException(status_code=400, detail="Missing required 'phone' column in spreadsheet")
@@ -928,7 +977,7 @@ async def import_franchise_excel(
                     and not re.match(r"^(?:l|ag|ad|f|p):|\d{4}-\d{2}-\d{2}", v, re.I)
                     and 2 <= len(v) <= 60
                     and re.search(r"[A-Za-z]{2,}", v)
-                    and sum(c.isdigit() for c in v) <= 2
+                    and sum(c.isdigit() for c in v) <= 6
                 ):
                     name_hits += 1
             if non_empty > 0:
@@ -979,7 +1028,7 @@ async def import_franchise_excel(
     leads_to_insert = []
 
     for row_idx, r in enumerate(data_rows):
-        row_created_iso = (now_dt - timedelta(milliseconds=row_idx * 10)).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
+        row_created_iso = (now_dt - timedelta(milliseconds=row_idx * 50)).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
         if not r:
             skipped += 1
             continue
@@ -1034,18 +1083,24 @@ async def import_franchise_excel(
                     patch_fields[fld] = _val(fld)
             if patch_fields:
                 patch_fields["created_at"] = row_created_iso
+                patch_fields["import_row_index"] = row_idx
                 patch_fields["updated_at"] = now_iso
                 await db.franchise_leads.update_one({"id": ex["id"]}, {"$set": patch_fields})
                 refreshed = await db.franchise_leads.find_one({"id": ex["id"]}, {"_id": 0})
                 if refreshed:
+                    refreshed["_sync_created_at"] = True
                     await _sync_to_telecalling(refreshed)
                 updated += 1
             elif ex.get("batch_name") == default_batch_name:
                 # Re-uploading same batch also restores exact Excel row order
                 await db.franchise_leads.update_one(
                     {"id": ex["id"]},
-                    {"$set": {"created_at": row_created_iso, "updated_at": now_iso}},
+                    {"$set": {"created_at": row_created_iso, "import_row_index": row_idx, "updated_at": now_iso}},
                 )
+                refreshed = await db.franchise_leads.find_one({"id": ex["id"]}, {"_id": 0})
+                if refreshed:
+                    refreshed["_sync_created_at"] = True
+                    await _sync_to_telecalling(refreshed)
                 updated += 1
             else:
                 duplicates += 1
@@ -1098,6 +1153,7 @@ async def import_franchise_excel(
             "followups_count":        0,
             "comments":               [],
             "batch_name":             default_batch_name,
+            "import_row_index":       row_idx,
             "created_at":             row_created_iso,
             "updated_at":             now_iso,
         }
@@ -1105,7 +1161,7 @@ async def import_franchise_excel(
         inserted += 1
 
     if leads_to_insert:
-        await db.franchise_leads.insert_many(leads_to_insert)
+        await db.franchise_leads.insert_many(leads_to_insert, ordered=True)
         for ld in leads_to_insert:
             await _sync_to_telecalling(ld)
             if ld.get("assigned_to"):
@@ -1117,13 +1173,18 @@ async def import_franchise_excel(
                     action_type="call_assigned",
                 )
 
+    detected_columns = {
+        k: (header_labels_raw[v] if v is not None and v < len(header_labels_raw) else None)
+        for k, v in idx.items()
+    }
     return {
-        "ok":         True,
-        "inserted":   inserted,
-        "updated":    updated,
-        "duplicates": duplicates,
-        "skipped":    skipped,
-        "batch_name": default_batch_name,
+        "ok":               True,
+        "inserted":         inserted,
+        "updated":          updated,
+        "duplicates":       duplicates,
+        "skipped":          skipped,
+        "batch_name":       default_batch_name,
+        "detected_columns": detected_columns,
     }
 
 
@@ -1262,7 +1323,7 @@ async def list_franchise_leads(
     # Run count, leads fetch, and status stats concurrently in 1 round-trip window
     total_count, leads, status_counts_raw = await asyncio.gather(
         db.franchise_leads.count_documents(query),
-        db.franchise_leads.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit),
+        db.franchise_leads.find(query, {"_id": 0}).sort([("created_at", -1), ("import_row_index", 1)]).skip(skip).limit(limit).to_list(limit),
         db.franchise_leads.aggregate(stats_pipeline).to_list(50),
     )
 
@@ -2654,4 +2715,5 @@ async def delete_franchise_lead(
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Lead not found")
     await db.franchise_crm_activities.delete_many({"lead_id": lead_id})
+    await db.telecalling_contacts.delete_many({"$or": [{"franchise_lead_id": lead_id}, {"id": lead_id}]})
     return {"ok": True}
