@@ -837,45 +837,68 @@ async def get_user_performance_timeseries(
 async def _compute_social_media_metrics(start_iso: str, end_iso: str) -> dict:
     """Channel-level social media growth over [start, end].
 
-    Baseline = latest snapshot with date STRICTLY BEFORE start (falls back to
-               earliest snapshot in range if no prior snapshot exists).
-    Current  = latest snapshot with date <= end.
-    Follower/subscriber growth = current.followers - baseline.followers.
-    Engagement growth (%) = (current.engagement - baseline.engagement) / baseline.engagement * 100.
-                            Engagement = latest_total_likes + latest_total_comments (+ views for YT).
+    Follower/subscriber growth prorates each consecutive snapshot interval
+    (prev_date, cur_date] over the requested [start_day, end_day] window so a
+    multi-day snapshot gap (e.g. Nov 12 -> Dec 8 = +616 over 26 days) does not
+    collapse onto a single day in Week view while preserving monthly/quarterly totals.
+
+    Engagement growth (%) compares latest snapshot <= end against latest snapshot
+    strictly before start (or earliest in-range).
     """
     start_day = start_iso[:10]
     end_day = end_iso[:10]
+    start_dt = datetime.strptime(start_day, "%Y-%m-%d").date()
+    end_dt = datetime.strptime(end_day, "%Y-%m-%d").date()
 
     async def _delta_for(provider: str, engagement_keys: list) -> tuple:
-        # current: latest snapshot with date <= end_day
-        current = await db.social_media_snapshots.find_one(
-            {"provider": provider, "date": {"$lte": end_day}},
-            {"_id": 0}, sort=[("date", -1)],
-        )
-        if not current:
-            return 0, 0.0
-        # baseline: latest snapshot strictly before start_day; fallback → earliest in-range
-        baseline = await db.social_media_snapshots.find_one(
-            {"provider": provider, "date": {"$lt": start_day}},
-            {"_id": 0}, sort=[("date", -1)],
-        )
-        if not baseline:
-            baseline = await db.social_media_snapshots.find_one(
-                {"provider": provider, "date": {"$gte": start_day, "$lte": end_day}},
-                {"_id": 0}, sort=[("date", 1)],
-            )
-        if not baseline:
+        snaps = await db.social_media_snapshots.find(
+            {"provider": provider},
+            {"_id": 0},
+        ).sort("date", 1).to_list(2000)
+        if not snaps:
             return 0, 0.0
 
-        followers_delta = int((current.get("followers") or 0) - (baseline.get("followers") or 0))
+        # Prorate consecutive snapshot deltas across [start_dt, end_dt]
+        followers_acc = 0.0
+        for i in range(1, len(snaps)):
+            prev_s, cur_s = snaps[i - 1], snaps[i]
+            try:
+                d_prev = datetime.strptime((prev_s.get("date") or "")[:10], "%Y-%m-%d").date()
+                d_cur = datetime.strptime((cur_s.get("date") or "")[:10], "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            gap_days = (d_cur - d_prev).days
+            if gap_days <= 0:
+                continue
+            ov_start = max(d_prev + timedelta(days=1), start_dt)
+            ov_end = min(d_cur, end_dt)
+            ov_days = (ov_end - ov_start).days + 1
+            if ov_days > 0:
+                step_delta = float((cur_s.get("followers") or 0) - (prev_s.get("followers") or 0))
+                followers_acc += step_delta * (ov_days / gap_days)
+
+        followers_delta = int(round(followers_acc))
+
+        in_or_before = [s for s in snaps if (s.get("date") or "")[:10] <= end_day]
+        if not in_or_before:
+            return followers_delta, 0.0
+        current = in_or_before[-1]
+        baseline = next((s for s in reversed(in_or_before) if (s.get("date") or "")[:10] < start_day), None)
+        if not baseline:
+            baseline = next(
+                (s for s in in_or_before if start_day <= (s.get("date") or "")[:10] <= end_day),
+                None,
+            )
+        if not baseline:
+            return followers_delta, 0.0
 
         def _engagement(doc):
             return sum(int(doc.get(k) or 0) for k in engagement_keys)
+
         cur_eng = _engagement(current)
         base_eng = _engagement(baseline)
         eng_pct = 0.0
-        if base_eng > 0:
+        if base_eng > 0 and (current.get("date") or "")[:10] >= start_day:
             eng_pct = round((cur_eng - base_eng) / base_eng * 100.0, 2)
         return followers_delta, eng_pct
 
