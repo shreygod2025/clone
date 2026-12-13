@@ -294,6 +294,7 @@ export const LMSReportBody = ({
               data-testid="lms-report-month-select"
             >
               <option value="all">All months</option>
+              <option value="last_1_month">Last 1 month</option>
               <option value="last_6_months">Last 6 months</option>
               {(data.filters?.available_months || []).map(m => (
                 <option key={m} value={m}>{monthLabel(m)}</option>
@@ -381,8 +382,8 @@ export const LMSReportBody = ({
 
 /**
  * Reusable Download controls for admin & public LMS report pages.
- * Provides a 1-click "6-Month PDF" button plus a dropdown for Last 6 Months (PDF/CSV)
- * and Current Filter (PDF/CSV).
+ * Provides quick 1-Month and 6-Month PDF buttons plus a dropdown for
+ * Last 1 Month (PDF/CSV), Last 6 Months (PDF/CSV), and Current Filter (PDF/CSV).
  */
 export const LmsDownloadControls = ({
   downloadBaseUrl,
@@ -422,12 +423,24 @@ export const LmsDownloadControls = ({
       const res = await fetchClient.get(`${downloadBaseUrl}?${params.toString()}`, {
         headers: authHeaders || {},
         responseType: 'blob',
+        timeout: 90000,
       });
       const blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
+      const bType = (blob.type || '').toLowerCase();
+      if (bType.includes('application/json') || bType.includes('text/html')) {
+        let errMsg = `Server returned invalid ${format.toUpperCase()} response`;
+        try {
+          const text = await blob.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.detail) errMsg = parsed.detail;
+        } catch { /* ignore non-JSON error body */ }
+        throw new Error(errMsg);
+      }
+
       const disp = res.headers?.['content-disposition'] || '';
       const match = disp.match(/filename="?([^"]+)"?/i);
       const safeName = (schoolName || 'school').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'school';
-      const fallback = `${safeName}-lms-report-${presetMonths ? `last-${presetMonths}-months` : (month || 'all')}.${format}`;
+      const fallback = `${safeName}-lms-report-${presetMonths ? `last-${presetMonths}-month${presetMonths === 1 ? '' : 's'}` : (month || 'all')}.${format}`;
       const filename = match?.[1] || fallback;
 
       const url = URL.createObjectURL(blob);
@@ -437,8 +450,8 @@ export const LmsDownloadControls = ({
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
-      toast.success(`Downloaded ${presetMonths ? `Last ${presetMonths} Months ` : ''}${format.toUpperCase()} report`);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast.success(`Downloaded ${presetMonths ? `Last ${presetMonths} Month${presetMonths === 1 ? '' : 's'} ` : ''}${format.toUpperCase()} report`);
     } catch (err) {
       let msg = err?.response?.data?.detail || err?.message || 'Download failed';
       if (err?.response?.data instanceof Blob) {
@@ -458,6 +471,18 @@ export const LmsDownloadControls = ({
     <div className="relative flex items-center gap-1.5" ref={menuRef}>
       <button
         type="button"
+        onClick={() => runDownload({ presetMonths: 1, format: 'pdf', key: '1m-pdf' })}
+        disabled={disabled || !!busyKey}
+        className="text-xs px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-1.5 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+        data-testid="lms-report-download-1m-btn"
+        title="Download Last 1 Month PDF report for this school"
+      >
+        <Download className={`w-3.5 h-3.5 ${busyKey === '1m-pdf' ? 'animate-pulse' : ''}`} />
+        {busyKey === '1m-pdf' ? 'Preparing…' : '1-Month PDF'}
+      </button>
+
+      <button
+        type="button"
         onClick={() => runDownload({ presetMonths: 6, format: 'pdf', key: '6m-pdf' })}
         disabled={disabled || !!busyKey}
         className="text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
@@ -474,7 +499,7 @@ export const LmsDownloadControls = ({
         disabled={disabled || !!busyKey}
         className="text-xs px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
         data-testid="lms-report-download-menu-btn"
-        title="More download formats (Last 6 Months / Current Filter · PDF & CSV)"
+        title="More download formats (1 Month / 6 Months / Current Filter · PDF & CSV)"
       >
         <Download className="w-3.5 h-3.5" />
         <span className="hidden sm:inline">Download</span>
@@ -486,6 +511,28 @@ export const LmsDownloadControls = ({
           className="absolute right-0 top-full mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-xs"
           data-testid="lms-report-download-menu"
         >
+          <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            1-Month School Report
+          </div>
+          <button
+            type="button"
+            onClick={() => runDownload({ presetMonths: 1, format: 'pdf', key: '1m-pdf' })}
+            className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+            data-testid="lms-download-1m-pdf"
+          >
+            <FileText className="w-3.5 h-3.5 text-teal-600" />
+            Last 1 Month (PDF)
+          </button>
+          <button
+            type="button"
+            onClick={() => runDownload({ presetMonths: 1, format: 'csv', key: '1m-csv' })}
+            className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+            data-testid="lms-download-1m-csv"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-teal-600" />
+            Last 1 Month (CSV)
+          </button>
+          <div className="my-1 border-t border-slate-100" />
           <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             6-Month School Report
           </div>

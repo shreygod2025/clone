@@ -15,6 +15,7 @@ What lives here:
 """
 import csv
 import io
+import math
 import os
 import re
 import logging
@@ -59,11 +60,18 @@ async def _lms_get(path: str, params: dict | None = None, client: Optional[httpx
     if not base_url or not api_key:
         raise HTTPException(status_code=500, detail="LMS is not configured on the server")
     url = f"{base_url}{path}"
-    if client is not None:
-        r = await client.get(url, headers=_headers(), params=params)
-    else:
-        async with httpx.AsyncClient(timeout=25) as c:
-            r = await c.get(url, headers=_headers(), params=params)
+    try:
+        if client is not None:
+            r = await client.get(url, headers=_headers(), params=params)
+        else:
+            async with httpx.AsyncClient(timeout=45) as c:
+                r = await c.get(url, headers=_headers(), params=params)
+    except httpx.TimeoutException:
+        logger.warning("LMS %s timed out", path)
+        raise HTTPException(status_code=504, detail="LMS server timed out — please try again")
+    except httpx.RequestError as exc:
+        logger.warning("LMS %s network error: %s", path, exc)
+        raise HTTPException(status_code=502, detail="Could not reach the LMS server")
     if r.status_code >= 400:
         logger.warning("LMS %s → %s: %s", path, r.status_code, r.text[:400])
         if r.status_code == 401:
@@ -480,6 +488,17 @@ def _resolve_period_filter(
             "months_count": months,
         }
 
+    if low in ("last_1_month", "1m", "last1month", "last-1-month", "current_month"):
+        ordered = _last_n_months(1, ref_dt=ref_dt)
+        return {
+            "single_month": ordered[0],
+            "allowed_months": set(ordered),
+            "ordered_months": ordered,
+            "period_key": "last_1_month",
+            "period_label": f"Last 1 Month ({_fmt_month_label(ordered[0], long=True)})",
+            "months_count": 1,
+        }
+
     if low in ("last_6_months", "6m", "last6months", "last-6-months"):
         ordered = _last_n_months(6, ref_dt=ref_dt)
         return {
@@ -502,7 +521,7 @@ def _resolve_period_filter(
         }
 
     if not re.fullmatch(r"\d{4}-\d{2}", raw):
-        raise HTTPException(status_code=400, detail="Invalid month filter; expected YYYY-MM, 'all', or 'last_6_months'")
+        raise HTTPException(status_code=400, detail="Invalid month filter; expected YYYY-MM, 'all', 'last_1_month', or 'last_6_months'")
 
     return {
         "single_month": raw,
@@ -517,6 +536,40 @@ def _resolve_period_filter(
 def _safe_slug(text: str, fallback: str = "school") -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", (text or "").strip()).strip("-").lower()
     return cleaned[:60] or fallback
+
+
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _safe_pct(val) -> Optional[float]:
+    """Parse numeric percentage values like 85, '85', or '85%'; return None for blanks/invalid values."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        f = float(val)
+        return f if math.isfinite(f) else None
+    s = str(val).strip().rstrip("%").strip()
+    if not s:
+        return None
+    try:
+        f = float(s)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _pdf_text(val, fallback: str = "", max_len: Optional[int] = None, preserve_newlines: bool = False) -> str:
+    """Coerce value to XML-safe text for ReportLab Paragraph without crashing on non-strings or control chars."""
+    s = "" if val is None else str(val)
+    s = _XML_CTRL_RE.sub(" ", s).strip()
+    if not s:
+        s = fallback
+    if max_len and len(s) > max_len:
+        s = s[: max_len - 1].rstrip() + "…"
+    escaped = xml_escape(s)
+    if preserve_newlines:
+        escaped = escaped.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
+    return escaped
 
 
 def _extract_track_rows(payload) -> list[dict]:
@@ -606,7 +659,7 @@ async def _build_school_lms_report(
     allowed_months = period["allowed_months"]
     ordered_months = period["ordered_months"]
 
-    async with httpx.AsyncClient(timeout=25, limits=httpx.Limits(max_connections=10, max_keepalive_connections=5)) as client:
+    async with httpx.AsyncClient(timeout=45, limits=httpx.Limits(max_connections=10, max_keepalive_connections=5)) as client:
         # Parallel fetch: school report + track sheet.
         # /reports may 404 for schools that only exist in the track-sheet — we tolerate that.
         import asyncio
@@ -626,13 +679,18 @@ async def _build_school_lms_report(
     if isinstance(track, Exception):
         raise track
 
-    raw_rows = _extract_track_rows(track)
-    # If the LMS API ignored school_id or if another school's rows came back,
-    # keep rows matching this school_id (when school_id is present on rows).
-    if raw_rows and any(r.get("school_id") for r in raw_rows):
-        matched_rows = [r for r in raw_rows if r.get("school_id") == lms_id]
-        if matched_rows:
-            raw_rows = matched_rows
+    school_nm_norm = _norm(school.get("school_name"))
+
+    def _filter_school_rows(candidate_rows: list[dict]) -> list[dict]:
+        if candidate_rows and any(r.get("school_id") or r.get("school_name") for r in candidate_rows):
+            return [
+                r for r in candidate_rows
+                if r.get("school_id") == lms_id
+                or (school_nm_norm and _norm(r.get("school_name")) == school_nm_norm)
+            ]
+        return candidate_rows
+
+    raw_rows = _filter_school_rows(_extract_track_rows(track))
 
     # If filtered track-sheet returned empty but /reports embeds sessions or
     # reports non-zero sessions, try embedded sessions or unfiltered track-sheet.
@@ -644,9 +702,16 @@ async def _build_school_lms_report(
     # Available months (for the frontend dropdown) — derived from an
     # UNFILTERED track fetch when a filter narrowed upstream results.
     if single_month:
-        async with httpx.AsyncClient(timeout=25) as client:
-            all_track = await _lms_get("/external/track-sheet", params={"school_id": lms_id, "limit": 1000}, client=client)
-        all_rows = _extract_track_rows(all_track) or raw_rows
+        try:
+            async with httpx.AsyncClient(timeout=45) as client:
+                all_track = await _lms_get("/external/track-sheet", params={"school_id": lms_id, "limit": 1000}, client=client)
+            all_rows = _filter_school_rows(_extract_track_rows(all_track)) or raw_rows
+        except Exception as exc:  # noqa: BLE001
+            logger.info("LMS unfiltered track-sheet fallback failed for %s: %s", lms_id, exc)
+            all_rows = raw_rows
+        if not raw_rows and all_rows:
+            # Handle date formats like DD-MM-YYYY where upstream month regex didn't match
+            raw_rows = all_rows
     else:
         all_rows = raw_rows
 
@@ -656,10 +721,9 @@ async def _build_school_lms_report(
     raw_summary = report.get("summary") or {}
     if not all_rows and ((raw_summary.get("total_sessions") or 0) > 0 or (report.get("classes") or [])):
         try:
-            async with httpx.AsyncClient(timeout=25) as client:
+            async with httpx.AsyncClient(timeout=45) as client:
                 broad_track = await _lms_get("/external/track-sheet", params={"limit": 2000}, client=client)
             broad_rows = _extract_track_rows(broad_track)
-            school_nm_norm = _norm(school.get("school_name"))
             matched_broad = [
                 r for r in broad_rows
                 if r.get("school_id") == lms_id
@@ -724,7 +788,7 @@ async def _build_school_lms_report(
     classes_out: list = []
     for cid, sessions in grouped.items():
         meta = classes_meta.get(cid, {})
-        pcts = [float(s["percentage"]) for s in sessions if s.get("percentage") is not None]
+        pcts = [p for p in (_safe_pct(s.get("percentage")) for s in sessions) if p is not None]
         avg_pct = round(sum(pcts) / len(pcts), 1) if pcts else 0.0
         classes_out.append({
             "class_id": cid,
@@ -799,7 +863,7 @@ async def _build_school_lms_report(
                     }
             teachers = list(seen_ed.values())
 
-    all_pcts = [float(r["percentage"]) for r in rows if r.get("percentage") is not None]
+    all_pcts = [p for p in (_safe_pct(r.get("percentage")) for r in rows) if p is not None]
     avg_completion = round(sum(all_pcts) / len(all_pcts), 1) if all_pcts else 0.0
 
     raw_summary = report.get("summary") or {}
@@ -847,7 +911,7 @@ async def _build_school_lms_report(
     monthly_breakdown = []
     for ym in month_keys:
         m_rows = by_month_rows.get(ym, [])
-        m_pcts = [float(x["percentage"]) for x in m_rows if x.get("percentage") is not None]
+        m_pcts = [p for p in (_safe_pct(x.get("percentage")) for x in m_rows) if p is not None]
         monthly_breakdown.append({
             "month": ym,
             "label": _fmt_month_label(ym),
@@ -932,7 +996,7 @@ def _build_lms_report_csv(report: dict) -> str:
     for cls in (report.get("classes") or []):
         cname = cls.get("class_name") or cls.get("class_id") or ""
         for s in (cls.get("sessions") or []):
-            d_str = s.get("date") or ""
+            d_str = str(s.get("date") or "")
             w.writerow([
                 d_str[:7],
                 d_str[:10] if len(d_str) >= 10 else d_str,
@@ -989,24 +1053,36 @@ def _build_lms_report_pdf(report: dict) -> bytes:
         "LmsH3", parent=styles["Heading3"],
         textColor=INDIGO, fontSize=10.5, leading=14, spaceBefore=10, spaceAfter=4, fontName="Helvetica-Bold",
     )
-    body = ParagraphStyle("LmsBody", parent=styles["Normal"], fontSize=9, leading=12)
-    cell_style = ParagraphStyle("LmsCell", parent=styles["Normal"], fontSize=8, leading=10.5, textColor=colors.HexColor("#1E293B"))
-    cell_muted = ParagraphStyle("LmsCellMuted", parent=styles["Normal"], fontSize=7.5, leading=10, textColor=MUTED)
+    body = ParagraphStyle("LmsBody", parent=styles["Normal"], fontSize=9, leading=12, splitLongWords=1)
+    cell_style = ParagraphStyle(
+        "LmsCell", parent=styles["Normal"], fontSize=8, leading=10.5,
+        textColor=colors.HexColor("#1E293B"), splitLongWords=1,
+    )
+    cell_muted = ParagraphStyle(
+        "LmsCellMuted", parent=styles["Normal"], fontSize=7.5, leading=10,
+        textColor=MUTED, splitLongWords=1,
+    )
 
     filters = report.get("filters") or {}
     summary = report.get("summary") or {}
-    school_name = xml_escape(report.get("school_name") or "School")
-    period_label = xml_escape(filters.get("period_label") or "All Months")
+    school_name = _pdf_text(report.get("school_name"), fallback="School")
+    period_label = _pdf_text(filters.get("period_label"), fallback="All Months")
     generated_at = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
 
     story: list = []
     story.append(Paragraph("OLL School LMS Progress Report", title_style))
     story.append(Paragraph(
-        f"<b>{school_name}</b> &nbsp;·&nbsp; <b>Period:</b> {period_label} &nbsp;·&nbsp; Generated: {xml_escape(generated_at)}",
+        f"<b>{school_name}</b> &nbsp;·&nbsp; <b>Period:</b> {period_label} &nbsp;·&nbsp; Generated: {_pdf_text(generated_at)}",
         sub_style,
     ))
 
     # Summary KPIs table
+    raw_xp = summary.get("total_xp")
+    xp_display = (
+        f"{raw_xp:,}"
+        if isinstance(raw_xp, (int, float)) and not isinstance(raw_xp, bool)
+        else str(raw_xp or 0)
+    )
     sum_rows = [
         ["Sessions", "Classes", "Students", "Teachers", "Avg Completion", "Total XP"],
         [
@@ -1015,7 +1091,7 @@ def _build_lms_report_pdf(report: dict) -> bytes:
             str(summary.get("total_students", 0)),
             str(summary.get("total_teachers", 0)),
             f"{summary.get('avg_completion', 0)}%",
-            f"{(summary.get('total_xp') or 0):,}" if isinstance(summary.get("total_xp"), (int, float)) else str(summary.get("total_xp") or 0),
+            xp_display,
         ],
     ]
     sum_tbl = Table(sum_rows, colWidths=[28 * mm, 28 * mm, 28 * mm, 28 * mm, 36 * mm, 34 * mm])
@@ -1041,7 +1117,7 @@ def _build_lms_report_pdf(report: dict) -> bytes:
         story.append(Paragraph("Month-by-Month Summary", h2_style))
         m_data = [["Month", "Sessions", "Active Classes", "Educators", "Avg Completion"]] + [
             [
-                m.get("label") or m.get("month") or "",
+                str(m.get("label") or m.get("month") or ""),
                 str(m.get("sessions", 0)),
                 str(m.get("classes_count", 0)),
                 str(m.get("educators_count", 0)),
@@ -1069,7 +1145,7 @@ def _build_lms_report_pdf(report: dict) -> bytes:
     teachers = report.get("teachers") or []
     if teachers:
         story.append(Paragraph(f"Educators ({len(teachers)})", h2_style))
-        names = ", ".join(xml_escape(t.get("name") or t.get("username") or "Educator") for t in teachers)
+        names = ", ".join(_pdf_text(t.get("name") or t.get("username"), fallback="Educator") for t in teachers)
         story.append(Paragraph(names, body))
 
     # Class-wise track sheet
@@ -1082,7 +1158,7 @@ def _build_lms_report_pdf(report: dict) -> bytes:
             sessions = cls.get("sessions") or []
             if not sessions:
                 continue
-            cname = xml_escape(cls.get("class_name") or cls.get("class_id") or "Class")
+            cname = _pdf_text(cls.get("class_name") or cls.get("class_id"), fallback="Class")
             meta_parts = [f"{len(sessions)} sessions"]
             if cls.get("student_count") is not None:
                 meta_parts.append(f"{cls['student_count']} students")
@@ -1092,29 +1168,30 @@ def _build_lms_report_pdf(report: dict) -> bytes:
 
             rows_tbl = [["Date", "Topic / Project", "Educator", "%", "Feedback / Observations"]]
             for s in sessions:
-                d_raw = (s.get("date") or "")[:10]
-                topic = xml_escape(s.get("topic") or "—")
-                proj = xml_escape(s.get("project_name") or "")
+                d_raw = str(s.get("date") or "")[:10]
+                topic = _pdf_text(s.get("topic"), fallback="—", max_len=400)
+                proj = _pdf_text(s.get("project_name"), fallback="", max_len=300)
                 topic_html = f"<b>{topic}</b>" + (f"<br/><font color='#64748B' size='7'>{proj}</font>" if proj else "")
-                ed = xml_escape(s.get("educator_name") or "—")
-                pct = f"{float(s.get('percentage') or 0):.0f}%"
+                ed = _pdf_text(s.get("educator_name"), fallback="—", max_len=150)
+                pct_val = _safe_pct(s.get("percentage"))
+                pct = f"{pct_val:.0f}%" if pct_val is not None else "—"
 
                 fb_bits = []
                 if s.get("notes"):
-                    fb_bits.append(xml_escape(str(s["notes"])))
+                    fb_bits.append(_pdf_text(s["notes"], max_len=2500, preserve_newlines=True))
                 tags = []
                 if s.get("student_engagement"):
-                    tags.append(f"Engagement: {xml_escape(str(s['student_engagement']))}")
+                    tags.append(f"Engagement: {_pdf_text(s['student_engagement'], max_len=120)}")
                 if s.get("session_pace"):
-                    tags.append(f"Pace: {xml_escape(str(s['session_pace']))}")
+                    tags.append(f"Pace: {_pdf_text(s['session_pace'], max_len=120)}")
                 if s.get("kit_issues") and str(s.get("kit_issues")).lower() != "none":
-                    tags.append(f"Kit: {xml_escape(str(s['kit_issues']))}")
+                    tags.append(f"Kit: {_pdf_text(s['kit_issues'], max_len=200)}")
                 if tags:
                     fb_bits.append(f"<font color='#64748B' size='7'>{' · '.join(tags)}</font>")
                 fb_html = "<br/>".join(fb_bits) if fb_bits else "—"
 
                 rows_tbl.append([
-                    Paragraph(xml_escape(d_raw or "—"), cell_style),
+                    Paragraph(_pdf_text(d_raw, fallback="—"), cell_style),
                     Paragraph(topic_html, cell_style),
                     Paragraph(ed, cell_style),
                     Paragraph(pct, cell_style),
@@ -1150,7 +1227,7 @@ def _build_lms_report_pdf(report: dict) -> bytes:
 @router.get("/schools/{school_id}/lms-report")
 async def get_school_lms_report(
     school_id: str,
-    month: Optional[str] = Query(None, description="YYYY-MM, 'last_6_months', or omit/'all' for full history"),
+    month: Optional[str] = Query(None, description="YYYY-MM, 'last_1_month', 'last_6_months', or omit/'all' for full history"),
     months: Optional[int] = Query(None, ge=1, le=24, description="Rolling N months ending current month (e.g. 6)"),
     class_id: Optional[str] = None,
     user: dict = Depends(get_current_user),
@@ -1170,7 +1247,7 @@ async def get_school_lms_report(
 async def download_school_lms_report(
     school_id: str,
     format: str = Query("pdf", pattern="^(pdf|csv)$"),
-    month: Optional[str] = Query(None, description="YYYY-MM, 'last_6_months', or 'all'"),
+    month: Optional[str] = Query(None, description="YYYY-MM, 'last_1_month', 'last_6_months', or 'all'"),
     months: Optional[int] = Query(None, ge=1, le=24, description="Rolling N months (e.g. 6)"),
     class_id: Optional[str] = None,
     user: dict = Depends(get_current_user),

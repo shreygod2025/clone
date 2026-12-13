@@ -4304,6 +4304,7 @@ app.add_middleware(
     allow_origin_regex=r'.*',  # Always match all origins (localhost, vercel previews, production domains)
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 # Configure logging
