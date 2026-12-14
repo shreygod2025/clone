@@ -799,6 +799,7 @@ const AdminSchoolCRM = () => {
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
   const [offeringFilter, setOfferingFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'telecalling' | 'field_visit'
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [sortMode, setSortMode] = useState('default'); // 'default' | 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
   const [visibleSchoolCount, setVisibleSchoolCount] = useState(30);
@@ -861,7 +862,7 @@ const AdminSchoolCRM = () => {
 
   useEffect(() => {
     setVisibleSchoolCount(30);
-  }, [activeSection, searchQuery, assigneeFilter, cityFilter, offeringFilter, sortMode]);
+  }, [activeSection, searchQuery, assigneeFilter, cityFilter, offeringFilter, sourceFilter, sortMode]);
   
   // Contacts Management State
   const [allContacts, setAllContacts] = useState([]);
@@ -4694,6 +4695,25 @@ ${FOOTER}</div></body></html>`
     return teamUser?.name || null;
   };
 
+  const parseAiChatSource = (inq) => {
+    const rawSource = (inq?.source || '').trim();
+    const match = rawSource.match(/^ai[\s_]*chat(?:\s*-\s*(.+))?$/i);
+    if (!match) return { isAiChat: false, creatorName: '' };
+    return {
+      isAiChat: true,
+      creatorName: (inq?.added_by_name || match[1] || getAssignedUserName(inq?.added_by) || '').trim(),
+    };
+  };
+
+  const getLeadOriginType = (inq) => {
+    const src = (inq?.source || '').trim().toLowerCase();
+    if (src === 'telecalling' || inq?.telecalling_contact_id) return 'telecalling';
+    if (['field_visit', 'field_report', 'field visit'].includes(src) || inq?.field_visit_id || inq?.field_report_id) {
+      return 'field_visit';
+    }
+    return src || 'website';
+  };
+
   const filteredInquiries = inquiries.filter(inq => {
     const matchesSearch = inq.school_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       inq.contact_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -4754,7 +4774,13 @@ ${FOOTER}</div></body></html>`
       matchesOffering = offs.includes(offeringFilter) || legacy.includes(offeringFilter);
     }
 
-    return matchesSearch && matchesSection && matchesAssignee && matchesCity && matchesOffering;
+    // Lead origin filter (Telecalling / Field Visit)
+    let matchesSource = true;
+    if (sourceFilter !== 'all') {
+      matchesSource = getLeadOriginType(inq) === sourceFilter;
+    }
+
+    return matchesSearch && matchesSection && matchesAssignee && matchesCity && matchesOffering && matchesSource;
   });
 
   // Apply sort — kept outside the filter so re-runs on filter/search stay cheap.
@@ -4818,37 +4844,54 @@ ${FOOTER}</div></body></html>`
           <h3 className="font-semibold text-[#1E3A5F] break-words">{inquiry.school_name}</h3>
           <p className="text-sm text-slate-500">{inquiry.contact_name}</p>
           {/* Source badge on separate line */}
-          <div className="flex flex-wrap gap-1 mt-1">
-            <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-              inquiry.source === 'website' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'
-            }`}>
-              {(inquiry.source === 'AI Chat' || inquiry.source === 'ai_chat') && inquiry.added_by_name
-                ? `AI Chat - ${inquiry.added_by_name}`
-                : (inquiry.source || 'website')}
-            </span>
-            {inquiry.meeting_type && (
-              <span className={`px-2 py-0.5 rounded text-xs font-medium flex items-center gap-1 ${
-                inquiry.meeting_type === 'online' ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700'
-              }`}>
-                {inquiry.meeting_type === 'online' ? <Video className="w-3 h-3" /> : <Users className="w-3 h-3" />}
-                {inquiry.meeting_type === 'online' ? 'Online' : 'Offline'}
-              </span>
-            )}
-            {/* Show lost status badge */}
-            {['lost_lead', 'lost_customer', 'lost'].includes(inquiry.status) && (
-              <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                inquiry.status === 'lost_lead' ? 'bg-red-100 text-red-600' : 'bg-red-200 text-red-700'
-              }`}>
-                {inquiry.status === 'lost_lead' ? 'Lost Lead' : 'Lost Customer'}
-              </span>
-            )}
-          </div>
-          {inquiry.assigned_to && (
-            <p className="text-xs text-indigo-600 mt-1 flex items-center gap-1">
-              <UserPlus className="w-3 h-3 flex-shrink-0" /> 
-              <span>{inquiry.assigned_to_name || getAssignedUserName(inquiry.assigned_to) || 'Team'}</span>
-            </p>
-          )}
+          {(() => {
+            const { isAiChat, creatorName } = parseAiChatSource(inquiry);
+            const assignedPerson = inquiry.assigned_to
+              ? (inquiry.assigned_to_name || getAssignedUserName(inquiry.assigned_to) || 'Team')
+              : '';
+            const showAiCreator = isAiChat && creatorName &&
+              creatorName.toLowerCase() !== assignedPerson.toLowerCase();
+
+            return (
+              <>
+                <div className="flex flex-wrap gap-1 mt-1">
+                  <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                    inquiry.source === 'website' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'
+                  }`}>
+                    {isAiChat ? 'AI Chat' : (inquiry.source || 'website')}
+                  </span>
+                  {inquiry.meeting_type && (
+                    <span className={`px-2 py-0.5 rounded text-xs font-medium flex items-center gap-1 ${
+                      inquiry.meeting_type === 'online' ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700'
+                    }`}>
+                      {inquiry.meeting_type === 'online' ? <Video className="w-3 h-3" /> : <Users className="w-3 h-3" />}
+                      {inquiry.meeting_type === 'online' ? 'Online' : 'Offline'}
+                    </span>
+                  )}
+                  {/* Show lost status badge */}
+                  {['lost_lead', 'lost_customer', 'lost'].includes(inquiry.status) && (
+                    <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                      inquiry.status === 'lost_lead' ? 'bg-red-100 text-red-600' : 'bg-red-200 text-red-700'
+                    }`}>
+                      {inquiry.status === 'lost_lead' ? 'Lost Lead' : 'Lost Customer'}
+                    </span>
+                  )}
+                </div>
+                {showAiCreator && (
+                  <p className="text-xs text-purple-600 mt-1 flex items-center gap-1" data-testid={`school-ai-creator-${inquiry.id}`}>
+                    <User className="w-3 h-3 flex-shrink-0" />
+                    <span>{creatorName}</span>
+                  </p>
+                )}
+                {inquiry.assigned_to && (
+                  <p className="text-xs text-indigo-600 mt-1 flex items-center gap-1">
+                    <UserPlus className="w-3 h-3 flex-shrink-0" />
+                    <span>{assignedPerson}</span>
+                  </p>
+                )}
+              </>
+            );
+          })()}
           {inquiry.is_viewer && (
             <span className="inline-block mt-1 px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-600">
               Viewer Only
@@ -5905,6 +5948,32 @@ ${FOOTER}</div></body></html>`
                 <option value="all">All Offerings</option>
                 {renderOfferingSelectOptions()}
               </select>
+              {/* Lead origin filter buttons (All / Telecalling / Field Visit) */}
+              <div className="inline-flex items-center bg-slate-100 rounded-lg p-0.5 h-10" data-testid="school-source-filter">
+                {[
+                  { value: 'all', label: 'All Leads', Icon: Layers },
+                  { value: 'telecalling', label: 'Telecalling', Icon: Phone },
+                  { value: 'field_visit', label: 'Field Visit', Icon: MapPin },
+                ].map(({ value, label, Icon }) => {
+                  const active = sourceFilter === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setSourceFilter(active && value !== 'all' ? 'all' : value)}
+                      className={`px-3 h-9 rounded-md text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+                        active
+                          ? 'bg-white shadow text-[#1E3A5F]'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                      data-testid={`school-source-filter-${value}`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
               <Button
                 onClick={() => setShowBulkImportModal(true)}
                 variant="outline"

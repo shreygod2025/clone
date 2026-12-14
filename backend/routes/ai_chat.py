@@ -1451,7 +1451,7 @@ async def _execute(action: dict, user: dict) -> dict:
             creator_name = (user.get("name") or user.get("email") or "Admin").strip()
             raw_src = (action.get("source") or "").strip()
             resolved_source = (
-                f"AI Chat - {creator_name}"
+                "AI Chat"
                 if (not raw_src or raw_src.lower() in ("ai chat", "ai_chat"))
                 else raw_src
             )
