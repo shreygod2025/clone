@@ -415,6 +415,157 @@ const AssigneeSearchFilter = ({ value, onChange, teamUsers }) => {
   );
 };
 
+// Reusable Add-on Product / Service editor (Item, Quantity, Price, Total Cost)
+const AdditionalServicesEditor = ({
+  services = [],
+  onChange,
+  title = 'Add-on Product / Service',
+  testidPrefix = 'addon-svc',
+}) => {
+  const rows = services?.length > 0 ? services : [{ item: '', qty: '', price: '' }];
+  const addOnTotal = rows.reduce((sum, s) => {
+    const unitPrice = parseFloat(s?.price) || 0;
+    if (unitPrice <= 0) return sum;
+    const hasQty = s?.qty !== '' && s?.qty !== null && s?.qty !== undefined;
+    const qty = hasQty ? (parseFloat(s.qty) || 0) : 1;
+    return sum + (qty * unitPrice);
+  }, 0);
+
+  return (
+    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2" data-testid={`${testidPrefix}-section`}>
+      <div className="flex items-center justify-between">
+        <label className="text-sm font-semibold text-slate-800">{title}</label>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => onChange([...rows, { item: '', qty: '', price: '' }])}
+          className="text-blue-600 h-7 text-xs"
+          data-testid={`${testidPrefix}-add-row`}
+        >
+          <Plus className="w-3.5 h-3.5 mr-1" /> Add Row
+        </Button>
+      </div>
+      <div className="grid grid-cols-12 gap-2 text-[11px] font-semibold text-slate-500 px-0.5">
+        <div className="col-span-5">Item / Service</div>
+        <div className="col-span-2">Qty</div>
+        <div className="col-span-2">Price (₹)</div>
+        <div className="col-span-2 text-right">Total Cost</div>
+        <div className="col-span-1" />
+      </div>
+      <div className="space-y-2">
+        {rows.map((svc, idx) => {
+          const unitPrice = parseFloat(svc?.price) || 0;
+          const hasQty = svc?.qty !== '' && svc?.qty !== null && svc?.qty !== undefined;
+          const qty = hasQty ? (parseFloat(svc.qty) || 0) : 1;
+          const rowTotal = unitPrice > 0 ? qty * unitPrice : 0;
+          return (
+            <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+              <Input
+                placeholder="Item / Product / Service"
+                value={svc?.item || ''}
+                onChange={(e) => onChange(rows.map((s, i) => (i === idx ? { ...s, item: e.target.value } : s)))}
+                className="col-span-5 h-9 text-sm bg-white"
+                data-testid={`${testidPrefix}-item-${idx}`}
+              />
+              <Input
+                placeholder="Qty"
+                type="number"
+                min="0"
+                value={svc?.qty ?? ''}
+                onChange={(e) => onChange(rows.map((s, i) => (i === idx ? { ...s, qty: e.target.value } : s)))}
+                className="col-span-2 h-9 text-sm bg-white"
+                data-testid={`${testidPrefix}-qty-${idx}`}
+              />
+              <Input
+                placeholder="Price"
+                type="number"
+                min="0"
+                value={svc?.price ?? ''}
+                onChange={(e) => onChange(rows.map((s, i) => (i === idx ? { ...s, price: e.target.value } : s)))}
+                className="col-span-2 h-9 text-sm bg-white"
+                data-testid={`${testidPrefix}-price-${idx}`}
+              />
+              <div className="col-span-2 text-xs font-semibold text-slate-700 text-right pr-1" data-testid={`${testidPrefix}-row-total-${idx}`}>
+                ₹{rowTotal.toLocaleString()}
+              </div>
+              {rows.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onChange(rows.filter((_, i) => i !== idx))}
+                  className="col-span-1 text-red-400 hover:text-red-600 text-xs text-center"
+                  title="Remove row"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex justify-between items-center pt-1.5 border-t border-slate-200 text-xs">
+        <span className="font-medium text-slate-600">Add-on Product / Service Total Cost:</span>
+        <span className="font-bold text-slate-800" data-testid={`${testidPrefix}-total`}>₹{addOnTotal.toLocaleString()}</span>
+      </div>
+    </div>
+  );
+};
+
+// Reusable Book Samples Given? + Quantity selector
+const BookSamplesField = ({
+  given = '',
+  qty = '',
+  onChangeGiven,
+  onChangeQty,
+  testidPrefix = 'school-book-samples',
+}) => (
+  <div className="grid grid-cols-2 gap-3" data-testid={`${testidPrefix}-wrap`}>
+    <div>
+      <label className="block text-xs font-semibold text-slate-700 mb-1">Book Samples Given?</label>
+      <div className="inline-flex gap-2">
+        {['yes', 'no'].map((opt) => {
+          const active = given === opt;
+          return (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => {
+                const next = active ? '' : opt;
+                onChangeGiven(next);
+                if (next !== 'yes') onChangeQty('');
+              }}
+              className={`px-3.5 h-9 rounded-lg border text-xs font-semibold uppercase transition ${
+                active
+                  ? opt === 'yes'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+              }`}
+              data-testid={`${testidPrefix}-${opt}`}
+            >
+              {opt}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+    {given === 'yes' && (
+      <div>
+        <label className="block text-xs font-semibold text-slate-700 mb-1">Book Sample Quantity</label>
+        <Input
+          type="number"
+          min="1"
+          placeholder="e.g. 5"
+          value={qty ?? ''}
+          onChange={(e) => onChangeQty(e.target.value)}
+          className="h-9 text-sm bg-white"
+          data-testid={`${testidPrefix}-qty`}
+        />
+      </div>
+    )}
+  </div>
+);
+
 // Helper function to get absolute URL for uploads
 const getAbsoluteUrl = (url) => {
   if (!url) return '';
@@ -910,14 +1061,18 @@ const AdminSchoolCRM = () => {
   const [editingFollowupDate, setEditingFollowupDate] = useState(null); // { schoolId, taskId }
   const [editLeadData, setEditLeadData] = useState({
     offering: '',
-    training_type: '', // teacher_training, student_training, both
+    training_type: '', // teacher_training, student_training
     grades_from: '',
     grades_to: '',
     program_type: 'lab_setup', // lab_setup or per_student
+    student_count: '',
     lab_kit_count: 30,
     kit_ratio: '1:2', // 1 kit per 2 students
     min_students: 800,
     grade_pricing: [{ grade: '', price_per_student: '' }],
+    additional_services: [{ item: '', qty: '', price: '' }],
+    book_samples_given: '',
+    book_samples_qty: '',
     book_type: 'individual', // individual or shared
     course_type: 'only_robotics', // only_robotics or robotics_coding_ai
     model: 'in_timetable', // in_timetable or after_school
@@ -1193,6 +1348,8 @@ const AdminSchoolCRM = () => {
     quoted_price: '',
     quoted_price_mode: 'fixed', // 'fixed' | 'per_student'
     selected_offerings: [],
+    book_samples_given: '',
+    book_samples_qty: '',
     assign_option: 'self',   // 'self' | 'admin' | 'gp'
     assigned_gp_id: '',      // used when assign_option === 'gp'
     is_upsell: false,        // set to true when picked from existing-school autocomplete
@@ -1487,6 +1644,25 @@ const AdminSchoolCRM = () => {
     }, 0);
   };
 
+  const KIT_RATIO_OPTIONS = [
+    { value: '1:1', label: '1:1 (1 Kit per Student)' },
+    { value: '1:2', label: '1:2 (1 Kit per 2 Students)' },
+    { value: '1:3', label: '1:3 (1 Kit per 3 Students)' },
+    { value: '1:4', label: '1:4 (1 Kit per 4 Students)' },
+    { value: '1:5', label: '1:5 (1 Kit per 5 Students)' },
+  ];
+
+  const parseKitRatioDenom = (ratio) => {
+    const m = String(ratio || '1:2').match(/1\s*:\s*(\d+)/);
+    return m ? Math.max(1, parseInt(m[1], 10)) : 2;
+  };
+
+  const calcKitsFromStudents = (students, ratio) => {
+    const count = parseInt(students, 10) || 0;
+    if (count <= 0) return '';
+    return Math.ceil(count / parseKitRatioDenom(ratio));
+  };
+
   const calcOnboardingPricing = (data) => {
     if (!data) return { totalStudents: 0, programBase: 0, additionalCost: 0, subtotal: 0, gstAmt: 0, grandTotal: 0 };
     const grades = data.grade_pricing || [];
@@ -1545,6 +1721,7 @@ const AdminSchoolCRM = () => {
       book_type: existingOnboardData.book_type || mapBookType(proposalData.book_type) || '',
       kit_type: existingOnboardData.kit_type || mapKitType(proposalData.program_type) || '',
       lab_kit_count: existingOnboardData.lab_kit_count || proposalData.lab_kit_count || '',
+      kit_ratio: existingOnboardData.kit_ratio || proposalData.kit_ratio || '1:2',
       course_type: existingOnboardData.course_type || proposalData.course_type || '',
       training_type: existingOnboardData.training_type || proposalData.training_type || '',
       pricing_type: existingOnboardData.pricing_type || proposalData.pricing_type || 'per_student',
@@ -1573,7 +1750,9 @@ const AdminSchoolCRM = () => {
       school_address: existingOnboardData.school_address || proposalData.school_address || inquiry.address || inquiry.location || '',
       additional_services: existingOnboardData.additional_services?.length > 0
         ? existingOnboardData.additional_services
-        : [{ item: '', qty: '', price: '' }],
+        : (proposalData.additional_services?.length > 0
+            ? proposalData.additional_services
+            : [{ item: '', qty: '', price: '' }]),
       gst_type: existingOnboardData.gst_type || '',
       payment_mode: existingOnboardData.payment_mode || 'from_school',
       payment_method: existingOnboardData.payment_method || '',
@@ -1618,16 +1797,26 @@ const AdminSchoolCRM = () => {
       gradePricing = [{ grade: '', price_per_student: '' }];
     }
     
+    const initialStudents = existingData.student_count || inquiry.student_count || inquiry.school_size || '';
+    const initialRatio = existingData.kit_ratio || '1:2';
+    const initialKitCount = existingData.lab_kit_count || (initialStudents ? calcKitsFromStudents(initialStudents, initialRatio) : 30);
+
     setEditLeadData({
       offering: existingData.offering || inquiry.selected_offerings?.[0] || '',
       training_type: (existingData.training_type && existingData.training_type !== 'both') ? existingData.training_type : 'teacher_training',
       grades_from: existingData.grades_from || 'Jr. Kg',
       grades_to: existingData.grades_to || '10th',
       program_type: existingData.program_type || 'lab_setup',
-      lab_kit_count: existingData.lab_kit_count || 30,
-      kit_ratio: existingData.kit_ratio || '1:2',
-      min_students: existingData.min_students || 800,
+      student_count: initialStudents,
+      lab_kit_count: initialKitCount,
+      kit_ratio: initialRatio,
+      min_students: existingData.min_students ?? 800,
       grade_pricing: gradePricing,
+      additional_services: existingData.additional_services?.length > 0
+        ? existingData.additional_services
+        : [{ item: '', qty: '', price: '' }],
+      book_samples_given: inquiry.book_samples_given || existingData.book_samples_given || '',
+      book_samples_qty: inquiry.book_samples_qty ?? existingData.book_samples_qty ?? '',
       book_type: existingData.book_type || 'individual',
       course_type: existingData.course_type || 'only_robotics',
       model: normalizeEditModel(existingData.model),
@@ -1907,10 +2096,18 @@ ${FOOTER}</div></body></html>`
     
     try {
       // Save proposal data to inquiry
+      const parsedSamplesQty = editLeadData.book_samples_given === 'yes' && editLeadData.book_samples_qty !== ''
+        ? parseInt(editLeadData.book_samples_qty, 10) || 0
+        : null;
       const updateData = {
         proposal_data: { ...editLeadData },
         school_contacts: editLeadData.school_contacts?.filter(c => c.name) || [],
+        book_samples_given: editLeadData.book_samples_given || '',
+        book_samples_qty: parsedSamplesQty,
       };
+      if (editLeadData.student_count !== '' && editLeadData.student_count !== undefined) {
+        updateData.student_count = String(editLeadData.student_count);
+      }
       
       // Also prepare onboarding_data for continuity when moving to Meeting Done
       if (moveToMeetingDone) {
@@ -1920,6 +2117,7 @@ ${FOOTER}</div></body></html>`
           pricing_type: editLeadData.pricing_type,
           fixed_price: editLeadData.fixed_price,
           grade_pricing: editLeadData.grade_pricing.filter(gp => gp.grade),
+          additional_services: editLeadData.additional_services || [],
           lab_kit_count: editLeadData.lab_kit_count || 30,
           kit_type: editLeadData.program_type === 'lab_setup' ? 'lab_setup' : 'student_kit',
           book_type: editLeadData.book_type,
@@ -1991,6 +2189,48 @@ ${FOOTER}</div></body></html>`
     }));
     setShowAutocomplete(false);
     toast.info(`Existing school — this will be tracked as an Upsell inquiry for ${suggestion.school_name}`);
+  };
+
+  // Triggered from an already successful (converted/active/renewed) school card
+  // to add new offerings as a fresh Upsell lead in New Leads without disturbing the existing contract.
+  const openAddNewOfferingModal = (inquiry) => {
+    const rawPhone = String(inquiry.phone || '');
+    const ccMatch = rawPhone.match(/^(\+\d{1,3})(.+)$/);
+    const countryCode = ccMatch ? ccMatch[1] : '+91';
+    const localPhone = ccMatch ? ccMatch[2].replace(/^\s+/, '') : rawPhone;
+    setNewLead({
+      school_name: inquiry.school_name || '',
+      contact_name: inquiry.contact_name || '',
+      contact_role: inquiry.contact_role || '',
+      phone: localPhone,
+      countryCode,
+      email: inquiry.email && !inquiry.email.endsWith('@school.oll') ? inquiry.email : '',
+      location: inquiry.location || '',
+      address: inquiry.address || '',
+      board: inquiry.board || '',
+      student_count: inquiry.student_count || inquiry.school_size || '',
+      student_count_tier: inquiry.student_count_tier || '',
+      meeting_type: inquiry.meeting_type || 'offline',
+      meeting_date: null,
+      meeting_time: '',
+      source: 'upsell',
+      referred_by: '',
+      notes: '',
+      quoted_price: '',
+      quoted_price_mode: 'fixed',
+      selected_offerings: [],
+      book_samples_given: '',
+      book_samples_qty: '',
+      assign_option: 'self',
+      assigned_gp_id: '',
+      is_upsell: true,
+      parent_inquiry_id: inquiry.id,
+      sendIntroEmail: false,
+      school_contacts: inquiry.school_contacts?.length > 0
+        ? inquiry.school_contacts
+        : [{ name: inquiry.contact_name || '', role: inquiry.contact_role || '', phone_number: localPhone, country_code: countryCode, email: inquiry.email || '' }],
+    });
+    setShowAddForm(true);
   };
 
   // Deduplicate concurrent inquiry refetches — 39 call sites in this file
@@ -2324,6 +2564,7 @@ ${FOOTER}</div></body></html>`
       book_type: existingData.book_type || '',
       kit_type: existingData.kit_type || '',
       lab_kit_count: existingData.lab_kit_count || '',
+      kit_ratio: existingData.kit_ratio || '1:2',
       course_type: existingData.course_type || '',
       gst_type: existingData.gst_type || '',
       training_type: existingData.training_type || '',
@@ -2332,6 +2573,9 @@ ${FOOTER}</div></body></html>`
       grade_pricing: existingData.grade_pricing?.length > 0 
         ? existingData.grade_pricing 
         : [{ grade: '', students: '', price_per_student: '' }],
+      additional_services: existingData.additional_services?.length > 0
+        ? existingData.additional_services
+        : [{ item: '', qty: '', price: '' }],
       total_students: existingData.total_students || 0,
       total_amount: existingData.total_amount || inquiry.conversion_amount || 0,
       school_contacts: existingData.school_contacts?.length > 0
@@ -2485,6 +2729,7 @@ ${FOOTER}</div></body></html>`
           model: renewalConvertData.model,
           kit_type: renewalConvertData.kit_type,
           lab_kit_count: renewalConvertData.kit_type === 'lab_setup' ? renewalConvertData.lab_kit_count : '',
+          kit_ratio: renewalConvertData.kit_type === 'lab_setup' ? (renewalConvertData.kit_ratio || '1:2') : '',
           course_type: renewalConvertData.course_type,
           book_type: renewalConvertData.book_type,
           training_type: renewalConvertData.training_type,
@@ -2493,6 +2738,7 @@ ${FOOTER}</div></body></html>`
           total_students: totalStudents > 0 ? totalStudents : renewalConvertData.total_students,
           total_amount: finalAmount,
           grade_pricing: renewalConvertData.grade_pricing.filter(g => g.grade),
+          additional_services: renewalConvertData.additional_services || [],
           contract_start: contractStart,
           contract_end: contractEnd,
           mou_url: renewalConvertData.mou_url,
@@ -2628,6 +2874,7 @@ ${FOOTER}</div></body></html>`
           model: renewalConvertData.model,
           kit_type: renewalConvertData.kit_type,
           lab_kit_count: renewalConvertData.kit_type === 'lab_setup' ? renewalConvertData.lab_kit_count : '',
+          kit_ratio: renewalConvertData.kit_type === 'lab_setup' ? (renewalConvertData.kit_ratio || '1:2') : '',
           course_type: renewalConvertData.course_type,
           book_type: renewalConvertData.book_type,
           training_type: renewalConvertData.training_type,
@@ -2636,6 +2883,7 @@ ${FOOTER}</div></body></html>`
           total_students: totalStudents > 0 ? totalStudents : renewalConvertData.total_students,
           total_amount: finalAmount,
           grade_pricing: renewalConvertData.grade_pricing.filter(g => g.grade),
+          additional_services: renewalConvertData.additional_services || [],
           contract_start: contractStart,
           contract_end: contractEnd,
           mou_url: renewalConvertData.mou_url,
@@ -3131,6 +3379,7 @@ ${FOOTER}</div></body></html>`
         book_type: String(onboardData.book_type || ''),
         kit_type: String(onboardData.kit_type || ''),
         lab_kit_count: onboardData.kit_type === 'lab_setup' ? String(onboardData.lab_kit_count || '') : '',
+        kit_ratio: onboardData.kit_type === 'lab_setup' ? String(onboardData.kit_ratio || '1:2') : '',
         course_type: String(onboardData.course_type || ''),
         training_type: String(onboardData.training_type || ''),
         pricing_type: String(onboardData.pricing_type || 'per_student'),
@@ -3437,6 +3686,7 @@ ${FOOTER}</div></body></html>`
         location: newLead.location,
         address: newLead.address || '',
         school_size: newLead.student_count || '',
+        student_count: newLead.student_count || '',
         student_count_tier: newLead.student_count_tier || '',
         fee_range: '',
         board: newLead.board,
@@ -3453,6 +3703,10 @@ ${FOOTER}</div></body></html>`
         is_upsell: !!newLead.is_upsell,
         parent_inquiry_id: newLead.parent_inquiry_id || '',
         selected_offerings: newLead.selected_offerings,
+        book_samples_given: newLead.book_samples_given || '',
+        book_samples_qty: newLead.book_samples_given === 'yes' && newLead.book_samples_qty !== ''
+          ? parseInt(newLead.book_samples_qty, 10) || 0
+          : null,
         assign_option,
         assigned_to: explicit_assigned_to,
         added_by: user?.id || user?.email,
@@ -3483,6 +3737,7 @@ ${FOOTER}</div></body></html>`
         toast.success('Lead added successfully');
       }
 
+      const wasUpsell = !!newLead.is_upsell;
       setShowAddForm(false);
       setNewLead({
         school_name: '',
@@ -3505,11 +3760,19 @@ ${FOOTER}</div></body></html>`
         quoted_price: '',
         quoted_price_mode: 'fixed',
         selected_offerings: [],
+        book_samples_given: '',
+        book_samples_qty: '',
         assign_option: 'self',
         assigned_gp_id: '',
+        is_upsell: false,
+        parent_inquiry_id: '',
         sendIntroEmail: false,
         school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '' }]
       });
+      if (wasUpsell) {
+        setActiveTab('leads');
+        setActiveSection('new');
+      }
       fetchInquiries();
     } catch (error) {
       console.error('Add lead error:', error?.response?.data || error);
@@ -4427,6 +4690,7 @@ ${FOOTER}</div></body></html>`
         book_type: existingOnboardData.book_type || '',
         kit_type: existingOnboardData.kit_type || '',
         lab_kit_count: existingOnboardData.lab_kit_count || '',
+        kit_ratio: existingOnboardData.kit_ratio || '1:2',
         course_type: existingOnboardData.course_type || '',
         training_type: existingOnboardData.training_type || '',
         pricing_type: existingOnboardData.pricing_type || 'per_student',
@@ -4598,6 +4862,7 @@ ${FOOTER}</div></body></html>`
         book_type: editOnboardData.book_type,
         kit_type: editOnboardData.kit_type,
         lab_kit_count: editOnboardData.kit_type === 'lab_setup' ? editOnboardData.lab_kit_count : '',
+        kit_ratio: editOnboardData.kit_type === 'lab_setup' ? (editOnboardData.kit_ratio || '1:2') : '',
         course_type: editOnboardData.course_type,
         training_type: editOnboardData.training_type,
         pricing_type: editOnboardData.pricing_type,
@@ -4862,6 +5127,16 @@ ${FOOTER}</div></body></html>`
                     }`}>
                       {inquiry.meeting_type === 'online' ? <Video className="w-3 h-3" /> : <Users className="w-3 h-3" />}
                       {inquiry.meeting_type === 'online' ? 'Online' : 'Offline'}
+                    </span>
+                  )}
+                  {inquiry.book_samples_given === 'yes' && (
+                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-sky-100 text-sky-700" data-testid={`school-book-samples-badge-${inquiry.id}`}>
+                      Book Samples: {inquiry.book_samples_qty || 1}
+                    </span>
+                  )}
+                  {inquiry.book_samples_given === 'no' && (
+                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-500">
+                      No Book Samples
                     </span>
                   )}
                   {/* Show lost status badge */}
@@ -5542,6 +5817,15 @@ ${FOOTER}</div></body></html>`
               Edit
             </button>
             <button
+              onClick={() => openAddNewOfferingModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
+              title="Add new offerings as a fresh Upsell lead in New Leads"
+              data-testid={`add-offering-${inquiry.id}`}
+            >
+              <Plus className="w-3 h-3" />
+              Add Offering
+            </button>
+            <button
               onClick={() => setShowAssignRMModal(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium"
               data-testid={`assign-rm-${inquiry.id}`}
@@ -5569,6 +5853,15 @@ ${FOOTER}</div></body></html>`
             >
               <Edit className="w-3 h-3" />
               Edit
+            </button>
+            <button
+              onClick={() => openAddNewOfferingModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
+              title="Add new offerings as a fresh Upsell lead in New Leads"
+              data-testid={`add-offering-${inquiry.id}`}
+            >
+              <Plus className="w-3 h-3" />
+              Add Offering
             </button>
             <button
               onClick={() => {
@@ -5679,6 +5972,15 @@ ${FOOTER}</div></body></html>`
             >
               <Edit className="w-3 h-3" />
               Edit
+            </button>
+            <button
+              onClick={() => openAddNewOfferingModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
+              title="Add new offerings as a fresh Upsell lead in New Leads"
+              data-testid={`add-offering-${inquiry.id}`}
+            >
+              <Plus className="w-3 h-3" />
+              Add Offering
             </button>
             <button
               onClick={() => setShowAssignRMModal(inquiry)}
@@ -6567,6 +6869,16 @@ ${FOOTER}</div></body></html>`
                         {viewInquiry.meeting_type === 'online' ? 'Online Meeting' : 'Offline Meeting'}
                       </p>
                     </div>
+                    {viewInquiry.book_samples_given && (
+                      <div className="bg-slate-50 rounded-lg p-3">
+                        <p className="text-xs text-slate-500 mb-1">Book Samples Given</p>
+                        <p className="font-medium text-[#1E3A5F]">
+                          {viewInquiry.book_samples_given === 'yes'
+                            ? `Yes (${viewInquiry.book_samples_qty || 1})`
+                            : 'No'}
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {viewInquiry.programs_interested?.length > 0 && (
@@ -7370,25 +7682,78 @@ ${FOOTER}</div></body></html>`
                 {editLeadData.program_type === 'lab_setup' && (
                   <>
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">No. of Lab Kits</label>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Student Count (for Kit Ratio)</label>
                       <Input
                         type="number"
-                        value={editLeadData.lab_kit_count}
-                        onChange={(e) => setEditLeadData(prev => ({ ...prev, lab_kit_count: parseInt(e.target.value) || 30 }))}
+                        min="0"
+                        placeholder="e.g. 120"
+                        value={editLeadData.student_count ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditLeadData(prev => {
+                            const computed = calcKitsFromStudents(val, prev.kit_ratio);
+                            return {
+                              ...prev,
+                              student_count: val,
+                              lab_kit_count: computed !== '' ? computed : prev.lab_kit_count,
+                            };
+                          });
+                        }}
                         className="h-9 text-sm"
+                        data-testid="edit-lead-student-count"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">Kit Ratio (Kit:Students)</label>
                       <select
                         value={editLeadData.kit_ratio}
-                        onChange={(e) => setEditLeadData(prev => ({ ...prev, kit_ratio: e.target.value }))}
+                        onChange={(e) => {
+                          const nextRatio = e.target.value;
+                          setEditLeadData(prev => {
+                            const computed = calcKitsFromStudents(prev.student_count, nextRatio);
+                            return {
+                              ...prev,
+                              kit_ratio: nextRatio,
+                              lab_kit_count: computed !== '' ? computed : prev.lab_kit_count,
+                            };
+                          });
+                        }}
                         className="w-full h-9 text-sm border border-slate-200 rounded-lg px-3"
+                        data-testid="edit-lead-kit-ratio"
                       >
-                        <option value="1:1">1:1 (1 Kit per Student)</option>
-                        <option value="1:2">1:2 (1 Kit per 2 Students)</option>
-                        <option value="1:3">1:3 (1 Kit per 3 Students)</option>
+                        {KIT_RATIO_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
                       </select>
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-xs font-medium text-slate-600 mb-1">No. of Lab Kits</label>
+                      <Input
+                        type="number"
+                        min="1"
+                        placeholder="e.g. 30"
+                        value={editLeadData.lab_kit_count ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setEditLeadData(prev => ({
+                            ...prev,
+                            lab_kit_count: raw === '' ? '' : Math.max(0, parseInt(raw, 10) || 0),
+                          }));
+                        }}
+                        className="h-9 text-sm"
+                        data-testid="edit-lead-lab-kit-count"
+                      />
+                      {(parseInt(editLeadData.student_count, 10) || 0) > 0 && (
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Recommended for {editLeadData.student_count} students @ {editLeadData.kit_ratio}:{' '}
+                          <span className="font-semibold text-indigo-700">
+                            {calcKitsFromStudents(editLeadData.student_count, editLeadData.kit_ratio)} kits
+                          </span>
+                          {(parseInt(editLeadData.lab_kit_count, 10) || 0) > 0 && (
+                            <> · Effective ratio: 1:{Math.max(1, Math.round((parseInt(editLeadData.student_count, 10) || 0) / (parseInt(editLeadData.lab_kit_count, 10) || 1)))}</>
+                          )}
+                        </p>
+                      )}
                     </div>
                   </>
                 )}
@@ -7496,8 +7861,15 @@ ${FOOTER}</div></body></html>`
                   <label className="block text-xs font-medium text-green-700 mb-1">Minimum Students Required</label>
                   <Input
                     type="number"
-                    value={editLeadData.min_students}
-                    onChange={(e) => setEditLeadData(prev => ({ ...prev, min_students: parseInt(e.target.value) || 800 }))}
+                    min="0"
+                    value={editLeadData.min_students ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setEditLeadData(prev => ({
+                        ...prev,
+                        min_students: raw === '' ? '' : Math.max(0, parseInt(raw, 10) || 0),
+                      }));
+                    }}
                     className="h-9 text-sm"
                   />
                 </div>
@@ -7570,6 +7942,14 @@ ${FOOTER}</div></body></html>`
               </div>
               )}
             </div>
+
+            {/* Add-on Product / Service Section */}
+            <AdditionalServicesEditor
+              services={editLeadData.additional_services}
+              onChange={(rows) => setEditLeadData(prev => ({ ...prev, additional_services: rows }))}
+              title="Add-on Product / Service"
+              testidPrefix="edit-lead-addons"
+            />
 
             {/* School Team Contacts Section */}
             <div className="bg-slate-50 rounded-lg p-4">
@@ -7664,6 +8044,15 @@ ${FOOTER}</div></body></html>`
                 ))}
               </div>
             </div>
+
+            {/* Book Samples Given */}
+            <BookSamplesField
+              given={editLeadData.book_samples_given || ''}
+              qty={editLeadData.book_samples_qty ?? ''}
+              onChangeGiven={(val) => setEditLeadData(prev => ({ ...prev, book_samples_given: val }))}
+              onChangeQty={(val) => setEditLeadData(prev => ({ ...prev, book_samples_qty: val }))}
+              testidPrefix="edit-lead-book-samples"
+            />
 
             {/* Notes Section */}
             <div>
@@ -8093,18 +8482,44 @@ ${FOOTER}</div></body></html>`
                 </select>
               </div>
               {renewalConvertData.kit_type === 'lab_setup' && (
-                <div>
-                  <label className="text-sm font-medium text-slate-700">No. of Lab Kits *</label>
-                  <Input
-                    type="number"
-                    min="1"
-                    placeholder="Enter number of lab kits"
-                    value={renewalConvertData.lab_kit_count || ''}
-                    onChange={(e) => setRenewalConvertData(prev => ({ ...prev, lab_kit_count: e.target.value }))}
-                    className="h-10"
-                    data-testid="renewal-lab-kit-count"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Kit Ratio</label>
+                    <select
+                      value={renewalConvertData.kit_ratio || '1:2'}
+                      onChange={(e) => {
+                        const nextRatio = e.target.value;
+                        setRenewalConvertData(prev => {
+                          const students = calcOnboardingPricing(prev).totalStudents || parseInt(showRenewalConvertModal?.student_count, 10) || 0;
+                          const computed = calcKitsFromStudents(students, nextRatio);
+                          return {
+                            ...prev,
+                            kit_ratio: nextRatio,
+                            lab_kit_count: computed !== '' ? String(computed) : prev.lab_kit_count,
+                          };
+                        });
+                      }}
+                      className="w-full h-10 px-3 border border-slate-200 rounded-lg bg-white"
+                      data-testid="renewal-kit-ratio"
+                    >
+                      {KIT_RATIO_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">No. of Lab Kits *</label>
+                    <Input
+                      type="number"
+                      min="1"
+                      placeholder="Enter number of lab kits"
+                      value={renewalConvertData.lab_kit_count || ''}
+                      onChange={(e) => setRenewalConvertData(prev => ({ ...prev, lab_kit_count: e.target.value }))}
+                      className="h-10"
+                      data-testid="renewal-lab-kit-count"
+                    />
+                  </div>
+                </>
               )}
             </div>
 
@@ -8419,6 +8834,13 @@ ${FOOTER}</div></body></html>`
                 )}
               </div>
             )}
+
+            <AdditionalServicesEditor
+              services={renewalConvertData.additional_services}
+              onChange={(rows) => setRenewalConvertData(prev => ({ ...prev, additional_services: rows }))}
+              title="Add-on Product / Service"
+              testidPrefix="renewal-addons"
+            />
 
             {/* Grand Total */}
             <div className="p-3 bg-emerald-100 rounded-lg border border-emerald-200">
@@ -9780,6 +10202,13 @@ ${FOOTER}</div></body></html>`
                 />
               </div>
             )}
+            <BookSamplesField
+              given={newLead.book_samples_given || ''}
+              qty={newLead.book_samples_qty ?? ''}
+              onChangeGiven={(val) => setNewLead(prev => ({ ...prev, book_samples_given: val }))}
+              onChangeQty={(val) => setNewLead(prev => ({ ...prev, book_samples_qty: val }))}
+              testidPrefix="new-lead-book-samples"
+            />
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">Notes</label>
               <Textarea
@@ -10916,18 +11345,44 @@ ${FOOTER}</div></body></html>`
                 </select>
               </div>
               {onboardData.kit_type === 'lab_setup' && (
-                <div>
-                  <label className="text-sm font-medium text-slate-700">No. of Lab Kits *</label>
-                  <Input
-                    type="number"
-                    min="1"
-                    placeholder="Enter number of lab kits"
-                    value={onboardData.lab_kit_count || ''}
-                    onChange={(e) => setOnboardData(prev => ({ ...prev, lab_kit_count: e.target.value }))}
-                    className="h-10"
-                    data-testid="onboard-lab-kit-count"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Kit Ratio</label>
+                    <select
+                      value={onboardData.kit_ratio || '1:2'}
+                      onChange={(e) => {
+                        const nextRatio = e.target.value;
+                        setOnboardData(prev => {
+                          const students = calcOnboardingPricing(prev).totalStudents || parseInt(showOnboardModal?.student_count, 10) || 0;
+                          const computed = calcKitsFromStudents(students, nextRatio);
+                          return {
+                            ...prev,
+                            kit_ratio: nextRatio,
+                            lab_kit_count: computed !== '' ? String(computed) : prev.lab_kit_count,
+                          };
+                        });
+                      }}
+                      className="w-full h-10 px-3 border border-slate-200 rounded-lg bg-white"
+                      data-testid="onboard-kit-ratio"
+                    >
+                      {KIT_RATIO_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">No. of Lab Kits *</label>
+                    <Input
+                      type="number"
+                      min="1"
+                      placeholder="Enter number of lab kits"
+                      value={onboardData.lab_kit_count || ''}
+                      onChange={(e) => setOnboardData(prev => ({ ...prev, lab_kit_count: e.target.value }))}
+                      className="h-10"
+                      data-testid="onboard-lab-kit-count"
+                    />
+                  </div>
+                </>
               )}
             </div>
 
@@ -11452,62 +11907,14 @@ ${FOOTER}</div></body></html>`
               </div>
             </div>
 
-            {/* Additional Services / Components */}
+            {/* Add-on Product / Service (Additional Services / Components) */}
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-sm font-medium text-slate-700">Additional Services / Components</label>
-                <Button
-                  variant="ghost" size="sm"
-                  onClick={() => setOnboardData(prev => ({ ...prev, additional_services: [...(prev.additional_services || []), { item: '', qty: '', price: '' }] }))}
-                  className="text-blue-600"
-                  data-testid="add-additional-service"
-                >
-                  <Plus className="w-4 h-4 mr-1" /> Add Row
-                </Button>
-              </div>
-              <div className="space-y-2">
-                {(onboardData.additional_services || [{ item: '', qty: '', price: '' }]).map((svc, idx) => {
-                  const unitPrice = parseFloat(svc.price) || 0;
-                  const qty = svc.qty !== '' && svc.qty !== null && svc.qty !== undefined ? (parseFloat(svc.qty) || 0) : 1;
-                  const rowTotal = unitPrice > 0 ? qty * unitPrice : 0;
-                  return (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <Input
-                      placeholder="Item / Service"
-                      value={svc.item || ''}
-                      onChange={(e) => setOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, item: e.target.value } : s) }))}
-                      className="col-span-5 h-9 text-sm"
-                    />
-                    <Input
-                      placeholder="Qty"
-                      type="number"
-                      min="0"
-                      value={svc.qty || ''}
-                      onChange={(e) => setOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, qty: e.target.value } : s) }))}
-                      className="col-span-2 h-9 text-sm"
-                    />
-                    <Input
-                      placeholder="Unit Price (₹)"
-                      type="number"
-                      min="0"
-                      value={svc.price || ''}
-                      onChange={(e) => setOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, price: e.target.value } : s) }))}
-                      className="col-span-2 h-9 text-sm"
-                    />
-                    <div className="col-span-2 text-xs font-medium text-slate-700 text-right pr-1">
-                      ₹{rowTotal.toLocaleString()}
-                    </div>
-                    {(onboardData.additional_services || []).length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setOnboardData(prev => ({ ...prev, additional_services: prev.additional_services.filter((_, i) => i !== idx) }))}
-                        className="col-span-1 text-red-400 hover:text-red-600 text-xs"
-                      >✕</button>
-                    )}
-                  </div>
-                  );
-                })}
-              </div>
+              <AdditionalServicesEditor
+                services={onboardData.additional_services}
+                onChange={(rows) => setOnboardData(prev => ({ ...prev, additional_services: rows }))}
+                title="Add-on Product / Service"
+                testidPrefix="onboard-addons"
+              />
               {(() => {
                 const { programBase, additionalCost, subtotal, gstAmt, grandTotal } = calcOnboardingPricing(onboardData);
                 return (
@@ -12191,17 +12598,43 @@ ${FOOTER}</div></body></html>`
                     </select>
                   </div>
                   {editOnboardData.kit_type === 'lab_setup' && (
-                    <div>
-                      <label className="text-sm font-medium text-slate-700">No. of Lab Kits</label>
-                      <Input
-                        type="number"
-                        min="1"
-                        placeholder="Enter number of lab kits"
-                        value={editOnboardData.lab_kit_count || ''}
-                        onChange={(e) => setEditOnboardData(prev => ({ ...prev, lab_kit_count: e.target.value }))}
-                        data-testid="edit-lab-kit-count"
-                      />
-                    </div>
+                    <>
+                      <div>
+                        <label className="text-sm font-medium text-slate-700">Kit Ratio</label>
+                        <select
+                          value={editOnboardData.kit_ratio || '1:2'}
+                          onChange={(e) => {
+                            const nextRatio = e.target.value;
+                            setEditOnboardData(prev => {
+                              const students = calcOnboardingPricing(prev).totalStudents || parseInt(showEditOnboardingModal?.student_count, 10) || 0;
+                              const computed = calcKitsFromStudents(students, nextRatio);
+                              return {
+                                ...prev,
+                                kit_ratio: nextRatio,
+                                lab_kit_count: computed !== '' ? String(computed) : prev.lab_kit_count,
+                              };
+                            });
+                          }}
+                          className="w-full h-10 px-4 border border-slate-200 rounded-lg bg-white"
+                          data-testid="edit-kit-ratio"
+                        >
+                          {KIT_RATIO_OPTIONS.map(opt => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium text-slate-700">No. of Lab Kits</label>
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder="Enter number of lab kits"
+                          value={editOnboardData.lab_kit_count || ''}
+                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, lab_kit_count: e.target.value }))}
+                          data-testid="edit-lab-kit-count"
+                        />
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -12509,63 +12942,13 @@ ${FOOTER}</div></body></html>`
                 </div>
               )}
 
-              {/* Additional Services / Components */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-sm font-medium text-slate-700">Additional Services / Components</label>
-                  <Button
-                    variant="ghost" size="sm"
-                    onClick={() => setEditOnboardData(prev => ({ ...prev, additional_services: [...(prev.additional_services || []), { item: '', qty: '', price: '' }] }))}
-                    className="text-blue-600"
-                    data-testid="edit-add-additional-service"
-                  >
-                    <Plus className="w-4 h-4 mr-1" /> Add Row
-                  </Button>
-                </div>
-                <div className="space-y-2">
-                  {(editOnboardData.additional_services || [{ item: '', qty: '', price: '' }]).map((svc, idx) => {
-                    const unitPrice = parseFloat(svc.price) || 0;
-                    const qty = svc.qty !== '' && svc.qty !== null && svc.qty !== undefined ? (parseFloat(svc.qty) || 0) : 1;
-                    const rowTotal = unitPrice > 0 ? qty * unitPrice : 0;
-                    return (
-                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                        <Input
-                          placeholder="Item / Service"
-                          value={svc.item || ''}
-                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, item: e.target.value } : s) }))}
-                          className="col-span-5 h-9 text-sm"
-                        />
-                        <Input
-                          placeholder="Qty"
-                          type="number"
-                          min="0"
-                          value={svc.qty || ''}
-                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, qty: e.target.value } : s) }))}
-                          className="col-span-2 h-9 text-sm"
-                        />
-                        <Input
-                          placeholder="Unit Price (₹)"
-                          type="number"
-                          min="0"
-                          value={svc.price || ''}
-                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, price: e.target.value } : s) }))}
-                          className="col-span-2 h-9 text-sm"
-                        />
-                        <div className="col-span-2 text-xs font-medium text-slate-700 text-right pr-1">
-                          ₹{rowTotal.toLocaleString()}
-                        </div>
-                        {(editOnboardData.additional_services || []).length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setEditOnboardData(prev => ({ ...prev, additional_services: prev.additional_services.filter((_, i) => i !== idx) }))}
-                            className="col-span-1 text-red-400 hover:text-red-600 text-xs"
-                          >✕</button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* Add-on Product / Service */}
+              <AdditionalServicesEditor
+                services={editOnboardData.additional_services}
+                onChange={(rows) => setEditOnboardData(prev => ({ ...prev, additional_services: rows }))}
+                title="Add-on Product / Service"
+                testidPrefix="edit-onboard-addons"
+              />
 
               {/* Grand Total with GST */}
               <div className="p-3 bg-emerald-100 rounded-lg border border-emerald-200 space-y-1">

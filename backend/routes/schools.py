@@ -55,6 +55,7 @@ class SchoolInquiry(BaseModel):
     phone: str = ""
     location: str = ""
     school_size: str = ""
+    student_count: str = ""
     fee_range: str = ""
     board: str = ""
     address: str = ""  # Full school address
@@ -99,6 +100,8 @@ class SchoolInquiry(BaseModel):
     lead_value: Optional[float] = None  # Value of the lost lead/customer (for reports)
     followup_tasks: Optional[List[dict]] = None  # Auto-scheduled followup email tasks
     school_contacts: Optional[List[dict]] = []  # School team contacts
+    book_samples_given: str = ""
+    book_samples_qty: Optional[int] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -111,6 +114,7 @@ class SchoolInquiryCreate(BaseModel):
     phone: str
     location: str = ""
     school_size: str = ""
+    student_count: str = ""
     student_count_tier: str = ""  # 100-300, 300-500, 500-800, 800-1000, 1000-1500, 1500+, other
     fee_range: str = ""
     board: str = ""
@@ -133,6 +137,8 @@ class SchoolInquiryCreate(BaseModel):
     assign_option: str = "admin"  # 'self' or 'admin'
     notes: str = ""
     school_contacts: Optional[List[dict]] = []  # School team contacts added at creation
+    book_samples_given: str = ""
+    book_samples_qty: Optional[int] = None
 
 class SchoolInquiryUpdate(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -189,6 +195,8 @@ class SchoolInquiryUpdate(BaseModel):
     school_contacts: Optional[List[dict]] = None
     # Comments list (synced with web app CRM comments)
     comments: Optional[List[dict]] = None
+    book_samples_given: Optional[str] = None
+    book_samples_qty: Optional[int] = None
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
@@ -981,6 +989,7 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
         "book_type": data.get("book_type", ""),  # e.g., Level 1, Beginner
         "kit_type": data.get("kit_type", ""),  # lab_setup, individual, no_kit
         "lab_kit_count": data.get("lab_kit_count", ""),
+        "kit_ratio": data.get("kit_ratio", ""),
         "course_type": data.get("course_type", ""),
         "training_type": data.get("training_type", ""),  # student_training, teacher_training, both
         "pricing_type": data.get("pricing_type", "per_student"),
@@ -1026,6 +1035,7 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
         "book_type": data.get("book_type"),
         "kit_type": data.get("kit_type"),
         "lab_kit_count": data.get("lab_kit_count", ""),
+        "kit_ratio": data.get("kit_ratio", ""),
         "course_type": data.get("course_type", ""),
         "training_type": data.get("training_type"),
         "pricing_type": data.get("pricing_type", "per_student"),
@@ -1221,6 +1231,7 @@ async def update_school_onboarding(onboarding_id: str, data: dict, user: dict = 
                 "onboarding_data.book_type": data.get("book_type"),
                 "onboarding_data.kit_type": data.get("kit_type"),
                 "onboarding_data.lab_kit_count": data.get("lab_kit_count"),
+                "onboarding_data.kit_ratio": data.get("kit_ratio"),
                 "onboarding_data.course_type": data.get("course_type"),
                 "onboarding_data.training_type": data.get("training_type"),
                 "onboarding_data.additional_services": data.get("additional_services"),
