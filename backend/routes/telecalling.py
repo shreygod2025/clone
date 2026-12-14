@@ -1171,6 +1171,7 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
                     "location":      changes.get("city") or row.get("city") or "",
                     "board":         changes.get("board") or row.get("board") or "",
                     "status":        "new",
+                    "selected_offerings": merged_products,
                     "programs_interested": merged_products,
                     "school_contacts": [
                         {**c, "role": c.get("role") or ""}

@@ -36,18 +36,35 @@ const SCHOOL_CONTACT_ROLES = [
   'Computer Teacher', 'Teacher', 'Head of Department', 'Accounts', 'Admin', 'Other',
 ];
 
-// OLL Products — canonical list surfaced across School CRM + proposal builder
+// OLL Products — canonical School CRM offerings list (+ fallback labels for legacy ids)
 const OLL_PRODUCTS = [
-  { id: 'robotics_lab',      label: 'Robotics Lab Setup' },
-  { id: 'individual_kit',    label: 'Individual Robotics Kit' },
-  { id: 'stem_curriculum',   label: 'STEM Curriculum Integration' },
-  { id: 'after_school',      label: 'After School Program' },
-  { id: 'teacher_training',  label: 'Teacher Training' },
-  { id: 'future_skills',     label: 'Future Skills (AI/Coding)' },
-  { id: 'exhibition',        label: 'Robotics Exhibition' },
-  { id: 'competition',       label: 'Robotics Competition' },
-  { id: 'techfest_iit_bombay', label: 'Techfest, IIT Bombay' },
+  { id: 'Robotics Foundations - Individual Kit+Book', label: 'Robotics Foundations - Individual Kit+Book' },
+  { id: 'Robotics Foundations - Individual Kit with Teacher', label: 'Robotics Foundations - Individual Kit with Teacher' },
+  { id: 'Robotics Foundations - Package Lab + Book', label: 'Robotics Foundations - Package Lab + Book' },
+  { id: 'Robotics Foundations - Lab + Book with Teacher', label: 'Robotics Foundations - Lab + Book with Teacher' },
+  { id: 'Robotics Foundations - Only Lab Kit', label: 'Robotics Foundations - Only Lab Kit' },
+  { id: 'Future Skills - ICT Books', label: 'Future Skills - ICT Books' },
+  { id: 'Entrepreneurship & Financial Literacy Bootcamp', label: 'Entrepreneurship & Financial Literacy Bootcamp' },
+  { id: 'Atal', label: 'Atal (ATL)' },
+  { id: 'After school - School Managed Robo Club', label: 'After School - School Managed Robo Club' },
+  { id: 'After school - OLL Managed Robo Club', label: 'After School - OLL Managed Robo Club' },
+  { id: 'Advance Robotics', label: 'Advance Robotics' },
+  { id: 'Grade 9&10 ICSE', label: 'Grade 9&10 ICSE' },
+  { id: 'Computational Thinking & AI', label: 'Computational Thinking & AI' },
+  { id: 'Composite', label: 'Composite' },
 ];
+
+const LEGACY_PRODUCT_LABELS = {
+  robotics_lab: 'Robotics Lab Setup',
+  individual_kit: 'Individual Robotics Kit',
+  stem_curriculum: 'STEM Curriculum Integration',
+  after_school: 'After School Program',
+  teacher_training: 'Teacher Training',
+  future_skills: 'Future Skills (AI/Coding)',
+  exhibition: 'Robotics Exhibition',
+  competition: 'Robotics Competition',
+  techfest_iit_bombay: 'Techfest, IIT Bombay',
+};
 
 const EMAIL_TEMPLATES = [
   {
@@ -114,17 +131,19 @@ const getCoords = () => new Promise((resolve, reject) => {
 });
 
 const reverseGeocode = async (lat, lon) => {
-  // Nominatim — no API key, but be polite and only call on user action.
+  // Nominatim — no API key, but be polite and only call on user action / modal init.
   try {
     const r = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&addressdetails=1&lat=${lat}&lon=${lon}`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=16&addressdetails=1&lat=${lat}&lon=${lon}`,
       { headers: { 'Accept': 'application/json' } },
     );
     if (!r.ok) return null;
     const j = await r.json();
     const a = j.address || {};
-    const city = a.city || a.town || a.village || a.suburb || a.county || '';
-    const label = j.display_name || '';
+    const city = a.city || a.town || a.village || a.state_district || a.county || '';
+    const area = a.neighbourhood || a.suburb || a.road || a.quarter || '';
+    const shortLabel = [area, city, a.state].filter(Boolean).join(', ');
+    const label = shortLabel || j.display_name || '';
     return { city, label };
   } catch { return null; }
 };
@@ -363,6 +382,7 @@ const emptyVisit = () => ({
   contacts: [{ name: '', phone: '', email: '', role: '' }],
   notes: '', met_with: '',
   got_entry: '', lead_interested: '',
+  followup_mode: 'online',
   products_interested: [],
   photo_url: null,
   latitude: null, longitude: null, location_label: '',
@@ -376,46 +396,55 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
   // Pre-save "action points" — collected inline with the visit form.
   const [followupDate,  setFollowupDate]  = useState('');
   const [followupNote,  setFollowupNote]  = useState('');
+  const [followupMode,  setFollowupMode]  = useState('online');
   const [wantEmail,     setWantEmail]     = useState(false);
   const [emailTpl,      setEmailTpl]      = useState(EMAIL_TEMPLATES[0].id);
   const [emailTo,       setEmailTo]       = useState('');
   const currentTpl = EMAIL_TEMPLATES.find(t => t.id === emailTpl) || EMAIL_TEMPLATES[0];
 
-  useEffect(() => {
-    if (!open) return;
-    if (initialVisit) {
-      setForm({ ...emptyVisit(), ...initialVisit,
-        contacts: initialVisit.contacts?.length ? initialVisit.contacts : [{ name: '', phone: '', email: '', role: '' }] });
-    } else {
-      setForm(emptyVisit());
-    }
-    setFollowupDate(''); setFollowupNote(''); setWantEmail(false);
-    setEmailTpl(EMAIL_TEMPLATES[0].id); setEmailTo('');
-  }, [open, initialVisit]);
-
-  // Pre-select recipient email when contacts have one
-  useEffect(() => {
-    const firstEmail = (form.contacts || []).find(c => c.email)?.email || '';
-    setEmailTo((cur) => cur || firstEmail);
-  }, [form.contacts]);
-
-  const captureLocation = async () => {
+  const captureLocation = useCallback(async (silent = false) => {
     setLocBusy(true);
     try {
       const { lat, lon } = await getCoords();
       const geo = await reverseGeocode(lat, lon);
       setForm((f) => ({
         ...f,
-        latitude: lat, longitude: lon,
-        // Only auto-fill city if empty — never overwrite what admin typed
+        latitude: lat,
+        longitude: lon,
+        // Auto-fill city & location from GPS when empty (user can edit anytime)
         city: f.city || geo?.city || '',
-        location_label: geo?.label || '',
+        location_label: f.location_label || geo?.label || '',
       }));
-      toast.success(geo?.city ? `Location captured — city: ${geo.city}` : 'Location captured');
+      if (!silent) {
+        toast.success(geo?.city ? `Location captured — city: ${geo.city}` : 'Location captured');
+      }
     } catch (e) {
-      toast.error(e.message || 'Location unavailable');
+      if (!silent) toast.error(e.message || 'Location unavailable');
     } finally { setLocBusy(false); }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialVisit) {
+      setForm({ ...emptyVisit(), ...initialVisit,
+        followup_mode: initialVisit.followup_mode || 'online',
+        contacts: initialVisit.contacts?.length ? initialVisit.contacts : [{ name: '', phone: '', email: '', role: '' }] });
+      setFollowupMode(initialVisit.followup_mode || 'online');
+    } else {
+      setForm(emptyVisit());
+      setFollowupMode('online');
+      // Auto-fill city & location on open for new visits (editable by user)
+      captureLocation(true);
+    }
+    setFollowupDate(''); setFollowupNote(''); setWantEmail(false);
+    setEmailTpl(EMAIL_TEMPLATES[0].id); setEmailTo('');
+  }, [open, initialVisit, captureLocation]);
+
+  // Pre-select recipient email when contacts have one
+  useEffect(() => {
+    const firstEmail = (form.contacts || []).find(c => c.email)?.email || '';
+    setEmailTo((cur) => cur || firstEmail);
+  }, [form.contacts]);
 
   const onCameraCaptured = async (file) => {
     if (!file) return;
@@ -444,11 +473,16 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
   const save = async () => {
     if (!form.school_name.trim()) { toast.error('School name is required'); return; }
     if (!form.photo_url && !editMode) { toast.error('Please click a photo of the visit'); return; }
+    if (!['yes', 'no'].includes(form.got_entry)) { toast.error('Please select whether you got entry (Yes/No)'); return; }
+    if (form.got_entry === 'yes' && !form.met_with.trim()) { toast.error('Please enter who you met since entry was completed'); return; }
+    if (!['yes', 'no'].includes(form.has_robotics)) { toast.error('Please select whether the school has Robotics (Yes/No)'); return; }
+    if (!['yes', 'no'].includes(form.lead_interested)) { toast.error('Please select whether the lead is interested (Yes/No)'); return; }
     if (wantEmail && !emailTo.trim()) { toast.error('Enter recipient email or uncheck Send Email'); return; }
     setSaving(true);
     try {
       const payload = {
         ...form,
+        followup_mode: followupMode,
         contacts: form.contacts
           .filter((c) => c.name?.trim())
           .map((c) => ({ ...c, email: c.email?.trim() ? c.email.trim() : undefined })),
@@ -470,8 +504,11 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
       // ── Post-save side effects (executed only when data is filled) ─────
       const jobs = [];
       if (followupDate && saved.school_inquiry_id) {
-        jobs.push(fetchClient.patch(`${API}/schools/${saved.school_inquiry_id}`, {
-          followup_date: followupDate, followup_note: followupNote || '',
+        jobs.push(fetchClient.patch(`${API}/schools/inquiry/${saved.school_inquiry_id}`, {
+          followup_date: followupDate,
+          followup_comment: followupNote || '',
+          followup_type: followupMode || 'online',
+          meeting_type: followupMode || 'online',
         }, { headers: getAuthHeaders() })
           .then(() => toast.success('Follow-up added'))
           .catch(() => toast.error('Follow-up could not be saved (school not linked yet — mark Lead Interested to promote to CRM first)')));
@@ -530,10 +567,10 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
             {/* Location */}
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-bold uppercase tracking-widest text-slate-500 flex items-center gap-1"><MapPin className="w-3 h-3" /> School Location</div>
-                <Button size="sm" variant="outline" onClick={captureLocation} disabled={locBusy} data-testid="visit-capture-location">
+                <div className="text-xs font-bold uppercase tracking-widest text-slate-500 flex items-center gap-1"><MapPin className="w-3 h-3" /> School Location (auto-filled by GPS)</div>
+                <Button size="sm" variant="outline" onClick={() => captureLocation(false)} disabled={locBusy} data-testid="visit-capture-location">
                   {locBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MapPin className="w-3.5 h-3.5" />}
-                  <span className="ml-1">Capture location</span>
+                  <span className="ml-1">{form.latitude != null ? 'Refresh GPS' : 'Capture location'}</span>
                 </Button>
               </div>
               {form.latitude != null && <div className="mt-2"><MapPreview lat={form.latitude} lon={form.longitude} /></div>}
@@ -544,7 +581,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
               <label className="block text-xs font-semibold text-slate-600 mb-1">School Name *</label>
               <Input value={form.school_name} onChange={(e) => setForm({ ...form, school_name: e.target.value })} data-testid="visit-school-name" />
               <div className="mt-3">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Did you get entry?</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Did you get entry? *</label>
                 <YesNoToggle value={form.got_entry} onChange={(v) => setForm({ ...form, got_entry: v })} testid="visit-got-entry" />
               </div>
             </div>
@@ -552,8 +589,12 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
             {/* Basic details */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">City</label>
-                <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} data-testid="visit-city" />
+                <label className="block text-xs font-semibold text-slate-600 mb-1">City (Auto-filled, editable)</label>
+                <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="Auto-filled from GPS or enter city" data-testid="visit-city" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Location / Area (Auto-filled, editable)</label>
+                <Input value={form.location_label || ''} onChange={(e) => setForm({ ...form, location_label: e.target.value })} placeholder="Auto-filled from GPS or enter locality" data-testid="visit-location" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Board</label>
@@ -577,7 +618,9 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
 
             {/* Who did you meet + Contacts (moved above Has Robotics) */}
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Who did you meet?</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Who did you meet? {form.got_entry === 'yes' ? '*' : ''}
+              </label>
               <Input value={form.met_with} onChange={(e) => setForm({ ...form, met_with: e.target.value })} placeholder="e.g. Mrs. Sharma (Principal)" data-testid="visit-met-with" />
             </div>
 
@@ -607,7 +650,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
             {/* Has Robotics (moved below contacts) */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Has Robotics</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Has Robotics *</label>
                 <YesNoToggle value={form.has_robotics} onChange={(v) => setForm({ ...form, has_robotics: v, robotics_provider: v === 'yes' ? form.robotics_provider : '' })} testid="visit-robotics" />
               </div>
               {form.has_robotics === 'yes' && (
@@ -620,7 +663,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
 
             {/* Lead Interested — moved below Has Robotics */}
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Lead Interested?</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Lead Interested? *</label>
               <YesNoToggle value={form.lead_interested} onChange={(v) => setForm({ ...form, lead_interested: v, products_interested: v === 'yes' ? form.products_interested : [] })} testid="visit-interested" />
             </div>
 
@@ -660,8 +703,20 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
                   <span className="text-xs font-semibold text-slate-700 flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Add Follow-up</span>
                   <span className="text-[10px] text-slate-500">Needs Lead Interested = Yes</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <Input type="date" className="h-9 text-sm" value={followupDate} onChange={(e) => setFollowupDate(e.target.value)} data-testid="visit-followup-date" />
+                  <select
+                    className="h-9 px-2 border border-slate-200 rounded-lg text-xs bg-white font-medium"
+                    value={followupMode}
+                    onChange={(e) => {
+                      setFollowupMode(e.target.value);
+                      setForm((f) => ({ ...f, followup_mode: e.target.value }));
+                    }}
+                    data-testid="visit-followup-mode"
+                  >
+                    <option value="online">Follow-up Mode: Online</option>
+                    <option value="offline">Follow-up Mode: Offline</option>
+                  </select>
                   <Input className="h-9 text-sm" placeholder="Follow-up note (optional)" value={followupNote} onChange={(e) => setFollowupNote(e.target.value)} data-testid="visit-followup-note" />
                 </div>
               </div>
@@ -815,6 +870,7 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
       {v.lead_interested === 'no' && <Chip tone="rose">Not interested</Chip>}
       {v.has_robotics === 'yes' && <Chip tone="amber">Has robotics {v.robotics_provider ? `· ${v.robotics_provider}` : ''}</Chip>}
       {v.has_robotics === 'no' && <Chip tone="emerald">No robotics</Chip>}
+      {v.followup_mode && <Chip tone={v.followup_mode === 'online' ? 'blue' : 'amber'}>Follow-up: {v.followup_mode === 'online' ? 'Online' : 'Offline'}</Chip>}
     </div>
     {v.met_with && <div className="mt-2 text-xs text-slate-700"><strong>Met:</strong> {v.met_with}</div>}
     {v.products_interested?.length > 0 && (
@@ -822,7 +878,7 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
         <strong className="mr-1">Products:</strong>
         {v.products_interested.map(pid => (
           <span key={pid} className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">
-            {OLL_PRODUCTS.find(p => p.id === pid)?.label || pid}
+            {OLL_PRODUCTS.find(p => p.id === pid)?.label || LEGACY_PRODUCT_LABELS[pid] || pid}
           </span>
         ))}
       </div>

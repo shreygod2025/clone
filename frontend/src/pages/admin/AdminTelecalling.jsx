@@ -42,18 +42,35 @@ const SCHOOL_CONTACT_ROLES = [
   'Computer Teacher', 'Teacher', 'Head of Department', 'Accounts', 'Admin', 'Other',
 ];
 
-// keep in sync with AdminFieldReports.jsx (or later extract to shared file)
+// Canonical School CRM offerings (+ fallback map for legacy product IDs)
 const OLL_PRODUCTS = [
-  { id: 'robotics_lab',      label: 'Robotics Lab Setup' },
-  { id: 'individual_kit',    label: 'Individual Robotics Kit' },
-  { id: 'stem_curriculum',   label: 'STEM Curriculum Integration' },
-  { id: 'after_school',      label: 'After School Program' },
-  { id: 'teacher_training',  label: 'Teacher Training' },
-  { id: 'future_skills',     label: 'Future Skills (AI/Coding)' },
-  { id: 'exhibition',        label: 'Robotics Exhibition' },
-  { id: 'competition',       label: 'Robotics Competition' },
-  { id: 'techfest_iit_bombay', label: 'Techfest, IIT Bombay' },
+  { id: 'Robotics Foundations - Individual Kit+Book', label: 'Robotics Foundations - Individual Kit+Book' },
+  { id: 'Robotics Foundations - Individual Kit with Teacher', label: 'Robotics Foundations - Individual Kit with Teacher' },
+  { id: 'Robotics Foundations - Package Lab + Book', label: 'Robotics Foundations - Package Lab + Book' },
+  { id: 'Robotics Foundations - Lab + Book with Teacher', label: 'Robotics Foundations - Lab + Book with Teacher' },
+  { id: 'Robotics Foundations - Only Lab Kit', label: 'Robotics Foundations - Only Lab Kit' },
+  { id: 'Future Skills - ICT Books', label: 'Future Skills - ICT Books' },
+  { id: 'Entrepreneurship & Financial Literacy Bootcamp', label: 'Entrepreneurship & Financial Literacy Bootcamp' },
+  { id: 'Atal', label: 'Atal (ATL)' },
+  { id: 'After school - School Managed Robo Club', label: 'After School - School Managed Robo Club' },
+  { id: 'After school - OLL Managed Robo Club', label: 'After School - OLL Managed Robo Club' },
+  { id: 'Advance Robotics', label: 'Advance Robotics' },
+  { id: 'Grade 9&10 ICSE', label: 'Grade 9&10 ICSE' },
+  { id: 'Computational Thinking & AI', label: 'Computational Thinking & AI' },
+  { id: 'Composite', label: 'Composite' },
 ];
+
+const LEGACY_PRODUCT_LABELS = {
+  robotics_lab: 'Robotics Lab Setup',
+  individual_kit: 'Individual Robotics Kit',
+  stem_curriculum: 'STEM Curriculum Integration',
+  after_school: 'After School Program',
+  teacher_training: 'Teacher Training',
+  future_skills: 'Future Skills (AI/Coding)',
+  exhibition: 'Robotics Exhibition',
+  competition: 'Robotics Competition',
+  techfest_iit_bombay: 'Techfest, IIT Bombay',
+};
 
 const isAdminOrManagerUser = (user) => {
   if (!user) return false;
@@ -1036,13 +1053,19 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
       <td className={`${CELL} font-mono min-w-[130px] whitespace-nowrap`}>
         <a href={`tel:${row.phone}`} className="text-indigo-700 font-semibold hover:underline" data-testid={`tc-phone-${row.id}`}>{row.phone}</a>
       </td>
-      <td className={`${CELL} min-w-[160px] whitespace-nowrap`}>
-        {row.email ? (
-          <a href={`mailto:${row.email}`} className="text-indigo-600 hover:underline" data-testid={`tc-email-${row.id}`}>{row.email}</a>
-        ) : (
-          <span className="text-slate-400 italic">—</span>
-        )}
-      </td>
+      {isAdmin && (
+        <td className={`${CELL} min-w-[150px]`}>
+          <select value={row.assigned_to || ''} onChange={(e) => commit('assigned_to', e.target.value || null)}
+            className="text-xs h-7 px-2 border border-slate-200 rounded-md bg-white w-full max-w-[150px] shadow-sm" data-testid={`tc-assigned-${row.id}`}>
+            <option value="">Unassigned</option>
+            {users.map(u => (
+              <option key={u.id} value={u.id}>
+                {u.name || u.email}
+              </option>
+            ))}
+          </select>
+        </td>
+      )}
       <td className={`${CELL} min-w-[180px]`}>
         <div className="font-medium text-slate-800 break-words">{row.school_name || <span className="text-slate-400 italic">—</span>}</div>
         {(row.demo_type || row.meeting_mode) ? (
@@ -1084,7 +1107,7 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
         {row.lead_interested === 'yes' && (row.products_interested || []).length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {(row.products_interested || []).map(pid => {
-              const label = OLL_PRODUCTS.find(p => p.id === pid)?.label || pid;
+              const label = OLL_PRODUCTS.find(p => p.id === pid)?.label || LEGACY_PRODUCT_LABELS[pid] || pid;
               return (
                 <span key={pid} className="inline-block text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded whitespace-nowrap">
                   {label}
@@ -1104,23 +1127,17 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
       <td className={`${CELL} min-w-[130px]`}>
         <FollowupCell row={row} onChange={(v) => commit('followup_at', v)} testid={`tc-followup-${row.id}`} />
       </td>
-      {isAdmin && (
-        <td className={`${CELL} min-w-[150px]`}>
-          <select value={row.assigned_to || ''} onChange={(e) => commit('assigned_to', e.target.value || null)}
-            className="text-xs h-7 px-2 border border-slate-200 rounded-md bg-white w-full max-w-[150px] shadow-sm" data-testid={`tc-assigned-${row.id}`}>
-            <option value="">Unassigned</option>
-            {users.map(u => (
-              <option key={u.id} value={u.id}>
-                {u.name || u.email}{u._has_tc ? '' : ' ⚠'}
-              </option>
-            ))}
-          </select>
-        </td>
-      )}
+      <td className={`${CELL} min-w-[160px] whitespace-nowrap`}>
+        {row.email ? (
+          <a href={`mailto:${row.email}`} className="text-indigo-600 hover:underline" data-testid={`tc-email-${row.id}`}>{row.email}</a>
+        ) : (
+          <span className="text-slate-400 italic">—</span>
+        )}
+      </td>
       <td className={`${CELL} min-w-[80px] text-center`}>
         {row.school_inquiry_id ? (
-          <a href={`/admin/schools?school_id=${row.school_inquiry_id}`} target="_blank" rel="noreferrer"
-            className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline whitespace-nowrap"><Building2 className="w-3.5 h-3.5" /> CRM</a>
+          <a href={`/admin/schools?school_id=${row.school_inquiry_id}&view=${row.school_inquiry_id}`} target="_blank" rel="noreferrer"
+            className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline whitespace-nowrap" data-testid={`tc-crm-link-${row.id}`}><Building2 className="w-3.5 h-3.5" /> CRM</a>
         ) : (
           <span className="text-slate-400 italic">—</span>
         )}
@@ -1846,121 +1863,6 @@ export default function AdminTelecalling() {
 
         {tab === 'queue' && (
           <div className="space-y-3">
-            {/* Caller Calling Sheet Switcher (Replaces manual Excel sheets for callers) */}
-            <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm space-y-2" data-testid="tc-caller-sheets-bar">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
-                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                    Calling Sheets by Caller:
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    Switch between caller sheets directly on the website without maintaining separate Excel files
-                  </span>
-                </div>
-                {isAdmin && (
-                  <span className="text-[11px] text-indigo-600 font-semibold bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                    {callers.length} Active Caller Sheets
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  onClick={() => setAssigneeFilter('all')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
-                    assigneeFilter === 'all'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                  data-testid="tc-caller-sheet-all"
-                >
-                  <span>All Clients / Sheets</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                    assigneeFilter === 'all' ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}>
-                    {callers.reduce((acc, c) => acc + (c.total_contacts || 0), 0)}
-                  </span>
-                </button>
-
-                {/* Current user's sheet if present */}
-                {(() => {
-                  const myCaller = callers.find(c => c.user_id === user?.id);
-                  if (!myCaller) return null;
-                  const isSelected = assigneeFilter === myCaller.user_id;
-                  return (
-                    <button
-                      onClick={() => setAssigneeFilter(myCaller.user_id)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
-                        isSelected
-                          ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                      }`}
-                      data-testid="tc-caller-sheet-me"
-                    >
-                      <span>★ My Calling Sheet</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        isSelected ? 'bg-white/25 text-white' : 'bg-emerald-200 text-emerald-900'
-                      }`}>
-                        {myCaller.total_contacts}
-                      </span>
-                      {myCaller.unworked > 0 && (
-                        <span className={`text-[9px] px-1 rounded ${
-                          isSelected ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-                        }`}>
-                          {myCaller.unworked} unworked
-                        </span>
-                      )}
-                    </button>
-                  );
-                })()}
-
-                {/* Other callers */}
-                {callers.filter(c => c.user_id !== user?.id).map(c => {
-                  const isSelected = assigneeFilter === c.user_id;
-                  return (
-                    <button
-                      key={c.user_id}
-                      onClick={() => setAssigneeFilter(c.user_id)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
-                        isSelected
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                      data-testid={`tc-caller-sheet-${c.user_id}`}
-                    >
-                      <span>{c.user_name}</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        isSelected ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-700'
-                      }`}>
-                        {c.total_contacts}
-                      </span>
-                      {c.unworked > 0 && (
-                        <span className={`text-[9px] px-1 rounded ${
-                          isSelected ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-                        }`}>
-                          {c.unworked} left
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-
-                {isAdmin && (
-                  <button
-                    onClick={() => setAssigneeFilter('unassigned')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
-                      assigneeFilter === 'unassigned'
-                        ? 'bg-slate-800 text-white shadow-sm'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                    data-testid="tc-caller-sheet-unassigned"
-                  >
-                    <span>Unassigned</span>
-                  </button>
-                )}
-              </div>
-            </div>
             {/* Batch tabs (imported sheets) */}
             {(batches.length > 0 || isAdmin) && (
               <div className="flex items-center gap-1 flex-wrap bg-white rounded-lg border border-slate-200 p-1.5" data-testid="tc-batch-tabs">
@@ -2135,7 +2037,7 @@ export default function AdminTelecalling() {
                       <th className={`${HEAD} w-10 min-w-[40px] text-center`}>#</th>
                       <th className={`${HEAD} min-w-[160px]`}>Contact</th>
                       <th className={`${HEAD} min-w-[130px]`}>Phone</th>
-                      <th className={`${HEAD} min-w-[160px]`}>Email</th>
+                      {isAdmin && <th className={`${HEAD} min-w-[150px]`}>Assignee</th>}
                       <th className={`${HEAD} min-w-[180px]`}>School</th>
                       <th className={`${HEAD} min-w-[120px]`}>City</th>
                       <th className={`${HEAD} min-w-[110px] cursor-pointer select-none`} onClick={() => setSortDesc(s => !s)} data-testid="tc-sort-date">
@@ -2147,7 +2049,7 @@ export default function AdminTelecalling() {
                       <th className={`${HEAD} min-w-[170px]`}>Products</th>
                       <th className={`${HEAD} min-w-[240px]`}>Note</th>
                       <th className={`${HEAD} min-w-[130px]`}>Follow-up</th>
-                      {isAdmin && <th className={`${HEAD} min-w-[150px]`}>Assignee</th>}
+                      <th className={`${HEAD} min-w-[160px]`}>Email</th>
                       <th className={`${HEAD} min-w-[80px] text-center`}>CRM</th>
                       {extraColumns.map(col => (
                         <th key={col} className={`${HEAD} min-w-[140px]`} title={`Imported column: ${col}`}>{col}</th>

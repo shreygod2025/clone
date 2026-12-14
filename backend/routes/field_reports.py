@@ -76,8 +76,20 @@ class SchoolVisitIn(BaseModel):
     got_entry: Optional[str] = Field(None, max_length=8)      # 'yes' | 'no' — did they meet anyone
     lead_interested: Optional[str] = Field(None, max_length=8)  # 'yes' | 'no'
     met_with: Optional[str] = Field(None, max_length=200)    # who did you meet (free text name)
+    followup_mode: Optional[str] = Field(None, max_length=16)  # 'online' | 'offline'
     products_interested: List[str] = []   # OLL product ids/names
     notes: Optional[str] = Field(None, max_length=1000)
+
+
+def _validate_visit_payload(payload: SchoolVisitIn) -> None:
+    if (payload.got_entry or "").lower() not in ("yes", "no"):
+        raise HTTPException(status_code=400, detail="Please specify whether you got entry (Yes/No).")
+    if (payload.got_entry or "").lower() == "yes" and not (payload.met_with or "").strip():
+        raise HTTPException(status_code=400, detail="Please specify who you met since entry was completed.")
+    if (payload.has_robotics or "").lower() not in ("yes", "no"):
+        raise HTTPException(status_code=400, detail="Please specify whether the school has Robotics (Yes/No).")
+    if (payload.lead_interested or "").lower() not in ("yes", "no"):
+        raise HTTPException(status_code=400, detail="Please specify whether the lead is interested (Yes/No).")
 
 
 class MeetingIn(BaseModel):
@@ -189,6 +201,7 @@ async def check_out(report_id: str, payload: CheckOutIn, user: dict = Depends(ge
 async def add_school_visit(report_id: str, payload: SchoolVisitIn, user: dict = Depends(get_current_user)):
     if not has_field_visit_permission(user):
         raise HTTPException(status_code=403, detail="Access denied.")
+    _validate_visit_payload(payload)
     r = await db.field_reports.find_one({"id": report_id})
     if not r:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -222,10 +235,13 @@ async def add_school_visit(report_id: str, payload: SchoolVisitIn, user: dict = 
                     "contact_name": first_contact.get("name") or "",
                     "phone":        first_contact.get("phone") or "",
                     "email":        first_contact.get("email") or "",
-                    "location":     visit.get("city") or "",
+                    "location":     visit.get("location_label") or visit.get("city") or "",
+                    "address":      visit.get("location_label") or "",
                     "board":        visit.get("board") or "",
                     "status":       "new",
+                    "meeting_type": visit.get("followup_mode") or "offline",
                     "school_contacts": [c for c in (visit.get("contacts") or []) if c.get("name")],
+                    "selected_offerings": list(visit.get("products_interested") or []),
                     "programs_interested": list(visit.get("products_interested") or []),
                     "source":       "field_visit",
                     "field_report_id": report_id,
@@ -259,6 +275,7 @@ async def add_school_visit(report_id: str, payload: SchoolVisitIn, user: dict = 
 async def edit_visit(report_id: str, visit_id: str, payload: SchoolVisitIn, user: dict = Depends(get_current_user)):
     if not has_field_visit_permission(user):
         raise HTTPException(status_code=403, detail="Access denied.")
+    _validate_visit_payload(payload)
     r = await db.field_reports.find_one({"id": report_id})
     if not r:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -287,10 +304,13 @@ async def edit_visit(report_id: str, visit_id: str, payload: SchoolVisitIn, user
                 "contact_name":  first_contact.get("name") or "",
                 "phone":         first_contact.get("phone") or "",
                 "email":         first_contact.get("email") or "",
-                "location":      updated_fields.get("city") or "",
+                "location":      updated_fields.get("location_label") or updated_fields.get("city") or "",
+                "address":       updated_fields.get("location_label") or "",
                 "board":         updated_fields.get("board") or "",
                 "status":        "new",
+                "meeting_type":  updated_fields.get("followup_mode") or "offline",
                 "school_contacts": [c for c in (updated_fields.get("contacts") or []) if c.get("name")],
+                "selected_offerings": list(updated_fields.get("products_interested") or []),
                 "programs_interested": list(updated_fields.get("products_interested") or []),
                 "source":        "field_visit",
                 "field_report_id": report_id,

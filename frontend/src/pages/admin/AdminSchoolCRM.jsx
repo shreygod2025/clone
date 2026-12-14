@@ -806,10 +806,33 @@ const AdminSchoolCRM = () => {
   useEffect(() => {
     const nextTab = searchParams.get('tab');
     const nextSection = searchParams.get('section');
-    setActiveTabState(VALID_TABS.includes(nextTab) ? nextTab : 'dashboard');
+    const deepSchoolId = searchParams.get('school_id') || searchParams.get('view');
+    if (deepSchoolId) {
+      setActiveTabState('leads');
+    } else {
+      setActiveTabState(VALID_TABS.includes(nextTab) ? nextTab : 'dashboard');
+    }
     if (nextSection) setActiveSectionState(nextSection);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
+
+  // Open School View Modal automatically when navigated with ?school_id=<id> or ?view=<id> (e.g. from Telecalling CRM link)
+  useEffect(() => {
+    const deepSchoolId = searchParams.get('school_id') || searchParams.get('view');
+    if (!deepSchoolId || !inquiries?.length) return;
+    const target = inquiries.find((i) => i.id === deepSchoolId);
+    if (target) {
+      setActiveTabState('leads');
+      if (target.status) setActiveSectionState(target.status);
+      setViewInquiry(target);
+      const next = new URLSearchParams(searchParams);
+      next.delete('school_id');
+      next.delete('view');
+      next.set('tab', 'leads');
+      if (target.status && target.status !== 'new') next.set('section', target.status);
+      setSearchParams(next, { replace: true });
+    }
+  }, [inquiries, searchParams, setSearchParams]);
 
   const setActiveTab = (tabId) => {
     setActiveTabState(tabId);
@@ -4799,7 +4822,9 @@ ${FOOTER}</div></body></html>`
             <span className={`px-2 py-0.5 rounded text-xs font-medium ${
               inquiry.source === 'website' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'
             }`}>
-              {inquiry.source || 'website'}
+              {(inquiry.source === 'AI Chat' || inquiry.source === 'ai_chat') && inquiry.added_by_name
+                ? `AI Chat - ${inquiry.added_by_name}`
+                : (inquiry.source || 'website')}
             </span>
             {inquiry.meeting_type && (
               <span className={`px-2 py-0.5 rounded text-xs font-medium flex items-center gap-1 ${
@@ -5187,7 +5212,7 @@ ${FOOTER}</div></body></html>`
           data-testid={`assign-${inquiry.id}`}
         >
           <UserPlus className="w-3 h-3" />
-          Assign
+          {inquiry.assigned_to ? 'Reassign' : 'Assign'}
         </button>
         <button
           onClick={() => setShowCommentModal(inquiry)}
@@ -10288,7 +10313,7 @@ ${FOOTER}</div></body></html>`
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <UserPlus className="w-5 h-5 text-indigo-600" />
-              Assign Lead - {showAssignModal?.school_name}
+              {showAssignModal?.assigned_to ? 'Reassign Lead' : 'Assign Lead'} - {showAssignModal?.school_name}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">

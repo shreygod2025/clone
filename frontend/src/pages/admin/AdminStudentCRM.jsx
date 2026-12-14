@@ -1373,7 +1373,7 @@ const AdminStudentCRM = () => {
           data-testid={`assign-${inquiry.id}`}
         >
           <UserPlus className="w-3 h-3" />
-          Assign
+          {inquiry.assigned_to ? 'Reassign' : 'Assign'}
         </button>
         <button
           onClick={() => setShowCommentModal(inquiry)}

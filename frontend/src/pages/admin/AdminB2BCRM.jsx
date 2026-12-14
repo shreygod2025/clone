@@ -1382,7 +1382,7 @@ export default function AdminB2BCRM() {
                           className="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium transition"
                           data-testid={`b2b-assign-${lead.id}`}
                         >
-                          <UserPlus className="w-3 h-3" /> Assign
+                          <UserPlus className="w-3 h-3" /> {lead.assigned_to ? 'Reassign' : 'Assign'}
                         </button>
 
                         <button

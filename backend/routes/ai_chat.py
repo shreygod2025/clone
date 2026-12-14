@@ -1448,6 +1448,13 @@ async def _execute(action: dict, user: dict) -> dict:
                 assigned_to_name = ((assigned_doc or {}).get("name") or str(raw_assignee)).strip()
 
             contact_name = action.get("contact_name") or action.get("principal_name") or ""
+            creator_name = (user.get("name") or user.get("email") or "Admin").strip()
+            raw_src = (action.get("source") or "").strip()
+            resolved_source = (
+                f"AI Chat - {creator_name}"
+                if (not raw_src or raw_src.lower() in ("ai chat", "ai_chat"))
+                else raw_src
+            )
             lead_doc = {
                 "id": new_id,
                 "school_name": action.get("school_name", ""),
@@ -1456,13 +1463,13 @@ async def _execute(action: dict, user: dict) -> dict:
                 "contact_name": contact_name,
                 "phone": action.get("phone", ""),
                 "email": action.get("email", ""),
-                "source": action.get("source", "AI Chat"),
+                "source": resolved_source,
                 "status": "new",
                 "notes": action.get("notes", ""),
                 "assigned_to": assigned_to_id,
                 "assigned_to_name": assigned_to_name,
                 "added_by": user.get("id", ""),
-                "added_by_name": user.get("name", "Admin"),
+                "added_by_name": creator_name,
                 "created_at": now,
                 "updated_at": now,
                 "created_by": user.get("id"),
