@@ -1593,10 +1593,10 @@ const AdminTeamApplications = () => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Location</label>
-                <Input
-                  placeholder="City / Remote"
-                  value={requirementForm.location}
-                  onChange={(e) => setRequirementForm({ ...requirementForm, location: e.target.value })}
+                <CitySearch
+                  value={requirementForm.location || ''}
+                  onChange={(city) => setRequirementForm({ ...requirementForm, location: city })}
+                  placeholder="Select city or type Remote..."
                 />
               </div>
               <div>

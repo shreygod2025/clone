@@ -214,7 +214,9 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     c.setFont("Helvetica-Bold", 10)
     inside_y = cur.y - 7 * mm
     c.drawString(M + 6 * mm, inside_y, f"Program: {program_display}")
-    c.drawString(M + 105 * mm, inside_y, "Model: Compulsory")
+    raw_model = str(data.get("model") or "").strip().lower()
+    model_display = "After School" if raw_model in ("optional", "after_school", "after school") else "In Timetable"
+    c.drawString(M + 105 * mm, inside_y, f"Model: {model_display}")
     c.drawString(M + 6 * mm, inside_y - 7 * mm, f"Type of Training: {training_display}")
     c.drawString(M + 6 * mm, inside_y - 14 * mm, f"Grades: {grade_range}")
     cur.move(box_h + 8 * mm)

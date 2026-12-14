@@ -78,6 +78,8 @@ class SchoolVisitIn(BaseModel):
     met_with: Optional[str] = Field(None, max_length=200)    # who did you meet (free text name)
     followup_mode: Optional[str] = Field(None, max_length=16)  # 'online' | 'offline'
     products_interested: List[str] = []   # OLL product ids/names
+    book_samples_given: Optional[str] = Field(None, max_length=8)  # 'yes' | 'no'
+    book_samples_qty: Optional[int] = Field(None, ge=0, le=100000)
     notes: Optional[str] = Field(None, max_length=1000)
 
 
@@ -90,6 +92,14 @@ def _validate_visit_payload(payload: SchoolVisitIn) -> None:
         raise HTTPException(status_code=400, detail="Please specify whether the school has Robotics (Yes/No).")
     if (payload.lead_interested or "").lower() not in ("yes", "no"):
         raise HTTPException(status_code=400, detail="Please specify whether the lead is interested (Yes/No).")
+    if payload.book_samples_given:
+        bsg = payload.book_samples_given.lower()
+        if bsg not in ("yes", "no"):
+            raise HTTPException(status_code=400, detail="Please specify whether book samples were given (Yes/No).")
+        if bsg == "yes" and (payload.book_samples_qty is None or payload.book_samples_qty < 1):
+            raise HTTPException(status_code=400, detail="Please specify how many book samples were given (at least 1).")
+        if bsg == "no":
+            payload.book_samples_qty = None
 
 
 class MeetingIn(BaseModel):

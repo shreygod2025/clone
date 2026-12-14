@@ -77,11 +77,11 @@ export default function CitySearch({
   }, [onChange]);
 
   const handleInputChange = (e) => {
-    setQuery(e.target.value);
+    const val = e.target.value;
+    setQuery(val);
     setOpen(true);
     setHighlighted(0);
-    // If cleared, notify parent
-    if (!e.target.value) onChange && onChange('');
+    onChange && onChange(val);
   };
 
   const handleKeyDown = (e) => {

@@ -32,6 +32,7 @@ import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import ScheduleCalendar from '../../components/ScheduleCalendar';
+import CitySearch from '../../components/CitySearch';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -782,7 +783,12 @@ const InterestedLeadModal = ({ open, contact, onClose, onSaved }) => {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">City</label>
-              <Input value={form.city || ''} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+              <CitySearch
+                value={form.city || ''}
+                onChange={(city) => setForm({ ...form, city })}
+                placeholder="Select or search city..."
+                data-testid="tci-city"
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Board</label>

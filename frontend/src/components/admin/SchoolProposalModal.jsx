@@ -39,6 +39,7 @@ export default function SchoolProposalModal({
   user,
   toast,
   onSent,
+  onEditLead,
 }) {
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [catalog, setCatalog] = useState([]);
@@ -365,6 +366,18 @@ export default function SchoolProposalModal({
               <span>Generate &amp; Send Proposal — {pdfSchoolName || school.school_name}</span>
             </div>
             <div className="flex items-center gap-2 text-xs font-normal">
+              {onEditLead && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onEditLead(school)}
+                  className="h-7 text-xs border-slate-300 text-slate-700 hover:bg-slate-100"
+                  data-testid="proposal-edit-lead-btn"
+                >
+                  <Edit className="w-3 h-3 mr-1" /> Edit Lead &amp; Pricing
+                </Button>
+              )}
               <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-medium">
                 {selectedIds.length} PDF{selectedIds.length === 1 ? '' : 's'} selected · {totalSizeMb.toFixed(1)} MB
               </span>
@@ -443,11 +456,22 @@ export default function SchoolProposalModal({
                       <RefreshCw className="w-4 h-4 animate-spin" /> Loading offering PDFs from AWS server…
                     </div>
                   ) : visibleCatalog.length === 0 ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1">
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-2">
                       <p className="font-semibold">No offerings selected for this lead</p>
                       <p className="text-amber-800">
-                        Only offerings selected when adding or editing this lead appear here. Please select at least one offering on the lead first.
+                        Only offerings selected when adding or editing this lead appear here. Select offerings on the lead first.
                       </p>
+                      {onEditLead && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => onEditLead(school)}
+                          className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white"
+                          data-testid="proposal-empty-edit-lead-btn"
+                        >
+                          <Edit className="w-3 h-3 mr-1" /> Edit Lead &amp; Select Offerings
+                        </Button>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-2">

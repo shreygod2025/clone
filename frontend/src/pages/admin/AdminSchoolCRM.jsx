@@ -920,7 +920,7 @@ const AdminSchoolCRM = () => {
     grade_pricing: [{ grade: '', price_per_student: '' }],
     book_type: 'individual', // individual or shared
     course_type: 'only_robotics', // only_robotics or robotics_coding_ai
-    model: 'compulsory', // compulsory or optional
+    model: 'in_timetable', // in_timetable or after_school
     pricing_type: 'per_student', // per_student, fixed, both
     fixed_price: '',
     notes: '',
@@ -1462,6 +1462,49 @@ const AdminSchoolCRM = () => {
     }
   };
 
+  const normalizeModelDisplay = (val) => {
+    const raw = String(val || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (['compulsory', 'in_timetable', 'in timetable'].includes(raw)) return 'In Timetable';
+    if (['optional', 'after_school', 'after school'].includes(raw)) return 'After School';
+    return String(val || '').replace(/_/g, ' ');
+  };
+
+  const normalizeEditModel = (val) => {
+    const raw = String(val || '').trim().toLowerCase();
+    if (['optional', 'after_school', 'after school'].includes(raw)) return 'after_school';
+    return 'in_timetable';
+  };
+
+  const calcAdditionalServicesTotal = (services) => {
+    if (!Array.isArray(services)) return 0;
+    return services.reduce((sum, s) => {
+      const price = parseFloat(s?.price);
+      if (!price || Number.isNaN(price) || price <= 0) return sum;
+      const hasQty = s?.qty !== '' && s?.qty !== null && s?.qty !== undefined;
+      const qty = hasQty ? (parseFloat(s.qty) || 0) : 1;
+      return sum + (qty * price);
+    }, 0);
+  };
+
+  const calcOnboardingPricing = (data) => {
+    if (!data) return { totalStudents: 0, programBase: 0, additionalCost: 0, subtotal: 0, gstAmt: 0, grandTotal: 0 };
+    const grades = data.grade_pricing || [];
+    const totalStudents = grades.reduce((sum, g) => sum + (parseInt(g.students, 10) || 0), 0);
+    let programBase = 0;
+    if (data.pricing_type === 'per_student' || data.pricing_type === 'both' || !data.pricing_type) {
+      programBase += grades.reduce((sum, g) => sum + ((parseInt(g.students, 10) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
+    }
+    if (data.pricing_type === 'fixed' || data.pricing_type === 'both') {
+      programBase += parseFloat(data.fixed_price) || 0;
+    }
+    const additionalCost = calcAdditionalServicesTotal(data.additional_services);
+    const subtotal = programBase + additionalCost;
+    const gstAmt = data.gst_type === 'exclusive_18' ? Math.round(subtotal * 0.18) : 0;
+    const grandTotal = subtotal + gstAmt;
+    return { totalStudents, programBase, additionalCost, subtotal, gstAmt, grandTotal };
+  };
+
   // Helper to open conversion modal with pre-populated data from inquiry
   const openConversionModal = (inquiry) => {
     // If reopening the same inquiry (e.g. user closed without saving), keep in-memory state
@@ -1483,12 +1526,10 @@ const AdminSchoolCRM = () => {
       return val; // Already in correct format
     };
     
-    // Map model values from proposal_data format to onboarding format (capitalize)
+    // Map model values from proposal_data/legacy format to onboarding format
     const mapModel = (val) => {
       if (!val) return '';
-      if (val === 'compulsory') return 'Compulsory';
-      if (val === 'optional') return 'Optional';
-      return val; // Already in correct format
+      return normalizeModelDisplay(val);
     };
     
     // Map kit_type from program_type
@@ -1589,7 +1630,7 @@ const AdminSchoolCRM = () => {
       grade_pricing: gradePricing,
       book_type: existingData.book_type || 'individual',
       course_type: existingData.course_type || 'only_robotics',
-      model: existingData.model || 'compulsory',
+      model: normalizeEditModel(existingData.model),
       pricing_type: existingData.pricing_type || 'per_student',
       fixed_price: existingData.fixed_price || '',
       notes: existingData.notes || '',
@@ -2279,7 +2320,7 @@ ${FOOTER}</div></body></html>`
     setShowRenewalConvertModal(inquiry);
     setRenewalConvertData({
       offering: existingData.offering || '',
-      model: existingData.model || '',
+      model: normalizeModelDisplay(existingData.model || inquiry.model || ''),
       book_type: existingData.book_type || '',
       kit_type: existingData.kit_type || '',
       lab_kit_count: existingData.lab_kit_count || '',
@@ -2340,18 +2381,9 @@ ${FOOTER}</div></body></html>`
   };
 
   const handleRenewalConvert = async () => {
-    // Calculate totals based on pricing type
-    let totalStudents = 0;
-    let totalAmount = 0;
-    
-    if (renewalConvertData.pricing_type === 'per_student' || renewalConvertData.pricing_type === 'both') {
-      totalStudents = renewalConvertData.grade_pricing.reduce((sum, g) => sum + (parseInt(g.students) || 0), 0);
-      totalAmount = renewalConvertData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-    }
-    
-    if (renewalConvertData.pricing_type === 'fixed' || renewalConvertData.pricing_type === 'both') {
-      totalAmount += parseFloat(renewalConvertData.fixed_price) || 0;
-    }
+    // Calculate totals based on pricing type, additional services & GST
+    const { totalStudents, grandTotal } = calcOnboardingPricing(renewalConvertData);
+    const totalAmount = grandTotal;
     
     if (totalAmount === 0 && !renewalConvertData.total_amount) {
       toast.error('Please add pricing details');
@@ -2544,16 +2576,7 @@ ${FOOTER}</div></body></html>`
   // Save Renewal as Draft - saves all renewal data without changing status
   const handleRenewalSaveDraft = async () => {
     try {
-      let totalStudents = 0;
-      let totalAmount = 0;
-      
-      if (renewalConvertData.pricing_type === 'per_student' || renewalConvertData.pricing_type === 'both') {
-        totalStudents = renewalConvertData.grade_pricing.reduce((sum, g) => sum + (parseInt(g.students) || 0), 0);
-        totalAmount = renewalConvertData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-      }
-      if (renewalConvertData.pricing_type === 'fixed' || renewalConvertData.pricing_type === 'both') {
-        totalAmount += parseFloat(renewalConvertData.fixed_price) || 0;
-      }
+      const { totalStudents, grandTotal: totalAmount } = calcOnboardingPricing(renewalConvertData);
 
       const contractStart = renewalConvertData.contract_start 
         ? (typeof renewalConvertData.contract_start === 'string' 
@@ -2710,14 +2733,8 @@ ${FOOTER}</div></body></html>`
   };
 
   const updateRenewalPaymentTranche = (index, field, value) => {
-    // Calculate total based on pricing_type (include fixed_price when applicable)
-    let totalAmount = 0;
-    if (renewalConvertData.pricing_type === 'per_student' || renewalConvertData.pricing_type === 'both') {
-      totalAmount += renewalConvertData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-    }
-    if (renewalConvertData.pricing_type === 'fixed' || renewalConvertData.pricing_type === 'both') {
-      totalAmount += parseFloat(renewalConvertData.fixed_price) || 0;
-    }
+    const { grandTotal } = calcOnboardingPricing(renewalConvertData);
+    const totalAmount = grandTotal > 0 ? grandTotal : (parseFloat(renewalConvertData.total_amount) || 0);
     
     setRenewalConvertData(prev => {
       const newTranches = prev.payment_tranches.map((t, i) => {
@@ -3065,25 +3082,10 @@ ${FOOTER}</div></body></html>`
     if (!showOnboardModal) return;
     
     try {
-      // Calculate totals based on pricing type
-      let totalStudents = 0;
-      let totalAmount = 0;
-      
-      // Per student pricing
-      if (onboardData.pricing_type === 'per_student' || onboardData.pricing_type === 'both' || !onboardData.pricing_type) {
-        totalStudents = onboardData.grade_pricing.reduce((sum, g) => sum + (parseInt(g.students) || 0), 0);
-        totalAmount = onboardData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-      }
-      
-      // Fixed price - add fixed_price to totalAmount
-      if (onboardData.pricing_type === 'fixed' || onboardData.pricing_type === 'both') {
-        totalAmount += parseFloat(onboardData.fixed_price) || 0;
-      }
-      
-      // If no total calculated, use the manual total_amount
-      if (totalAmount === 0 && onboardData.total_amount > 0) {
-        totalAmount = onboardData.total_amount;
-      }
+      // Calculate totals based on pricing type, additional services & GST
+      const { totalStudents, subtotal, grandTotal } = calcOnboardingPricing(onboardData);
+      const totalAmount = grandTotal > 0 ? grandTotal : (parseFloat(onboardData.total_amount) || 0);
+      const shareBaseAmount = subtotal > 0 ? subtotal : totalAmount;
       
       // Convert dates to strings - ensure they are proper string format
       const contractStart = onboardData.contract_start 
@@ -3164,7 +3166,7 @@ ${FOOTER}</div></body></html>`
           if (onboardData.school_share_type === 'none' || !onboardData.school_share_value) return 0;
           const shareValue = parseFloat(onboardData.school_share_value) || 0;
           if (onboardData.school_share_type === 'percentage') {
-            return (shareValue / 100) * totalAmount;
+            return (shareValue / 100) * shareBaseAmount;
           } else {
             if (onboardData.school_share_calc === 'per_student') {
               return shareValue * totalStudents;
@@ -3179,7 +3181,7 @@ ${FOOTER}</div></body></html>`
           if (onboardData.gp_share_type === 'none' || !onboardData.gp_share_value) return 0;
           const shareValue = parseFloat(onboardData.gp_share_value) || 0;
           if (onboardData.gp_share_type === 'percentage') {
-            return (shareValue / 100) * totalAmount;
+            return (shareValue / 100) * shareBaseAmount;
           } else {
             if (onboardData.gp_share_calc === 'per_student') {
               return shareValue * totalStudents;
@@ -3324,14 +3326,8 @@ ${FOOTER}</div></body></html>`
   };
 
   const updatePaymentTranche = (index, field, value) => {
-    // Calculate total based on pricing_type (include fixed_price when applicable)
-    let totalAmount = 0;
-    if (onboardData.pricing_type === 'per_student' || onboardData.pricing_type === 'both') {
-      totalAmount += onboardData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-    }
-    if (onboardData.pricing_type === 'fixed' || onboardData.pricing_type === 'both') {
-      totalAmount += parseFloat(onboardData.fixed_price) || 0;
-    }
+    const { grandTotal } = calcOnboardingPricing(onboardData);
+    const totalAmount = grandTotal > 0 ? grandTotal : (parseFloat(onboardData.total_amount) || 0);
     
     setOnboardData(prev => {
       const newTranches = prev.payment_tranches.map((t, i) => {
@@ -4427,7 +4423,7 @@ ${FOOTER}</div></body></html>`
         logo_filename: school.logo_filename || '',
         school_address: existingOnboardData.school_address || school.address || school.location || '',
         offering: existingOnboardData.offering || '',
-        model: existingOnboardData.model || school.model || '',
+        model: normalizeModelDisplay(existingOnboardData.model || school.model || ''),
         book_type: existingOnboardData.book_type || '',
         kit_type: existingOnboardData.kit_type || '',
         lab_kit_count: existingOnboardData.lab_kit_count || '',
@@ -4436,6 +4432,9 @@ ${FOOTER}</div></body></html>`
         pricing_type: existingOnboardData.pricing_type || 'per_student',
         fixed_price: existingOnboardData.fixed_price || '',
         grade_pricing: existingOnboardData.grade_pricing || [],
+        additional_services: existingOnboardData.additional_services?.length > 0
+          ? existingOnboardData.additional_services
+          : [{ item: '', qty: '', price: '' }],
         total_students: existingOnboardData.total_students || school.total_students || 0,
         total_amount: existingOnboardData.total_amount || 0,
         school_contacts: existingOnboardData.school_contacts || [{ name: school.contact_name || '', phone: school.phone || '', email: school.email || '', role: 'Primary Contact' }],
@@ -4490,6 +4489,10 @@ ${FOOTER}</div></body></html>`
         logo_filename: school.logo_filename || response.data.logo_filename || '',
         school_address: response.data.school_address || school.address || school.location || '',
         // Ensure share fields exist
+        model: normalizeModelDisplay(response.data.model || school.model || ''),
+        additional_services: response.data.additional_services?.length > 0
+          ? response.data.additional_services
+          : [{ item: '', qty: '', price: '' }],
         pricing_type: response.data.pricing_type || 'per_student',
         fixed_price: response.data.fixed_price || '',
         deadline_date: response.data.deadline_date || '',
@@ -4521,7 +4524,7 @@ ${FOOTER}</div></body></html>`
         logo_url: school.logo_url || '',
         logo_filename: school.logo_filename || '',
         offering: '',
-        model: school.model || '',
+        model: normalizeModelDisplay(school.model || ''),
         book_type: '',
         kit_type: '',
         lab_kit_count: '',
@@ -4530,6 +4533,7 @@ ${FOOTER}</div></body></html>`
         pricing_type: 'per_student',
         fixed_price: '',
         grade_pricing: [],
+        additional_services: [{ item: '', qty: '', price: '' }],
         total_students: school.total_students || 0,
         total_amount: 0,
         school_contacts: [{ name: school.contact_name || '', phone: school.phone || '', email: school.email || '', role: 'Primary Contact' }],
@@ -4559,17 +4563,13 @@ ${FOOTER}</div></body></html>`
     if (!editOnboardData) return;
     
     try {
-      // Recalculate total_students and total_amount from grade_pricing
+      // Recalculate total_students and total_amount from grade_pricing, fixed_price & additional_services
       const gradePricing = editOnboardData.grade_pricing || [];
-      const calculatedTotalStudents = gradePricing.reduce((sum, g) => sum + (parseInt(g.students) || 0), 0);
-      let calculatedTotalAmount = 0;
-      
-      if (editOnboardData.pricing_type === 'per_student' || editOnboardData.pricing_type === 'both') {
-        calculatedTotalAmount += gradePricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-      }
-      if (editOnboardData.pricing_type === 'fixed' || editOnboardData.pricing_type === 'both') {
-        calculatedTotalAmount += parseFloat(editOnboardData.fixed_price) || 0;
-      }
+      const {
+        totalStudents: calculatedTotalStudents,
+        subtotal: baseSubtotal,
+        grandTotal: calculatedTotalAmount,
+      } = calcOnboardingPricing(editOnboardData);
 
       // Recalculate school_share_amount on BASE (pre-GST) amount
       const calcShareAmount = (shareType, shareCalc, shareValue, totalStudents, totalAmount) => {
@@ -4584,17 +4584,12 @@ ${FOOTER}</div></body></html>`
 
       const calculatedSchoolShareAmount = calcShareAmount(
         editOnboardData.school_share_type, editOnboardData.school_share_calc,
-        editOnboardData.school_share_value, calculatedTotalStudents, calculatedTotalAmount
+        editOnboardData.school_share_value, calculatedTotalStudents, baseSubtotal
       );
       const calculatedGpShareAmount = calcShareAmount(
         editOnboardData.gp_share_type, editOnboardData.gp_share_calc,
-        editOnboardData.gp_share_value, calculatedTotalStudents, calculatedTotalAmount
+        editOnboardData.gp_share_value, calculatedTotalStudents, baseSubtotal
       );
-
-      // Apply GST on top of base for exclusive type — this is the amount schools actually pay
-      if (editOnboardData.gst_type === 'exclusive_18') {
-        calculatedTotalAmount = Math.round(calculatedTotalAmount * 1.18);
-      }
       
       // Build the onboarding data object with recalculated values
       const onboardingData = {
@@ -4608,6 +4603,7 @@ ${FOOTER}</div></body></html>`
         pricing_type: editOnboardData.pricing_type,
         fixed_price: editOnboardData.fixed_price,
         grade_pricing: gradePricing,
+        additional_services: editOnboardData.additional_services || [],
         total_students: calculatedTotalStudents,
         total_amount: calculatedTotalAmount,
         school_contacts: editOnboardData.school_contacts,
@@ -5450,14 +5446,6 @@ ${FOOTER}</div></body></html>`
       case 'new':
         return (
           <div className="flex gap-1.5 flex-wrap items-center">
-            <button
-              onClick={() => openEditLeadModal(inquiry)}
-              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
-              data-testid={`edit-lead-${inquiry.id}`}
-            >
-              <Edit className="w-3 h-3" />
-              Edit / Proposal
-            </button>
             <button
               onClick={() => handleMeetingDone(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-600 text-white flex items-center gap-1 font-medium"
@@ -6651,7 +6639,7 @@ ${FOOTER}</div></body></html>`
                         {viewInquiry.onboarding_data.model && (
                           <div>
                             <p className="text-xs text-purple-600">Partnership Model</p>
-                            <p className="font-medium text-purple-800 capitalize">{viewInquiry.onboarding_data.model.replace(/_/g, ' ')}</p>
+                            <p className="font-medium text-purple-800 capitalize">{normalizeModelDisplay(viewInquiry.onboarding_data.model)}</p>
                           </div>
                         )}
                         {viewInquiry.onboarding_data.kit_type && (
@@ -7279,13 +7267,13 @@ ${FOOTER}</div></body></html>`
         </DialogContent>
       </Dialog>
 
-      {/* Edit Lead / Generate Proposal Modal */}
+      {/* Edit Lead Details Modal */}
       <Dialog open={!!showEditLeadModal} onOpenChange={() => setShowEditLeadModal(null)}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Edit className="w-5 h-5 text-amber-600" />
-              Edit Lead / Generate Proposal - {showEditLeadModal?.school_name}
+              Edit Lead Details - {showEditLeadModal?.school_name}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-6">
@@ -7412,12 +7400,12 @@ ${FOOTER}</div></body></html>`
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">Model</label>
                   <select
-                    value={editLeadData.model}
+                    value={normalizeEditModel(editLeadData.model)}
                     onChange={(e) => setEditLeadData(prev => ({ ...prev, model: e.target.value }))}
                     className="w-full h-9 text-sm border border-slate-200 rounded-lg px-3"
                   >
-                    <option value="compulsory">Compulsory</option>
-                    <option value="optional">Optional</option>
+                    <option value="in_timetable">In Timetable</option>
+                    <option value="after_school">After School</option>
                   </select>
                 </div>
                 <div>
@@ -8095,8 +8083,8 @@ ${FOOTER}</div></body></html>`
                   data-testid="renewal-model"
                 >
                   <option value="">Select model</option>
-                  <option value="Compulsory">Compulsory</option>
-                  <option value="Optional">Optional</option>
+                  <option value="In Timetable">In Timetable</option>
+                  <option value="After School">After School</option>
                 </select>
               </div>
               {renewalConvertData.kit_type === 'lab_setup' && (
@@ -8431,16 +8419,7 @@ ${FOOTER}</div></body></html>`
             <div className="p-3 bg-emerald-100 rounded-lg border border-emerald-200">
               <span className="font-semibold text-emerald-800">Grand Total: ₹</span>
               <span className="font-bold text-emerald-900 text-lg">
-                {(() => {
-                  let total = 0;
-                  if (renewalConvertData.pricing_type === 'per_student' || renewalConvertData.pricing_type === 'both') {
-                    total += renewalConvertData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-                  }
-                  if (renewalConvertData.pricing_type === 'fixed' || renewalConvertData.pricing_type === 'both') {
-                    total += parseFloat(renewalConvertData.fixed_price) || 0;
-                  }
-                  return total.toLocaleString();
-                })()}
+                {calcOnboardingPricing(renewalConvertData).grandTotal.toLocaleString()}
               </span>
             </div>
 
@@ -10326,6 +10305,10 @@ ${FOOTER}</div></body></html>`
         user={user}
         toast={toast}
         onSent={() => fetchInquiries()}
+        onEditLead={(s) => {
+          setShowProposalModal(null);
+          openEditLeadModal(s);
+        }}
       />
 
       {/* Comment Modal */}
@@ -10925,8 +10908,8 @@ ${FOOTER}</div></body></html>`
                   data-testid="onboard-model"
                 >
                   <option value="">Select model</option>
-                  <option value="Compulsory">Compulsory</option>
-                  <option value="Optional">Optional</option>
+                  <option value="In Timetable">In Timetable</option>
+                  <option value="After School">After School</option>
                 </select>
               </div>
               {onboardData.kit_type === 'lab_setup' && (
@@ -11216,36 +11199,40 @@ ${FOOTER}</div></body></html>`
             )}
 
             {/* Grand Total */}
-            <div className="bg-green-100 border border-green-300 rounded-lg p-3">
+            <div className="bg-green-100 border border-green-300 rounded-lg p-3" data-testid="onboard-grand-total-box">
               {(() => {
-                let base = 0;
-                if (onboardData.pricing_type === 'per_student' || onboardData.pricing_type === 'both') {
-                  base += onboardData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-                }
-                if (onboardData.pricing_type === 'fixed' || onboardData.pricing_type === 'both') {
-                  base += parseFloat(onboardData.fixed_price) || 0;
-                }
-                const gst = onboardData.gst_type === 'exclusive_18' ? Math.round(base * 0.18) : 0;
-                const grand = base + gst;
+                const { programBase, additionalCost, subtotal, gstAmt, grandTotal } = calcOnboardingPricing(onboardData);
                 return (
-                  <>
-                    <div className="flex justify-between items-center">
-                      <span className="font-semibold text-green-800">{gst > 0 ? 'Subtotal:' : 'Grand Total:'}</span>
-                      <span className="font-bold text-lg text-green-800">₹{base.toLocaleString()}</span>
-                    </div>
-                    {gst > 0 && (
+                  <div className="space-y-1">
+                    {additionalCost > 0 && (
                       <>
-                        <div className="flex justify-between items-center text-sm text-green-700 mt-1">
-                          <span>+ GST @ 18% (Exclusive):</span>
-                          <span>₹{gst.toLocaleString()}</span>
+                        <div className="flex justify-between items-center text-sm text-green-800">
+                          <span>Program Cost:</span>
+                          <span>₹{programBase.toLocaleString()}</span>
                         </div>
-                        <div className="flex justify-between items-center border-t border-green-300 mt-1 pt-1">
-                          <span className="font-bold text-green-800">Grand Total (incl. GST):</span>
-                          <span className="font-bold text-lg text-green-800">₹{grand.toLocaleString()}</span>
+                        <div className="flex justify-between items-center text-sm text-green-800">
+                          <span>Additional Services / Components:</span>
+                          <span>+ ₹{additionalCost.toLocaleString()}</span>
                         </div>
                       </>
                     )}
-                  </>
+                    <div className={`flex justify-between items-center ${additionalCost > 0 ? 'border-t border-green-300 pt-1' : ''}`}>
+                      <span className="font-semibold text-green-800">{gstAmt > 0 ? 'Subtotal:' : 'Grand Total:'}</span>
+                      <span className="font-bold text-lg text-green-800">₹{subtotal.toLocaleString()}</span>
+                    </div>
+                    {gstAmt > 0 && (
+                      <>
+                        <div className="flex justify-between items-center text-sm text-green-700 mt-1">
+                          <span>+ GST @ 18% (Exclusive):</span>
+                          <span>₹{gstAmt.toLocaleString()}</span>
+                        </div>
+                        <div className="flex justify-between items-center border-t border-green-300 mt-1 pt-1">
+                          <span className="font-bold text-green-800">Grand Total (incl. GST):</span>
+                          <span className="font-bold text-lg text-green-800">₹{grandTotal.toLocaleString()}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 );
               })()}
             </div>
@@ -11299,14 +11286,7 @@ ${FOOTER}</div></body></html>`
                   <span className="font-medium text-purple-800">Calculated School Share: ₹</span>
                   <span className="font-bold text-purple-900">
                     {(() => {
-                      const totalStudents = onboardData.grade_pricing.reduce((sum, g) => sum + (parseInt(g.students) || 0), 0);
-                      let grandTotal = 0;
-                      if (onboardData.pricing_type === 'per_student' || onboardData.pricing_type === 'both') {
-                        grandTotal += onboardData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-                      }
-                      if (onboardData.pricing_type === 'fixed' || onboardData.pricing_type === 'both') {
-                        grandTotal += parseFloat(onboardData.fixed_price) || 0;
-                      }
+                      const { totalStudents, subtotal: grandTotal } = calcOnboardingPricing(onboardData);
                       const shareValue = parseFloat(onboardData.school_share_value) || 0;
                       if (onboardData.school_share_type === 'percentage') {
                         return ((shareValue / 100) * grandTotal).toLocaleString();
@@ -11371,14 +11351,7 @@ ${FOOTER}</div></body></html>`
                   <span className="font-medium text-orange-800">Calculated GP Share: ₹</span>
                   <span className="font-bold text-orange-900">
                     {(() => {
-                      const totalStudents = onboardData.grade_pricing.reduce((sum, g) => sum + (parseInt(g.students) || 0), 0);
-                      let grandTotal = 0;
-                      if (onboardData.pricing_type === 'per_student' || onboardData.pricing_type === 'both') {
-                        grandTotal += onboardData.grade_pricing.reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-                      }
-                      if (onboardData.pricing_type === 'fixed' || onboardData.pricing_type === 'both') {
-                        grandTotal += parseFloat(onboardData.fixed_price) || 0;
-                      }
+                      const { totalStudents, subtotal: grandTotal } = calcOnboardingPricing(onboardData);
                       const shareValue = parseFloat(onboardData.gp_share_value) || 0;
                       if (onboardData.gp_share_type === 'percentage') {
                         return ((shareValue / 100) * grandTotal).toLocaleString();
@@ -11490,13 +11463,17 @@ ${FOOTER}</div></body></html>`
                 </Button>
               </div>
               <div className="space-y-2">
-                {(onboardData.additional_services || [{ item: '', qty: '', price: '' }]).map((svc, idx) => (
+                {(onboardData.additional_services || [{ item: '', qty: '', price: '' }]).map((svc, idx) => {
+                  const unitPrice = parseFloat(svc.price) || 0;
+                  const qty = svc.qty !== '' && svc.qty !== null && svc.qty !== undefined ? (parseFloat(svc.qty) || 0) : 1;
+                  const rowTotal = unitPrice > 0 ? qty * unitPrice : 0;
+                  return (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
                     <Input
                       placeholder="Item / Service"
                       value={svc.item || ''}
                       onChange={(e) => setOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, item: e.target.value } : s) }))}
-                      className="col-span-6 h-9 text-sm"
+                      className="col-span-5 h-9 text-sm"
                     />
                     <Input
                       placeholder="Qty"
@@ -11507,22 +11484,58 @@ ${FOOTER}</div></body></html>`
                       className="col-span-2 h-9 text-sm"
                     />
                     <Input
-                      placeholder="Price (₹)"
+                      placeholder="Unit Price (₹)"
                       type="number"
                       min="0"
                       value={svc.price || ''}
                       onChange={(e) => setOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, price: e.target.value } : s) }))}
-                      className="col-span-3 h-9 text-sm"
+                      className="col-span-2 h-9 text-sm"
                     />
+                    <div className="col-span-2 text-xs font-medium text-slate-700 text-right pr-1">
+                      ₹{rowTotal.toLocaleString()}
+                    </div>
                     {(onboardData.additional_services || []).length > 1 && (
                       <button
+                        type="button"
                         onClick={() => setOnboardData(prev => ({ ...prev, additional_services: prev.additional_services.filter((_, i) => i !== idx) }))}
                         className="col-span-1 text-red-400 hover:text-red-600 text-xs"
                       >✕</button>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
+              {(() => {
+                const { programBase, additionalCost, subtotal, gstAmt, grandTotal } = calcOnboardingPricing(onboardData);
+                return (
+                  <div className="mt-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs space-y-1" data-testid="onboard-final-price-summary">
+                    <div className="flex justify-between text-slate-700">
+                      <span>Program Price:</span>
+                      <span className="font-medium">₹{programBase.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span>Additional Cost Total:</span>
+                      <span className="font-medium">+ ₹{additionalCost.toLocaleString()}</span>
+                    </div>
+                    {gstAmt > 0 && (
+                      <>
+                        <div className="flex justify-between text-slate-700 border-t border-emerald-200 pt-1">
+                          <span>Subtotal:</span>
+                          <span className="font-medium">₹{subtotal.toLocaleString()}</span>
+                        </div>
+                        <div className="flex justify-between text-orange-700">
+                          <span>GST @ 18% (Exclusive):</span>
+                          <span className="font-medium">+ ₹{gstAmt.toLocaleString()}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between items-center border-t border-emerald-300 pt-1.5 text-sm font-bold text-emerald-900">
+                      <span>Final Calculated Price:</span>
+                      <span data-testid="onboard-final-calculated-price">₹{grandTotal.toLocaleString()}</span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Payment Details */}
@@ -12097,11 +12110,9 @@ ${FOOTER}</div></body></html>`
                     <select
                       value={editOnboardData.offering || ''}
                       onChange={(e) => {
-                        const selected = offerings.find(o => o.id === e.target.value);
                         setEditOnboardData(prev => ({ 
                           ...prev, 
                           offering: e.target.value,
-                          model: selected?.title || e.target.value || prev.model
                         }));
                       }}
                       className="w-full h-10 px-4 border border-slate-200 rounded-lg bg-white"
@@ -12112,10 +12123,19 @@ ${FOOTER}</div></body></html>`
                   </div>
                   <div>
                     <label className="text-sm font-medium text-slate-700">Model</label>
-                    <Input
-                      value={editOnboardData.model || ''}
+                    <select
+                      value={normalizeModelDisplay(editOnboardData.model) || ''}
                       onChange={(e) => setEditOnboardData(prev => ({ ...prev, model: e.target.value }))}
-                    />
+                      className="w-full h-10 px-4 border border-slate-200 rounded-lg bg-white"
+                      data-testid="edit-onboard-model"
+                    >
+                      <option value="">Select Model</option>
+                      <option value="In Timetable">In Timetable</option>
+                      <option value="After School">After School</option>
+                      {editOnboardData.model && !['In Timetable', 'After School', 'Compulsory', 'Optional', 'compulsory', 'optional', 'in_timetable', 'after_school'].includes(editOnboardData.model) && (
+                        <option value={editOnboardData.model}>{editOnboardData.model}</option>
+                      )}
+                    </select>
                   </div>
                   <div>
                     <label className="text-sm font-medium text-slate-700">Book Type</label>
@@ -12487,26 +12507,88 @@ ${FOOTER}</div></body></html>`
                 </div>
               )}
 
+              {/* Additional Services / Components */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-sm font-medium text-slate-700">Additional Services / Components</label>
+                  <Button
+                    variant="ghost" size="sm"
+                    onClick={() => setEditOnboardData(prev => ({ ...prev, additional_services: [...(prev.additional_services || []), { item: '', qty: '', price: '' }] }))}
+                    className="text-blue-600"
+                    data-testid="edit-add-additional-service"
+                  >
+                    <Plus className="w-4 h-4 mr-1" /> Add Row
+                  </Button>
+                </div>
+                <div className="space-y-2">
+                  {(editOnboardData.additional_services || [{ item: '', qty: '', price: '' }]).map((svc, idx) => {
+                    const unitPrice = parseFloat(svc.price) || 0;
+                    const qty = svc.qty !== '' && svc.qty !== null && svc.qty !== undefined ? (parseFloat(svc.qty) || 0) : 1;
+                    const rowTotal = unitPrice > 0 ? qty * unitPrice : 0;
+                    return (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <Input
+                          placeholder="Item / Service"
+                          value={svc.item || ''}
+                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, item: e.target.value } : s) }))}
+                          className="col-span-5 h-9 text-sm"
+                        />
+                        <Input
+                          placeholder="Qty"
+                          type="number"
+                          min="0"
+                          value={svc.qty || ''}
+                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, qty: e.target.value } : s) }))}
+                          className="col-span-2 h-9 text-sm"
+                        />
+                        <Input
+                          placeholder="Unit Price (₹)"
+                          type="number"
+                          min="0"
+                          value={svc.price || ''}
+                          onChange={(e) => setEditOnboardData(prev => ({ ...prev, additional_services: (prev.additional_services || []).map((s, i) => i === idx ? { ...s, price: e.target.value } : s) }))}
+                          className="col-span-2 h-9 text-sm"
+                        />
+                        <div className="col-span-2 text-xs font-medium text-slate-700 text-right pr-1">
+                          ₹{rowTotal.toLocaleString()}
+                        </div>
+                        {(editOnboardData.additional_services || []).length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setEditOnboardData(prev => ({ ...prev, additional_services: prev.additional_services.filter((_, i) => i !== idx) }))}
+                            className="col-span-1 text-red-400 hover:text-red-600 text-xs"
+                          >✕</button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Grand Total with GST */}
               <div className="p-3 bg-emerald-100 rounded-lg border border-emerald-200 space-y-1">
                 {(() => {
-                  let base = 0;
-                  if (editOnboardData.pricing_type === 'per_student' || editOnboardData.pricing_type === 'both') {
-                    base += (editOnboardData.grade_pricing || []).reduce((sum, g) => sum + ((parseInt(g.students) || 0) * (parseFloat(g.price_per_student) || 0)), 0);
-                  }
-                  if (editOnboardData.pricing_type === 'fixed' || editOnboardData.pricing_type === 'both') {
-                    base += parseFloat(editOnboardData.fixed_price) || 0;
-                  }
+                  const { programBase, additionalCost, subtotal, gstAmt, grandTotal } = calcOnboardingPricing(editOnboardData);
                   const isExclusive = editOnboardData.gst_type === 'exclusive_18';
-                  const gstAmt = isExclusive ? Math.round(base * 0.18) : 0;
-                  const total = base + gstAmt;
                   return (
                     <>
+                      {additionalCost > 0 && (
+                        <>
+                          <div className="flex justify-between text-sm text-emerald-700">
+                            <span>Program Amount:</span>
+                            <span>₹{programBase.toLocaleString()}</span>
+                          </div>
+                          <div className="flex justify-between text-sm text-emerald-700">
+                            <span>Additional Services:</span>
+                            <span>+ ₹{additionalCost.toLocaleString()}</span>
+                          </div>
+                        </>
+                      )}
                       {isExclusive && (
                         <>
                           <div className="flex justify-between text-sm text-emerald-700">
                             <span>Base Amount:</span>
-                            <span>₹{base.toLocaleString()}</span>
+                            <span>₹{subtotal.toLocaleString()}</span>
                           </div>
                           <div className="flex justify-between text-sm text-orange-700">
                             <span>GST @ 18% (Exclusive):</span>
@@ -12514,14 +12596,14 @@ ${FOOTER}</div></body></html>`
                           </div>
                           <div className="border-t border-emerald-300 pt-1 flex justify-between">
                             <span className="font-semibold text-emerald-800">Grand Total (incl. GST):</span>
-                            <span className="font-bold text-emerald-900 text-lg">₹{total.toLocaleString()}</span>
+                            <span className="font-bold text-emerald-900 text-lg">₹{grandTotal.toLocaleString()}</span>
                           </div>
                         </>
                       )}
                       {!isExclusive && (
                         <div className="flex justify-between">
                           <span className="font-semibold text-emerald-800">Grand Total:</span>
-                          <span className="font-bold text-emerald-900 text-lg">₹{base.toLocaleString()}</span>
+                          <span className="font-bold text-emerald-900 text-lg">₹{subtotal.toLocaleString()}</span>
                         </div>
                       )}
                     </>

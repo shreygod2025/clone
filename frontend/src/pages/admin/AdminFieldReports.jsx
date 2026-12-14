@@ -22,6 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import CitySearch from '../../components/CitySearch';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -384,6 +385,8 @@ const emptyVisit = () => ({
   got_entry: '', lead_interested: '',
   followup_mode: 'online',
   products_interested: [],
+  book_samples_given: '',
+  book_samples_qty: '',
   photo_url: null,
   latitude: null, longitude: null, location_label: '',
 });
@@ -428,6 +431,8 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
     if (initialVisit) {
       setForm({ ...emptyVisit(), ...initialVisit,
         followup_mode: initialVisit.followup_mode || 'online',
+        book_samples_given: initialVisit.book_samples_given || '',
+        book_samples_qty: initialVisit.book_samples_qty ?? '',
         contacts: initialVisit.contacts?.length ? initialVisit.contacts : [{ name: '', phone: '', email: '', role: '' }] });
       setFollowupMode(initialVisit.followup_mode || 'online');
     } else {
@@ -477,12 +482,18 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
     if (form.got_entry === 'yes' && !form.met_with.trim()) { toast.error('Please enter who you met since entry was completed'); return; }
     if (!['yes', 'no'].includes(form.has_robotics)) { toast.error('Please select whether the school has Robotics (Yes/No)'); return; }
     if (!['yes', 'no'].includes(form.lead_interested)) { toast.error('Please select whether the lead is interested (Yes/No)'); return; }
+    if (!['yes', 'no'].includes(form.book_samples_given)) { toast.error('Please select whether book samples were given (Yes/No)'); return; }
+    if (form.book_samples_given === 'yes' && (!form.book_samples_qty || parseInt(form.book_samples_qty, 10) < 1)) {
+      toast.error('Please enter how many book samples were given');
+      return;
+    }
     if (wantEmail && !emailTo.trim()) { toast.error('Enter recipient email or uncheck Send Email'); return; }
     setSaving(true);
     try {
       const payload = {
         ...form,
         followup_mode: followupMode,
+        book_samples_qty: form.book_samples_given === 'yes' ? parseInt(form.book_samples_qty, 10) : null,
         contacts: form.contacts
           .filter((c) => c.name?.trim())
           .map((c) => ({ ...c, email: c.email?.trim() ? c.email.trim() : undefined })),
@@ -589,8 +600,13 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
             {/* Basic details */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">City (Auto-filled, editable)</label>
-                <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="Auto-filled from GPS or enter city" data-testid="visit-city" />
+                <label className="block text-xs font-semibold text-slate-600 mb-1">City (Auto-filled, selectable/editable)</label>
+                <CitySearch
+                  value={form.city || ''}
+                  onChange={(city) => setForm({ ...form, city })}
+                  placeholder="Select or search city..."
+                  data-testid="visit-city"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Location / Area (Auto-filled, editable)</label>
@@ -684,6 +700,31 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
                 </div>
               </div>
             )}
+
+            {/* Book Samples Given */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Book Samples Given? *</label>
+                <YesNoToggle
+                  value={form.book_samples_given}
+                  onChange={(v) => setForm({ ...form, book_samples_given: v, book_samples_qty: v === 'yes' ? form.book_samples_qty : '' })}
+                  testid="visit-book-samples"
+                />
+              </div>
+              {form.book_samples_given === 'yes' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Sample Quantity *</label>
+                  <Input
+                    type="number"
+                    min="1"
+                    placeholder="e.g. 5"
+                    value={form.book_samples_qty}
+                    onChange={(e) => setForm({ ...form, book_samples_qty: e.target.value })}
+                    data-testid="visit-book-samples-qty"
+                  />
+                </div>
+              )}
+            </div>
 
             {/* Notes */}
             <div>
@@ -870,6 +911,8 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
       {v.lead_interested === 'no' && <Chip tone="rose">Not interested</Chip>}
       {v.has_robotics === 'yes' && <Chip tone="amber">Has robotics {v.robotics_provider ? `· ${v.robotics_provider}` : ''}</Chip>}
       {v.has_robotics === 'no' && <Chip tone="emerald">No robotics</Chip>}
+      {v.book_samples_given === 'yes' && <Chip tone="blue">Book samples: {v.book_samples_qty || 1}</Chip>}
+      {v.book_samples_given === 'no' && <Chip tone="slate">No book samples</Chip>}
       {v.followup_mode && <Chip tone={v.followup_mode === 'online' ? 'blue' : 'amber'}>Follow-up: {v.followup_mode === 'online' ? 'Online' : 'Offline'}</Chip>}
     </div>
     {v.met_with && <div className="mt-2 text-xs text-slate-700"><strong>Met:</strong> {v.met_with}</div>}

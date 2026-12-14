@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
+import CitySearch from '../../components/CitySearch';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -1541,10 +1542,10 @@ export default function AdminB2BCRM() {
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
-                  <Input
-                    value={editLeadForm.city}
-                    onChange={e => setEditLeadForm(f => ({ ...f, city: e.target.value }))}
-                    className="h-8 text-xs"
+                  <CitySearch
+                    value={editLeadForm.city || ''}
+                    onChange={(city) => setEditLeadForm(f => ({ ...f, city }))}
+                    placeholder="Select or search city..."
                   />
                 </div>
                 <div>
@@ -2286,10 +2287,10 @@ export default function AdminB2BCRM() {
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
-                  <Input
-                    value={newLeadForm.city}
-                    onChange={e => setNewLeadForm(f => ({ ...f, city: e.target.value }))}
-                    className="h-8 text-xs"
+                  <CitySearch
+                    value={newLeadForm.city || ''}
+                    onChange={(city) => setNewLeadForm(f => ({ ...f, city }))}
+                    placeholder="Select or search city..."
                   />
                 </div>
                 <div>

@@ -20,6 +20,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import FranchiseNewLeadsTable from './FranchiseNewLeadsTable';
 import ScheduleCalendar from '../../components/ScheduleCalendar';
+import CitySearch from '../../components/CitySearch';
 
 const STAGES = [
   { value: 'all', label: 'All Leads', dotColor: 'bg-slate-400' },
@@ -2187,10 +2188,10 @@ export default function AdminFranchiseCRM() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
-                  <Input
-                    value={editLeadForm.city}
-                    onChange={e => setEditLeadForm(f => ({ ...f, city: e.target.value }))}
-                    className="h-8 text-xs"
+                  <CitySearch
+                    value={editLeadForm.city || ''}
+                    onChange={(city) => setEditLeadForm(f => ({ ...f, city }))}
+                    placeholder="Select or search city..."
                   />
                 </div>
               </div>
@@ -2988,10 +2989,10 @@ export default function AdminFranchiseCRM() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
-                  <Input
-                    value={newLeadForm.city}
-                    onChange={e => setNewLeadForm(f => ({ ...f, city: e.target.value }))}
-                    className="h-8 text-xs"
+                  <CitySearch
+                    value={newLeadForm.city || ''}
+                    onChange={(city) => setNewLeadForm(f => ({ ...f, city }))}
+                    placeholder="Select or search city..."
                   />
                 </div>
               </div>

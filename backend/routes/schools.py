@@ -980,14 +980,32 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
         "model": data.get("model", ""),  # From school offerings
         "book_type": data.get("book_type", ""),  # e.g., Level 1, Beginner
         "kit_type": data.get("kit_type", ""),  # lab_setup, individual, no_kit
+        "lab_kit_count": data.get("lab_kit_count", ""),
+        "course_type": data.get("course_type", ""),
         "training_type": data.get("training_type", ""),  # student_training, teacher_training, both
+        "pricing_type": data.get("pricing_type", "per_student"),
+        "fixed_price": data.get("fixed_price", ""),
         "grade_pricing": data.get("grade_pricing", []),  # [{grade: "1-5", students: 50, price_per_student: 500}]
+        "additional_services": data.get("additional_services", []),
         "total_students": data.get("total_students", 0),
         "total_amount": data.get("total_amount", 0),
         "school_contacts": data.get("school_contacts", []),  # [{name, phone, email, role}]
         "payment_mode": data.get("payment_mode", "from_school"),  # from_school, from_student, online
         "payment_method": data.get("payment_method", ""),  # cheque, neft, online, cash, student
         "payment_tranches": data.get("payment_tranches", []),  # [{percentage, amount, date, notes}]
+        "distributor_name": data.get("distributor_name", ""),
+        "distributor_address": data.get("distributor_address", ""),
+        "distributor_gstin": data.get("distributor_gstin", ""),
+        "distributor_contact_email": data.get("distributor_contact_email", ""),
+        "distributor_contact_number": data.get("distributor_contact_number", ""),
+        "school_share_type": data.get("school_share_type", "none"),
+        "school_share_calc": data.get("school_share_calc", "lumpsum"),
+        "school_share_value": data.get("school_share_value", ""),
+        "school_share_amount": data.get("school_share_amount", 0),
+        "gp_share_type": data.get("gp_share_type", "none"),
+        "gp_share_calc": data.get("gp_share_calc", "lumpsum"),
+        "gp_share_value": data.get("gp_share_value", ""),
+        "gp_share_amount": data.get("gp_share_amount", 0),
         "deadline_date": data.get("deadline_date", ""),  # Deadline for online payments
         "contract_start": data.get("contract_start"),
         "contract_end": data.get("contract_end"),
@@ -1003,17 +1021,36 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
     
     # Build onboarding_data to store in school_inquiries for easy viewing
     onboarding_data = {
+        "offering": data.get("offering", ""),
         "model": data.get("model"),
         "book_type": data.get("book_type"),
         "kit_type": data.get("kit_type"),
+        "lab_kit_count": data.get("lab_kit_count", ""),
+        "course_type": data.get("course_type", ""),
         "training_type": data.get("training_type"),
+        "pricing_type": data.get("pricing_type", "per_student"),
+        "fixed_price": data.get("fixed_price", ""),
         "grade_pricing": data.get("grade_pricing", []),
+        "additional_services": data.get("additional_services", []),
         "total_students": data.get("total_students", 0),
         "total_amount": data.get("total_amount", 0),
         "school_contacts": data.get("school_contacts", []),
         "payment_mode": data.get("payment_mode"),
         "payment_method": data.get("payment_method"),
         "payment_tranches": data.get("payment_tranches", []),
+        "distributor_name": data.get("distributor_name", ""),
+        "distributor_address": data.get("distributor_address", ""),
+        "distributor_gstin": data.get("distributor_gstin", ""),
+        "distributor_contact_email": data.get("distributor_contact_email", ""),
+        "distributor_contact_number": data.get("distributor_contact_number", ""),
+        "school_share_type": data.get("school_share_type", "none"),
+        "school_share_calc": data.get("school_share_calc", "lumpsum"),
+        "school_share_value": data.get("school_share_value", ""),
+        "school_share_amount": data.get("school_share_amount", 0),
+        "gp_share_type": data.get("gp_share_type", "none"),
+        "gp_share_calc": data.get("gp_share_calc", "lumpsum"),
+        "gp_share_value": data.get("gp_share_value", ""),
+        "gp_share_amount": data.get("gp_share_amount", 0),
         "deadline_date": data.get("deadline_date", ""),
         "contract_start": data.get("contract_start"),
         "contract_end": data.get("contract_end"),
@@ -1183,7 +1220,10 @@ async def update_school_onboarding(onboarding_id: str, data: dict, user: dict = 
                 "onboarding_data.model": data.get("model"),
                 "onboarding_data.book_type": data.get("book_type"),
                 "onboarding_data.kit_type": data.get("kit_type"),
+                "onboarding_data.lab_kit_count": data.get("lab_kit_count"),
+                "onboarding_data.course_type": data.get("course_type"),
                 "onboarding_data.training_type": data.get("training_type"),
+                "onboarding_data.additional_services": data.get("additional_services"),
                 "onboarding_data.total_students": data.get("total_students"),
                 "onboarding_data.total_amount": data.get("total_amount"),
                 "onboarding_data.school_contacts": data.get("school_contacts"),

@@ -81,7 +81,8 @@ export async function generateProposalDocument(school, data, { API, getAuthHeade
   doc.setFontSize(10); doc.setFont('helvetica', 'bold'); doc.setTextColor(0, 0, 0);
   const courseTypeDisplay = data.course_type === 'robotics_coding_ai' ? 'Robotics, Coding & AI' : 'Robotics & AI';
   doc.text(`Program: ${courseTypeDisplay}`, M + 8, y + 8);
-  const modelDisplay = data.model === 'optional' ? 'Optional' : 'Compulsory';
+  const modelVal = String(data.model || '').trim().toLowerCase();
+  const modelDisplay = ['optional', 'after_school', 'after school'].includes(modelVal) ? 'After School' : 'In Timetable';
   doc.text(`Model: ${modelDisplay}`, M + 100, y + 8);
   const trainingDisplay = data.training_type === 'teacher_training' ? 'Teacher Training' : ['student_training', 'oll_teacher_training'].includes(data.training_type) ? 'OLL Teacher Training' : 'Both';
   doc.text(`Type of Training: ${trainingDisplay}`, M + 8, y + 15);
