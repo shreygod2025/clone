@@ -4195,9 +4195,13 @@ ${FOOTER}</div></body></html>`
       });
       const { columns, sample, instructions } = response.data;
       
-      // Create CSV content
-      let csv = columns.join(',') + '\n';
-      csv += columns.map(col => sample[col] || '').join(',') + '\n';
+      // Create CSV content (quote cells containing commas, quotes, or newlines)
+      const escapeCsv = (val) => {
+        const s = String(val ?? '');
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      let csv = columns.map(escapeCsv).join(',') + '\n';
+      csv += columns.map(col => escapeCsv(sample[col] || '')).join(',') + '\n';
       csv += '\n# Instructions:\n';
       Object.entries(instructions).forEach(([key, value]) => {
         csv += `# ${key}: ${value}\n`;
@@ -4217,13 +4221,76 @@ ${FOOTER}</div></body></html>`
     }
   };
 
-  // Parse CSV/Excel file using PapaParse for proper CSV handling
+  // Normalize rows from CSV or Excel (.xlsx/.xls) files
+  const normalizeBulkRows = (rows) => {
+    const normalized = (rows || []).map((rawRow) => {
+      const row = {};
+      Object.entries(rawRow || {}).forEach(([k, v]) => {
+        const cleanKey = String(k || '').trim().toLowerCase().replace(/\s+/g, '_');
+        if (cleanKey) row[cleanKey] = v == null ? '' : String(v).trim();
+      });
+      if (!row.school_name) {
+        row.school_name = row.school || row.name || row.institution_name || '';
+      }
+      if (!row.contact_name) {
+        row.contact_name = row.contact || row.contact_person || row.principal_name || '';
+      }
+      if (!row.phone) {
+        row.phone = row.phone_number || row.mobile || row.contact_number || '';
+      }
+      if (!row.email && row.email_id) {
+        row.email = row.email_id;
+      }
+      if (!row.location) {
+        row.location = row.city || row.address || '';
+      }
+      if (!row.notes && (row.comments || row.comment)) {
+        row.notes = row.comments || row.comment;
+      }
+      return row;
+    }).filter((row) => {
+      const name = (row.school_name || '').trim();
+      return name && !name.startsWith('#');
+    });
+
+    if (normalized.length === 0) {
+      toast.error('No valid school data found in file (ensure a School Name column is present)');
+      return;
+    }
+
+    setBulkImportData(normalized);
+    toast.success(`Parsed ${normalized.length} schools from file`);
+  };
+
+  // Parse CSV/Excel file using SheetJS (.xlsx/.xls) or PapaParse (.csv)
   const handleFileUpload = (e) => {
     const file = e.target.files[0];
     if (!file) return;
     
     setBulkImportFile(file);
     setBulkImportErrors([]);
+    setBulkImportData([]);
+
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext === 'xlsx' || ext === 'xls') {
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheet];
+          const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+          normalizeBulkRows(rows);
+        } catch (err) {
+          console.error('Excel parse error:', err);
+          toast.error('Failed to parse Excel file');
+        }
+      };
+      reader.onerror = () => toast.error('Failed to read Excel file');
+      reader.readAsArrayBuffer(file);
+      return;
+    }
     
     Papa.parse(file, {
       header: true,
@@ -4233,17 +4300,7 @@ ${FOOTER}</div></body></html>`
         if (results.errors.length > 0) {
           console.warn('CSV parsing warnings:', results.errors);
         }
-        
-        // Filter out rows that don't have a school_name
-        const validData = results.data.filter(row => row.school_name && row.school_name.trim());
-        
-        if (validData.length === 0) {
-          toast.error('No valid school data found in file');
-          return;
-        }
-        
-        setBulkImportData(validData);
-        toast.success(`Parsed ${validData.length} schools from file`);
+        normalizeBulkRows(results.data);
       },
       error: (error) => {
         console.error('CSV parse error:', error);
@@ -4267,24 +4324,27 @@ ${FOOTER}</div></body></html>`
         headers: getAuthHeaders()
       });
       
-      const { imported, skipped, errors } = response.data;
+      const { imported = 0, updated = 0, skipped = 0, errors = [] } = response.data || {};
       setBulkImportErrors(errors || []);
       
-      if (imported > 0) {
-        toast.success(`Successfully imported ${imported} schools`);
+      if (imported > 0 || updated > 0) {
+        const parts = [];
+        if (imported > 0) parts.push(`${imported} new imported`);
+        if (updated > 0) parts.push(`${updated} updated`);
+        toast.success(`Bulk import complete: ${parts.join(', ')}`);
         fetchInquiries();
       }
       if (skipped > 0) {
         toast.warning(`${skipped} schools skipped (duplicates or errors)`);
       }
       
-      if (errors.length === 0) {
+      if ((errors || []).length === 0) {
         setShowBulkImportModal(false);
         setBulkImportData([]);
         setBulkImportFile(null);
       }
     } catch (error) {
-      toast.error('Failed to import schools');
+      toast.error(error?.response?.data?.detail || 'Failed to import schools');
     } finally {
       setBulkImporting(false);
     }
@@ -4921,14 +4981,16 @@ ${FOOTER}</div></body></html>`
         </div>
       )}
 
-      {/* Comments shown outside */}
-      {inquiry.notes && (
+      {/* Notes & Comments synced outside on card */}
+      {(inquiry.notes || inquiry.comments?.length > 0) && (
         <div className="bg-slate-50 border border-slate-100 rounded-lg p-2 mb-2">
           <p className="text-xs text-slate-500 font-medium mb-0.5 flex items-center gap-1">
-            <MessageSquare className="w-3 h-3" /> Latest Note
+            <MessageSquare className="w-3 h-3" /> Latest Note / Comment
           </p>
           <p className="text-xs text-slate-700 line-clamp-2">
-            {inquiry.notes.split('\n\n').pop()?.split('\n').slice(0, 2).join('\n') || inquiry.notes.slice(-150)}
+            {inquiry.notes
+              ? (inquiry.notes.split('\n\n').pop()?.split('\n').slice(0, 2).join('\n') || inquiry.notes.slice(-150))
+              : inquiry.comments[inquiry.comments.length - 1]?.text}
           </p>
         </div>
       )}
@@ -6513,7 +6575,11 @@ ${FOOTER}</div></body></html>`
                         {viewInquiry.onboarding_data.training_type && (
                           <div>
                             <p className="text-xs text-purple-600">Training Type</p>
-                            <p className="font-medium text-purple-800 capitalize">{viewInquiry.onboarding_data.training_type.replace(/_/g, ' ')}</p>
+                            <p className="font-medium text-purple-800 capitalize">
+                              {['student_training', 'oll_teacher_training'].includes(viewInquiry.onboarding_data.training_type)
+                                ? 'OLL Teacher Training'
+                                : viewInquiry.onboarding_data.training_type.replace(/_/g, ' ')}
+                            </p>
                           </div>
                         )}
                         {viewInquiry.onboarding_data.total_students > 0 && (
@@ -6654,19 +6720,19 @@ ${FOOTER}</div></body></html>`
                     </div>
                   )}
 
-                  {viewInquiry.notes && (
-                    <div className="bg-amber-50 rounded-lg p-3">
-                      <p className="text-xs text-amber-500 mb-1">Notes</p>
-                      <p className="text-amber-900 whitespace-pre-line">{viewInquiry.notes}</p>
-                    </div>
-                  )}
-
-                  {/* Comments Section */}
+                  {/* Unified Notes & Comments Section */}
                   <div className="border-t pt-4">
                     <h4 className="font-semibold text-[#1E3A5F] mb-3 flex items-center gap-2">
                       <MessageSquare className="w-4 h-4" />
-                      Comments ({viewInquiry.comments?.length || 0})
+                      Notes & Comments ({viewInquiry.comments?.length || 0})
                     </h4>
+
+                    {viewInquiry.notes && (
+                      <div className="bg-amber-50 rounded-lg p-3 mb-3">
+                        <p className="text-xs text-amber-600 font-medium mb-1">Notes</p>
+                        <p className="text-sm text-amber-900 whitespace-pre-line">{viewInquiry.notes}</p>
+                      </div>
+                    )}
                     
                     {viewInquiry.comments?.length > 0 && (
                       <div className="space-y-2 max-h-[150px] overflow-y-auto mb-3">
@@ -6684,12 +6750,12 @@ ${FOOTER}</div></body></html>`
                       </div>
                     )}
 
-                    {/* Add Comment */}
+                    {/* Add Note / Comment */}
                     <div className="flex gap-2">
                       <Input
                         value={viewComment}
                         onChange={(e) => setViewComment(e.target.value)}
-                        placeholder="Add a comment..."
+                        placeholder="Add a note or comment..."
                         className="flex-1"
                         onKeyDown={(e) => e.key === 'Enter' && handleAddViewComment()}
                       />
@@ -7154,7 +7220,7 @@ ${FOOTER}</div></body></html>`
                     className="w-full h-9 text-sm border border-slate-200 rounded-lg px-3"
                   >
                     <option value="teacher_training">Teacher Training</option>
-                    <option value="student_training">Student Training</option>
+                    <option value="student_training">OLL Teacher Training</option>
                     <option value="both">Both</option>
                   </select>
                 </div>
@@ -7904,9 +7970,9 @@ ${FOOTER}</div></body></html>`
                   data-testid="renewal-training-type"
                 >
                   <option value="">Select training type</option>
-                  <option value="student_training">Student Training</option>
+                  <option value="student_training">OLL Teacher Training</option>
                   <option value="teacher_training">Teacher Training</option>
-                  <option value="both">Both (Student & Teacher)</option>
+                  <option value="both">Both (OLL Teacher & Teacher)</option>
                 </select>
               </div>
             </div>
@@ -8977,8 +9043,8 @@ ${FOOTER}</div></body></html>`
                   className="w-full h-9 px-2 text-sm border border-slate-200 rounded-lg"
                 >
                   <option value="">Select</option>
-                  <option value="student_training">Student</option>
-                  <option value="teacher_training">Teacher</option>
+                  <option value="student_training">OLL Teacher Training</option>
+                  <option value="teacher_training">Teacher Training</option>
                   <option value="both">Both</option>
                 </select>
               </div>
@@ -10172,12 +10238,18 @@ ${FOOTER}</div></body></html>`
       <Dialog open={!!showCommentModal} onOpenChange={() => setShowCommentModal(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Add Comment - {showCommentModal?.school_name}</DialogTitle>
+            <DialogTitle>Notes & Comments - {showCommentModal?.school_name}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {showCommentModal?.notes && (
+              <div className="bg-amber-50 rounded-lg p-3">
+                <p className="text-xs text-amber-600 font-medium mb-1">Notes</p>
+                <p className="text-sm text-amber-900 whitespace-pre-line">{showCommentModal.notes}</p>
+              </div>
+            )}
             {showCommentModal?.comments?.length > 0 && (
               <div className="max-h-[200px] overflow-y-auto space-y-2">
-                <h4 className="text-sm font-medium text-slate-700">Previous Comments</h4>
+                <h4 className="text-sm font-medium text-slate-700">Previous Comments & Notes</h4>
                 {showCommentModal.comments.map((comment, idx) => (
                   <div key={idx} className="bg-slate-50 rounded-lg p-3">
                     <p className="text-sm text-slate-700">{comment.text}</p>
@@ -10193,7 +10265,7 @@ ${FOOTER}</div></body></html>`
             <Textarea
               value={newComment}
               onChange={(e) => setNewComment(e.target.value)}
-              placeholder="Add a comment or note..."
+              placeholder="Add a note / comment (synced everywhere)..."
               className="min-h-[100px]"
               data-testid="school-comment-input"
             />
@@ -10203,7 +10275,7 @@ ${FOOTER}</div></body></html>`
               </Button>
               <Button onClick={handleAddComment} className="flex-1 bg-[#D63031] hover:bg-[#b52828]" data-testid="submit-school-comment">
                 <Send className="w-4 h-4 mr-2" />
-                Add Comment
+                Save Note / Comment
               </Button>
             </div>
           </div>
@@ -10728,9 +10800,9 @@ ${FOOTER}</div></body></html>`
                   className="w-full h-10 px-3 border border-slate-200 rounded-lg"
                 >
                   <option value="">Select training type</option>
-                  <option value="student_training">Student Training</option>
+                  <option value="student_training">OLL Teacher Training</option>
                   <option value="teacher_training">Teacher Training</option>
-                  <option value="both">Both (Student & Teacher)</option>
+                  <option value="both">Both (OLL Teacher & Teacher)</option>
                 </select>
               </div>
             </div>
@@ -11984,7 +12056,7 @@ ${FOOTER}</div></body></html>`
                       className="w-full h-10 px-4 border border-slate-200 rounded-lg bg-white"
                     >
                       <option value="">Select Training Type</option>
-                      <option value="student_training">Student Training</option>
+                      <option value="student_training">OLL Teacher Training</option>
                       <option value="teacher_training">Teacher Training</option>
                       <option value="both">Both</option>
                     </select>
@@ -13231,7 +13303,7 @@ ${FOOTER}</div></body></html>`
                 {Object.entries(showOnboardingWorkflowModal.onboarding_workflow.steps || {}).map(([key, step]) => {
                   // For student_training schools, the teacher_training step is renamed
                   const trainingType = showOnboardingWorkflowModal.onboarding_data?.training_type;
-                  const isStudentTraining = trainingType === 'student_training';
+                  const isStudentTraining = ['student_training', 'oll_teacher_training'].includes(trainingType);
                   const displayTitle = (key === 'teacher_training' && isStudentTraining)
                     ? 'Teacher Allocation and School Approval'
                     : step.title;

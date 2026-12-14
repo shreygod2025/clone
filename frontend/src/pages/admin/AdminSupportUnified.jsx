@@ -42,6 +42,10 @@ const QUERY_TYPES = [
   { value: 'admission', label: 'Admission', icon: GraduationCap, color: 'bg-teal-100 text-teal-700' },
   { value: 'scheduling', label: 'Scheduling', icon: Clock, color: 'bg-pink-100 text-pink-700' },
   { value: 'techfest', label: 'Techfest', icon: Trophy, color: 'bg-rose-100 text-rose-700' },
+  { value: 'hr_query', label: 'HR Query', icon: Users, color: 'bg-violet-100 text-violet-700' },
+  { value: 'hr_payroll', label: 'HR - Payroll & Benefits', icon: CreditCard, color: 'bg-fuchsia-100 text-fuchsia-700' },
+  { value: 'hr_leave_attendance', label: 'HR - Leave & Attendance', icon: Calendar, color: 'bg-sky-100 text-sky-700' },
+  { value: 'hr_onboarding_exit', label: 'HR - Onboarding & Exit', icon: FileText, color: 'bg-amber-100 text-amber-800' },
   { value: 'other', label: 'Other', icon: AlertCircle, color: 'bg-slate-100 text-slate-700' },
 ];
 
@@ -161,6 +165,42 @@ const RELATED_TO_OPTIONS = {
     { value: 'media_inquiry', label: 'Media Inquiry' },
     { value: 'other', label: 'Other' },
   ],
+  hr_query: [
+    { value: 'payroll_salary', label: 'Payroll & Salary Query' },
+    { value: 'reimbursement', label: 'Reimbursement & Expense Claims' },
+    { value: 'leave_attendance', label: 'Leave & Attendance' },
+    { value: 'onboarding_documentation', label: 'Onboarding & Documentation' },
+    { value: 'probation_assessment', label: 'Probation & Performance Assessment' },
+    { value: 'exit_fnf', label: 'Exit, Notice Period & FnF Settlement' },
+    { value: 'policy_workplace', label: 'HR Policy & Workplace Query' },
+    { value: 'access_assets', label: 'System Access, ID Card & Assets' },
+    { value: 'grievance_escalation', label: 'HR Grievance / Escalation' },
+    { value: 'other', label: 'Other HR Query' },
+  ],
+  hr_payroll: [
+    { value: 'salary_slip', label: 'Payslip & Salary Breakup' },
+    { value: 'deduction_tds', label: 'Tax / TDS / Deductions' },
+    { value: 'reimbursement', label: 'Reimbursement & Travel Claims' },
+    { value: 'bonus_incentive', label: 'Bonus & Incentives' },
+    { value: 'bank_update', label: 'Bank Account / PAN Update' },
+    { value: 'other', label: 'Other Payroll Query' },
+  ],
+  hr_leave_attendance: [
+    { value: 'leave_balance', label: 'Leave Balance / Quota' },
+    { value: 'leave_approval', label: 'Leave Request & Approval' },
+    { value: 'attendance_regularization', label: 'Attendance Regularization' },
+    { value: 'work_mode_shift', label: 'WFH / Hybrid / Shift Request' },
+    { value: 'meeting_attendance', label: 'Meeting Attendance Query' },
+    { value: 'other', label: 'Other Leave / Attendance Query' },
+  ],
+  hr_onboarding_exit: [
+    { value: 'offer_appointment_letter', label: 'Offer / Appointment Letter' },
+    { value: 'onboarding_documents', label: 'Document Verification & Joining Kit' },
+    { value: 'probation_review', label: 'Monthly Probation Assessment' },
+    { value: 'resignation_notice', label: 'Resignation & Notice Period' },
+    { value: 'exit_checklist_fnf', label: 'Exit Checklist & Full and Final Settlement' },
+    { value: 'other', label: 'Other Onboarding / Exit Query' },
+  ],
 };
 
 // Default related_to based on inquiry_type (user type)
@@ -170,7 +210,7 @@ const DEFAULT_RELATED_TO = {
   educator: { query_type: 'educator_query', related_to: 'application_status' },
   teacher: { query_type: 'educator_query', related_to: 'schedule_query' },
   growth_partner: { query_type: 'partnership', related_to: 'center_partnership' },
-  team: { query_type: 'other', related_to: 'general_inquiry' },
+  team: { query_type: 'hr_query', related_to: 'payroll_salary' },
 };
 
 const INQUIRY_TYPES = [
@@ -524,6 +564,11 @@ const AdminSupportUnified = () => {
   const [showSchoolDropdown, setShowSchoolDropdown] = useState(false);
   const [selectedSchool, setSelectedSchool] = useState(null);
   const [schoolContacts, setSchoolContacts] = useState([]);
+
+  // Team member searchable dropdown states (when Raise Ticket -> User Type = Team)
+  const [teamUserSearchQuery, setTeamUserSearchQuery] = useState('');
+  const [showTeamUserDropdown, setShowTeamUserDropdown] = useState(false);
+  const [selectedTeamUser, setSelectedTeamUser] = useState(null);
 
   useEffect(() => {
     fetchAllQueries(true);
@@ -1081,19 +1126,24 @@ const AdminSupportUnified = () => {
     if (creatingTicket) return;
 
     // Determine the list of users to create tickets for
+    const hasContact = newTicket.inquiry_type === 'team'
+      ? (newTicket.name && (newTicket.phone || newTicket.email))
+      : (newTicket.name && newTicket.phone);
     const usersToCreate = multipleUsers.length > 0 
       ? multipleUsers 
-      : (newTicket.name && newTicket.phone ? [{ name: newTicket.name, phone: newTicket.phone, email: newTicket.email }] : []);
+      : (hasContact ? [{ name: newTicket.name, phone: newTicket.phone || '', email: newTicket.email || '', team_user_id: selectedTeamUser?.id || '' }] : []);
     
     if (usersToCreate.length === 0) {
-      toast.error('Please add at least one user (Name and Phone required)');
+      toast.error(newTicket.inquiry_type === 'team' ? 'Please select or enter a Team user (Name + Phone/Email)' : 'Please add at least one user (Name and Phone required)');
       return;
     }
     
-    // Validate all users have name and phone
-    const invalidUsers = usersToCreate.filter(u => !u.name || !u.phone);
+    // Validate all users have required info
+    const invalidUsers = newTicket.inquiry_type === 'team'
+      ? usersToCreate.filter(u => !u.name || (!u.phone && !u.email))
+      : usersToCreate.filter(u => !u.name || !u.phone);
     if (invalidUsers.length > 0) {
-      toast.error('All users must have Name and Phone');
+      toast.error(newTicket.inquiry_type === 'team' ? 'All team users must have Name and Phone or Email' : 'All users must have Name and Phone');
       return;
     }
     
@@ -1126,6 +1176,7 @@ const AdminSupportUnified = () => {
             name: user.name,
             phone: user.phone,
             email: user.email || '',
+            team_user_id: user.team_user_id || selectedTeamUser?.id || '',
             school_name: selectedSchool?.school_name || '',
             school_id: selectedSchool?.id || '',
             attachments: allAttachments
@@ -1153,6 +1204,9 @@ const AdminSupportUnified = () => {
       setAudioUrl(null);
       setRecordingTime(0);
       setSelectedSchool(null);
+      setSelectedTeamUser(null);
+      setTeamUserSearchQuery('');
+      setShowTeamUserDropdown(false);
       setSchoolContacts([]);
       setSchoolSearchQuery('');
       // Reset filters + jump to the New tab so the freshly-created ticket is
@@ -2668,12 +2722,17 @@ const AdminSupportUnified = () => {
                           query_type: defaults.query_type,
                           related_to: defaults.related_to
                         });
-                        // Reset school picker when switching types
+                        // Reset school & team pickers when switching types
                         if (type.value !== 'school') {
                           setSelectedSchool(null);
                           setSchoolContacts([]);
                           setSchoolSearchQuery('');
                           setShowSchoolDropdown(false);
+                        }
+                        if (type.value !== 'team') {
+                          setSelectedTeamUser(null);
+                          setTeamUserSearchQuery('');
+                          setShowTeamUserDropdown(false);
                         }
                       }}
                       className={`p-3 rounded-lg border text-center transition-all ${
@@ -2689,6 +2748,124 @@ const AdminSupportUnified = () => {
                 })}
               </div>
             </div>
+
+            {/* Searchable Team User Dropdown - shown when Team type is selected */}
+            {newTicket.inquiry_type === 'team' && (
+              <div className="bg-violet-50 border border-violet-200 rounded-lg p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="block text-sm font-medium text-[#1E3A5F]">Select Team Member *</label>
+                  {selectedTeamUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTeamUser(null);
+                        setTeamUserSearchQuery('');
+                        setShowTeamUserDropdown(true);
+                      }}
+                      className="text-xs text-violet-700 hover:underline"
+                    >
+                      Change user
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={teamUserSearchQuery}
+                      onFocus={() => setShowTeamUserDropdown(true)}
+                      onChange={(e) => {
+                        setTeamUserSearchQuery(e.target.value);
+                        setShowTeamUserDropdown(true);
+                      }}
+                      placeholder="Search team user by name, email, or phone..."
+                      className="w-full pl-9 pr-8 bg-white"
+                      data-testid="team-user-search-input"
+                    />
+                    {showTeamUserDropdown && (
+                      <button
+                        type="button"
+                        onClick={() => setShowTeamUserDropdown(false)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  {showTeamUserDropdown && (
+                    <div className="mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100" data-testid="team-user-dropdown">
+                      {teamUsers
+                        .filter((u) => u.type !== 'fs_center')
+                        .filter((u) => {
+                          const q = teamUserSearchQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            (u.name || '').toLowerCase().includes(q) ||
+                            (u.email || '').toLowerCase().includes(q) ||
+                            (u.phone || '').toLowerCase().includes(q) ||
+                            (u.role || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((tu) => (
+                          <button
+                            key={tu.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTeamUser(tu);
+                              setTeamUserSearchQuery(tu.name || tu.email || '');
+                              setShowTeamUserDropdown(false);
+                              setNewTicket((prev) => ({
+                                ...prev,
+                                name: tu.name || prev.name,
+                                phone: tu.phone || prev.phone || '',
+                                email: tu.email || prev.email || '',
+                              }));
+                            }}
+                            className={`w-full px-3 py-2 text-left hover:bg-violet-50 flex items-center justify-between gap-2 ${
+                              selectedTeamUser?.id === tu.id ? 'bg-violet-50' : ''
+                            }`}
+                            data-testid={`team-user-option-${tu.id}`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-sm text-slate-800 truncate">{tu.name}</p>
+                              <p className="text-xs text-slate-500 truncate">
+                                {tu.email || '—'}{tu.phone ? ` · ${tu.phone}` : ''}
+                              </p>
+                            </div>
+                            {tu.role && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 flex-shrink-0">
+                                {tu.role}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      {teamUsers
+                        .filter((u) => u.type !== 'fs_center')
+                        .filter((u) => {
+                          const q = teamUserSearchQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            (u.name || '').toLowerCase().includes(q) ||
+                            (u.email || '').toLowerCase().includes(q) ||
+                            (u.phone || '').toLowerCase().includes(q) ||
+                            (u.role || '').toLowerCase().includes(q)
+                          );
+                        }).length === 0 && (
+                        <div className="px-3 py-4 text-center text-xs text-slate-500">
+                          No matching team members found
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {selectedTeamUser && (
+                  <div className="text-xs text-violet-800 bg-white border border-violet-200 rounded-md px-3 py-2 flex items-center justify-between">
+                    <span>Selected: <strong>{selectedTeamUser.name}</strong> ({selectedTeamUser.email || selectedTeamUser.phone})</span>
+                    <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  </div>
+                )}
+              </div>
+            )}
             
             {/* School Picker - shown when School type is selected */}
             {newTicket.inquiry_type === 'school' && (

@@ -83,6 +83,14 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         # is no longer consulted (audit 2026-07-28).
         team_user = await db.team_users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
         if team_user:
+            inactive_statuses = {"inactive", "disabled", "deactivated", "archived", "terminated", "voluntary_exit", "past", "left"}
+            if (
+                team_user.get("is_active") is False
+                or team_user.get("deactivated_at")
+                or team_user.get("access_revoked") is True
+                or str(team_user.get("status") or "").strip().lower() in inactive_statuses
+            ):
+                raise HTTPException(status_code=401, detail="Account is deactivated and access has been revoked")
             # Resolve effective role.
             # 1. Any user whose stored role is `admin` or `super_admin` → treat
             #    as "admin" for the purposes of every downstream gate. This makes

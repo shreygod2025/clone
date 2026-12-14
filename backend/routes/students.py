@@ -598,16 +598,27 @@ async def add_comment(collection: str, item_id: str, data: dict, user: dict = De
         if not await can_access_school(user, school_doc):
             raise HTTPException(status_code=403, detail="Access denied.")
     
+    now_iso = datetime.now(timezone.utc).isoformat()
+    comment_text = str(data.get("text", "") or "").strip()
     comment = {
         "id": str(uuid.uuid4()),
-        "text": data.get("text", ""),
+        "text": comment_text,
         "author": user.get("name", "Admin"),
-        "created_at": datetime.now(timezone.utc).isoformat()
+        "created_at": now_iso
     }
-    
+
+    update_ops: dict = {
+        "$push": {"comments": comment},
+        "$set": {"updated_at": now_iso}
+    }
+    if collection == "schools" and comment_text:
+        existing_notes = str(school_doc.get("notes") or "").strip()
+        synced_notes = f"{existing_notes}\n{comment_text}" if existing_notes else comment_text
+        update_ops["$set"]["notes"] = synced_notes
+
     await db[db_collection].update_one(
-        {"id": item_id}, 
-        {"$push": {"comments": comment}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"id": item_id},
+        update_ops
     )
     return {"message": "Comment added", "comment": comment}
 

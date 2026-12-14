@@ -90,6 +90,9 @@ class TeamApplication(BaseModel):
     # NEW: Simplified Onboarding Steps
     razorpay_setup_done: bool = False
     training_done: bool = False
+    documentation_done: bool = False
+    probation_assessments: List[dict] = []
+    requirement_id: str = ""
     
     # Trial Period Fields
     trial_period: dict = Field(default_factory=lambda: {
@@ -165,6 +168,8 @@ class TeamApplicationUpdate(BaseModel):
     # NEW: Simplified Onboarding Steps
     razorpay_setup_done: Optional[bool] = None
     training_done: Optional[bool] = None
+    documentation_done: Optional[bool] = None
+    requirement_id: Optional[str] = None
     
     # Trial Period
     trial_period: Optional[dict] = None
@@ -349,11 +354,75 @@ async def update_team_application(
     data: TeamApplicationUpdate,
     user: dict = Depends(get_current_user)
 ):
+    existing_app = await db.team_applications.find_one({"id": application_id}, {"_id": 0})
+    if not existing_app:
+        raise HTTPException(status_code=404, detail="Application not found")
+
     update_data = {k: v for k, v in data.model_dump().items() if v is not None}
-    update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # Enforce HR decision: Hiring can be marked complete only after onboarding & documentation are completed
+    if update_data.get("status") in ("active", "hired"):
+        razorpay_ok = update_data.get("razorpay_setup_done", existing_app.get("razorpay_setup_done", False))
+        training_ok = update_data.get("training_done", existing_app.get("training_done", False))
+        docs_ok = update_data.get("documentation_done", existing_app.get("documentation_done", False))
+        if not (razorpay_ok and training_ok and docs_ok):
+            missing = []
+            if not razorpay_ok:
+                missing.append("Razorpay/Payroll onboarding")
+            if not training_ok:
+                missing.append("Training")
+            if not docs_ok:
+                missing.append("Documentation")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Hiring can only be marked complete after onboarding and documentation are completed. Pending: {', '.join(missing)}"
+            )
+        if not existing_app.get("activated_at") and not update_data.get("activated_at"):
+            update_data["activated_at"] = now_iso
+
+    update_data['updated_at'] = now_iso
     await db.team_applications.update_one({"id": application_id}, {"$set": update_data})
     application = await db.team_applications.find_one({"id": application_id}, {"_id": 0})
     return application
+
+
+@router.post("/team-applications/{application_id}/probation-assessment")
+async def add_probation_assessment(
+    application_id: str,
+    data: dict,
+    user: dict = Depends(get_current_user)
+):
+    """Record a monthly probation assessment (1-5 or 0-100 score) for quality-of-hiring KPI."""
+    application = await db.team_applications.find_one({"id": application_id}, {"_id": 0})
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    month = (data.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")).strip()
+    try:
+        rating = float(data.get("rating", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Valid numeric rating is required")
+    if rating < 1 or rating > 5:
+        raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
+
+    assessment = {
+        "id": str(uuid.uuid4()),
+        "month": month,
+        "rating": rating,
+        "score_pct": round((rating / 5.0) * 100.0, 1),
+        "outcome": (data.get("outcome") or ("passed" if rating >= 3.5 else "needs_improvement")).strip(),
+        "remarks": (data.get("remarks") or "").strip(),
+        "assessed_by": user.get("id", ""),
+        "assessed_by_name": user.get("name", user.get("email", "HR")),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.team_applications.update_one(
+        {"id": application_id},
+        {"$push": {"probation_assessments": assessment}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    updated = await db.team_applications.find_one({"id": application_id}, {"_id": 0})
+    return {"message": "Probation assessment saved", "assessment": assessment, "application": updated}
 
 # ========================
 # TEAM APPLICATION BULK UPLOAD
@@ -807,10 +876,10 @@ async def init_team_onboarding(
     doc['updated_at'] = doc['updated_at'].isoformat()
     await db.team_onboarding.insert_one(doc)
     
-    # Update application status to hired
+    # Keep application in onboarding stage until all steps & docs are complete
     await db.team_applications.update_one(
         {"id": application_id},
-        {"$set": {"status": "hired", "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {"status": "onboarding", "updated_at": datetime.now(timezone.utc).isoformat()}}
     )
     
     return {"message": "Onboarding initialized", "tracking_token": onboarding.tracking_token, "id": onboarding.id}

@@ -85,6 +85,15 @@ const AdminTeamApplications = () => {
   const [showExtendTrialModal, setShowExtendTrialModal] = useState(null);
   const [extendTrialData, setExtendTrialData] = useState({ extension_date: '', reason: '' });
   
+  // Probation Assessment modal
+  const [showProbationModal, setShowProbationModal] = useState(null);
+  const [probationData, setProbationData] = useState({
+    month: new Date().toISOString().slice(0, 7),
+    rating: '4',
+    outcome: 'passed',
+    remarks: ''
+  });
+
   // Bulk Upload
   const [showBulkUploadModal, setShowBulkUploadModal] = useState(false);
   const [bulkUploadFile, setBulkUploadFile] = useState(null);
@@ -120,6 +129,9 @@ const AdminTeamApplications = () => {
     department: '',
     location: '',
     type: 'full_time',
+    positions: 1,
+    deadline: '',
+    status: 'open',
     description: '',
     requirements: '',
     is_active: true
@@ -162,7 +174,7 @@ const AdminTeamApplications = () => {
 
   const fetchTeamRequirements = async () => {
     try {
-      const response = await fetchClient.get(`${API}/team-requirements`, {
+      const response = await fetchClient.get(`${API}/team-requirements?all=true`, {
         headers: getAuthHeaders()
       });
       setTeamRequirements(response.data || []);
@@ -198,6 +210,12 @@ const AdminTeamApplications = () => {
   };
 
   const handleStatusChange = async (application, newStatus) => {
+    if (newStatus === 'active' || newStatus === 'hired') {
+      if (!(application.razorpay_setup_done && application.training_done && application.documentation_done)) {
+        toast.error('Complete Razorpay/Payroll, Training, and Documentation before marking hiring complete');
+        return;
+      }
+    }
     try {
       await fetchClient.patch(`${API}/team-applications/${application.id}`, {
         status: newStatus
@@ -212,13 +230,45 @@ const AdminTeamApplications = () => {
         }, {
           headers: getAuthHeaders()
         });
-        toast.success('Team member activated!');
+        toast.success('Hiring marked complete & member activated!');
       } else {
         toast.success('Status updated');
       }
       fetchApplications();
     } catch (error) {
-      toast.error('Failed to update status');
+      toast.error(error?.response?.data?.detail || 'Failed to update status');
+    }
+  };
+
+  const handleSaveProbationAssessment = async () => {
+    if (!showProbationModal) return;
+    const ratingNum = parseFloat(probationData.rating);
+    if (!ratingNum || ratingNum < 1 || ratingNum > 5) {
+      toast.error('Please enter a rating between 1 and 5');
+      return;
+    }
+    try {
+      await fetchClient.post(
+        `${API}/team-applications/${showProbationModal.id}/probation-assessment`,
+        {
+          month: probationData.month,
+          rating: ratingNum,
+          outcome: probationData.outcome,
+          remarks: probationData.remarks
+        },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('Monthly probation assessment recorded');
+      setShowProbationModal(null);
+      setProbationData({
+        month: new Date().toISOString().slice(0, 7),
+        rating: '4',
+        outcome: 'passed',
+        remarks: ''
+      });
+      fetchApplications();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to save probation assessment');
     }
   };
 
@@ -532,9 +582,13 @@ const AdminTeamApplications = () => {
         [field]: !currentValue
       }, { headers: getAuthHeaders() });
       
-      toast.success(currentValue 
-        ? `${field === 'razorpay_setup_done' ? 'Razorpay Setup' : 'Training'} unmarked` 
-        : `${field === 'razorpay_setup_done' ? 'Razorpay Setup' : 'Training'} completed!`);
+      const labelMap = {
+        razorpay_setup_done: 'Razorpay Setup',
+        training_done: 'Training',
+        documentation_done: 'Documentation'
+      };
+      const label = labelMap[field] || field;
+      toast.success(currentValue ? `${label} unmarked` : `${label} completed!`);
       fetchApplications();
     } catch (error) {
       console.error('Toggle step error:', error);
@@ -821,8 +875,8 @@ const AdminTeamApplications = () => {
   };
 
   const handleSaveRequirement = async () => {
-    if (!requirementForm.title || !requirementForm.department) {
-      toast.error('Please fill required fields');
+    if (!requirementForm.title || !requirementForm.department || !requirementForm.deadline) {
+      toast.error('Please fill Job Title, Department, and mandatory Hiring Deadline');
       return;
     }
     try {
@@ -843,13 +897,29 @@ const AdminTeamApplications = () => {
         department: '',
         location: '',
         type: 'full_time',
+        positions: 1,
+        deadline: '',
+        status: 'open',
         description: '',
         requirements: '',
         is_active: true
       });
       fetchTeamRequirements();
     } catch (error) {
-      toast.error('Failed to save requirement');
+      toast.error(error?.response?.data?.detail || 'Failed to save requirement');
+    }
+  };
+
+  const handleToggleRequirementStatus = async (req, newStatus) => {
+    try {
+      await fetchClient.patch(`${API}/team-requirements/${req.id}`, {
+        status: newStatus,
+        is_active: newStatus === 'open'
+      }, { headers: getAuthHeaders() });
+      toast.success(`Requirement marked as ${newStatus}`);
+      fetchTeamRequirements();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to update requirement status');
     }
   };
 
@@ -871,8 +941,11 @@ const AdminTeamApplications = () => {
     setRequirementForm({
       title: req.title || '',
       department: req.department || '',
-      location: req.location || '',
+      location: req.location || req.city || '',
       type: req.type || 'full_time',
+      positions: req.positions || 1,
+      deadline: req.deadline || '',
+      status: req.status || 'open',
       description: req.description || '',
       requirements: req.requirements || '',
       is_active: req.is_active !== false
@@ -907,6 +980,7 @@ const AdminTeamApplications = () => {
     { value: 'active', label: 'Active', count: applications.filter(a => a.status === 'active').length, color: 'bg-emerald-500' },
     { value: 'past_member', label: 'Past Members', count: applications.filter(a => a.status === 'past_member').length, color: 'bg-slate-400' },
     { value: 'rejected', label: 'Rejected', count: applications.filter(a => a.status === 'rejected' || a.status === 'archived').length, color: 'bg-red-500' },
+    { value: 'requirements', label: 'Requirements', count: teamRequirements.length, color: 'bg-indigo-600' },
   ];
 
   // Helper functions for onboarding
@@ -1188,7 +1262,7 @@ const AdminTeamApplications = () => {
             
             {/* Razorpay Setup Checkbox */}
             <button
-              onClick={() => handleToggleOnboardingStep(application, 'razorpay_setup')}
+              onClick={() => handleToggleOnboardingStep(application, 'razorpay_setup_done')}
               className={`text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 font-medium transition-all ${
                 application.razorpay_setup_done
                   ? 'bg-green-100 text-green-700'
@@ -1221,17 +1295,42 @@ const AdminTeamApplications = () => {
               )}
               Training
             </button>
+
+            {/* Documentation Checkbox */}
+            <button
+              onClick={() => handleToggleOnboardingStep(application, 'documentation_done')}
+              className={`text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 font-medium transition-all ${
+                application.documentation_done
+                  ? 'bg-green-100 text-green-700'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+              data-testid={`documentation-${application.id}`}
+            >
+              {application.documentation_done ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <div className="w-4 h-4 border-2 border-slate-400 rounded" />
+              )}
+              Documentation
+            </button>
             
-            {/* Activate Member - Only shows when Razorpay & Training are both done */}
-            {application.razorpay_setup_done && application.training_done && (
+            {/* Complete Hiring / Activate Member - Only allowed when Onboarding & Documentation are completed */}
+            {application.razorpay_setup_done && application.training_done && application.documentation_done ? (
               <button
                 onClick={() => handleStatusChange(application, 'active')}
                 className="text-xs px-3 py-1.5 rounded-lg bg-green-500 hover:bg-green-600 text-white flex items-center gap-1 font-medium"
                 data-testid={`activate-${application.id}`}
               >
                 <CheckCircle2 className="w-3 h-3" />
-                Activate Member
+                Complete Hiring & Activate
               </button>
+            ) : (
+              <span
+                className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200"
+                title="Hiring can only be completed after Razorpay Setup, Training, and Documentation are all marked done"
+              >
+                Complete Onboarding & Docs to Hire
+              </span>
             )}
             
             {/* Reject during onboarding */}
@@ -1264,6 +1363,24 @@ const AdminTeamApplications = () => {
               <span className="text-xs px-2 py-1 rounded bg-green-50 text-green-600">✓ In WhatsApp Group</span>
             )}
             
+            {/* Probation Assessment */}
+            <button
+              onClick={() => {
+                setShowProbationModal(application);
+                setProbationData({
+                  month: new Date().toISOString().slice(0, 7),
+                  rating: '4',
+                  outcome: 'passed',
+                  remarks: ''
+                });
+              }}
+              className="text-xs px-3 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium"
+              data-testid={`probation-${application.id}`}
+            >
+              <Award className="w-3 h-3" />
+              Probation Review ({application.probation_assessments?.length || 0})
+            </button>
+
             {/* Move to Past Member */}
             <button
               onClick={() => setShowDiscontinueModal(application)}
@@ -1422,8 +1539,177 @@ const AdminTeamApplications = () => {
         ))}
       </div>
 
-      {/* Applications List */}
-      {loading ? (
+      {/* Applications List or Requirements Tab */}
+      {activeSection === 'requirements' ? (
+        <div className="space-y-6">
+          {/* Add/Edit Requirement Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#1E3A5F]">
+                {editingRequirement ? 'Edit Hiring Requirement' : 'Add New Hiring Requirement'}
+              </h3>
+              {editingRequirement && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setEditingRequirement(null);
+                    setRequirementForm({
+                      title: '', department: '', location: '', type: 'full_time',
+                      positions: 1, deadline: '', status: 'open', description: '', requirements: '', is_active: true
+                    });
+                  }}
+                >
+                  Cancel Edit
+                </Button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Job Title *</label>
+                <Input
+                  placeholder="e.g., STEM Educator / HR Executive"
+                  value={requirementForm.title}
+                  onChange={(e) => setRequirementForm({ ...requirementForm, title: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Department *</label>
+                <Input
+                  placeholder="e.g., HR & Operations"
+                  value={requirementForm.department}
+                  onChange={(e) => setRequirementForm({ ...requirementForm, department: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Hiring Deadline *</label>
+                <Input
+                  type="date"
+                  required
+                  value={requirementForm.deadline}
+                  onChange={(e) => setRequirementForm({ ...requirementForm, deadline: e.target.value })}
+                  data-testid="tab-req-deadline"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Location</label>
+                <Input
+                  placeholder="City / Remote"
+                  value={requirementForm.location}
+                  onChange={(e) => setRequirementForm({ ...requirementForm, location: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Employment Type</label>
+                <Select
+                  value={requirementForm.type}
+                  onValueChange={(value) => setRequirementForm({ ...requirementForm, type: value })}
+                >
+                  <SelectTrigger><SelectValue placeholder="Type" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="full_time">Full Time</SelectItem>
+                    <SelectItem value="part_time">Part Time</SelectItem>
+                    <SelectItem value="contract">Contract</SelectItem>
+                    <SelectItem value="internship">Internship</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Positions Required</label>
+                <Input
+                  type="number"
+                  min="1"
+                  value={requirementForm.positions}
+                  onChange={(e) => setRequirementForm({ ...requirementForm, positions: parseInt(e.target.value, 10) || 1 })}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Textarea
+                placeholder="Role Description"
+                value={requirementForm.description}
+                onChange={(e) => setRequirementForm({ ...requirementForm, description: e.target.value })}
+                className="min-h-[70px]"
+              />
+              <Textarea
+                placeholder="Key Requirements / Qualifications (one per line)"
+                value={requirementForm.requirements}
+                onChange={(e) => setRequirementForm({ ...requirementForm, requirements: e.target.value })}
+                className="min-h-[70px]"
+              />
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <div className="flex items-center gap-2">
+                <Switch
+                  checked={requirementForm.is_active}
+                  onCheckedChange={(checked) => setRequirementForm({ ...requirementForm, is_active: checked })}
+                />
+                <span className="text-sm text-slate-600">Active (visible on Join Team page)</span>
+              </div>
+              <Button onClick={handleSaveRequirement} className="bg-[#D63031] hover:bg-[#b52828]">
+                {editingRequirement ? 'Update Requirement' : 'Add Requirement'}
+              </Button>
+            </div>
+          </div>
+
+          {/* Requirements List */}
+          <div className="space-y-3">
+            {teamRequirements.length === 0 ? (
+              <div className="text-center py-10 bg-white rounded-2xl border border-slate-100 text-slate-500">
+                No hiring requirements created yet.
+              </div>
+            ) : (
+              teamRequirements.map((req) => {
+                const isOverdue = req.deadline && req.status !== 'fulfilled' && new Date(req.deadline) < new Date(new Date().toDateString());
+                return (
+                  <div key={req.id} className="bg-white rounded-xl p-5 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-semibold text-[#1E3A5F] text-base">{req.title}</h4>
+                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                          req.status === 'fulfilled'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : isOverdue
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-blue-100 text-blue-700'
+                        }`}>
+                          {req.status === 'fulfilled' ? 'Fulfilled' : isOverdue ? 'Deadline Passed' : 'Open'}
+                        </span>
+                        {req.deadline && (
+                          <span className="text-xs px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
+                            <Calendar className="w-3 h-3" /> Deadline: {req.deadline}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-600 mt-1">
+                        {req.department || 'General'} • {req.location || req.city || 'Remote'} • {(req.type || 'full_time').replace('_', ' ')} • {req.positions || 1} position(s)
+                      </p>
+                      {req.description && <p className="text-xs text-slate-500 mt-2 line-clamp-2">{req.description}</p>}
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      {req.status !== 'fulfilled' ? (
+                        <Button size="sm" variant="outline" className="border-emerald-500 text-emerald-700 hover:bg-emerald-50" onClick={() => handleToggleRequirementStatus(req, 'fulfilled')}>
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Mark Fulfilled
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="outline" onClick={() => handleToggleRequirementStatus(req, 'open')}>
+                          Reopen
+                        </Button>
+                      )}
+                      <button onClick={() => handleEditRequirement(req)} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-[#1E3A5F]">
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button onClick={() => handleDeleteRequirement(req.id)} className="p-2 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : loading ? (
         <div className="text-center py-12">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#D63031] mx-auto"></div>
         </div>
@@ -1918,6 +2204,26 @@ const AdminTeamApplications = () => {
                     <SelectItem value="internship">Internship</SelectItem>
                   </SelectContent>
                 </Select>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Hiring Deadline *</label>
+                  <Input
+                    type="date"
+                    required
+                    value={requirementForm.deadline}
+                    onChange={(e) => setRequirementForm({ ...requirementForm, deadline: e.target.value })}
+                    data-testid="req-deadline"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Positions</label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={requirementForm.positions}
+                    onChange={(e) => setRequirementForm({ ...requirementForm, positions: parseInt(e.target.value, 10) || 1 })}
+                    data-testid="req-positions"
+                  />
+                </div>
               </div>
               <Textarea
                 placeholder="Job Description"
@@ -2991,6 +3297,63 @@ const AdminTeamApplications = () => {
                   </>
                 )}
               </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Monthly Probation Assessment Modal */}
+      <Dialog open={!!showProbationModal} onOpenChange={() => setShowProbationModal(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Monthly Probation Assessment - {showProbationModal?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Assessment Month *</label>
+                <Input
+                  type="month"
+                  value={probationData.month}
+                  onChange={(e) => setProbationData({ ...probationData, month: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Quality Rating (1–5) *</label>
+                <Input
+                  type="number"
+                  min="1"
+                  max="5"
+                  step="0.5"
+                  value={probationData.rating}
+                  onChange={(e) => setProbationData({ ...probationData, rating: e.target.value })}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Outcome</label>
+              <select
+                value={probationData.outcome}
+                onChange={(e) => setProbationData({ ...probationData, outcome: e.target.value })}
+                className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm"
+              >
+                <option value="passed">Confirmed / On Track</option>
+                <option value="extended">Extend Probation</option>
+                <option value="needs_improvement">Needs Improvement</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Remarks</label>
+              <Textarea
+                value={probationData.remarks}
+                onChange={(e) => setProbationData({ ...probationData, remarks: e.target.value })}
+                placeholder="Performance & hiring quality notes..."
+                className="min-h-[80px]"
+              />
+            </div>
+            <div className="flex gap-3 pt-2">
+              <Button variant="outline" onClick={() => setShowProbationModal(null)} className="flex-1">Cancel</Button>
+              <Button onClick={handleSaveProbationAssessment} className="flex-1 bg-indigo-600 hover:bg-indigo-700">Save Assessment</Button>
             </div>
           </div>
         </DialogContent>

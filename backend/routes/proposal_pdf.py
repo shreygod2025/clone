@@ -195,9 +195,10 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     training = (data.get("training_type") or "both").lower()
     training_display = {
         "teacher_training": "Teacher Training",
-        "student_training": "Student Training",
-        "both": "Both (Teacher + Student)",
-    }.get(training, "Both (Teacher + Student)")
+        "student_training": "OLL Teacher Training",
+        "oll_teacher_training": "OLL Teacher Training",
+        "both": "Both (Teacher + OLL Teacher)",
+    }.get(training, "Both (Teacher + OLL Teacher)")
     program = (data.get("program_type") or "lab_setup").lower()
     program_display = {
         "lab_setup": "Robotics & AI Lab Setup",

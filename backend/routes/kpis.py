@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from calendar import monthrange
 from typing import Optional
 import asyncio
+import uuid
 
 from routes.shared import db, get_current_user
 
@@ -41,10 +42,23 @@ KPI_CATALOG = [
     {"id": "b2b_renewal_rate", "label": "Renewal rate (%)", "category": "Sales — B2B", "unit": "%"},
     {"id": "b2b_lost_schools", "label": "No. of lost schools", "category": "Sales — B2B", "unit": "count"},
 
-    # HR — sourced from `team_requirements` + `team_applications`
+    # HR & Educator Department — sourced from `team_requirements`, `open_requirements`,
+    # `team_applications`, `team_users`, `educator_applications`, `support_queries`,
+    # `hr_meeting_attendance`, and `tasks`
     {"id": "hr_team_openings", "label": "Team openings", "category": "HR", "unit": "count"},
     {"id": "hr_openings_filled", "label": "Openings filled", "category": "HR", "unit": "count"},
     {"id": "hr_openings_over_deadline", "label": "Openings over deadline", "category": "HR", "unit": "count", "aggregation": "snapshot"},
+    {"id": "hr_requirement_fulfilment_rate", "label": "Hiring requirement fulfilment rate (%)", "category": "HR", "unit": "%"},
+    {"id": "hr_deadline_compliance_rate", "label": "Hiring deadline compliance (%)", "category": "HR", "unit": "%"},
+    {"id": "hr_hiring_turnaround_days", "label": "Hiring turnaround time (days)", "category": "HR", "unit": "days"},
+    {"id": "hr_retention_rate", "label": "Employee & educator retention rate (%)", "category": "HR", "unit": "%"},
+    {"id": "hr_voluntary_exits", "label": "Voluntary exits", "category": "HR", "unit": "count"},
+    {"id": "hr_performance_terminations", "label": "Performance-related terminations", "category": "HR", "unit": "count"},
+    {"id": "hr_query_resolution_rate", "label": "HR query resolution rate (%)", "category": "HR", "unit": "%"},
+    {"id": "hr_query_turnaround_hours", "label": "HR query turnaround time (hours)", "category": "HR", "unit": "hours"},
+    {"id": "hr_meeting_attendance_rate", "label": "Employee engagement & meeting attendance (%)", "category": "HR", "unit": "%"},
+    {"id": "hr_employee_productivity_rate", "label": "Overall employee productivity & KPI achievement (%)", "category": "HR", "unit": "%"},
+    {"id": "hr_hiring_quality_score", "label": "Quality of hiring (probation score %)", "category": "HR", "unit": "%"},
 
     # Educator HR — sourced from `open_requirements` + `educator_onboarding`
     {"id": "edu_requirements", "label": "Educator requirements", "category": "Educator HR", "unit": "count"},
@@ -331,28 +345,205 @@ async def _compute_b2b_metrics(user_id: str, start_iso: str, end_iso: str) -> di
 
 
 async def _compute_hr_metrics(user_id: str, start_iso: str, end_iso: str) -> dict:
-    """HR — team openings (team_requirements) + hires (team_applications with status=hired).
-
-    Note: these two collections don't have an `assigned_to` column, so the
-    metrics are org-wide (visible to any team member with the HR role).
+    """HR & Educator Department KPIs computed from requirements, hires, exits,
+    support HR queries, manual meeting attendance, org productivity, and probation reviews.
     """
-    openings = await db.team_requirements.count_documents({
-        "created_at": {"$gte": start_iso, "$lte": end_iso},
-    })
+    period_start_date = start_iso[:10]
+    period_end_date = end_iso[:10]
+    now_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    team_reqs = await db.team_requirements.find(
+        {"created_at": {"$gte": start_iso, "$lte": end_iso}},
+        {"_id": 0},
+    ).to_list(1000)
+    edu_reqs = await db.open_requirements.find(
+        {"created_at": {"$gte": start_iso, "$lte": end_iso}},
+        {"_id": 0},
+    ).to_list(1000)
+
+    openings = len(team_reqs)
+    all_reqs = team_reqs + edu_reqs
+
+    # Hired/completed candidates (only active / hired — onboarding-completed)
     filled = await db.team_applications.count_documents({
-        "status": {"$in": ["hired", "onboarded", "onboarding"]},
+        "status": {"$in": ["hired", "active"]},
         "created_at": {"$gte": start_iso, "$lte": end_iso},
     })
-    # Over-deadline = still active + created > 30 days ago (snapshot)
+
+    # Over-deadline snapshot: open requirements whose explicit deadline < today (fallback > 30 days old)
     thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
     over_deadline = await db.team_requirements.count_documents({
         "is_active": True,
-        "created_at": {"$lt": thirty_ago},
+        "status": {"$ne": "fulfilled"},
+        "$or": [
+            {"deadline": {"$lt": now_date, "$ne": ""}},
+            {"deadline": {"$in": [None, ""]}, "created_at": {"$lt": thirty_ago}},
+        ],
     })
+
+    # 1. Hiring requirement fulfilment rate (%) + 2. Deadline compliance & turnaround time
+    total_req_positions = sum(max(1, int(r.get("positions") or 1)) for r in all_reqs)
+    fulfilled_reqs = [r for r in all_reqs if (r.get("status") or "").lower() == "fulfilled"]
+    fulfilled_positions = sum(
+        max(1, int(r.get("fulfilled_count") or r.get("positions") or 1))
+        for r in fulfilled_reqs
+    )
+    fulfilment_rate = round(min(100.0, (fulfilled_positions / total_req_positions) * 100.0), 1) if total_req_positions else 0.0
+
+    # Deadline compliance & turnaround days across fulfilled requirements (and active apps if any)
+    compliant_count = 0
+    evaluated_deadlines = 0
+    tat_days_list = []
+    for r in all_reqs:
+        dl = (r.get("deadline") or "")[:10]
+        is_ful = (r.get("status") or "").lower() == "fulfilled"
+        ful_date = (r.get("fulfilled_at") or r.get("updated_at") or "")[:10]
+        if is_ful:
+            if dl:
+                evaluated_deadlines += 1
+                if ful_date and ful_date <= dl:
+                    compliant_count += 1
+            c_ts = r.get("created_at")
+            f_ts = r.get("fulfilled_at") or r.get("updated_at")
+            if c_ts and f_ts:
+                try:
+                    c_dt = datetime.fromisoformat(str(c_ts).replace("Z", "+00:00"))
+                    f_dt = datetime.fromisoformat(str(f_ts).replace("Z", "+00:00"))
+                    days_diff = (f_dt - c_dt).total_seconds() / 86400.0
+                    if days_diff >= 0:
+                        tat_days_list.append(days_diff)
+                except Exception:
+                    pass
+        elif dl and dl < now_date:
+            evaluated_deadlines += 1  # Missed deadline still open
+
+    deadline_compliance_rate = round((compliant_count / evaluated_deadlines) * 100.0, 1) if evaluated_deadlines else 0.0
+    hiring_tat_days = round(sum(tat_days_list) / len(tat_days_list), 1) if tat_days_list else 0.0
+
+    # 3. Employee & educator retention rate + separate Voluntary Exits vs Performance Terminations
+    all_employees = await db.team_users.find(
+        {},
+        {"_id": 0, "is_active": 1, "exit_type": 1, "leaving_date": 1, "deactivated_at": 1},
+    ).to_list(2000)
+    all_educators = await db.educator_applications.find(
+        {"status": {"$in": ["active", "inactive", "terminated", "discontinued", "past"]}},
+        {"_id": 0, "status": 1, "exit_type": 1, "leaving_date": 1, "updated_at": 1},
+    ).to_list(2000)
+
+    voluntary_exits = 0
+    perf_terminations = 0
+    total_exits_period = 0
+    for u in all_employees:
+        if u.get("is_active") is False or u.get("leaving_date") or u.get("exit_type"):
+            leave_d = (u.get("leaving_date") or u.get("deactivated_at") or "")[:10]
+            if not leave_d or (period_start_date <= leave_d <= period_end_date):
+                total_exits_period += 1
+                if u.get("exit_type") == "performance_termination":
+                    perf_terminations += 1
+                else:
+                    voluntary_exits += 1
+    for e in all_educators:
+        st = (e.get("status") or "").lower()
+        if st in ("inactive", "terminated", "discontinued", "past"):
+            leave_d = (e.get("leaving_date") or e.get("updated_at") or "")[:10]
+            if not leave_d or (period_start_date <= leave_d <= period_end_date):
+                total_exits_period += 1
+                if e.get("exit_type") == "performance_termination" or st == "terminated":
+                    perf_terminations += 1
+                else:
+                    voluntary_exits += 1
+
+    active_headcount = sum(1 for u in all_employees if u.get("is_active", True)) + sum(
+        1 for e in all_educators if (e.get("status") or "").lower() == "active"
+    )
+    retention_denom = active_headcount + total_exits_period
+    retention_rate = round(((active_headcount / retention_denom) * 100.0), 1) if retention_denom else 100.0
+
+    # 4. HR Query resolution rate & turnaround time (Support Center HR / Team queries)
+    hr_query_docs = await db.support_queries.find(
+        {
+            "created_at": {"$gte": start_iso, "$lte": end_iso},
+            "$or": [
+                {"inquiry_type": "team"},
+                {"query_type": {"$regex": "^hr_"}},
+                {"category": {"$regex": "^hr_"}},
+            ],
+        },
+        {"_id": 0, "status": 1, "created_at": 1, "resolved_at": 1, "updated_at": 1},
+    ).to_list(3000)
+    hr_q_total = len(hr_query_docs)
+    hr_q_resolved_docs = [q for q in hr_query_docs if (q.get("status") or "").lower() in ("resolved", "closed")]
+    hr_query_res_rate = round((len(hr_q_resolved_docs) / hr_q_total) * 100.0, 1) if hr_q_total else 0.0
+    hr_q_hrs = []
+    for q in hr_q_resolved_docs:
+        try:
+            c = datetime.fromisoformat(str(q.get("created_at")).replace("Z", "+00:00"))
+            u_ts = q.get("resolved_at") or q.get("updated_at")
+            if u_ts:
+                u = datetime.fromisoformat(str(u_ts).replace("Z", "+00:00"))
+                diff = (u - c).total_seconds() / 3600.0
+                if diff >= 0:
+                    hr_q_hrs.append(diff)
+        except Exception:
+            continue
+    hr_query_tat_hours = round(sum(hr_q_hrs) / len(hr_q_hrs), 2) if hr_q_hrs else 0.0
+
+    # 5. Employee engagement & manual meeting attendance (%)
+    meeting_docs = await db.hr_meeting_attendance.find(
+        {"meeting_date": {"$gte": period_start_date, "$lte": period_end_date}},
+        {"_id": 0, "attended_count": 1, "expected_count": 1, "attendance_pct": 1},
+    ).to_list(500)
+    if meeting_docs:
+        tot_att = sum(int(m.get("attended_count") or 0) for m in meeting_docs)
+        tot_exp = sum(int(m.get("expected_count") or 0) for m in meeting_docs)
+        meeting_attendance_rate = round((tot_att / tot_exp) * 100.0, 1) if tot_exp else round(
+            sum(float(m.get("attendance_pct") or 0) for m in meeting_docs) / len(meeting_docs), 1
+        )
+    else:
+        meeting_attendance_rate = 0.0
+
+    # 6. Overall employee productivity & KPI achievement (task completion across employees in period)
+    org_tasks_assigned = await db.tasks.count_documents({"created_at": {"$gte": start_iso, "$lte": end_iso}})
+    org_tasks_completed = await db.tasks.count_documents({
+        "status": "completed",
+        "completed_at": {"$gte": start_iso, "$lte": end_iso},
+    })
+    productivity_rate = round(min(100.0, (org_tasks_completed / org_tasks_assigned) * 100.0), 1) if org_tasks_assigned else 0.0
+
+    # 7. Quality of hiring through monthly probation assessments (%)
+    probation_apps = await db.team_applications.find(
+        {"probation_assessments.0": {"$exists": True}},
+        {"_id": 0, "probation_assessments": 1},
+    ).to_list(1000)
+    target_month_prefix = period_start_date[:7]
+    probation_scores = []
+    for app in probation_apps:
+        for pa in (app.get("probation_assessments") or []):
+            pa_month = (pa.get("month") or "")
+            pa_created = (pa.get("created_at") or "")[:10]
+            if (pa_month and pa_month == target_month_prefix) or (pa_created and period_start_date <= pa_created <= period_end_date):
+                score = pa.get("score_pct")
+                if score is None and pa.get("rating") is not None:
+                    score = float(pa["rating"]) / 5.0 * 100.0
+                if score is not None:
+                    probation_scores.append(float(score))
+    hiring_quality_score = round(sum(probation_scores) / len(probation_scores), 1) if probation_scores else 0.0
+
     return {
         "hr_team_openings": openings,
         "hr_openings_filled": filled,
         "hr_openings_over_deadline": over_deadline,
+        "hr_requirement_fulfilment_rate": fulfilment_rate,
+        "hr_deadline_compliance_rate": deadline_compliance_rate,
+        "hr_hiring_turnaround_days": hiring_tat_days,
+        "hr_retention_rate": retention_rate,
+        "hr_voluntary_exits": voluntary_exits,
+        "hr_performance_terminations": perf_terminations,
+        "hr_query_resolution_rate": hr_query_res_rate,
+        "hr_query_turnaround_hours": hr_query_tat_hours,
+        "hr_meeting_attendance_rate": meeting_attendance_rate,
+        "hr_employee_productivity_rate": productivity_rate,
+        "hr_hiring_quality_score": hiring_quality_score,
     }
 
 
@@ -530,6 +721,24 @@ async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> lis
         for tc_kpi in ("tc_calls_made", "tc_calls_picked", "tc_leads_interested", "tc_meetings_booked"):
             if tc_kpi not in role_kpis:
                 role_kpis.append(tc_kpi)
+
+    role_name_l = ((role_doc or {}).get("name") or target_user.get("role_name") or "").lower()
+    if "hr" in role_name_l or "human resource" in role_name_l:
+        for hr_kpi in (
+            "hr_requirement_fulfilment_rate",
+            "hr_deadline_compliance_rate",
+            "hr_hiring_turnaround_days",
+            "hr_retention_rate",
+            "hr_voluntary_exits",
+            "hr_performance_terminations",
+            "hr_query_resolution_rate",
+            "hr_query_turnaround_hours",
+            "hr_meeting_attendance_rate",
+            "hr_employee_productivity_rate",
+            "hr_hiring_quality_score",
+        ):
+            if hr_kpi not in role_kpis:
+                role_kpis.append(hr_kpi)
     return role_kpis
 
 
@@ -774,8 +983,8 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
             # Peak concurrent (used for project counts) — display the highest observed
             values = [s["value"] for s in series if s["value"] is not None]
             display = max(values) if values else 0
-        elif meta.get("unit") in ("%", "hours"):
-            # Rate/hour KPIs → average across non-zero buckets
+        elif meta.get("unit") in ("%", "hours", "days"):
+            # Rate/hour/day KPIs → average across non-zero buckets
             display = avg
         else:
             display = total_val
@@ -1079,3 +1288,55 @@ def _shape_kpis_out(role_kpi_ids: list, metrics: dict) -> list:
             continue
         out.append({**meta, "value": metrics.get(kid, 0)})
     return out
+
+
+# ── Manual Meeting Attendance Tracking (2–3 week HR tracking) ──────────────────
+
+@router.get("/hr/meetings")
+async def list_hr_meetings(user: dict = Depends(get_current_user)):
+    """List manually logged employee meetings & attendance."""
+    docs = await db.hr_meeting_attendance.find({}, {"_id": 0}).sort("meeting_date", -1).to_list(300)
+    return docs
+
+
+@router.post("/hr/meetings")
+async def create_hr_meeting(data: dict, user: dict = Depends(get_current_user)):
+    """Log manual meeting attendance (interim 2–3 week tracker before native meeting sync)."""
+    title = (data.get("title") or "").strip()
+    meeting_date = (data.get("meeting_date") or "").strip()
+    if not title or not meeting_date:
+        raise HTTPException(status_code=400, detail="Meeting title and date are required")
+
+    attendee_ids = list(data.get("attendee_ids") or [])
+    expected_count = int(data.get("expected_count") or len(attendee_ids) or 0)
+    attended_count = int(data.get("attended_count") if data.get("attended_count") is not None else len(attendee_ids))
+    if expected_count < attended_count:
+        expected_count = attended_count
+    attendance_pct = round((attended_count / expected_count) * 100.0, 1) if expected_count > 0 else 0.0
+
+    doc = {
+        "id": str(uuid.uuid4()),
+        "title": title,
+        "meeting_date": meeting_date,
+        "category": (data.get("category") or "Team Sync").strip(),
+        "attendee_ids": attendee_ids,
+        "attendee_names": list(data.get("attendee_names") or []),
+        "attended_count": attended_count,
+        "expected_count": expected_count,
+        "attendance_pct": attendance_pct,
+        "notes": (data.get("notes") or "").strip(),
+        "logged_by": user.get("id", ""),
+        "logged_by_name": user.get("name", user.get("email", "Admin")),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.hr_meeting_attendance.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@router.delete("/hr/meetings/{meeting_id}")
+async def delete_hr_meeting(meeting_id: str, user: dict = Depends(get_current_user)):
+    res = await db.hr_meeting_attendance.delete_one({"id": meeting_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Meeting record not found")
+    return {"message": "Meeting attendance deleted"}

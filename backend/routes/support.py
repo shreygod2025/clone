@@ -1517,6 +1517,7 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
         "query_type": data.get("query_type", "other"),
         "related_to": data.get("related_to", ""),  # Sub-category
         "inquiry_type": data.get("inquiry_type", "student"),
+        "team_user_id": data.get("team_user_id", ""),
         "message": message,
         "query_details": message,  # Also store as query_details for consistency
         "priority": data.get("priority", "normal"),

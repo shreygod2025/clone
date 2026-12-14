@@ -69,6 +69,12 @@ class TeamUser(BaseModel):
     marital_status: Optional[str] = None      # single | married | other
     anniversary_date: Optional[str] = None    # ISO date, shown only when married
     joining_date: Optional[str] = None        # ISO date
+    leaving_date: Optional[str] = None        # ISO date when employee left
+    exit_type: Optional[str] = None           # voluntary | performance_termination
+    exit_reason: Optional[str] = None
+    notice_period_served: Optional[bool] = None
+    exit_checklist: Optional[dict] = None
+    access_revoked: bool = False
     work_mode: Optional[str] = None           # in_office | wfh | hybrid
     # Transfer / off-boarding trail — populated by the transfer-deactivate flow
     deactivated_at: Optional[str] = None
@@ -92,6 +98,11 @@ class TeamUserCreate(BaseModel):
     marital_status: Optional[str] = None
     anniversary_date: Optional[str] = None
     joining_date: Optional[str] = None
+    leaving_date: Optional[str] = None
+    exit_type: Optional[str] = None
+    exit_reason: Optional[str] = None
+    notice_period_served: Optional[bool] = None
+    exit_checklist: Optional[dict] = None
     work_mode: Optional[str] = None
 
 class TeamUserUpdate(BaseModel):
@@ -109,6 +120,11 @@ class TeamUserUpdate(BaseModel):
     marital_status: Optional[str] = None
     anniversary_date: Optional[str] = None
     joining_date: Optional[str] = None
+    leaving_date: Optional[str] = None
+    exit_type: Optional[str] = None
+    exit_reason: Optional[str] = None
+    notice_period_served: Optional[bool] = None
+    exit_checklist: Optional[dict] = None
     work_mode: Optional[str] = None
 
 # Center User Models
@@ -286,6 +302,8 @@ async def get_me(user: dict = Depends(get_current_user)):
 async def create_team_user(data: TeamUserCreate, user: dict = Depends(get_current_user)):
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can create team users")
+    if not (data.joining_date or "").strip():
+        raise HTTPException(status_code=400, detail="Joining date is compulsory when adding an employee")
     
     # Check if username already exists
     existing = await db.team_users.find_one({"username": data.username})
@@ -650,15 +668,29 @@ async def undo_transfer(user_id: str, user: dict = Depends(get_current_user)):
             {"$set": {"assigned_to": user_id, "assigned_to_name": source_name}},
         )
 
+    restore_fields = {"is_active": True, "status": "active", "access_revoked": False}
+    if snapshot.get("previous_role_id"):
+        restore_fields["role_id"] = snapshot["previous_role_id"]
+    if snapshot.get("previous_role"):
+        restore_fields["role"] = snapshot["previous_role"]
+    if snapshot.get("previous_permissions"):
+        restore_fields["permissions"] = snapshot["previous_permissions"]
+
     await db.team_users.update_one(
         {"id": user_id},
-        {"$set": {"is_active": True},
+        {"$set": restore_fields,
          "$unset": {
              "deactivated_at": "",
              "deactivated_by": "",
              "transferred_to": "",
              "transfer_reason": "",
              "transfer_snapshot": "",
+             "leaving_date": "",
+             "exit_type": "",
+             "exit_reason": "",
+             "notice_period_served": "",
+             "exit_checklist": "",
+             "access_revoked_at": "",
          }},
     )
 
@@ -666,6 +698,129 @@ async def undo_transfer(user_id: str, user: dict = Depends(get_current_user)):
         "message": f"Undid transfer — {len(school_ids)} school(s) and {len(query_ids)} queries restored to {source_name}",
         "schools_restored": len(school_ids),
         "queries_restored": len(query_ids),
+    }
+
+
+class EmployeeExitRequest(BaseModel):
+    leaving_date: str
+    exit_type: str  # "voluntary" | "performance_termination"
+    exit_reason: str
+    notice_period_served: bool = False
+    exit_checklist: dict = Field(default_factory=dict)
+    target_user_id: Optional[str] = None
+
+
+@router.post("/team-users/{user_id}/exit")
+async def record_employee_exit(
+    user_id: str,
+    payload: EmployeeExitRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Record employee leaving/termination with exit checklist and immediately revoke ALL portal access."""
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can process employee exit")
+    if not (payload.leaving_date or "").strip():
+        raise HTTPException(status_code=400, detail="Leaving date is required")
+    if payload.exit_type not in ("voluntary", "performance_termination"):
+        raise HTTPException(status_code=400, detail="exit_type must be 'voluntary' or 'performance_termination'")
+    if not (payload.exit_reason or "").strip():
+        raise HTTPException(status_code=400, detail="Exit reason is required")
+
+    source = await db.team_users.find_one({"id": user_id})
+    if not source:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    school_ids: List[str] = []
+    open_query_ids: List[str] = []
+    target_id = (payload.target_user_id or "").strip() or None
+    target_name = None
+
+    if target_id:
+        if target_id == user_id:
+            raise HTTPException(status_code=400, detail="Cannot transfer work to the exiting employee")
+        target = await db.team_users.find_one({"id": target_id})
+        if not target or target.get("is_active") is False:
+            raise HTTPException(status_code=400, detail="Target transfer user is invalid or inactive")
+        target_name = target.get("name") or target.get("email")
+
+        school_ids = [s["id"] async for s in db.school_inquiries.find({"assigned_to": user_id}, {"id": 1, "_id": 0})]
+        if school_ids:
+            await db.school_inquiries.update_many(
+                {"id": {"$in": school_ids}},
+                {"$set": {"assigned_to": target_id, "assigned_to_name": target_name}},
+            )
+        open_query_ids = [
+            q["id"] async for q in db.support_queries.find(
+                {"assigned_to": user_id, "status": {"$nin": ["resolved", "closed"]}},
+                {"id": 1, "_id": 0},
+            )
+        ]
+        if open_query_ids:
+            await db.support_queries.update_many(
+                {"id": {"$in": open_query_ids}},
+                {"$set": {"assigned_to": target_id, "assigned_to_name": target_name}},
+            )
+
+    checklist = dict(payload.exit_checklist or {})
+    checklist["access_revoked"] = True
+    exit_status = "voluntary_exit" if payload.exit_type == "voluntary" else "terminated"
+    snapshot = {
+        "target_user_id": target_id,
+        "school_ids": school_ids,
+        "support_query_ids": open_query_ids,
+        "previous_role_id": source.get("role_id", ""),
+        "previous_role": source.get("role", "team_member"),
+        "previous_permissions": list(source.get("permissions") or []),
+        "moved_at": now,
+    }
+
+    revocation_fields = {
+        "is_active": False,
+        "status": exit_status,
+        "role": "past_member",
+        "role_id": "",
+        "permissions": [],
+        "access_revoked": True,
+        "access_revoked_at": now,
+        "leaving_date": payload.leaving_date.strip(),
+        "exit_type": payload.exit_type,
+        "exit_reason": payload.exit_reason.strip(),
+        "notice_period_served": bool(payload.notice_period_served),
+        "exit_checklist": checklist,
+        "deactivated_at": now,
+        "deactivated_by": user.get("id"),
+        "transferred_to": target_id,
+        "transfer_reason": payload.exit_reason.strip(),
+        "transfer_snapshot": snapshot,
+    }
+    await db.team_users.update_one({"id": user_id}, {"$set": revocation_fields})
+
+    # Mirror revocation onto users collection if mirrored there
+    await db.users.update_many(
+        {"$or": [{"id": user_id}, {"email": source.get("email")}]},
+        {"$set": {
+            "is_active": False,
+            "status": exit_status,
+            "role_id": "",
+            "permissions": [],
+            "access_revoked": True,
+            "leaving_date": payload.leaving_date.strip(),
+            "exit_type": payload.exit_type,
+            "exit_reason": payload.exit_reason.strip(),
+            "notice_period_served": bool(payload.notice_period_served),
+            "exit_checklist": checklist,
+            "deactivated_at": now,
+        }},
+    )
+
+    return {
+        "message": f"Employee exit processed ({'Voluntary Exit' if payload.exit_type == 'voluntary' else 'Performance Termination'}) and all portal access revoked.",
+        "exit_type": payload.exit_type,
+        "leaving_date": payload.leaving_date.strip(),
+        "access_revoked": True,
+        "schools_transferred": len(school_ids),
+        "queries_transferred": len(open_query_ids),
     }
 
 

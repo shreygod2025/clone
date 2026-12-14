@@ -471,6 +471,10 @@ class OpenRequirement(BaseModel):
     teaching_mode: List[str] = []
     pay_amount: str = ""
     pay_type: str = "per_session"  # per_session, per_day, per_month
+    deadline: Optional[str] = None
+    status: str = "open"  # open, fulfilled, closed
+    fulfilled_count: int = 0
+    fulfilled_at: Optional[str] = None
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -487,6 +491,9 @@ class OpenRequirementCreate(BaseModel):
     teaching_mode: List[str] = []
     pay_amount: str = ""
     pay_type: str = "per_session"
+    deadline: str  # Mandatory hiring deadline (YYYY-MM-DD)
+    status: str = "open"
+    fulfilled_count: int = 0
     is_active: bool = True
 
 class OpenRequirementUpdate(BaseModel):
@@ -502,6 +509,10 @@ class OpenRequirementUpdate(BaseModel):
     teaching_mode: Optional[List[str]] = None
     pay_amount: Optional[str] = None
     pay_type: Optional[str] = None
+    deadline: Optional[str] = None
+    status: Optional[str] = None
+    fulfilled_count: Optional[int] = None
+    fulfilled_at: Optional[str] = None
     is_active: Optional[bool] = None
 
 # FAQ Models
@@ -3776,6 +3787,8 @@ async def notify_educators_new_requirement(requirement: dict, override_emails: O
 
 @router.post("/requirements", response_model=OpenRequirement)
 async def create_requirement(data: OpenRequirementCreate, user: dict = Depends(get_current_user), background_tasks: BackgroundTasks = None):
+    if not (data.deadline or "").strip():
+        raise HTTPException(status_code=400, detail="Hiring deadline is required")
     requirement = OpenRequirement(**data.model_dump())
     doc = requirement.model_dump()
     doc['created_at'] = doc['created_at'].isoformat()
@@ -3845,14 +3858,23 @@ async def delete_requirement(req_id: str, user: dict = Depends(get_current_user)
 class TeamRequirement(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     title: str
+    department: str = ""
+    location: str = "Remote"
     description: str = ""
-    type: str = "Full-time"  # Full-time, Part-time, Internship, Freelance
+    requirements: str = ""
+    type: str = "full_time"  # full_time, part_time, contract, internship
     city: str = "Remote"
     skills_required: List[str] = []
     responsibilities: str = ""
     qualifications: str = ""
+    positions: int = 1
+    fulfilled_count: int = 0
+    deadline: str = ""  # Mandatory hiring deadline YYYY-MM-DD
+    status: str = "open"  # open, fulfilled, closed
+    fulfilled_at: Optional[str] = None
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[str] = None
 
 @router.patch("/team-applications/{app_id}")
 async def update_team_application(app_id: str, data: dict, user: dict = Depends(get_current_user)):
@@ -3882,33 +3904,61 @@ async def update_team_application(app_id: str, data: dict, user: dict = Depends(
 async def get_team_requirements(all: bool = False):
     """Get team requirements/open positions. By default returns only active ones."""
     query = {} if all else {"is_active": True}
-    requirements = await db.team_requirements.find(query, {"_id": 0}).sort("created_at", -1).to_list(50)
+    requirements = await db.team_requirements.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
     return requirements
 
 @router.post("/team-requirements")
 async def create_team_requirement(data: dict, user: dict = Depends(get_current_user)):
-    """Create a new team requirement (admin only)"""
+    """Create a new team requirement (admin only). Deadline is mandatory."""
+    title = (data.get("title") or "").strip()
+    department = (data.get("department") or "").strip()
+    deadline = (data.get("deadline") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Requirement title is required")
+    if not deadline:
+        raise HTTPException(status_code=400, detail="Hiring deadline is required")
+
+    loc = (data.get("location") or data.get("city") or "Remote").strip()
+    req_status = (data.get("status") or "open").strip().lower()
+    now_iso = datetime.now(timezone.utc).isoformat()
     requirement = TeamRequirement(
-        title=data.get("title", ""),
+        title=title,
+        department=department,
+        location=loc,
         description=data.get("description", ""),
-        type=data.get("type", "Full-time"),
-        city=data.get("city", "Remote"),
+        requirements=data.get("requirements", ""),
+        type=data.get("type", "full_time"),
+        city=loc,
         skills_required=data.get("skills_required", []),
         responsibilities=data.get("responsibilities", ""),
         qualifications=data.get("qualifications", ""),
-        is_active=data.get("is_active", True)
+        positions=max(1, int(data.get("positions") or 1)),
+        fulfilled_count=int(data.get("fulfilled_count") or 0),
+        deadline=deadline,
+        status=req_status,
+        fulfilled_at=now_iso if req_status == "fulfilled" else None,
+        is_active=data.get("is_active", True),
+        updated_at=now_iso,
     )
     
     doc = requirement.model_dump()
     doc['created_at'] = doc['created_at'].isoformat()
     await db.team_requirements.insert_one(doc)
     
-    return requirement
+    return doc
 
 @router.patch("/team-requirements/{req_id}")
 async def update_team_requirement(req_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Update a team requirement"""
+    if "deadline" in data and not str(data.get("deadline") or "").strip():
+        raise HTTPException(status_code=400, detail="Hiring deadline is required")
     update_data = {k: v for k, v in data.items() if v is not None and k != "id"}
+    if "location" in update_data and "city" not in update_data:
+        update_data["city"] = update_data["location"]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    update_data["updated_at"] = now_iso
+    if update_data.get("status") == "fulfilled" and not update_data.get("fulfilled_at"):
+        update_data["fulfilled_at"] = now_iso
     await db.team_requirements.update_one({"id": req_id}, {"$set": update_data})
     requirement = await db.team_requirements.find_one({"id": req_id}, {"_id": 0})
     return requirement

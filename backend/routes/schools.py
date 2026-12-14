@@ -540,14 +540,32 @@ async def update_school_inquiry(
             "by": user.get('name', user.get('email', 'System'))
         })
     
-    # Notes added/updated
+    # Notes added/updated — also sync to comments so Notes and Comments stay identical
     if 'notes' in update_data and update_data.get('notes') != current_inquiry.get('notes'):
+        new_notes_str = str(update_data.get('notes') or '').strip()
+        old_notes_str = str(current_inquiry.get('notes') or '').strip()
         activity_entries.append({
             "type": "notes_updated",
             "timestamp": update_data['updated_at'],
-            "description": f"Notes updated: {(update_data.get('notes') or '')[:50]}...",
+            "description": f"Notes updated: {new_notes_str[:50]}...",
             "by": user.get('name', user.get('email', 'System'))
         })
+        if new_notes_str:
+            if old_notes_str and new_notes_str.startswith(old_notes_str):
+                diff_text = new_notes_str[len(old_notes_str):].strip()
+            else:
+                diff_text = new_notes_str
+            existing_comments = list(current_inquiry.get('comments') or [])
+            last_comment_text = (existing_comments[-1].get('text') or '').strip() if existing_comments else ''
+            if diff_text and diff_text != last_comment_text:
+                synced_comment = {
+                    "id": str(uuid.uuid4()),
+                    "text": diff_text,
+                    "author": user.get('name', user.get('email', 'Admin')),
+                    "created_at": update_data['updated_at']
+                }
+                existing_comments.append(synced_comment)
+                update_data['comments'] = existing_comments
     
     # Assignment changed
     if 'assigned_to' in update_data and update_data.get('assigned_to') != current_inquiry.get('assigned_to'):
@@ -1248,12 +1266,47 @@ async def get_bulk_import_template():
             "fee_range": "Examples: 0-50000, 50000-100000, 100000+",
             "book_type": "Options: individual_books, no_books",
             "kit_type": "Options: lab_setup, individual, no_kit",
-            "training_type": "Options: student_training, teacher_training, both",
+            "training_type": "Options: student_training (OLL Teacher Training), oll_teacher_training, teacher_training, both",
             "payment_mode": "Options: from_school, from_student",
             "payment_method": "Options: cheque, neft, online, cash",
             "date_format": "Use YYYY-MM-DD format for dates"
         }
     }
+
+def _clean_cell(val) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    return "" if s.lower() in ("nan", "none", "null", "n/a") else s
+
+def _parse_number(val, default: float = 0.0) -> float:
+    s = _clean_cell(val)
+    if not s:
+        return default
+    m = re.search(r"-?\d[\d,]*(?:\.\d+)?", s)
+    if not m:
+        return default
+    try:
+        return float(m.group(0).replace(",", ""))
+    except Exception:
+        return default
+
+def _parse_int(val, default: int = 0) -> int:
+    num = _parse_number(val, float(default))
+    return int(num) if num is not None else default
+
+def _parse_float(val, default: float = 0.0) -> float:
+    return _parse_number(val, default)
+
+def _normalize_training_type(val: str) -> str:
+    s = _clean_cell(val).lower().replace("-", "_").replace(" ", "_")
+    if s in ("oll_teacher_training", "oll_teacher", "student_training", "student"):
+        return "student_training"
+    if s in ("teacher_training", "teacher", "school_teacher_training"):
+        return "teacher_training"
+    if s in ("both", "student_and_teacher", "oll_teacher_and_teacher"):
+        return "both"
+    return s
 
 @router.post("/schools/bulk-import")
 async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)):
@@ -1268,80 +1321,141 @@ async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)
     updated = 0
     skipped = 0
     errors = []
+    now_iso = datetime.now(timezone.utc).isoformat()
     
-    for idx, school_data in enumerate(schools):
+    for idx, raw_row in enumerate(schools):
         try:
-            school_name = school_data.get("school_name", "").strip()
-            phone = school_data.get("phone", "").strip()
-            email = school_data.get("email", "").strip().lower()
-            
-            if not school_name:
-                errors.append({"row": idx + 1, "error": "School name is required"})
+            if not isinstance(raw_row, dict):
+                errors.append({"row": idx + 1, "error": "Invalid row format"})
                 skipped += 1
                 continue
+
+            # Normalize keys & accept flexible column aliases from CSV/Excel files
+            school_data = {
+                str(k).strip().lower().replace(" ", "_"): v
+                for k, v in raw_row.items() if k is not None
+            }
+            school_name = (
+                _clean_cell(school_data.get("school_name"))
+                or _clean_cell(school_data.get("school"))
+                or _clean_cell(school_data.get("name"))
+                or _clean_cell(school_data.get("institution_name"))
+            )
+            contact_name = (
+                _clean_cell(school_data.get("contact_name"))
+                or _clean_cell(school_data.get("contact"))
+                or _clean_cell(school_data.get("contact_person"))
+                or _clean_cell(school_data.get("principal_name"))
+            )
+            phone = (
+                _clean_cell(school_data.get("phone"))
+                or _clean_cell(school_data.get("phone_number"))
+                or _clean_cell(school_data.get("mobile"))
+                or _clean_cell(school_data.get("contact_number"))
+            )
+            email = _clean_cell(school_data.get("email") or school_data.get("email_id")).lower()
+            location = (
+                _clean_cell(school_data.get("location"))
+                or _clean_cell(school_data.get("city"))
+                or _clean_cell(school_data.get("address"))
+            )
+            board = _clean_cell(school_data.get("board"))
+            student_count = _clean_cell(school_data.get("student_count") or school_data.get("students"))
+            school_size = _clean_cell(school_data.get("school_size"))
+            fee_range = _clean_cell(school_data.get("fee_range"))
+            offering = _clean_cell(school_data.get("offering"))
+            model = _clean_cell(school_data.get("model"))
+            book_type = _clean_cell(school_data.get("book_type"))
+            kit_type = _clean_cell(school_data.get("kit_type"))
+            training_type = _normalize_training_type(school_data.get("training_type", ""))
+            total_students = _parse_int(school_data.get("total_students") or student_count, 0)
+            total_amount = _parse_float(school_data.get("total_amount"), 0.0)
+            payment_mode = _clean_cell(school_data.get("payment_mode")) or "from_school"
+            payment_method = _clean_cell(school_data.get("payment_method"))
+            contract_start = _clean_cell(school_data.get("contract_start"))
+            contract_end = _clean_cell(school_data.get("contract_end"))
+            notes_val = _clean_cell(school_data.get("notes") or school_data.get("comments") or school_data.get("comment"))
             
-            # Check for existing school by name first (case-insensitive), then by email/phone
-            # Exclude archived schools from matching
+            if not school_name or school_name.startswith("#"):
+                if not school_name:
+                    errors.append({"row": idx + 1, "error": "School name is required"})
+                    skipped += 1
+                continue
+            
+            # Check for existing school by name first (escaped exact case-insensitive), then by email/phone
+            or_clauses = [{"school_name": {"$regex": f"^{re.escape(school_name)}$", "$options": "i"}}]
+            if email:
+                or_clauses.append({"email": email})
+            if phone:
+                or_clauses.append({"phone": phone})
+
             existing = await db.school_inquiries.find_one({
                 "$and": [
                     {"status": {"$ne": "archived"}},
-                    {"$or": [
-                        {"school_name": {"$regex": f"^{school_name}$", "$options": "i"}},
-                        {"email": email} if email else {"_id": None},
-                        {"phone": phone} if phone else {"_id": None}
-                    ]}
+                    {"$or": or_clauses}
                 ]
             })
+
+            onboarding_data = {
+                "offering": offering,
+                "model": model,
+                "book_type": book_type,
+                "kit_type": kit_type,
+                "training_type": training_type,
+                "total_students": total_students,
+                "total_amount": total_amount,
+                "payment_mode": payment_mode,
+                "payment_method": payment_method,
+                "contract_start": contract_start,
+                "contract_end": contract_end,
+                "updated_at": now_iso,
+            }
             
             if existing:
                 if update_existing:
                     # Update existing school
                     school_id = existing.get("id")
+                    merged_onboarding = dict(existing.get("onboarding_data") or {})
+                    for ok, ov in onboarding_data.items():
+                        if ov not in ("", None, 0, 0.0):
+                            merged_onboarding[ok] = ov
+
                     update_fields = {
-                        "contact_name": school_data.get("contact_name") or existing.get("contact_name", ""),
+                        "contact_name": contact_name or existing.get("contact_name", ""),
                         "phone": phone or existing.get("phone", ""),
                         "email": email or existing.get("email", ""),
-                        "location": school_data.get("location") or existing.get("location", ""),
-                        "board": school_data.get("board") or existing.get("board", ""),
-                        "student_count": school_data.get("student_count") or existing.get("student_count", ""),
-                        "school_size": school_data.get("school_size") or existing.get("school_size", ""),
-                        "fee_range": school_data.get("fee_range") or existing.get("fee_range", ""),
-                        "model": school_data.get("model") or existing.get("model", ""),
-                        "total_students": int(school_data.get("total_students") or existing.get("total_students", 0) or 0),
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                        "location": location or existing.get("location", ""),
+                        "board": board or existing.get("board", ""),
+                        "student_count": student_count or existing.get("student_count", ""),
+                        "school_size": school_size or existing.get("school_size", ""),
+                        "fee_range": fee_range or existing.get("fee_range", ""),
+                        "model": model or existing.get("model", ""),
+                        "total_students": total_students or existing.get("total_students", 0) or 0,
+                        "onboarding_data": merged_onboarding,
+                        "updated_at": now_iso,
                     }
                     
-                    # If notes provided, append to existing
-                    if school_data.get("notes"):
+                    # If notes provided, append to existing & keep comments synced
+                    if notes_val:
                         existing_notes = existing.get("notes", "")
-                        update_fields["notes"] = f"{existing_notes}\n[Bulk Update] {school_data.get('notes')}" if existing_notes else school_data.get("notes")
+                        update_fields["notes"] = f"{existing_notes}\n[Bulk Update] {notes_val}" if existing_notes else notes_val
+                        existing_comments = list(existing.get("comments") or [])
+                        existing_comments.append({
+                            "id": str(uuid.uuid4()),
+                            "text": notes_val,
+                            "author": user.get("name", user.get("email", "Admin")),
+                            "created_at": now_iso,
+                        })
+                        update_fields["comments"] = existing_comments
                     
                     await db.school_inquiries.update_one({"id": school_id}, {"$set": update_fields})
                     
-                    # Update or create onboarding record
-                    onboarding_data = {
-                        "offering": school_data.get("offering", ""),
-                        "model": school_data.get("model", ""),
-                        "book_type": school_data.get("book_type", ""),
-                        "kit_type": school_data.get("kit_type", ""),
-                        "training_type": school_data.get("training_type", ""),
-                        "total_students": int(school_data.get("total_students", 0) or 0),
-                        "total_amount": float(school_data.get("total_amount", 0) or 0),
-                        "payment_mode": school_data.get("payment_mode", "from_school"),
-                        "payment_method": school_data.get("payment_method", ""),
-                        "contract_start": school_data.get("contract_start", ""),
-                        "contract_end": school_data.get("contract_end", ""),
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    
                     existing_onboarding = await db.school_onboarding.find_one({"school_id": school_id})
                     if existing_onboarding:
-                        # Only update non-empty fields
                         onboarding_update = {k: v for k, v in onboarding_data.items() if v}
                         if onboarding_update:
                             await db.school_onboarding.update_one({"school_id": school_id}, {"$set": onboarding_update})
                     else:
-                        # Create new onboarding record
                         onboarding_id = str(uuid.uuid4())
                         onboarding_doc = {
                             "id": onboarding_id,
@@ -1349,16 +1463,16 @@ async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)
                             **onboarding_data,
                             "grade_pricing": [],
                             "school_contacts": [{
-                                "name": school_data.get("contact_name", ""),
+                                "name": contact_name,
                                 "phone": phone,
                                 "email": email,
                                 "role": "Primary Contact"
-                            }] if school_data.get("contact_name") else [],
+                            }] if contact_name else [],
                             "payment_tranches": [],
                             "status": "active",
                             "is_draft": False,
                             "created_by": user.get("email", "admin"),
-                            "created_at": datetime.now(timezone.utc).isoformat(),
+                            "created_at": now_iso,
                         }
                         await db.school_onboarding.insert_one(onboarding_doc)
                         await db.school_inquiries.update_one(
@@ -1374,71 +1488,77 @@ async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)
             
             # Create new school inquiry record
             school_id = str(uuid.uuid4())
+            initial_comments = []
+            if notes_val:
+                initial_comments.append({
+                    "id": str(uuid.uuid4()),
+                    "text": notes_val,
+                    "author": user.get("name", user.get("email", "Admin")),
+                    "created_at": now_iso,
+                })
+            programs_raw = _clean_cell(school_data.get("programs_interested"))
+            support_raw = _clean_cell(school_data.get("support_needed"))
+            onboarding_id = str(uuid.uuid4())
             school_doc = {
                 "id": school_id,
                 "school_name": school_name,
-                "contact_name": school_data.get("contact_name", ""),
+                "contact_name": contact_name,
                 "phone": phone,
                 "email": email or f"school_{school_id[:8]}@placeholder.com",
-                "location": school_data.get("location", ""),
-                "board": school_data.get("board", ""),
-                "student_count": school_data.get("student_count", ""),
-                "school_size": school_data.get("school_size", ""),
-                "fee_range": school_data.get("fee_range", ""),
-                "programs_interested": school_data.get("programs_interested", "").split(",") if school_data.get("programs_interested") else [],
-                "support_needed": school_data.get("support_needed", "").split(",") if school_data.get("support_needed") else [],
+                "location": location,
+                "board": board,
+                "student_count": student_count,
+                "school_size": school_size,
+                "fee_range": fee_range,
+                "programs_interested": [p.strip() for p in programs_raw.split(",") if p.strip()] if programs_raw else [],
+                "support_needed": [s.strip() for s in support_raw.split(",") if s.strip()] if support_raw else [],
                 "source": "bulk_import",
                 "status": "active",
-                "notes": school_data.get("notes", ""),
-                "comments": [],
+                "notes": notes_val,
+                "comments": initial_comments,
                 "meeting_type": "offline",
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "onboarding_id": onboarding_id,
+                "onboarding_status": "active",
+                "model": model,
+                "total_students": total_students,
+                "onboarding_data": onboarding_data,
+                "created_at": now_iso,
+                "updated_at": now_iso,
                 "created_by": user.get("email", "admin"),
-                "assigned_to": user.get("email"),
+                "assigned_to": user.get("id") or user.get("email"),
+                "assigned_to_name": user.get("name", user.get("email", "")),
             }
             await db.school_inquiries.insert_one(school_doc)
             
             # Create onboarding record
-            onboarding_id = str(uuid.uuid4())
             onboarding_doc = {
                 "id": onboarding_id,
                 "school_id": school_id,
-                "offering": school_data.get("offering", ""),
-                "model": school_data.get("model", ""),
-                "book_type": school_data.get("book_type", ""),
-                "kit_type": school_data.get("kit_type", ""),
-                "training_type": school_data.get("training_type", ""),
+                "offering": offering,
+                "model": model,
+                "book_type": book_type,
+                "kit_type": kit_type,
+                "training_type": training_type,
                 "grade_pricing": [],
-                "total_students": int(school_data.get("total_students", 0) or 0),
-                "total_amount": float(school_data.get("total_amount", 0) or 0),
+                "total_students": total_students,
+                "total_amount": total_amount,
                 "school_contacts": [{
-                    "name": school_data.get("contact_name", ""),
+                    "name": contact_name,
                     "phone": phone,
                     "email": email,
                     "role": "Primary Contact"
-                }] if school_data.get("contact_name") else [],
-                "payment_mode": school_data.get("payment_mode", "from_school"),
-                "payment_method": school_data.get("payment_method", ""),
+                }] if contact_name else [],
+                "payment_mode": payment_mode,
+                "payment_method": payment_method,
                 "payment_tranches": [],
-                "contract_start": school_data.get("contract_start", ""),
-                "contract_end": school_data.get("contract_end", ""),
+                "contract_start": contract_start,
+                "contract_end": contract_end,
                 "status": "active",
                 "is_draft": False,
                 "created_by": user.get("email", "admin"),
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": now_iso,
             }
             await db.school_onboarding.insert_one(onboarding_doc)
-            
-            # Update school inquiry with onboarding reference
-            await db.school_inquiries.update_one(
-                {"id": school_id},
-                {"$set": {
-                    "onboarding_id": onboarding_id,
-                    "onboarding_status": "active",
-                    "model": school_data.get("model", ""),
-                    "total_students": int(school_data.get("total_students", 0) or 0),
-                }}
-            )
             
             imported += 1
             
@@ -1986,7 +2106,7 @@ def generate_dynamic_onboarding_steps(onboarding_data: dict, is_renewal: bool = 
     ordered_keys.append("technical_check")
 
     needs_teacher_training = training_type in ("teacher_training", "both")
-    needs_student_training = training_type in ("student_training", "both")
+    needs_student_training = training_type in ("student_training", "oll_teacher_training", "both")
 
     if needs_teacher_training:
         ordered_keys.append("teacher_training")

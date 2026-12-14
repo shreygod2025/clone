@@ -92,7 +92,7 @@ export async function generateMOUDocument(school, data, { API, getAuthHeaders, u
 
   const courseTypeLabel = { only_robotics: 'Only Robotics', robotics_coding_ai: 'Robotics, Coding & AI' };
   const kitTypeLabel = { lab_setup: 'Lab Setup', individual: 'Individual', no_kit: 'No Kit' };
-  const trainingLabel = { student_training: 'Student Training', teacher_training: 'Teacher Training', both: 'Teacher & Student Training' };
+  const trainingLabel = { student_training: 'OLL Teacher Training', oll_teacher_training: 'OLL Teacher Training', teacher_training: 'Teacher Training', both: 'Teacher & OLL Teacher Training' };
   const paymentCollectionLabel = { from_school: 'School Collects & Pays OLL', from_student: 'OLL Collects Online', from_distributor: 'Via Distributor', online: 'OLL Collects Online' };
   const paymentMethodLabel = { cheque: 'Cheque', neft: 'Netbanking', online: 'Online Payments', cash: 'Cash' };
 

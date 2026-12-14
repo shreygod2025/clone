@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { 
   Search, Plus, User, Mail, Key, Shield, CheckCircle, XCircle, 
   Edit, Trash2, Copy, Users, Settings, Eye, EyeOff, Save, X, Phone, BarChart3, FileSpreadsheet, Network,
-  Cake, Heart, Calendar, Home, Building2, UserMinus, Undo2, ArrowRightLeft, AlertTriangle
+  Cake, Heart, Calendar, Home, Building2, UserMinus, Undo2, ArrowRightLeft, AlertTriangle, LogOut, ClipboardCheck
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Input } from '../../components/ui/input';
@@ -123,6 +123,37 @@ const AdminUsers = () => {
   const [transferBusy, setTransferBusy] = useState(false);
   const [pastUsers, setPastUsers] = useState([]);
   const [pastLoading, setPastLoading] = useState(false);
+
+  // Employee Exit / Leaving flow with Checklist & Access Revocation
+  const [exitUser, setExitUser] = useState(null);
+  const [exitForm, setExitForm] = useState({
+    leaving_date: new Date().toISOString().slice(0, 10),
+    exit_type: 'voluntary',
+    exit_reason: '',
+    notice_period_served: true,
+    target_user_id: '',
+    exit_checklist: {
+      knowledge_transfer: false,
+      assets_returned: false,
+      exit_docs_signed: false,
+      fnf_settled: false,
+      email_and_tools_revoked: true,
+    },
+  });
+  const [exitBusy, setExitBusy] = useState(false);
+
+  // Manual Meeting Attendance (2-3 week interim tracking)
+  const [meetings, setMeetings] = useState([]);
+  const [meetingsLoading, setMeetingsLoading] = useState(false);
+  const [meetingSaving, setMeetingSaving] = useState(false);
+  const [meetingForm, setMeetingForm] = useState({
+    title: '',
+    meeting_date: new Date().toISOString().slice(0, 10),
+    category: 'Team Sync',
+    attendee_ids: [],
+    notes: '',
+  });
+  const [pastExitFilter, setPastExitFilter] = useState('all'); // all | voluntary | performance_termination
   
   // Role modals
   const [showAddRoleModal, setShowAddRoleModal] = useState(false);
@@ -212,6 +243,11 @@ const AdminUsers = () => {
   const handleSaveUser = async () => {
     if (!userForm.name || !userForm.email || !userForm.username) {
       toast.error('Please fill all required fields');
+      return;
+    }
+
+    if (!editUser && !userForm.joining_date) {
+      toast.error('Joining Date is compulsory when adding an employee');
       return;
     }
     
@@ -333,6 +369,117 @@ const AdminUsers = () => {
       toast.error(e?.response?.data?.detail || 'Transfer failed');
     } finally {
       setTransferBusy(false);
+    }
+  };
+
+  const openExitModal = (u) => {
+    setExitUser(u);
+    setExitForm({
+      leaving_date: new Date().toISOString().slice(0, 10),
+      exit_type: 'voluntary',
+      exit_reason: '',
+      notice_period_served: true,
+      target_user_id: '',
+      exit_checklist: {
+        knowledge_transfer: false,
+        assets_returned: false,
+        exit_docs_signed: false,
+        fnf_settled: false,
+        email_and_tools_revoked: true,
+      },
+    });
+  };
+
+  const confirmEmployeeExit = async () => {
+    if (!exitUser) return;
+    if (!exitForm.leaving_date) {
+      toast.error('Leaving date is required');
+      return;
+    }
+    if (!exitForm.exit_reason.trim()) {
+      toast.error('Exit reason is required');
+      return;
+    }
+    setExitBusy(true);
+    try {
+      const res = await fetchClient.post(
+        `${API}/team-users/${exitUser.id}/exit`,
+        exitForm,
+        { headers: getAuthHeaders() }
+      );
+      toast.success(res.data?.message || 'Employee exit recorded & access revoked');
+      setExitUser(null);
+      invalidateCache('/team-users');
+      fetchData({ force: true });
+      if (activeTab === 'past-team') loadPastUsers();
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || 'Failed to record employee exit');
+    } finally {
+      setExitBusy(false);
+    }
+  };
+
+  const loadMeetings = async () => {
+    setMeetingsLoading(true);
+    try {
+      const res = await fetchClient.get(`${API}/hr/meetings`, { headers: getAuthHeaders() });
+      setMeetings(res.data || []);
+    } catch {
+      toast.error('Failed to load meeting attendance');
+    } finally {
+      setMeetingsLoading(false);
+    }
+  };
+
+  const handleSaveMeeting = async () => {
+    if (!meetingForm.title.trim() || !meetingForm.meeting_date) {
+      toast.error('Meeting title and date are required');
+      return;
+    }
+    const activeEmployees = users.filter((u) => u.is_active !== false);
+    const attendeeNames = activeEmployees
+      .filter((u) => meetingForm.attendee_ids.includes(u.id))
+      .map((u) => u.name);
+    setMeetingSaving(true);
+    try {
+      await fetchClient.post(
+        `${API}/hr/meetings`,
+        {
+          title: meetingForm.title,
+          meeting_date: meetingForm.meeting_date,
+          category: meetingForm.category,
+          attendee_ids: meetingForm.attendee_ids,
+          attendee_names: attendeeNames,
+          attended_count: meetingForm.attendee_ids.length,
+          expected_count: activeEmployees.length || meetingForm.attendee_ids.length,
+          notes: meetingForm.notes,
+        },
+        { headers: getAuthHeaders() }
+      );
+      toast.success('Meeting attendance logged');
+      setMeetingForm({
+        title: '',
+        meeting_date: new Date().toISOString().slice(0, 10),
+        category: 'Team Sync',
+        attendee_ids: [],
+        notes: '',
+      });
+      loadMeetings();
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || 'Failed to save meeting attendance');
+    } finally {
+      setMeetingSaving(false);
+    }
+  };
+
+  const handleDeleteMeeting = async (id) => {
+    if (!window.confirm('Delete this meeting attendance record?')) return;
+    try {
+      await fetchClient.delete(`${API}/hr/meetings/${id}`, { headers: getAuthHeaders() });
+      toast.success('Meeting record deleted');
+      loadMeetings();
+    } catch {
+      toast.error('Failed to delete meeting record');
     }
   };
 
@@ -511,6 +658,23 @@ const AdminUsers = () => {
               {pastUsers.length}
             </span>
           </button>
+          <button
+            onClick={() => { setActiveTab('meeting-attendance'); loadMeetings(); }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all ${
+              activeTab === 'meeting-attendance'
+                ? 'bg-[#1E3A5F] text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+            data-testid="meeting-attendance-tab"
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            Meeting Attendance
+            <span className={`text-xs px-2 py-0.5 rounded-full ${
+              activeTab === 'meeting-attendance' ? 'bg-white/20' : 'bg-slate-200'
+            }`}>
+              {meetings.length}
+            </span>
+          </button>
         </div>
 
         {/* Search & Filters */}
@@ -655,6 +819,7 @@ const AdminUsers = () => {
                   <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Username</th>
                   <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Role</th>
                   <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">City</th>
+                  <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Joining / Leaving</th>
                   <th className="px-4 py-3 text-left text-sm font-semibold text-slate-600">Status</th>
                   <th className="px-4 py-3 text-right text-sm font-semibold text-slate-600">Actions</th>
                 </tr>
@@ -702,6 +867,12 @@ const AdminUsers = () => {
                     </td>
                     <td className="px-4 py-3">
                       <span className="text-sm text-slate-600">{user.city || '-'}</span>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <div>In: {user.joining_date ? format(new Date(user.joining_date), 'dd MMM yyyy') : '—'}</div>
+                      {user.leaving_date && (
+                        <div className="text-red-600 font-medium">Out: {format(new Date(user.leaving_date), 'dd MMM yyyy')}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-1 rounded-full text-xs font-medium ${
@@ -755,14 +926,24 @@ const AdminUsers = () => {
                         <Edit className="w-4 h-4" />
                       </button>
                       {user.is_active !== false && (
-                        <button
-                          onClick={() => openTransfer(user)}
-                          className="p-1.5 hover:bg-orange-50 rounded-lg text-orange-600 ml-1"
-                          title="Transfer & Deactivate"
-                          data-testid={`transfer-deactivate-btn-${user.id}`}
-                        >
-                          <ArrowRightLeft className="w-4 h-4" />
-                        </button>
+                        <>
+                          <button
+                            onClick={() => openTransfer(user)}
+                            className="p-1.5 hover:bg-orange-50 rounded-lg text-orange-600 ml-1"
+                            title="Transfer & Deactivate"
+                            data-testid={`transfer-deactivate-btn-${user.id}`}
+                          >
+                            <ArrowRightLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => openExitModal(user)}
+                            className="p-1.5 hover:bg-red-50 rounded-lg text-rose-600 ml-1"
+                            title="Employee Exit / Leaving (Revoke All Access)"
+                            data-testid={`employee-exit-btn-${user.id}`}
+                          >
+                            <LogOut className="w-4 h-4" />
+                          </button>
+                        </>
                       )}
                       <button
                         onClick={() => setShowDeleteConfirm(user)}
@@ -793,7 +974,47 @@ const AdminUsers = () => {
 
         {/* Past Team Members Tab */}
         {activeTab === 'past-team' && (
-          <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden" data-testid="past-team-panel">
+          <div className="space-y-4" data-testid="past-team-panel">
+            {/* Voluntary Exits vs Performance Terminations Tracker */}
+            {pastUsers.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPastExitFilter('all')}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    pastExitFilter === 'all' ? 'border-[#1E3A5F] bg-slate-50' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="text-xs text-slate-500">All Exits</div>
+                  <div className="text-xl font-bold text-[#1E3A5F]">{pastUsers.length}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPastExitFilter('voluntary')}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    pastExitFilter === 'voluntary' ? 'border-amber-500 bg-amber-50' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="text-xs text-amber-700">Voluntary Exits</div>
+                  <div className="text-xl font-bold text-amber-800">
+                    {pastUsers.filter((u) => u.exit_type !== 'performance_termination').length}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPastExitFilter('performance_termination')}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    pastExitFilter === 'performance_termination' ? 'border-red-500 bg-red-50' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="text-xs text-red-700">Performance Terminations</div>
+                  <div className="text-xl font-bold text-red-700">
+                    {pastUsers.filter((u) => u.exit_type === 'performance_termination').length}
+                  </div>
+                </button>
+              </div>
+            )}
+          <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
             {pastLoading ? (
               <LoadingSpinner text="Loading past team members…" />
             ) : pastUsers.length === 0 ? (
@@ -801,7 +1022,7 @@ const AdminUsers = () => {
                 <UserMinus className="w-12 h-12 text-slate-300 mx-auto mb-3" />
                 <div className="font-semibold text-slate-700">No past team members yet</div>
                 <p className="text-sm text-slate-500 mt-1">
-                  Users off-boarded via Transfer &amp; Deactivate will appear here.
+                  Users off-boarded via Employee Exit or Transfer &amp; Deactivate will appear here.
                 </p>
               </div>
             ) : (
@@ -811,28 +1032,68 @@ const AdminUsers = () => {
                     <tr>
                       <th className="px-4 py-2 text-left">Person</th>
                       <th className="px-4 py-2 text-left">Role</th>
-                      <th className="px-4 py-2 text-left">Exit Date</th>
+                      <th className="px-4 py-2 text-left">Joining Date</th>
+                      <th className="px-4 py-2 text-left">Leaving Date</th>
+                      <th className="px-4 py-2 text-left">Exit Type &amp; Notice</th>
                       <th className="px-4 py-2 text-left">Transferred To</th>
-                      <th className="px-4 py-2 text-left">Reason</th>
+                      <th className="px-4 py-2 text-left">Reason &amp; Checklist</th>
                       <th className="px-4 py-2 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {pastUsers.map((u) => (
+                    {pastUsers
+                      .filter((u) => {
+                        if (pastExitFilter === 'all') return true;
+                        if (pastExitFilter === 'performance_termination') return u.exit_type === 'performance_termination';
+                        return u.exit_type !== 'performance_termination';
+                      })
+                      .map((u) => {
+                      const cl = u.exit_checklist || {};
+                      const doneCount = Object.values(cl).filter(Boolean).length;
+                      const totalCl = Object.keys(cl).length;
+                      return (
                       <tr key={u.id} className="border-t border-slate-100 hover:bg-slate-50" data-testid={`past-user-row-${u.id}`}>
                         <td className="px-4 py-2.5">
                           <div className="font-bold text-slate-800">{u.name || '—'}</div>
                           <div className="text-[11px] text-slate-500">{u.email}</div>
                         </td>
                         <td className="px-4 py-2.5 text-slate-700">{getRoleName(u.role_id) || '—'}</td>
-                        <td className="px-4 py-2.5 text-slate-700">
-                          {u.deactivated_at ? format(new Date(u.deactivated_at), 'dd MMM yyyy') : '—'}
+                        <td className="px-4 py-2.5 text-slate-600">
+                          {u.joining_date ? format(new Date(u.joining_date), 'dd MMM yyyy') : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-700 font-medium">
+                          {u.leaving_date
+                            ? format(new Date(u.leaving_date), 'dd MMM yyyy')
+                            : (u.deactivated_at ? format(new Date(u.deactivated_at), 'dd MMM yyyy') : '—')}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {u.exit_type ? (
+                            <div className="space-y-1">
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                u.exit_type === 'performance_termination'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {u.exit_type === 'performance_termination' ? 'Performance Termination' : 'Voluntary Exit'}
+                              </span>
+                              <div className="text-[11px] text-slate-500">
+                                Notice: {u.notice_period_served ? 'Served' : 'Not Served'}
+                              </div>
+                            </div>
+                          ) : '—'}
                         </td>
                         <td className="px-4 py-2.5 text-slate-700">
                           {u.transferred_to_name || '—'}
                         </td>
-                        <td className="px-4 py-2.5 text-slate-600 text-xs max-w-[220px] truncate">
-                          {u.transfer_reason || '—'}
+                        <td className="px-4 py-2.5 text-slate-600 text-xs max-w-[240px]">
+                          <div className="truncate" title={u.exit_reason || u.transfer_reason || ''}>
+                            {u.exit_reason || u.transfer_reason || '—'}
+                          </div>
+                          {totalCl > 0 && (
+                            <div className="text-[11px] text-emerald-700 mt-0.5">
+                              Checklist: {doneCount}/{totalCl} • Access Revoked
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           {u.can_undo ? (
@@ -848,11 +1109,178 @@ const AdminUsers = () => {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
             )}
+          </div>
+          </div>
+        )}
+
+        {/* Manual Meeting Attendance Tab (Interim 2–3 week HR tracking) */}
+        {activeTab === 'meeting-attendance' && (
+          <div className="space-y-6" data-testid="meeting-attendance-panel">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h3 className="font-semibold text-[#1E3A5F] text-base">Log Manual Meeting Attendance</h3>
+                  <p className="text-xs text-slate-500">Interim manual tracker (2–3 weeks) feeding the Employee Engagement &amp; Meeting Attendance KPI.</p>
+                </div>
+                <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-medium">
+                  Active Staff Pool: {users.filter((u) => u.is_active !== false).length}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Meeting Title *</label>
+                  <Input
+                    value={meetingForm.title}
+                    onChange={(e) => setMeetingForm({ ...meetingForm, title: e.target.value })}
+                    placeholder="e.g., Weekly All-Hands Sync"
+                    data-testid="meeting-title-input"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Meeting Date *</label>
+                  <Input
+                    type="date"
+                    value={meetingForm.meeting_date}
+                    onChange={(e) => setMeetingForm({ ...meetingForm, meeting_date: e.target.value })}
+                    data-testid="meeting-date-input"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Category</label>
+                  <select
+                    value={meetingForm.category}
+                    onChange={(e) => setMeetingForm({ ...meetingForm, category: e.target.value })}
+                    className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
+                  >
+                    <option value="Team Sync">Team Sync</option>
+                    <option value="All-Hands">All-Hands</option>
+                    <option value="Educator Review">Educator Review</option>
+                    <option value="HR Standup">HR Standup</option>
+                    <option value="Training Session">Training Session</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-medium text-slate-600">
+                    Mark Present Employees ({meetingForm.attendee_ids.length} / {users.filter((u) => u.is_active !== false).length})
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMeetingForm({
+                        ...meetingForm,
+                        attendee_ids: users.filter((u) => u.is_active !== false).map((u) => u.id),
+                      })}
+                      className="text-xs text-[#1E3A5F] hover:underline font-medium"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMeetingForm({ ...meetingForm, attendee_ids: [] })}
+                      className="text-xs text-slate-500 hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-44 overflow-y-auto border border-slate-200 rounded-lg p-3 bg-slate-50">
+                  {users.filter((u) => u.is_active !== false).map((u) => {
+                    const checked = meetingForm.attendee_ids.includes(u.id);
+                    return (
+                      <label key={u.id} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer bg-white px-2.5 py-1.5 rounded border border-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...meetingForm.attendee_ids, u.id]
+                              : meetingForm.attendee_ids.filter((id) => id !== u.id);
+                            setMeetingForm({ ...meetingForm, attendee_ids: next });
+                          }}
+                          className="accent-[#1E3A5F]"
+                        />
+                        <span className="truncate">{u.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 items-end">
+                <div className="flex-1 w-full">
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Notes (optional)</label>
+                  <Input
+                    value={meetingForm.notes}
+                    onChange={(e) => setMeetingForm({ ...meetingForm, notes: e.target.value })}
+                    placeholder="Key discussion / absentees notes..."
+                  />
+                </div>
+                <Button
+                  onClick={handleSaveMeeting}
+                  disabled={meetingSaving}
+                  className="bg-[#1E3A5F] hover:bg-[#162d4b]"
+                  data-testid="save-meeting-attendance-btn"
+                >
+                  {meetingSaving ? 'Saving…' : 'Save Attendance'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+              {meetingsLoading ? (
+                <LoadingSpinner text="Loading meetings…" />
+              ) : meetings.length === 0 ? (
+                <div className="p-10 text-center text-slate-500 text-sm">
+                  No manual meeting attendance records logged yet.
+                </div>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-2.5 text-left">Date</th>
+                      <th className="px-4 py-2.5 text-left">Meeting Title</th>
+                      <th className="px-4 py-2.5 text-left">Category</th>
+                      <th className="px-4 py-2.5 text-left">Attendance</th>
+                      <th className="px-4 py-2.5 text-left">Notes</th>
+                      <th className="px-4 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {meetings.map((m) => (
+                      <tr key={m.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5 text-slate-700 font-medium">{m.meeting_date}</td>
+                        <td className="px-4 py-2.5 font-semibold text-[#1E3A5F]">{m.title}</td>
+                        <td className="px-4 py-2.5 text-slate-600 text-xs">{m.category || '—'}</td>
+                        <td className="px-4 py-2.5">
+                          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">
+                            {m.attended_count}/{m.expected_count} ({m.attendance_pct}%)
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-slate-500 max-w-[240px] truncate">{m.notes || '—'}</td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            onClick={() => handleDeleteMeeting(m.id)}
+                            className="p-1.5 rounded hover:bg-red-50 text-red-500"
+                            title="Delete record"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         )}
 
@@ -1084,10 +1512,11 @@ const AdminUsers = () => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    <Calendar className="w-3.5 h-3.5 inline mr-1 text-blue-500" /> Joining Date
+                    <Calendar className="w-3.5 h-3.5 inline mr-1 text-blue-500" /> Joining Date {!editUser && '*'}
                   </label>
                   <Input
                     type="date"
+                    required={!editUser}
                     value={userForm.joining_date}
                     onChange={(e) => setUserForm({ ...userForm, joining_date: e.target.value })}
                     data-testid="user-joining-input"
@@ -1429,6 +1858,133 @@ const AdminUsers = () => {
                   data-testid="transfer-confirm-btn"
                 >
                   {transferBusy ? 'Transferring…' : 'Transfer & Deactivate'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Employee Exit / Leaving + Checklist + Revoke All Access Modal */}
+      <Dialog open={!!exitUser} onOpenChange={(o) => { if (!o) setExitUser(null); }}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" data-testid="employee-exit-modal">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <LogOut className="w-5 h-5" />
+              Employee Leaving &amp; Exit Checklist
+            </DialogTitle>
+          </DialogHeader>
+          {exitUser && (
+            <div className="space-y-4">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-red-600" />
+                <div>
+                  Confirming exit for <strong>{exitUser.name}</strong> will record their leaving date, remove their role &amp; permissions, and <strong>immediately revoke ALL portal access</strong>.
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1">Leaving Date *</label>
+                  <Input
+                    type="date"
+                    value={exitForm.leaving_date}
+                    onChange={(e) => setExitForm({ ...exitForm, leaving_date: e.target.value })}
+                    data-testid="exit-leaving-date"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Exit Classification *</label>
+                  <select
+                    value={exitForm.exit_type}
+                    onChange={(e) => setExitForm({ ...exitForm, exit_type: e.target.value })}
+                    className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
+                    data-testid="exit-type-select"
+                  >
+                    <option value="voluntary">Voluntary Exit (Resignation)</option>
+                    <option value="performance_termination">Performance-related Termination</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1">Notice Period Served? *</label>
+                  <select
+                    value={exitForm.notice_period_served ? 'yes' : 'no'}
+                    onChange={(e) => setExitForm({ ...exitForm, notice_period_served: e.target.value === 'yes' })}
+                    className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
+                    data-testid="exit-notice-select"
+                  >
+                    <option value="yes">Yes — Notice Served</option>
+                    <option value="no">No — Notice Not Served</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Transfer Open Work To</label>
+                  <select
+                    value={exitForm.target_user_id}
+                    onChange={(e) => setExitForm({ ...exitForm, target_user_id: e.target.value })}
+                    className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
+                  >
+                    <option value="">— No transfer —</option>
+                    {users
+                      .filter((u) => u.id !== exitUser.id && u.is_active !== false)
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>{u.name}</option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-1">Reason for Leaving / Termination *</label>
+                <Input
+                  value={exitForm.exit_reason}
+                  onChange={(e) => setExitForm({ ...exitForm, exit_reason: e.target.value })}
+                  placeholder="Enter detailed exit or termination reason..."
+                  data-testid="exit-reason-input"
+                />
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                  <ClipboardCheck className="w-4 h-4 text-[#1E3A5F]" />
+                  Exit Clearance Checklist
+                </div>
+                {[
+                  { key: 'knowledge_transfer', label: 'Knowledge transfer & work handover completed' },
+                  { key: 'assets_returned', label: 'Company assets / laptop / kits returned' },
+                  { key: 'exit_docs_signed', label: 'Exit / relieving documentation signed' },
+                  { key: 'fnf_settled', label: 'Full & final settlement verified' },
+                  { key: 'email_and_tools_revoked', label: 'Remove access to all panel, CRM & company tools' },
+                ].map((item) => (
+                  <label key={item.key} className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!exitForm.exit_checklist[item.key]}
+                      onChange={(e) => setExitForm({
+                        ...exitForm,
+                        exit_checklist: { ...exitForm.exit_checklist, [item.key]: e.target.checked },
+                      })}
+                      className="w-4 h-4 accent-[#1E3A5F] rounded"
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <Button variant="outline" onClick={() => setExitUser(null)} className="flex-1">
+                  Cancel
+                </Button>
+                <Button
+                  onClick={confirmEmployeeExit}
+                  disabled={exitBusy}
+                  className="flex-1 bg-rose-600 hover:bg-rose-700 text-white"
+                  data-testid="confirm-exit-btn"
+                >
+                  {exitBusy ? 'Processing…' : 'Confirm Exit & Revoke All Access'}
                 </Button>
               </div>
             </div>

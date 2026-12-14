@@ -36,6 +36,7 @@ const AdminRequirements = () => {
     timing_to: '',
     pay_amount: '',
     pay_type: 'per_session',
+    deadline: '',
     is_active: true
   });
 
@@ -73,8 +74,8 @@ const AdminRequirements = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.title || !formData.skill || !formData.city) {
-      toast.error('Please fill all required fields');
+    if (!formData.title || !formData.skill || !formData.city || !formData.deadline) {
+      toast.error('Please fill all required fields including Hiring Deadline');
       return;
     }
 
@@ -127,6 +128,7 @@ const AdminRequirements = () => {
       timing_to: '',
       pay_amount: '',
       pay_type: 'per_session',
+      deadline: '',
       is_active: true
     });
   };
@@ -145,6 +147,7 @@ const AdminRequirements = () => {
       timing_to: req.timing_to || '',
       pay_amount: req.pay_amount || req.pay_per_session || '',
       pay_type: req.pay_type || 'per_session',
+      deadline: req.deadline || '',
       is_active: req.is_active
     });
     setShowForm(true);
@@ -465,7 +468,17 @@ const AdminRequirements = () => {
               />
             </div>
             
-            <div className="flex items-center gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-2">Hiring Deadline *</label>
+                <Input
+                  type="date"
+                  required
+                  value={formData.deadline}
+                  onChange={(e) => setFormData({...formData, deadline: e.target.value})}
+                  data-testid="requirement-deadline"
+                />
+              </div>
+              <div className="flex items-center gap-3">
               <Switch
                 checked={formData.is_active}
                 onCheckedChange={(checked) => setFormData({...formData, is_active: checked})}
