@@ -192,13 +192,12 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     cur.move(4 * mm)
 
     # ── Program details box ────────────────────────────────
-    training = (data.get("training_type") or "both").lower()
+    training = (data.get("training_type") or "teacher_training").lower()
     training_display = {
         "teacher_training": "Teacher Training",
         "student_training": "OLL Teacher Training",
         "oll_teacher_training": "OLL Teacher Training",
-        "both": "Both (Teacher + OLL Teacher)",
-    }.get(training, "Both (Teacher + OLL Teacher)")
+    }.get(training, "Teacher Training")
     program = (data.get("program_type") or "lab_setup").lower()
     program_display = {
         "lab_setup": "Robotics & AI Lab Setup",

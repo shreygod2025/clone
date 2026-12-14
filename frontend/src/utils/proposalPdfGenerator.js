@@ -84,7 +84,7 @@ export async function generateProposalDocument(school, data, { API, getAuthHeade
   const modelVal = String(data.model || '').trim().toLowerCase();
   const modelDisplay = ['optional', 'after_school', 'after school'].includes(modelVal) ? 'After School' : 'In Timetable';
   doc.text(`Model: ${modelDisplay}`, M + 100, y + 8);
-  const trainingDisplay = data.training_type === 'teacher_training' ? 'Teacher Training' : ['student_training', 'oll_teacher_training'].includes(data.training_type) ? 'OLL Teacher Training' : 'Both';
+  const trainingDisplay = ['student_training', 'oll_teacher_training'].includes(data.training_type) ? 'OLL Teacher Training' : 'Teacher Training';
   doc.text(`Type of Training: ${trainingDisplay}`, M + 8, y + 15);
   doc.text(`Grades: ${data.grades_from || '1st'} to ${data.grades_to || '8th'}`, M + 8, y + 22);
   y += 32;

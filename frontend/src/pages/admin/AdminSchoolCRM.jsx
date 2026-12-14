@@ -1620,7 +1620,7 @@ const AdminSchoolCRM = () => {
     
     setEditLeadData({
       offering: existingData.offering || inquiry.selected_offerings?.[0] || '',
-      training_type: existingData.training_type || 'both',
+      training_type: (existingData.training_type && existingData.training_type !== 'both') ? existingData.training_type : 'teacher_training',
       grades_from: existingData.grades_from || 'Jr. Kg',
       grades_to: existingData.grades_to || '10th',
       program_type: existingData.program_type || 'lab_setup',
@@ -5223,15 +5223,6 @@ ${FOOTER}</div></body></html>`
           Mail
         </button>
         <button
-          onClick={() => openGenerateProposalModal(inquiry)}
-          className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
-          title="View, edit & send offering proposal PDFs via mail"
-          data-testid={`generate-proposal-${inquiry.id}`}
-        >
-          <FileText className="w-3 h-3" />
-          Generate Proposal
-        </button>
-        <button
           onClick={() => {
             setShowEmailModal(inquiry);
             setEmailModalType('brochure');
@@ -5447,6 +5438,14 @@ ${FOOTER}</div></body></html>`
         return (
           <div className="flex gap-1.5 flex-wrap items-center">
             <button
+              onClick={() => openEditLeadModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
+              data-testid={`edit-lead-${inquiry.id}`}
+            >
+              <Edit className="w-3 h-3" />
+              Edit Proposal
+            </button>
+            <button
               onClick={() => handleMeetingDone(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-600 text-white flex items-center gap-1 font-medium"
               data-testid={`meeting-done-${inquiry.id}`}
@@ -5491,6 +5490,14 @@ ${FOOTER}</div></body></html>`
       case 'meeting_done':
         return (
           <div className="flex gap-1.5 flex-wrap items-center">
+            <button
+              onClick={() => openEditLeadModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
+              data-testid={`edit-lead-${inquiry.id}`}
+            >
+              <Edit className="w-3 h-3" />
+              Edit Proposal
+            </button>
             <button
               onClick={() => openConversionModal(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-green-500 hover:bg-green-600 text-white flex items-center gap-1 font-medium"
@@ -7273,7 +7280,7 @@ ${FOOTER}</div></body></html>`
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Edit className="w-5 h-5 text-amber-600" />
-              Edit Lead Details - {showEditLeadModal?.school_name}
+              Edit Proposal - {showEditLeadModal?.school_name}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-6">
@@ -7303,7 +7310,6 @@ ${FOOTER}</div></body></html>`
                   >
                     <option value="teacher_training">Teacher Training</option>
                     <option value="student_training">OLL Teacher Training</option>
-                    <option value="both">Both</option>
                   </select>
                 </div>
                 <div>
@@ -8054,7 +8060,6 @@ ${FOOTER}</div></body></html>`
                   <option value="">Select training type</option>
                   <option value="student_training">OLL Teacher Training</option>
                   <option value="teacher_training">Teacher Training</option>
-                  <option value="both">Both (OLL Teacher & Teacher)</option>
                 </select>
               </div>
             </div>
@@ -9118,7 +9123,6 @@ ${FOOTER}</div></body></html>`
                   <option value="">Select</option>
                   <option value="student_training">OLL Teacher Training</option>
                   <option value="teacher_training">Teacher Training</option>
-                  <option value="both">Both</option>
                 </select>
               </div>
             </div>
@@ -10879,7 +10883,6 @@ ${FOOTER}</div></body></html>`
                   <option value="">Select training type</option>
                   <option value="student_training">OLL Teacher Training</option>
                   <option value="teacher_training">Teacher Training</option>
-                  <option value="both">Both (OLL Teacher & Teacher)</option>
                 </select>
               </div>
             </div>
@@ -12172,7 +12175,6 @@ ${FOOTER}</div></body></html>`
                       <option value="">Select Training Type</option>
                       <option value="student_training">OLL Teacher Training</option>
                       <option value="teacher_training">Teacher Training</option>
-                      <option value="both">Both</option>
                     </select>
                   </div>
                   <div>
