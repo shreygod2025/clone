@@ -2668,6 +2668,8 @@ async def get_site_banner(response: Response):
         "message": doc.get("message") or "",
         "start_time": doc.get("start_time") or "",
         "end_time": doc.get("end_time") or "",
+        "maintenance_start": doc.get("maintenance_start") or "",
+        "maintenance_end": doc.get("maintenance_end") or "",
         "updated_at": doc.get("updated_at"),
     }
 
@@ -2677,6 +2679,8 @@ class SiteBannerUpdate(BaseModel):
     message: str = ""
     start_time: Optional[str] = ""
     end_time: Optional[str] = ""
+    maintenance_start: Optional[str] = ""
+    maintenance_end: Optional[str] = ""
 
 
 @router.put("/admin/site-banner")
@@ -2694,6 +2698,8 @@ async def update_site_banner(
         "message": (payload.message or "").strip()[:500],
         "start_time": (payload.start_time or "").strip()[:64],
         "end_time": (payload.end_time or "").strip()[:64],
+        "maintenance_start": (payload.maintenance_start or "").strip()[:16],
+        "maintenance_end": (payload.maintenance_end or "").strip()[:16],
         "updated_at": now_iso,
         "updated_by": user.get("email") or user.get("name") or "admin",
     }

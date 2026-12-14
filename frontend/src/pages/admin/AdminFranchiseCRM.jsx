@@ -18,7 +18,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../components/ui/dialog';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
-import FranchiseNewLeadsTable from './FranchiseNewLeadsTable';
+import FranchiseNewLeadsTable, { InlineBudgetCell } from './FranchiseNewLeadsTable';
 import ScheduleCalendar from '../../components/ScheduleCalendar';
 import CitySearch from '../../components/CitySearch';
 
@@ -689,6 +689,8 @@ export default function AdminFranchiseCRM() {
         toast.success(patch.lead_interested === 'yes' ? 'Marked as Interested' : 'Interest updated');
       } else if (patch.next_followup_at) {
         toast.success('Follow-up scheduled & moved to Follow Up');
+      } else if (patch.investment_budget !== undefined) {
+        toast.success('Budget updated');
       }
       await fetchLeads({ force: true });
     } catch (err) {
@@ -1977,9 +1979,14 @@ export default function AdminFranchiseCRM() {
                               </span>
                             </td>
 
-                            {/* Budget */}
-                            <td className="py-3 px-4 font-bold text-slate-900">
-                              {lead.investment_budget || '₹2.5 Lakhs'}
+                            {/* Budget (inline editable) */}
+                            <td className="py-3 px-4">
+                              <InlineBudgetCell
+                                leadId={lead.id}
+                                value={lead.investment_budget || '₹2.5 Lakhs'}
+                                onSave={handleInlinePatchLead}
+                                testid={`franchise-list-budget-${lead.id}`}
+                              />
                             </td>
 
                             {/* Demo Mode: Online / Offline Button */}

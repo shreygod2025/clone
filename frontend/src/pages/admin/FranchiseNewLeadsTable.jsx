@@ -1,5 +1,109 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Edit, Trash2 } from 'lucide-react';
+import { Calendar, Edit, Trash2, Check, X } from 'lucide-react';
+
+export const FRANCHISE_BUDGET_OPTIONS = [
+  '₹50,000',
+  '₹1,00,000',
+  '₹1,50,000',
+  '₹2,00,000',
+  '₹2,50,000',
+  '₹2.5 Lakhs',
+  '₹3,00,000',
+  '₹5,00,000',
+];
+
+export const InlineBudgetCell = ({ leadId, value, onSave, testid }) => {
+  const current = (value || '').trim();
+  const [editingCustom, setEditingCustom] = useState(false);
+  const [customVal, setCustomVal] = useState(current);
+
+  useEffect(() => {
+    setCustomVal((value || '').trim());
+    setEditingCustom(false);
+  }, [leadId, value]);
+
+  const commitCustom = () => {
+    const trimmed = (customVal || '').trim();
+    setEditingCustom(false);
+    if (trimmed && trimmed !== current) {
+      onSave(leadId, { investment_budget: trimmed });
+    }
+  };
+
+  if (editingCustom) {
+    return (
+      <div className="flex items-center gap-1 min-w-[125px]">
+        <input
+          type="text"
+          value={customVal}
+          onChange={(e) => setCustomVal(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitCustom();
+            } else if (e.key === 'Escape') {
+              setCustomVal(current);
+              setEditingCustom(false);
+            }
+          }}
+          placeholder="e.g. ₹4,00,000"
+          autoFocus
+          className="h-7 px-1.5 text-xs border border-indigo-400 rounded-md bg-white w-[95px] focus:outline-none"
+          data-testid={testid ? `${testid}-custom-input` : undefined}
+        />
+        <button
+          type="button"
+          onClick={commitCustom}
+          className="h-7 px-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+          title="Save budget"
+          data-testid={testid ? `${testid}-custom-save` : undefined}
+        >
+          <Check className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setCustomVal(current);
+            setEditingCustom(false);
+          }}
+          className="h-7 px-1 rounded text-slate-400 hover:text-slate-600"
+          title="Cancel"
+        >
+          <X className="w-3 h-3" />
+        </button>
+      </div>
+    );
+  }
+
+  const options = current && !FRANCHISE_BUDGET_OPTIONS.includes(current)
+    ? [current, ...FRANCHISE_BUDGET_OPTIONS]
+    : FRANCHISE_BUDGET_OPTIONS;
+
+  return (
+    <select
+      value={current}
+      onChange={(e) => {
+        const next = e.target.value;
+        if (next === '__custom__') {
+          setCustomVal(current);
+          setEditingCustom(true);
+        } else if (next !== current) {
+          onSave(leadId, { investment_budget: next });
+        }
+      }}
+      className="h-7 px-1.5 rounded-md border border-slate-200 bg-white text-xs font-semibold text-slate-700 shadow-sm min-w-[110px] max-w-[140px] cursor-pointer hover:border-indigo-300 focus:border-indigo-400 focus:outline-none"
+      data-testid={testid}
+    >
+      {!current && <option value="">— Select —</option>}
+      {options.map((opt) => (
+        <option key={opt} value={opt}>
+          {opt}
+        </option>
+      ))}
+      <option value="__custom__">+ Custom...</option>
+    </select>
+  );
+};
 
 const FRANCHISE_NEW_STATUS_OPTIONS = [
   { value: 'new',            label: 'New',            color: 'bg-slate-100 text-slate-700 border-slate-200' },
@@ -163,9 +267,14 @@ const FranchiseNewLeadRow = React.memo(({
         {lead.city || <span className="text-slate-400 italic">—</span>}
       </td>
 
-      {/* Budget */}
-      <td className={`${CELL} min-w-[105px] whitespace-nowrap font-semibold text-slate-700`}>
-        {lead.investment_budget || <span className="text-slate-400 font-normal italic">—</span>}
+      {/* Budget (inline editable) */}
+      <td className={`${CELL} min-w-[125px] whitespace-nowrap`}>
+        <InlineBudgetCell
+          leadId={lead.id}
+          value={lead.investment_budget}
+          onSave={onInlinePatch}
+          testid={`franchise-tc-budget-${lead.id}`}
+        />
       </td>
 
       {/* Date Added */}

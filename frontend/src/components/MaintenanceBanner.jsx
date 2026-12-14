@@ -27,20 +27,37 @@ const parseTimeMs = (val) => {
   return Number.isNaN(ms) ? null : ms;
 };
 
-const fmtWindow = (start, end) => {
-  const sMs = parseTimeMs(start);
-  const eMs = parseTimeMs(end);
-  if (sMs === null && eMs === null) return '';
-  const optsTime = { hour: '2-digit', minute: '2-digit', timeZone: IST };
-  const optsDate = { ...optsTime, day: '2-digit', month: 'short' };
-  if (sMs !== null && eMs !== null) {
-    const sD = new Date(sMs);
-    const eD = new Date(eMs);
-    const sameDay = toDateParts(sD).date === toDateParts(eD).date;
-    return `${sD.toLocaleString('en-IN', optsDate)} – ${eD.toLocaleString('en-IN', sameDay ? optsTime : optsDate)}`;
-  }
-  if (sMs !== null) return `From ${new Date(sMs).toLocaleString('en-IN', optsDate)}`;
-  return `Until ${new Date(eMs).toLocaleString('en-IN', optsDate)}`;
+const formatTime12h = (hhmm) => {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return '';
+  const [hStr, mStr] = hhmm.split(':');
+  let h = parseInt(hStr, 10);
+  const period = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${h}:${mStr} ${period}`;
+};
+
+const parse12hTo24h = (label) => {
+  const m = String(label || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return '';
+  let h = parseInt(m[1], 10);
+  const mins = m[2];
+  const period = m[3].toUpperCase();
+  if (period === 'PM' && h < 12) h += 12;
+  if (period === 'AM' && h === 12) h = 0;
+  return `${String(h).padStart(2, '0')}:${mins}`;
+};
+
+const extractWindowTimesFromMessage = (msg) => {
+  const m = String(msg || '').match(/\((\d{1,2}:\d{2}\s*[AP]M)\s*[–-]\s*(\d{1,2}:\d{2}\s*[AP]M)\s*IST\)/i);
+  if (!m) return { start: '', end: '' };
+  return { start: parse12hTo24h(m[1]), end: parse12hTo24h(m[2]) };
+};
+
+const buildMaintenanceMessage = (mStart, mEnd) => {
+  const s = formatTime12h(mStart);
+  const e = formatTime12h(mEnd);
+  const windowText = s && e ? ` (${s} – ${e} IST)` : s ? ` (from ${s} IST)` : e ? ` (until ${e} IST)` : '';
+  return `Scheduled website maintenance in progress${windowText}. Please refrain from using the portal or modifying any data during this window.`;
 };
 
 const isBannerCurrentlyActive = (b, nowMs = Date.now()) => {
@@ -118,9 +135,9 @@ export default function MaintenanceBanner() {
   if (!isBannerCurrentlyActive(banner, nowMs)) return null;
   if (banner.updated_at && dismissedAt === banner.updated_at) return null;
 
-  const windowLabel = fmtWindow(banner.start_time, banner.end_time);
-  const text = banner.message?.trim()
-    || 'Scheduled website update in progress — please avoid submitting or editing data during this time.';
+  const text = (banner.maintenance_start || banner.maintenance_end)
+    ? buildMaintenanceMessage(banner.maintenance_start, banner.maintenance_end)
+    : (banner.message?.trim() || buildMaintenanceMessage('', ''));
 
   const handleDismiss = () => {
     const key = banner.updated_at || '1';
@@ -137,15 +154,7 @@ export default function MaintenanceBanner() {
       <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <AlertTriangle className="w-4 h-4 flex-shrink-0 text-white" />
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-            {windowLabel && (
-              <span className="inline-flex items-center gap-1 bg-[#B02A37] border border-white/20 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide whitespace-nowrap">
-                <Clock className="w-3 h-3" />
-                {windowLabel} IST
-              </span>
-            )}
-            <span className="font-semibold leading-snug">{text}</span>
-          </div>
+          <span className="font-semibold leading-snug">{text}</span>
         </div>
         <button
           type="button"
@@ -228,19 +237,22 @@ export function MaintenanceBannerControl() {
   const [startTime, setStartTime] = useState('');
   const [endDate, setEndDate] = useState('');
   const [endTime, setEndTime] = useState('');
-  const [message, setMessage] = useState('');
+  const [maintStart, setMaintStart] = useState('');
+  const [maintEnd, setMaintEnd] = useState('');
 
   const applyServerState = useCallback((d) => {
     const data = d || {};
     const st = splitDateTime(data.start_time);
     const et = splitDateTime(data.end_time);
+    const parsedFromMsg = extractWindowTimesFromMessage(data.message);
     setEnabled(Boolean(data.enabled));
     setActiveNow(isBannerCurrentlyActive(data));
     setStartDate(st.date);
     setStartTime(st.time);
     setEndDate(et.date);
     setEndTime(et.time);
-    setMessage(data.message || '');
+    setMaintStart(data.maintenance_start || parsedFromMsg.start || st.time || '');
+    setMaintEnd(data.maintenance_end || parsedFromMsg.end || et.time || '');
   }, []);
 
   useEffect(() => {
@@ -284,9 +296,8 @@ export function MaintenanceBannerControl() {
     setStartTime(s.time);
     setEndDate(e.date);
     setEndTime(e.time);
-    if (!message.trim()) {
-      setMessage('Website is undergoing scheduled updates — please avoid using or submitting data during this window.');
-    }
+    if (!maintStart) setMaintStart(s.time);
+    if (!maintEnd) setMaintEnd(e.time);
   };
 
   const clearTimes = () => {
@@ -295,6 +306,8 @@ export function MaintenanceBannerControl() {
     setEndDate('');
     setEndTime('');
   };
+
+  const commonMessage = buildMaintenanceMessage(maintStart, maintEnd);
 
   const startMs = parseTimeMs(combineDateTime(startDate, startTime, '00:00'));
   const combinedEnd = combineDateTime(endDate, endTime, '23:59');
@@ -310,9 +323,11 @@ export function MaintenanceBannerControl() {
     try {
       const payload = {
         enabled: Boolean(nextEnabled),
-        message: message.trim(),
+        message: commonMessage,
         start_time: combineDateTime(startDate, startTime, '00:00'),
         end_time: combineDateTime(endDate, endTime, '23:59'),
+        maintenance_start: maintStart,
+        maintenance_end: maintEnd,
       };
       const res = await fetchClient.put(
         `${API}/admin/site-banner`,
@@ -364,10 +379,6 @@ export function MaintenanceBannerControl() {
             <p role="alert" className="text-sm text-[#842029]">Could not load the banner settings. Close this dialog and try again.</p>
           ) : (
             <div className="space-y-4 text-sm">
-              <p className="text-xs text-slate-500">
-                Leave the start blank to show the banner immediately. Leave the end blank to keep it live until you turn it off.
-              </p>
-
               <label className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
                 <span className="font-semibold text-slate-800">Enable Warning Banner</span>
                 <input
@@ -379,54 +390,109 @@ export function MaintenanceBannerControl() {
                 />
               </label>
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-semibold text-slate-600">Quick presets</span>
-                  {(startDate || endDate) && (
+              {/* Editable Maintenance Window Time (displayed inside the single common banner message) */}
+              <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[#DC3545]" />
+                    Maintenance Window Time (IST)
+                  </span>
+                  {(maintStart || maintEnd) && (
                     <button
                       type="button"
-                      onClick={clearTimes}
+                      onClick={() => { setMaintStart(''); setMaintEnd(''); }}
                       className="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline"
                     >
-                      Clear dates/times
+                      Clear window
                     </button>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { label: 'Next 30 min', mins: 30 },
-                    { label: 'Next 1 hr', mins: 60 },
-                    { label: 'Next 2 hrs', mins: 120 },
-                  ].map((p) => (
-                    <button
-                      key={p.mins}
-                      type="button"
-                      onClick={() => applyPreset(p.mins)}
-                      className="text-xs px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium"
-                    >
-                      {p.label}
-                    </button>
-                  ))}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Maintenance Start Time</label>
+                    <input
+                      type="time"
+                      value={maintStart}
+                      onChange={(e) => setMaintStart(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-[#DC3545]"
+                      data-testid="admin-maintenance-window-start"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Maintenance End Time</label>
+                    <input
+                      type="time"
+                      value={maintEnd}
+                      onChange={(e) => setMaintEnd(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-[#DC3545]"
+                      data-testid="admin-maintenance-window-end"
+                    />
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#DC3545] text-white px-3 py-2 text-xs font-semibold flex items-center gap-2" data-testid="admin-maintenance-message">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{commonMessage}</span>
                 </div>
               </div>
 
-              <div className="space-y-3">
-                <DateTimePickerField
-                  label="Start Date & Time (IST)"
-                  dateStr={startDate}
-                  timeStr={startTime}
-                  onDateChange={(d) => { setStartDate(d); if (!startTime) setStartTime('00:00'); }}
-                  onTimeChange={(t) => setStartTime(t)}
-                  testidPrefix="admin-maintenance-start"
-                />
-                <DateTimePickerField
-                  label="End Date & Time (IST)"
-                  dateStr={endDate}
-                  timeStr={endTime}
-                  onDateChange={(d) => { setEndDate(d); if (!endTime) setEndTime('23:59'); }}
-                  onTimeChange={(t) => setEndTime(t)}
-                  testidPrefix="admin-maintenance-end"
-                />
+              {/* Banner Visibility Schedule (only controls when banner shows/hides — NOT shown to users) */}
+              <div className="rounded-xl border border-slate-200 p-3 space-y-3">
+                <div>
+                  <span className="block text-xs font-semibold text-slate-800">Banner Go-Live Schedule (Optional)</span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Controls when the banner is visible on the site (not shown in the message). Leave start blank to show immediately; leave end blank until turned off.
+                  </p>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-semibold text-slate-600">Quick presets</span>
+                    {(startDate || endDate) && (
+                      <button
+                        type="button"
+                        onClick={clearTimes}
+                        className="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline"
+                      >
+                        Clear dates/times
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: 'Next 30 min', mins: 30 },
+                      { label: 'Next 1 hr', mins: 60 },
+                      { label: 'Next 2 hrs', mins: 120 },
+                    ].map((p) => (
+                      <button
+                        key={p.mins}
+                        type="button"
+                        onClick={() => applyPreset(p.mins)}
+                        className="text-xs px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <DateTimePickerField
+                    label="Banner Go-Live Date & Time (IST)"
+                    dateStr={startDate}
+                    timeStr={startTime}
+                    onDateChange={(d) => { setStartDate(d); if (!startTime) setStartTime('00:00'); }}
+                    onTimeChange={(t) => setStartTime(t)}
+                    testidPrefix="admin-maintenance-start"
+                  />
+                  <DateTimePickerField
+                    label="Banner Hide Date & Time (IST)"
+                    dateStr={endDate}
+                    timeStr={endTime}
+                    onDateChange={(d) => { setEndDate(d); if (!endTime) setEndTime('23:59'); }}
+                    onTimeChange={(t) => setEndTime(t)}
+                    testidPrefix="admin-maintenance-end"
+                  />
+                </div>
               </div>
 
               {scheduleError && (
@@ -434,18 +500,6 @@ export function MaintenanceBannerControl() {
                   {scheduleError}
                 </div>
               )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Warning Message</label>
-                <textarea
-                  rows={3}
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Scheduled update in progress — please avoid using or submitting data during this time."
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#DC3545]"
-                  data-testid="admin-maintenance-message"
-                />
-              </div>
 
               <div className="flex items-center justify-between gap-2 pt-2">
                 {enabled ? (
