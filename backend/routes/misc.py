@@ -2,6 +2,7 @@
 Misc routes: Data Center, Public Autocomplete, Content, Cities, Centers, Inquiry, Admin, Upload, Health.
 """
 import os
+import re
 import time
 import uuid
 import asyncio
@@ -2645,6 +2646,54 @@ def _parse_banner_time(value: str) -> Optional[datetime]:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
 
 
+def _format_hhmm_12h(hhmm: str) -> str:
+    m = re.match(r"^(\d{2}):(\d{2})$", (hhmm or "").strip())
+    if not m:
+        return ""
+    h, mins = int(m.group(1)), m.group(2)
+    if h > 23 or int(mins) > 59:
+        return ""
+    period = "PM" if h >= 12 else "AM"
+    h12 = h % 12 or 12
+    return f"{h12}:{mins} {period}"
+
+
+def _parse_12h_to_24h(label: str) -> str:
+    m = re.match(r"^(\d{1,2}):(\d{2})\s*(AM|PM)$", (label or "").strip(), re.IGNORECASE)
+    if not m:
+        return ""
+    h, mins, period = int(m.group(1)), m.group(2), m.group(3).upper()
+    if period == "PM" and h < 12:
+        h += 12
+    if period == "AM" and h == 12:
+        h = 0
+    return f"{h:02d}:{mins}"
+
+
+def _extract_window_times_from_message(msg: str) -> tuple[str, str]:
+    m = re.search(r"\((\d{1,2}:\d{2}\s*[AP]M)\s*[–-]\s*(\d{1,2}:\d{2}\s*[AP]M)\s*IST\)", msg or "", re.IGNORECASE)
+    if not m:
+        return "", ""
+    return _parse_12h_to_24h(m.group(1)), _parse_12h_to_24h(m.group(2))
+
+
+def _build_common_banner_message(m_start: str, m_end: str) -> str:
+    s = _format_hhmm_12h(m_start)
+    e = _format_hhmm_12h(m_end)
+    if s and e:
+        window_text = f" ({s} – {e} IST)"
+    elif s:
+        window_text = f" (from {s} IST)"
+    elif e:
+        window_text = f" (until {e} IST)"
+    else:
+        window_text = ""
+    return (
+        f"Scheduled website maintenance in progress{window_text}. "
+        "Please refrain from using the portal or modifying any data during this window."
+    )
+
+
 def _compute_banner_active(doc: dict) -> bool:
     if not doc.get("enabled"):
         return False
@@ -2662,14 +2711,36 @@ async def get_site_banner(response: Response):
     """Public endpoint polled by the frontend to show/hide the maintenance warning banner live."""
     response.headers["Cache-Control"] = "no-store"
     doc = await db.system_state.find_one({"_id": "maintenance_banner"}, {"_id": 0}) or {}
+    m_start = (doc.get("maintenance_start") or "").strip()
+    m_end = (doc.get("maintenance_end") or "").strip()
+    msg = (doc.get("message") or "").strip()
+    if not m_start and not m_end and msg:
+        m_start, m_end = _extract_window_times_from_message(msg)
+    normalized_msg = _build_common_banner_message(m_start, m_end) if (m_start or m_end or doc.get("enabled")) else msg
+
+    # Backfill existing MongoDB banner document so legacy docs carry clean single message & window times
+    if doc and (
+        (m_start and m_start != (doc.get("maintenance_start") or ""))
+        or (m_end and m_end != (doc.get("maintenance_end") or ""))
+        or (normalized_msg and normalized_msg != msg)
+    ):
+        await db.system_state.update_one(
+            {"_id": "maintenance_banner"},
+            {"$set": {
+                "maintenance_start": m_start,
+                "maintenance_end": m_end,
+                "message": normalized_msg,
+            }},
+        )
+
     return {
         "enabled": bool(doc.get("enabled")),
         "is_active": _compute_banner_active(doc),
-        "message": doc.get("message") or "",
+        "message": normalized_msg,
         "start_time": doc.get("start_time") or "",
         "end_time": doc.get("end_time") or "",
-        "maintenance_start": doc.get("maintenance_start") or "",
-        "maintenance_end": doc.get("maintenance_end") or "",
+        "maintenance_start": m_start,
+        "maintenance_end": m_end,
         "updated_at": doc.get("updated_at"),
     }
 
@@ -2693,13 +2764,18 @@ async def update_site_banner(
         raise HTTPException(status_code=403, detail="Not authorized to update the maintenance banner")
 
     now_iso = datetime.now(timezone.utc).isoformat()
+    m_start = (payload.maintenance_start or "").strip()[:16]
+    m_end = (payload.maintenance_end or "").strip()[:16]
+    if not m_start and not m_end and payload.message:
+        m_start, m_end = _extract_window_times_from_message(payload.message)
+
     doc = {
         "enabled": bool(payload.enabled),
-        "message": (payload.message or "").strip()[:500],
+        "message": _build_common_banner_message(m_start, m_end)[:500],
         "start_time": (payload.start_time or "").strip()[:64],
         "end_time": (payload.end_time or "").strip()[:64],
-        "maintenance_start": (payload.maintenance_start or "").strip()[:16],
-        "maintenance_end": (payload.maintenance_end or "").strip()[:16],
+        "maintenance_start": m_start,
+        "maintenance_end": m_end,
         "updated_at": now_iso,
         "updated_by": user.get("email") or user.get("name") or "admin",
     }
