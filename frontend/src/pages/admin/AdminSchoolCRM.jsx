@@ -1178,6 +1178,18 @@ const AdminSchoolCRM = () => {
   // Document upload states
   const [showDocumentsModal, setShowDocumentsModal] = useState(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
+
+  // Send School Sample (Vendor Panel) states
+  const [showSendSampleModal, setShowSendSampleModal] = useState(null);
+  const [sendSampleData, setSendSampleData] = useState({
+    delivery_address: '',
+    contact_number: '',
+    contact_person: '',
+    delivery_date: '',
+    quantity: 1,
+    notes: ''
+  });
+  const [sendingSample, setSendingSample] = useState(false);
   
   // View/Edit states
   const [editMode, setEditMode] = useState(false);
@@ -4373,6 +4385,63 @@ ${FOOTER}</div></body></html>`
     }
   };
 
+  // Send School Sample Request to Vendor Panel
+  const openSendSampleModal = (inquiry) => {
+    if (!inquiry) return;
+    const defaultDelivery = format(addDays(new Date(), 5), 'yyyy-MM-dd');
+    setShowSendSampleModal(inquiry);
+    setSendSampleData({
+      delivery_address: inquiry.address || inquiry.onboarding_data?.school_address || inquiry.location || '',
+      contact_number: inquiry.phone || inquiry.contact_phone || '',
+      contact_person: inquiry.contact_name || inquiry.school_name || '',
+      delivery_date: defaultDelivery,
+      quantity: Math.max(1, parseInt(inquiry.book_samples_qty, 10) || 1),
+      notes: ''
+    });
+  };
+
+  const handleSendSchoolSample = async () => {
+    if (!showSendSampleModal) return;
+    if (!sendSampleData.delivery_address.trim()) {
+      toast.error('Please enter the delivery address');
+      return;
+    }
+    if (!sendSampleData.contact_number.trim()) {
+      toast.error('Please enter the phone number');
+      return;
+    }
+
+    setSendingSample(true);
+    try {
+      const res = await fetchClient.post(
+        `${API}/schools/${showSendSampleModal.id}/send-sample`,
+        {
+          delivery_address: sendSampleData.delivery_address.trim(),
+          contact_number: sendSampleData.contact_number.trim(),
+          contact_person: sendSampleData.contact_person.trim() || showSendSampleModal.contact_name || showSendSampleModal.school_name,
+          delivery_date: sendSampleData.delivery_date || format(addDays(new Date(), 5), 'yyyy-MM-dd'),
+          quantity: Math.max(1, parseInt(sendSampleData.quantity, 10) || 1),
+          notes: sendSampleData.notes.trim()
+        },
+        { headers: getAuthHeaders() }
+      );
+      toast.success(res.data?.message || 'Book sample request sent to Vendor Panel!');
+      if (viewInquiry?.id === showSendSampleModal.id && res.data?.sample_request) {
+        setViewInquiry(prev => prev ? {
+          ...prev,
+          book_samples_given: 'yes',
+          sample_requests: [...(prev.sample_requests || []), res.data.sample_request]
+        } : prev);
+      }
+      setShowSendSampleModal(null);
+      fetchInquiries();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Failed to send school sample request');
+    } finally {
+      setSendingSample(false);
+    }
+  };
+
   const handleAddFollowup = async () => {
     if (!followupData.followup_type) {
       toast.error('Please select a followup type');
@@ -5512,6 +5581,15 @@ ${FOOTER}</div></body></html>`
           Brochure
         </button>
         <button
+          onClick={() => openSendSampleModal(inquiry)}
+          className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
+          title="Send school book sample request to Vendor Panel"
+          data-testid={`send-sample-${inquiry.id}`}
+        >
+          <Package className="w-3 h-3" />
+          Send Sample{inquiry.sample_requests?.length > 0 ? ` (${inquiry.sample_requests.length})` : ''}
+        </button>
+        <button
           onClick={() => setShowAssignModal(inquiry)}
           className="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium"
           data-testid={`assign-${inquiry.id}`}
@@ -6471,15 +6549,28 @@ ${FOOTER}</div></body></html>`
                       {inq.created_at ? format(new Date(inq.created_at), 'dd MMM yyyy') : '—'}
                     </td>
                     <td className="px-3 py-2 text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEditLeadModal(inq)}
-                        data-testid={`school-list-view-btn-${inq.id}`}
-                        title="Edit lead"
-                      >
-                        <Edit className="w-3.5 h-3.5" />
-                      </Button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openSendSampleModal(inq)}
+                          data-testid={`school-list-send-sample-btn-${inq.id}`}
+                          title="Send School Sample"
+                          className="text-amber-700 border-amber-200 hover:bg-amber-50"
+                        >
+                          <Package className="w-3.5 h-3.5 mr-1" />
+                          Sample
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openEditLeadModal(inq)}
+                          data-testid={`school-list-view-btn-${inq.id}`}
+                          title="Edit lead"
+                        >
+                          <Edit className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -6877,6 +6968,41 @@ ${FOOTER}</div></body></html>`
                             ? `Yes (${viewInquiry.book_samples_qty || 1})`
                             : 'No'}
                         </p>
+                      </div>
+                    )}
+                    {viewInquiry.sample_requests?.length > 0 && (
+                      <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 col-span-2" data-testid="school-view-sample-requests">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <p className="text-xs font-semibold text-amber-800">Vendor Panel Sample Requests ({viewInquiry.sample_requests.length})</p>
+                          <button
+                            type="button"
+                            onClick={() => openSendSampleModal(viewInquiry)}
+                            className="text-xs text-amber-800 underline hover:text-amber-900 font-medium"
+                          >
+                            + Send Another Sample
+                          </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          {viewInquiry.sample_requests.map((sr, i) => (
+                            <div key={sr.id || i} className="text-xs bg-white/80 rounded p-2 border border-amber-100 flex items-center justify-between gap-2">
+                              <div>
+                                <span className="font-semibold text-slate-800">{sr.po_number || 'Sample Request'}</span>
+                                <span className="text-slate-600 ml-2">Qty: {sr.quantity || 1} · Ph: {sr.contact_number}</span>
+                                <p className="text-[11px] text-slate-500 truncate max-w-sm">{sr.delivery_address}</p>
+                              </div>
+                              {sr.tracking_url && (
+                                <a
+                                  href={sr.tracking_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-indigo-600 hover:underline inline-flex items-center gap-1 shrink-0 font-medium"
+                                >
+                                  Track <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -15255,6 +15381,126 @@ ${FOOTER}</div></body></html>`
                 </div>
               </>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Send School Sample Dialog */}
+      <Dialog open={!!showSendSampleModal} onOpenChange={(open) => { if (!open) setShowSendSampleModal(null); }}>
+        <DialogContent className="max-w-md" data-testid="send-school-sample-modal">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Package className="w-5 h-5 text-amber-600" />
+              Send School Sample (Vendor Panel)
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3.5">
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900">
+              <p className="font-semibold text-sm text-amber-950">{showSendSampleModal?.school_name}</p>
+              <p className="mt-0.5 text-amber-800">
+                Sends a book sample dispatch request directly to the Vendor Panel with the delivery address and phone number below.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Delivery Address *</label>
+              <Textarea
+                value={sendSampleData.delivery_address}
+                onChange={(e) => setSendSampleData(prev => ({ ...prev, delivery_address: e.target.value }))}
+                placeholder="Enter full school delivery address (building, street, city, pincode)..."
+                rows={3}
+                data-testid="send-sample-address"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Phone Number *</label>
+                <Input
+                  value={sendSampleData.contact_number}
+                  onChange={(e) => setSendSampleData(prev => ({ ...prev, contact_number: e.target.value }))}
+                  placeholder="e.g. 9876543210"
+                  data-testid="send-sample-phone"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Contact Person</label>
+                <Input
+                  value={sendSampleData.contact_person}
+                  onChange={(e) => setSendSampleData(prev => ({ ...prev, contact_person: e.target.value }))}
+                  placeholder="Principal / Coordinator"
+                  data-testid="send-sample-contact-person"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Expected Delivery Date</label>
+                <Input
+                  type="date"
+                  value={sendSampleData.delivery_date}
+                  onChange={(e) => setSendSampleData(prev => ({ ...prev, delivery_date: e.target.value }))}
+                  min={new Date().toISOString().split('T')[0]}
+                  data-testid="send-sample-date"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Sample Quantity</label>
+                <Input
+                  type="number"
+                  min="1"
+                  value={sendSampleData.quantity}
+                  onChange={(e) => setSendSampleData(prev => ({ ...prev, quantity: e.target.value }))}
+                  data-testid="send-sample-qty"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Message / Book Details (Optional)</label>
+              <Textarea
+                value={sendSampleData.notes}
+                onChange={(e) => setSendSampleData(prev => ({ ...prev, notes: e.target.value }))}
+                placeholder="e.g. Send Grade 1–8 Robotics & AI sample books"
+                rows={2}
+                data-testid="send-sample-notes"
+              />
+            </div>
+
+            {showSendSampleModal?.sample_requests?.length > 0 && (
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 space-y-1 max-h-28 overflow-y-auto">
+                <p className="text-[11px] font-semibold text-slate-600 uppercase">Previous Sample Requests</p>
+                {showSendSampleModal.sample_requests.map((sr, idx) => (
+                  <div key={sr.id || idx} className="text-xs flex items-center justify-between gap-2 text-slate-700">
+                    <span>{sr.po_number || 'Request'} · Qty {sr.quantity || 1} ({sr.contact_number})</span>
+                    {sr.tracking_url && (
+                      <a href={sr.tracking_url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline inline-flex items-center gap-0.5">
+                        Track <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2 border-t">
+              <Button variant="outline" onClick={() => setShowSendSampleModal(null)} className="flex-1">
+                Cancel
+              </Button>
+              <Button
+                onClick={handleSendSchoolSample}
+                disabled={sendingSample}
+                className="flex-1 bg-amber-600 hover:bg-amber-700 text-white"
+                data-testid="send-sample-submit"
+              >
+                {sendingSample ? (
+                  <><RefreshCw className="w-4 h-4 mr-1 animate-spin" /> Sending...</>
+                ) : (
+                  <><Send className="w-4 h-4 mr-1" /> Send to Vendor Panel</>
+                )}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

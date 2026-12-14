@@ -356,6 +356,9 @@ async def get_school_inquiries(
         for po_req in inq.get('po_requests', []):
             if po_req.get('tracking_url'):
                 po_req['tracking_url'] = transform_tracking_url(po_req['tracking_url'])
+        for sample_req in inq.get('sample_requests', []):
+            if sample_req.get('tracking_url'):
+                sample_req['tracking_url'] = transform_tracking_url(sample_req['tracking_url'])
     
     return inquiries
 
@@ -3503,6 +3506,138 @@ async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(g
         "products": products,
         "unmatched_products": unmatched,
         "message": f"PO {po_result.get('po_number')} raised successfully with {len(products)} product(s)",
+    }
+
+
+@router.post("/schools/{school_id}/send-sample")
+async def send_school_book_sample(school_id: str, data: dict, user: dict = Depends(get_current_user)):
+    """Send a book sample dispatch request for a school to the Vendor Panel."""
+    school = await _get_authorized_school_for_action(school_id, user)
+
+    delivery_address = (data.get("delivery_address") or data.get("address") or "").strip()
+    contact_number = (data.get("contact_number") or data.get("phone") or "").strip()
+    if not delivery_address:
+        raise HTTPException(status_code=400, detail="Delivery address is required")
+    if not contact_number:
+        raise HTTPException(status_code=400, detail="Phone number is required")
+
+    school_name = (school.get("school_name") or "").strip() or "School"
+    contact_person = (
+        (data.get("contact_person") or school.get("contact_name") or school_name).strip()
+    )
+    delivery_date = (data.get("delivery_date") or "").strip()
+    if not delivery_date:
+        delivery_date = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
+
+    try:
+        qty = max(1, int(data.get("quantity") or school.get("book_samples_qty") or 1))
+    except (TypeError, ValueError):
+        qty = 1
+
+    custom_message = (data.get("notes") or data.get("message") or "").strip()
+    raw_products = data.get("products")
+    products = []
+    if isinstance(raw_products, list):
+        for p in raw_products:
+            if not isinstance(p, dict):
+                continue
+            pname = (p.get("product_name") or "").strip()
+            pqty = int(p.get("quantity") or 0)
+            if pname and pqty > 0:
+                products.append({
+                    "product_id": (p.get("product_id") or "").strip() or None,
+                    "product_name": pname,
+                    "quantity": pqty,
+                })
+    if not products:
+        products = [{"product_name": "School Book Samples", "quantity": qty}]
+
+    sample_note = f"BOOK SAMPLE REQUEST: We need to send book samples ({qty}) to {school_name}."
+    if custom_message:
+        sample_note = f"{sample_note} {custom_message}"
+
+    po_payload = {
+        "requester_name": user.get("name") or user.get("email") or "OLL Team",
+        "delivery_date": delivery_date,
+        "delivery_address": delivery_address,
+        "contact_person": contact_person,
+        "contact_number": contact_number,
+        "school_name": school_name,
+        "city": school.get("city") or school.get("location") or "",
+        "notes": sample_note,
+        "source_system": "oll_school_sample",
+        "products": products,
+    }
+
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        try:
+            response = await client.post(
+                f"{VENDOR_PUBLIC_API}/po-request",
+                json=po_payload,
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            po_result = response.json() or {}
+        except httpx.HTTPStatusError as e:
+            err_text = e.response.text if hasattr(e.response, "text") else str(e)
+            logging.error(f"Vendor sample request error: {e.response.status_code} - {err_text}")
+            raise HTTPException(status_code=502, detail=f"Vendor API error: {err_text}")
+        except Exception as e:
+            logging.error(f"Vendor sample request error: {str(e)}")
+            raise HTTPException(status_code=502, detail=f"Failed to reach vendor API: {str(e)}")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    tracking_url = transform_tracking_url(po_result.get("tracking_url") or "")
+    po_number = po_result.get("po_number")
+    sample_info = {
+        "id": str(uuid.uuid4()),
+        "po_number": po_number,
+        "po_id": po_result.get("po_id"),
+        "tracking_token": po_result.get("tracking_token"),
+        "tracking_url": tracking_url,
+        "status": po_result.get("status") or "request",
+        "delivery_address": delivery_address,
+        "contact_person": contact_person,
+        "contact_number": contact_number,
+        "delivery_date": delivery_date,
+        "quantity": qty,
+        "notes": custom_message,
+        "products": products,
+        "requested_at": now_iso,
+        "requested_by": user.get("email") or "",
+        "requested_by_name": user.get("name") or user.get("email") or "OLL Team",
+    }
+
+    existing_qty = int(school.get("book_samples_qty") or 0)
+    await db.school_inquiries.update_one(
+        {"id": school_id},
+        {
+            "$push": {
+                "sample_requests": sample_info,
+                "activity_log": {
+                    "id": str(uuid.uuid4()),
+                    "type": "sample_requested",
+                    "action": "sample_requested",
+                    "timestamp": now_iso,
+                    "description": f"Book sample request sent to Vendor Panel ({po_number or 'Submitted'}) — Qty: {qty}, Phone: {contact_number}, Address: {delivery_address}",
+                    "by": user.get("name") or user.get("email") or "System",
+                },
+            },
+            "$set": {
+                "book_samples_given": "yes",
+                "book_samples_qty": max(existing_qty, qty),
+                "updated_at": now_iso,
+            },
+        },
+    )
+
+    return {
+        "success": True,
+        "po_number": po_number,
+        "tracking_token": po_result.get("tracking_token"),
+        "tracking_url": tracking_url,
+        "sample_request": sample_info,
+        "message": f"Book sample request ({po_number or 'Submitted'}) sent to Vendor Panel for {school_name}",
     }
 
 
