@@ -11,7 +11,10 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-from .shared import db, get_current_user, hash_password, verify_password, create_access_token, is_accountant_user
+from .shared import (
+    db, get_current_user, hash_password, verify_password,
+    create_access_token, is_accountant_user, is_team_user_deactivated,
+)
 from auth_utils import (
     create_portal_token,
     get_portal_phone,
@@ -197,7 +200,7 @@ async def login_admin(data: AdminLogin):
     # team_users collection (canonical source of admin/team login accounts)
     team_user = await db.team_users.find_one({"email": data.email})
     if team_user:
-        if not team_user.get("is_active", True):
+        if is_team_user_deactivated(team_user):
             raise HTTPException(status_code=401, detail="User account is disabled")
 
         if bcrypt.checkpw(data.password.encode('utf-8'), team_user.get("password_hash", "").encode('utf-8')):
@@ -206,6 +209,8 @@ async def login_admin(data: AdminLogin):
             #   role_id → grants_full_access role → "admin"
             #   else stored role or team_member
             stored_role = team_user.get("role") or "team_member"
+            if stored_role == "past_member":
+                stored_role = "team_member"
             effective_role = stored_role
             role_name = ""
             merged_perms = list(team_user.get("permissions") or [])
@@ -347,16 +352,7 @@ _INACTIVE_USER_STATUSES = {"inactive", "disabled", "deactivated", "archived", "t
 
 
 def _is_user_active(doc: dict) -> bool:
-    if not doc:
-        return False
-    if doc.get("is_active") is False:
-        return False
-    status_val = str(doc.get("status") or "").strip().lower()
-    if status_val in _INACTIVE_USER_STATUSES:
-        return False
-    if doc.get("deactivated_at"):
-        return False
-    return True
+    return bool(doc) and not is_team_user_deactivated(doc)
 
 
 def _normalize_user_doc(doc: dict) -> dict:
@@ -522,9 +518,40 @@ async def update_team_user(user_id: str, data: TeamUserUpdate, user: dict = Depe
     if "password" in update_data and update_data["password"]:
         update_data["password_hash"] = hash_password(update_data["password"])
         del update_data["password"]  # Remove plain text password
-    
+
+    unset_data = {}
+    if update_data.get("is_active") is True:
+        # Reactivating a previously deactivated/exited user must also clear revocation markers.
+        update_data["status"] = "active"
+        update_data["access_revoked"] = False
+        existing_user = await db.team_users.find_one(
+            {"id": user_id}, {"_id": 0, "role": 1, "transfer_snapshot": 1}
+        )
+        if existing_user and existing_user.get("role") == "past_member":
+            restored_role = ((existing_user.get("transfer_snapshot") or {}).get("previous_role")) or "team_member"
+            update_data["role"] = restored_role
+        unset_data = {
+            "deactivated_at": "",
+            "deactivated_by": "",
+            "access_revoked_at": "",
+            "leaving_date": "",
+            "exit_type": "",
+            "exit_reason": "",
+            "notice_period_served": "",
+            "exit_checklist": "",
+        }
+    elif update_data.get("is_active") is False:
+        update_data.setdefault("status", "inactive")
+        update_data.setdefault("deactivated_at", datetime.now(timezone.utc).isoformat())
+
+    update_ops = {}
     if update_data:
-        await db.team_users.update_one({"id": user_id}, {"$set": update_data})
+        update_ops["$set"] = update_data
+    if unset_data:
+        update_ops["$unset"] = unset_data
+
+    if update_ops:
+        await db.team_users.update_one({"id": user_id}, update_ops)
     return {"message": "User updated"}
 
 @router.delete("/team-users/{user_id}")
@@ -864,7 +891,7 @@ async def team_user_login(data: AdminLogin):
     if not bcrypt.checkpw(data.password.encode('utf-8'), team_user.get("password_hash", "").encode('utf-8')):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
-    if not team_user.get("is_active", True):
+    if is_team_user_deactivated(team_user):
         raise HTTPException(status_code=401, detail="User account is disabled")
 
     # Merge permissions from the linked role_id so the frontend sees the

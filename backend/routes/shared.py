@@ -41,6 +41,34 @@ security = HTTPBearer()
 UPLOAD_DIR = ROOT_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
+INACTIVE_USER_STATUSES = {
+    "inactive", "disabled", "deactivated", "archived",
+    "terminated", "voluntary_exit", "past", "left",
+}
+
+
+def is_team_user_deactivated(team_user: dict) -> bool:
+    """Determine if a team_user account is deactivated/revoked.
+
+    Explicit ``is_active=True`` (set when an admin re-activates a user from
+    Users & Roles) takes precedence over stale ``deactivated_at`` /
+    ``access_revoked`` / ``status`` fields left behind by earlier toggles.
+    """
+    if not team_user:
+        return True
+    is_active_flag = team_user.get("is_active")
+    if is_active_flag is False:
+        return True
+    if is_active_flag is True:
+        return False
+    status_val = str(team_user.get("status") or "").strip().lower()
+    return bool(
+        team_user.get("deactivated_at")
+        or team_user.get("access_revoked") is True
+        or status_val in INACTIVE_USER_STATUSES
+    )
+
+
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
     """Decode JWT and return current user"""
     try:
@@ -83,13 +111,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         # is no longer consulted (audit 2026-07-28).
         team_user = await db.team_users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
         if team_user:
-            inactive_statuses = {"inactive", "disabled", "deactivated", "archived", "terminated", "voluntary_exit", "past", "left"}
-            if (
-                team_user.get("is_active") is False
-                or team_user.get("deactivated_at")
-                or team_user.get("access_revoked") is True
-                or str(team_user.get("status") or "").strip().lower() in inactive_statuses
-            ):
+            if is_team_user_deactivated(team_user):
                 raise HTTPException(status_code=401, detail="Account is deactivated and access has been revoked")
             # Resolve effective role.
             # 1. Any user whose stored role is `admin` or `super_admin` → treat
@@ -99,6 +121,8 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             #    full access, also promote to "admin" (existing behaviour).
             # 3. Fallback to the stored role or "team_member".
             stored_role = team_user.get("role") or "team_member"
+            if stored_role == "past_member":
+                stored_role = "team_member"
             effective_role = stored_role
             role_perms: list = []
             role_name = ""

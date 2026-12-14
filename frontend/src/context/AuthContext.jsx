@@ -32,6 +32,7 @@ export const AuthProvider = ({ children }) => {
       // Don't log out on network errors or server errors
       if (error?.response?.status === 401 || error?.response?.status === 403) {
         localStorage.removeItem('oll_token');
+        localStorage.removeItem('oll_user');
         setUser(null);
         setIsAuthenticated(false);
       } else {
@@ -94,7 +95,15 @@ export const AuthProvider = ({ children }) => {
           return fresh;
         });
         setIsAuthenticated(true);
-      } catch { /* keep old session on transient errors */ }
+      } catch (err) {
+        if (err?.response?.status === 401 || err?.response?.status === 403) {
+          localStorage.removeItem('oll_token');
+          localStorage.removeItem('oll_user');
+          setUser(null);
+          setIsAuthenticated(false);
+        }
+        /* keep old session on transient network/5xx errors */
+      }
     };
     vizHandler = () => { if (document.visibilityState === 'visible') onFocus(); };
     window.addEventListener('focus', onFocus);
@@ -115,7 +124,14 @@ export const AuthProvider = ({ children }) => {
     try {
       const meRes = await fetchClient.get(`${API}/auth/me`, { headers: { Authorization: `Bearer ${access_token}` } });
       fullUser = meRes.data;
-    } catch (_) { /* fall back to login payload */ }
+    } catch (meErr) {
+      if (meErr?.response?.status === 401 || meErr?.response?.status === 403) {
+        localStorage.removeItem('oll_token');
+        localStorage.removeItem('oll_user');
+        throw meErr;
+      }
+      /* fall back to login payload on transient error */
+    }
     localStorage.setItem('oll_user', JSON.stringify(fullUser));
     setUser(fullUser);
     setIsAuthenticated(true);

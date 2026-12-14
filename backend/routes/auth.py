@@ -27,6 +27,7 @@ from .shared import (
     send_email_gmail,
     GMAIL_APP_PASSWORD,
     is_accountant_user,
+    is_team_user_deactivated,
 )
 import jwt
 
@@ -279,12 +280,14 @@ async def login_admin(data: AdminLogin):
     # Check team_users collection (canonical source of admin/team login accounts)
     team_user = await db.team_users.find_one({"email": data.email})
     if team_user:
-        if not team_user.get("is_active", True):
+        if is_team_user_deactivated(team_user):
             raise HTTPException(status_code=401, detail="User account is disabled")
 
         if bcrypt.checkpw(data.password.encode('utf-8'), team_user.get("password_hash", "").encode('utf-8')):
             # Preserve actual role (super_admin / admin / team_member / manager …)
             actual_role = team_user.get("role") or "team_member"
+            if actual_role == "past_member":
+                actual_role = "team_member"
             # Merge permissions from the linked role_id so that permissions
             # assigned via the "Assign Role" dropdown reflect in the sidebar
             # immediately on login (not only after the next /auth/me refresh).
