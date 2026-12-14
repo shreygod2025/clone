@@ -167,12 +167,49 @@ def require_admin():
 # ── RBAC & Data Isolation Helpers ─────────────────────────────────────────────
 
 def has_permission(user: dict, perm: str) -> bool:
-    """Check if user has a specific permission or is an admin."""
+    """Check if user has a specific permission (or sub-permission) or is an admin."""
     if not user:
         return False
     if user.get("role") in ("admin", "super_admin"):
         return True
-    return perm in (user.get("permissions") or [])
+    perms = user.get("permissions") or []
+    prefix = f"{perm}."
+    return any(isinstance(p, str) and (p == perm or p.startswith(prefix)) for p in perms)
+
+
+def _user_role_fields(user: dict) -> tuple:
+    """Return lowercased (role, role_name, designation, department) for uniform RBAC checks."""
+    return (
+        (user.get("role") or "").strip().lower(),
+        (user.get("role_name") or "").strip().lower(),
+        (user.get("designation") or "").strip().lower(),
+        (user.get("department") or "").strip().lower(),
+    )
+
+
+def is_relationship_manager(user: dict) -> bool:
+    """Return True if user holds a Relationship Manager / School RM role or designation."""
+    if not user:
+        return False
+    role, role_name, designation, _ = _user_role_fields(user)
+    rm_keywords = ("relationship manager", "relationship_manager", "school rm", "school_rm")
+    return any(k in field for field in (role, role_name, designation) for k in rm_keywords)
+
+
+def get_user_identifiers(user: dict, include_name: bool = False) -> set:
+    """Collect normalized identifier strings (id, user_id, email, optionally name) for ownership checks."""
+    if not user:
+        return set()
+    raw_vals = [user.get("id"), user.get("user_id"), user.get("email")]
+    if include_name:
+        raw_vals.append(user.get("name"))
+    idents = set()
+    for v in raw_vals:
+        s = str(v or "").strip()
+        if s:
+            idents.add(s)
+            idents.add(s.lower())
+    return idents
 
 
 def is_accountant_user(user: dict) -> bool:
@@ -205,7 +242,7 @@ def is_school_admin_or_manager(user: dict) -> bool:
     """
     if not user:
         return False
-    role = (user.get("role") or "").strip().lower()
+    role, role_name, designation, _ = _user_role_fields(user)
     if role in ("admin", "super_admin"):
         return True
 
@@ -219,7 +256,6 @@ def is_school_admin_or_manager(user: dict) -> bool:
     if username == "komalmulay" or "komal" in name:
         return True
 
-    designation = (user.get("designation") or "").strip().lower()
     role_id = str(user.get("role_id") or "").strip().lower()
 
     # Growth Partner Manager, GP Manager, Sales Head, Operations Head role IDs or names
@@ -234,9 +270,10 @@ def is_school_admin_or_manager(user: dict) -> bool:
     manager_keywords = (
         "growth_partner_manager", "gp_manager", "gp manager", "growth partner manager",
         "sales_head", "sales head", "operations_head", "operations head",
-        "sales_manager", "operations_manager", "general_manager"
+        "sales_manager", "sales manager", "operations_manager", "operations manager",
+        "general_manager", "general manager",
     )
-    if any(k in role for k in manager_keywords) or any(k in designation for k in manager_keywords):
+    if any(k in field for field in (role, role_name, designation) for k in manager_keywords):
         return True
 
     if user.get("is_manager"):
@@ -246,7 +283,7 @@ def is_school_admin_or_manager(user: dict) -> bool:
 
 
 def has_school_permission(user: dict) -> bool:
-    if is_school_admin_or_manager(user):
+    if is_school_admin_or_manager(user) or is_relationship_manager(user):
         return True
     return has_permission(user, "schools")
 
@@ -358,25 +395,32 @@ async def can_access_school(user: dict, school: dict) -> bool:
         return True
 
     uid = user.get("id") or user.get("user_id")
-    uemail = (user.get("email") or "").strip().lower()
+    idents = get_user_identifiers(user, include_name=False)
     uname = (user.get("name") or "").strip().lower()
 
-    school_assigned_to = str(school.get("assigned_to") or "")
-    school_assigned_name = str(school.get("assigned_to_name") or "").lower()
-    school_added_by = str(school.get("added_by") or "")
-    school_rm_id = str(school.get("relationship_manager_id") or "")
-    school_rm_name = str(school.get("relationship_manager_name") or "").lower()
+    school_id_fields = (
+        school.get("assigned_to"),
+        school.get("added_by"),
+        school.get("created_by"),
+        school.get("relationship_manager_id"),
+        school.get("relationship_manager"),
+    )
+    for val in school_id_fields:
+        s = str(val or "").strip()
+        if s and (s in idents or s.lower() in idents):
+            return True
 
-    if uid and uid in (school_assigned_to, school_added_by, school_rm_id):
-        return True
-    if uemail and uemail in (school_assigned_to.lower(), school_added_by.lower(), school_rm_id.lower()):
-        return True
+    school_assigned_name = str(school.get("assigned_to_name") or "").strip().lower()
+    school_rm_name = str(school.get("relationship_manager_name") or "").strip().lower()
     if uname and (uname == school_assigned_name or uname == school_rm_name):
         return True
 
     managed_ids = await get_managed_user_ids(uid)
-    if set(managed_ids).intersection({school_assigned_to, school_added_by, school_rm_id}):
-        return True
+    managed_lower = {str(m).strip().lower() for m in managed_ids if m}
+    for val in school_id_fields:
+        s = str(val or "").strip().lower()
+        if s and s in managed_lower:
+            return True
 
     return False
 
@@ -387,24 +431,23 @@ async def get_authorized_school_query(user: dict) -> dict:
         return {}
 
     uid = user.get("id") or user.get("user_id")
-    user_email = (user.get("email") or "").strip()
-    user_name = (user.get("name") or "").strip()
-
     managed_ids = await get_managed_user_ids(uid)
-    all_scoped_ids = list(set([uid] + managed_ids))
-    candidates = [v for v in all_scoped_ids if v]
-    if user_email:
-        candidates.append(user_email)
-    if user_name:
-        candidates.append(user_name)
+    candidates_set = get_user_identifiers(user, include_name=True)
+    for m in managed_ids:
+        if m:
+            candidates_set.add(str(m).strip())
+            candidates_set.add(str(m).strip().lower())
+    candidates = [c for c in candidates_set if c]
 
     return {
         "$or": [
             {"assigned_to": {"$in": candidates}},
             {"assigned_to_name": {"$in": candidates}},
             {"added_by": {"$in": candidates}},
+            {"created_by": {"$in": candidates}},
             {"relationship_manager_id": {"$in": candidates}},
             {"relationship_manager_name": {"$in": candidates}},
+            {"relationship_manager": {"$in": candidates}},
         ]
     }
 
@@ -585,16 +628,24 @@ async def auto_assign_lead(lead_type: str, city: str = "", learning_mode: str = 
 
 
 async def get_relationship_managers() -> list:
-    """Get all active users with Relationship Manager role"""
-    role = await db.roles.find_one({"name": "Relationship Manager", "is_active": True}, {"_id": 0})
-    if not role:
-        return []
-    
-    users = await db.team_users.find({
-        "role_id": role.get('id'),
-        "is_active": True
-    }, {"_id": 0, "password_hash": 0}).to_list(100)
-    
+    """Get all active users with Relationship Manager role."""
+    rm_roles = await db.roles.find(
+        {"name": {"$regex": r"relationship\s*manager|school\s*rm", "$options": "i"}, "is_active": {"$ne": False}},
+        {"_id": 0, "id": 1}
+    ).to_list(20)
+    role_ids = [r["id"] for r in rm_roles if r.get("id")]
+
+    or_filters = [
+        {"role": {"$regex": r"relationship[\s_]*manager|school[\s_]*rm", "$options": "i"}},
+        {"designation": {"$regex": r"relationship[\s_]*manager|school[\s_]*rm", "$options": "i"}},
+    ]
+    if role_ids:
+        or_filters.insert(0, {"role_id": {"$in": role_ids}})
+
+    users = await db.team_users.find(
+        {"is_active": {"$ne": False}, "$or": or_filters},
+        {"_id": 0, "password_hash": 0}
+    ).to_list(100)
     return users
 
 

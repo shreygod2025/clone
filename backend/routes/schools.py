@@ -1362,6 +1362,9 @@ def _normalize_training_type(val: str) -> str:
 @router.post("/schools/bulk-import")
 async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)):
     """Bulk import schools from CSV/Excel data - creates new or updates existing"""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+
     schools = data.get("schools", [])
     update_existing = data.get("update_existing", True)  # Default to updating existing
     
@@ -1576,7 +1579,8 @@ async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)
                 "created_at": now_iso,
                 "updated_at": now_iso,
                 "created_by": user.get("email", "admin"),
-                "assigned_to": user.get("id") or user.get("email"),
+                "added_by": user.get("id") or user.get("user_id") or user.get("email", ""),
+                "assigned_to": user.get("id") or user.get("user_id") or user.get("email", ""),
                 "assigned_to_name": user.get("name", user.get("email", "")),
             }
             await db.school_inquiries.insert_one(school_doc)
@@ -3092,15 +3096,23 @@ async def get_onboarding_tracker(
     }
 
 
-@router.post("/schools/{school_id}/send-mou-email")
-async def send_mou_email(school_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Send MOU PDF as email attachment to school contacts"""
-    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin or manager only")
-
+async def _get_authorized_school_for_action(school_id: str, user: dict) -> dict:
+    """Ensure caller is an admin/manager or an authorized School CRM owner/RM for the school."""
+    is_mgr = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]
+    if not is_mgr and not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
     school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
+    if not is_mgr and not await can_access_school(user, school):
+        raise HTTPException(status_code=403, detail="Admin or manager only")
+    return school
+
+
+@router.post("/schools/{school_id}/send-mou-email")
+async def send_mou_email(school_id: str, data: dict, user: dict = Depends(get_current_user)):
+    """Send MOU PDF as email attachment to school contacts"""
+    school = await _get_authorized_school_for_action(school_id, user)
 
     mou_url = data.get("mou_url")
     file_name = data.get("file_name", "MOU.pdf")
@@ -3189,8 +3201,7 @@ async def send_mou_email(school_id: str, data: dict, user: dict = Depends(get_cu
 @router.post("/schools/{school_id}/add-document")
 async def add_school_document(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Atomically append a document to school's documents array"""
-    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin or manager only")
+    await _get_authorized_school_for_action(school_id, user)
     
     doc_entry = {
         "type": data.get("type", "General"),
@@ -3304,11 +3315,7 @@ async def upload_lms_students(school_id: str, data: dict, user: dict = Depends(g
 @router.post("/schools/{school_id}/po-preview")
 async def preview_po_products(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Preview the auto-computed PO products without submitting to vendor"""
-    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin or manager only")
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     od = school.get("onboarding_data") or {}
     course_type = od.get("course_type", "only_robotics")
     kit_type = od.get("kit_type", "individual")
@@ -3358,12 +3365,7 @@ async def preview_po_products(school_id: str, data: dict, user: dict = Depends(g
 @router.post("/schools/{school_id}/raise-po")
 async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Build PO products from onboarding data and submit to vendor panel"""
-    if not is_school_admin_or_manager(user) and user.get("role") not in ["admin", "super_admin"]:
-        raise HTTPException(status_code=403, detail="Admin or manager only")
-
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
 
     od = school.get("onboarding_data") or {}
     delivery_date = data.get("delivery_date")

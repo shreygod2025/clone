@@ -88,17 +88,19 @@ const AdminLayout = ({ children, title }) => {
     const userPermissions = user?.permissions || [];
     if (user?.role === 'admin' && userPermissions.length === 0) return true;
 
+    const roleLower = (user?.role || '').toLowerCase();
+    const roleNameLower = (user?.role_name || '').toLowerCase();
+    const desigLower = (user?.designation || '').toLowerCase();
     const isGPManager = user?.role === 'growth_partner_manager' || 
                         user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
                         user?.role_id === '9891080a-1b08-4a84-a447-1fb34e58bf1b' ||
                         ['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes((user?.email || '').toLowerCase()) ||
                         (user?.username || '').toLowerCase() === 'komalmulay' ||
                         (user?.name || '').toLowerCase().includes('komal') ||
-                        (user?.role || '').toLowerCase().includes('gp_manager') ||
-                        (user?.role || '').toLowerCase().includes('gp manager') ||
-                        (user?.role || '').toLowerCase().includes('growth partner manager') ||
-                        (user?.designation || '').toLowerCase().includes('gp manager') ||
-                        (user?.designation || '').toLowerCase().includes('growth partner manager');
+                        [roleLower, roleNameLower, desigLower].some(f => f.includes('gp_manager') || f.includes('gp manager') || f.includes('growth partner manager'));
+    const isRelationshipManager = [roleLower, roleNameLower, desigLower].some(
+      f => f.includes('relationship manager') || f.includes('relationship_manager') || f.includes('school rm') || f.includes('school_rm')
+    );
 
     // Franchise CRM: strictly ONLY GP Managers and Admins have access
     if (item.path === '/admin/franchise-crm') {
@@ -106,9 +108,14 @@ const AdminLayout = ({ children, title }) => {
       return Boolean(isAdmin || isGPManager || userPermissions.includes('franchise_crm'));
     }
 
-    // Telecalling: Allow GP Managers / Komal Mulay as well
+    // Telecalling: Allow GP Managers / Komal Mulay & Relationship Managers as well
     if (item.path === '/admin/telecalling') {
-      if (isGPManager) return true;
+      if (isGPManager || isRelationshipManager) return true;
+    }
+
+    // School CRM: Allow Relationship Managers as well
+    if (item.path === '/admin/schools') {
+      if (isRelationshipManager) return true;
     }
 
     // Check if team member has permission (supports sub-permissions e.g.

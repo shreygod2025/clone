@@ -37,7 +37,10 @@ from pydantic import BaseModel, Field
 
 from openpyxl import load_workbook, Workbook
 
-from .shared import db, get_current_user
+from .shared import (
+    db, get_current_user, get_user_identifiers,
+    has_permission, has_school_permission, is_relationship_manager,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["telecalling"])
@@ -85,6 +88,7 @@ def _is_franchise_manager(user: dict) -> bool:
     if _is_super_admin(user):
         return False
     role = (user.get("role") or "").lower()
+    role_name = (user.get("role_name") or "").lower()
     designation = (user.get("designation") or "").lower()
     email = (user.get("email") or "").lower()
     if email in {"growth@oll.co", "parul.mittal1311@gmail.com", "info@skillba.org"}:
@@ -98,19 +102,15 @@ def _is_franchise_manager(user: dict) -> bool:
     role_id = str(user.get("role_id") or "")
     if role_id in {"8741cb57-bbae-4cb1-9241-c90a9b54cd6d", "9891080a-1b08-4a84-a447-1fb34e58bf1b"}:
         return True
+    mgr_fields = (role, role_name, designation)
     if (
-        "gp_manager" in role
-        or "gp manager" in role
-        or "growth partner manager" in role
-        or "gp manager" in designation
-        or "growth partner manager" in designation
-        or any(k in role for k in ("franchise", "growth_partner", "center_partner", "partner"))
+        any("gp_manager" in f or "gp manager" in f or "growth partner manager" in f for f in mgr_fields)
+        or any(k in f for f in (role, role_name) for k in ("franchise", "growth_partner", "center_partner", "partner"))
         or any(k in designation for k in ("franchise", "growth partner", "partner"))
         or (user.get("user_type") or "").lower() in ("franchise", "partner", "growth_partner")
     ):
         return True
-    perms = user.get("permissions") or []
-    if "franchise_crm" in perms:
+    if has_permission(user, "franchise_crm"):
         return True
     return False
 
@@ -121,28 +121,42 @@ def _is_admin(user: dict) -> bool:
 
 
 def _has_telecalling_access(user: dict) -> bool:
-    """Check if user has access to telecalling (Admins, Managers, Business Executives, Telecallers)."""
+    """Check if user has access to telecalling (Admins, Managers, Telecallers, BDEs, Sales, School RMs)."""
     if not user:
         return False
     if _is_admin(user):
         return True
-    role = (user.get("role") or "").lower()
-    designation = (user.get("designation") or "").lower()
-    perms = user.get("permissions") or []
-    if "telecalling" in perms:
+    if has_permission(user, "telecalling") or has_school_permission(user) or is_relationship_manager(user):
         return True
+    if user.get("is_telecaller"):
+        return True
+    role = (user.get("role") or "").lower()
+    role_name = (user.get("role_name") or "").lower()
+    designation = (user.get("designation") or "").lower()
+    department = (user.get("department") or "").lower()
     role_id = str(user.get("role_id") or "")
     if role_id in {"f766100b-ab00-4562-9243-c2d1ede00605"}:  # Business Development Executive role_id
         return True
-    if any(k in role for k in ("business_development_executive", "bde", "executive", "telecaller", "sales")):
-        return True
-    if any(k in designation for k in ("business development", "bde", "executive", "telecaller")):
-        return True
-    return False
+    role_keywords = (
+        "business_development_executive", "business development", "bde",
+        "executive", "telecaller", "telecalling", "sales",
+    )
+    return any(k in field for field in (role, role_name, designation, department) for k in role_keywords)
 
 
 def _uid(user: dict) -> Optional[str]:
-    return user.get("id") or user.get("user_id")
+    return user.get("id") or user.get("user_id") or user.get("email")
+
+
+def _matches_user_field(row: dict, fields: tuple, idents: set) -> bool:
+    """Return True if any field on row matches any user identifier (id, user_id, email)."""
+    if not row or not idents:
+        return False
+    for f in fields:
+        val = str(row.get(f) or "").strip()
+        if val and (val in idents or val.lower() in idents):
+            return True
+    return False
 
 
 async def _log_activity(contact_id: str, user: dict, event: str) -> None:
@@ -531,6 +545,9 @@ async def import_contacts(
             "extra_fields":      extra_fields,
             "imported_by":       _uid(user),
             "imported_by_name":  user.get("name") or user.get("email"),
+            "created_by":        _uid(user),
+            "created_by_name":   user.get("name") or user.get("email"),
+            "assigned_by":       _uid(user) if assignee else None,
             "created_at":        _now(),
             "updated_at":        _now(),
         })
@@ -548,6 +565,7 @@ async def import_contacts(
             "row_count":       inserted,
             "extra_columns":   [label for _, label in extra_columns],
             "created_by":      _uid(user),
+            "imported_by":     _uid(user),
             "created_by_name": user.get("name") or user.get("email"),
             "created_at":      _now(),
             "updated_at":      _now(),
@@ -567,14 +585,13 @@ async def import_contacts(
 @router.get("/telecalling/batches")
 async def list_batches(user: dict = Depends(get_current_user)):
     """List every import batch — the UI renders one tab per batch."""
-    curr_uid = str(_uid(user) or "")
+    idents = list(get_user_identifiers(user))
     if not _is_admin(user):
         # Non-admins see batches that contain rows assigned to them or created/imported by them.
-        my_batches = await db.telecalling_contacts.distinct(
-            "batch_id", {"$or": [{"assigned_to": curr_uid}, {"imported_by": curr_uid}]}
-        )
+        owner_q = {"$or": [{"assigned_to": {"$in": idents}}, {"imported_by": {"$in": idents}}, {"created_by": {"$in": idents}}]}
+        my_batches = await db.telecalling_contacts.distinct("batch_id", owner_q)
         cursor = db.telecalling_batches.find(
-            {"$or": [{"id": {"$in": my_batches}}, {"created_by": curr_uid}, {"imported_by": curr_uid}]},
+            {"$or": [{"id": {"$in": my_batches}}, {"created_by": {"$in": idents}}, {"imported_by": {"$in": idents}}]},
             {"_id": 0}
         ).sort("created_at", -1)
     else:
@@ -587,7 +604,7 @@ async def list_batches(user: dict = Depends(get_current_user)):
         else:
             b["contact_count"] = await db.telecalling_contacts.count_documents({
                 "batch_id": b["id"],
-                "$or": [{"assigned_to": curr_uid}, {"imported_by": curr_uid}]
+                "$or": [{"assigned_to": {"$in": idents}}, {"imported_by": {"$in": idents}}, {"created_by": {"$in": idents}}]
             })
         items.append(b)
     return {"items": items, "count": len(items)}
@@ -599,10 +616,10 @@ class BatchPatch(BaseModel):
 
 @router.patch("/telecalling/batches/{batch_id}")
 async def rename_batch(batch_id: str, patch: BatchPatch, user: dict = Depends(get_current_user)):
-    curr_uid = str(_uid(user) or "")
+    idents = get_user_identifiers(user)
     if not _is_admin(user):
         batch = await db.telecalling_batches.find_one({"id": batch_id}, {"_id": 0, "id": 1, "created_by": 1, "imported_by": 1})
-        if not batch or (batch.get("created_by") != curr_uid and batch.get("imported_by") != curr_uid):
+        if not batch or not _matches_user_field(batch, ("created_by", "imported_by"), idents):
             raise HTTPException(status_code=403, detail="Only admins or batch owners can rename batches")
     new_name = patch.name.strip()
     await db.telecalling_batches.update_one(
@@ -619,19 +636,20 @@ async def rename_batch(batch_id: str, patch: BatchPatch, user: dict = Depends(ge
 @router.delete("/telecalling/batches/{batch_id}")
 async def delete_batch(batch_id: str, user: dict = Depends(get_current_user)):
     """Deletes the batch AND every contact that came in through it."""
-    curr_uid = str(_uid(user) or "")
+    idents = get_user_identifiers(user)
+    ident_list = list(idents)
     if _is_admin(user):
         contacts_res = await db.telecalling_contacts.delete_many({"batch_id": batch_id})
         await db.telecalling_batches.delete_one({"id": batch_id})
         return {"ok": True, "deleted_contacts": contacts_res.deleted_count}
 
     batch = await db.telecalling_batches.find_one({"id": batch_id}, {"_id": 0, "id": 1, "created_by": 1, "imported_by": 1})
-    if not batch or (batch.get("created_by") != curr_uid and batch.get("imported_by") != curr_uid):
+    if not batch or not _matches_user_field(batch, ("created_by", "imported_by"), idents):
         raise HTTPException(status_code=403, detail="You can only delete your own imported batches")
 
     contacts_res = await db.telecalling_contacts.delete_many({
         "batch_id": batch_id,
-        "$or": [{"assigned_to": curr_uid}, {"imported_by": curr_uid}]
+        "$or": [{"assigned_to": {"$in": ident_list}}, {"imported_by": {"$in": ident_list}}, {"created_by": {"$in": ident_list}}]
     })
     await db.telecalling_batches.delete_one({"id": batch_id})
     return {"ok": True, "deleted_contacts": contacts_res.deleted_count}
@@ -652,7 +670,7 @@ async def bulk_delete_contacts(payload: BulkIds, user: dict = Depends(get_curren
     if not payload.ids:
         return {"ok": True, "deleted": 0}
 
-    curr_uid = str(_uid(user) or "")
+    ident_list = list(get_user_identifiers(user))
     if _is_admin(user):
         res = await db.telecalling_contacts.delete_many({"id": {"$in": payload.ids}})
     else:
@@ -660,9 +678,9 @@ async def bulk_delete_contacts(payload: BulkIds, user: dict = Depends(get_curren
         res = await db.telecalling_contacts.delete_many({
             "id": {"$in": payload.ids},
             "$or": [
-                {"assigned_to": curr_uid},
-                {"imported_by": curr_uid},
-                {"created_by": curr_uid},
+                {"assigned_to": {"$in": ident_list}},
+                {"imported_by": {"$in": ident_list}},
+                {"created_by": {"$in": ident_list}},
             ]
         })
     return {"ok": True, "deleted": res.deleted_count}
@@ -722,16 +740,21 @@ async def bulk_assign_contacts(payload: BulkAssign, user: dict = Depends(get_cur
 @router.post("/telecalling/contacts")
 async def create_contact(payload: ContactCreate, user: dict = Depends(get_current_user)):
     """Create a single B2B calling contact / client row directly (no spreadsheet upload needed)."""
+    if not _has_telecalling_access(user):
+        raise HTTPException(status_code=403, detail="Telecalling access required")
+
     clean_phone = re.sub(r"[^\d+]", "", payload.phone or "").strip()
     if not clean_phone:
         raise HTTPException(status_code=400, detail="Valid phone number is required")
 
+    curr_uid = _uid(user)
+    curr_uname = user.get("name") or user.get("email")
     assigned_to = payload.assigned_to
     assigned_to_name = None
 
     if not _is_admin(user):
-        assigned_to = _uid(user)
-        assigned_to_name = user.get("name") or user.get("email")
+        assigned_to = curr_uid
+        assigned_to_name = curr_uname
     elif assigned_to:
         target = await db.users.find_one({"id": assigned_to}, {"_id": 0, "id": 1, "name": 1, "email": 1})
         if not target:
@@ -751,7 +774,8 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
                 "id": batch_id,
                 "name": batch_name,
                 "created_at": _now(),
-                "created_by": _uid(user),
+                "created_by": curr_uid,
+                "imported_by": curr_uid,
             })
 
     call_type = (payload.call_type or "b2b").strip().lower()
@@ -792,7 +816,11 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
         "batch_name": batch_name,
         "assigned_to": assigned_to,
         "assigned_to_name": assigned_to_name,
-        "franchise_manager_id": _uid(user) if (_is_franchise_manager(user) or call_type == "franchise") else None,
+        "assigned_by": curr_uid if assigned_to else None,
+        "created_by": curr_uid,
+        "created_by_name": curr_uname,
+        "imported_by": curr_uid,
+        "franchise_manager_id": curr_uid if (_is_franchise_manager(user) or call_type == "franchise") else None,
         "extra_fields": payload.extra_fields or {},
         "created_at": _now(),
         "updated_at": _now(),
@@ -976,7 +1004,7 @@ def _build_telecalling_base_scope(
 ) -> List[dict]:
     """Build role-scoped Mongo filter clauses shared by contact list and calendar queries."""
     base_scope: List[dict] = []
-    curr_uid = str(_uid(user) or "")
+    ident_list = list(get_user_identifiers(user))
 
     if _is_super_admin(user):
         if assigned_to and assigned_to != "all":
@@ -984,10 +1012,11 @@ def _build_telecalling_base_scope(
     elif _is_franchise_manager(user):
         fm_filter = {
             "$or": [
-                {"assigned_to": curr_uid},
-                {"assigned_by": curr_uid},
-                {"imported_by": curr_uid},
-                {"franchise_manager_id": curr_uid},
+                {"assigned_to": {"$in": ident_list}},
+                {"assigned_by": {"$in": ident_list}},
+                {"imported_by": {"$in": ident_list}},
+                {"created_by": {"$in": ident_list}},
+                {"franchise_manager_id": {"$in": ident_list}},
             ]
         }
         if assigned_to and assigned_to != "all":
@@ -1002,9 +1031,9 @@ def _build_telecalling_base_scope(
     else:
         base_scope.append({
             "$or": [
-                {"assigned_to": curr_uid},
-                {"imported_by": curr_uid},
-                {"created_by": curr_uid},
+                {"assigned_to": {"$in": ident_list}},
+                {"imported_by": {"$in": ident_list}},
+                {"created_by": {"$in": ident_list}},
             ]
         })
 
@@ -1091,13 +1120,15 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
         raise HTTPException(status_code=404, detail="Contact not found")
 
     curr_uid = str(_uid(user) or "")
+    idents = get_user_identifiers(user)
     if not _is_super_admin(user):
-        is_owner = row.get("assigned_to") == curr_uid
+        if not _has_telecalling_access(user):
+            raise HTTPException(status_code=403, detail="Telecalling access required")
+        is_owner = _matches_user_field(row, ("assigned_to", "created_by", "imported_by", "assigned_by"), idents)
         is_lead_manager = _is_franchise_manager(user) and (
-            row.get("assigned_by") == curr_uid or
-            row.get("imported_by") == curr_uid or
-            row.get("franchise_manager_id") == curr_uid or
-            row.get("call_type") == "franchise"
+            _matches_user_field(row, ("assigned_by", "imported_by", "created_by", "franchise_manager_id"), idents)
+            or row.get("call_type") == "franchise"
+            or not row.get("assigned_to")
         )
         if not (is_owner or is_lead_manager):
             raise HTTPException(status_code=403, detail="Not authorized to edit this contact")
@@ -1182,9 +1213,10 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
                     "meeting_mode":  changes.get("meeting_mode") or row.get("meeting_mode"),
                     "meeting_link":  changes.get("meeting_link") or row.get("meeting_link"),
                     "meeting_address": changes.get("meeting_address") or row.get("meeting_address"),
-                    "assigned_to":   row.get("assigned_to"),
-                    "assigned_to_name": row.get("assigned_to_name"),
+                    "assigned_to":   row.get("assigned_to") or _uid(user),
+                    "assigned_to_name": row.get("assigned_to_name") or user.get("name") or user.get("email"),
                     "added_by":      _uid(user),
+                    "created_by":    user.get("email") or _uid(user),
                     "created_at":    _now(),
                     "updated_at":    _now(),
                 }
@@ -1394,13 +1426,9 @@ async def delete_contact(contact_id: str, user: dict = Depends(get_current_user)
     if not row:
         raise HTTPException(status_code=404, detail="Contact not found")
 
-    curr_uid = str(_uid(user) or "")
+    idents = get_user_identifiers(user)
     is_admin = _is_admin(user)
-    is_owner = (
-        row.get("assigned_to") == curr_uid or
-        row.get("imported_by") == curr_uid or
-        row.get("created_by") == curr_uid
-    )
+    is_owner = _matches_user_field(row, ("assigned_to", "imported_by", "created_by"), idents)
 
     if not (is_admin or is_owner):
         raise HTTPException(status_code=403, detail="You can only delete your own contacts")

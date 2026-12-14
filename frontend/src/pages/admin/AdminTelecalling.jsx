@@ -83,14 +83,9 @@ const isAdminOrManagerUser = (user) => {
   if ((user?.name || '').toLowerCase().includes('komal')) return true;
   const roleId = String(user?.role_id || '');
   if (roleId === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' || roleId === '9891080a-1b08-4a84-a447-1fb34e58bf1b') return true;
+  const roleName = (user?.role_name || '').toLowerCase();
   const designation = (user?.designation || '').toLowerCase();
-  if (
-    role.includes('gp_manager') ||
-    role.includes('gp manager') ||
-    role.includes('growth partner manager') ||
-    designation.includes('gp manager') ||
-    designation.includes('growth partner manager')
-  ) return true;
+  if ([role, roleName, designation].some(f => f.includes('gp_manager') || f.includes('gp manager') || f.includes('growth partner manager'))) return true;
   return false;
 };
 
@@ -1794,7 +1789,7 @@ export default function AdminTelecalling() {
       await fetchClient.delete(`${API}/telecalling/contacts/${id}`, { headers: getAuthHeaders() });
       setContacts(cs => cs.filter(c => c.id !== id));
       loadCallers();
-    } catch { toast.error('Delete failed'); }
+    } catch (e) { toast.error(e?.response?.data?.detail || 'Delete failed'); }
   };
 
   const kpis = useMemo(() => {

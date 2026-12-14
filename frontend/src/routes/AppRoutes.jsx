@@ -218,13 +218,23 @@ export const ProtectedRoute = ({ children, permission = null }) => {
         ? children
         : <Navigate to="/admin/future-skills" replace />;
     }
+    const roleLower = (user?.role || '').toLowerCase();
+    const roleNameLower = (user?.role_name || '').toLowerCase();
+    const desigLower = (user?.designation || '').toLowerCase();
     const isGPManager = user?.role === 'growth_partner_manager' || 
                         user?.role_id === '8741cb57-bbae-4cb1-9241-c90a9b54cd6d' ||
                         user?.role_id === '9891080a-1b08-4a84-a447-1fb34e58bf1b' ||
                         ['growth@oll.co', 'parul.mittal1311@gmail.com', 'info@skillba.org'].includes((user?.email || '').toLowerCase()) ||
                         (user?.username || '').toLowerCase() === 'komalmulay' ||
-                        (user?.name || '').toLowerCase().includes('komal');
+                        (user?.name || '').toLowerCase().includes('komal') ||
+                        [roleLower, roleNameLower, desigLower].some(f => f.includes('gp_manager') || f.includes('gp manager') || f.includes('growth partner manager'));
     if (isGPManager && ['telecalling', 'franchise_crm', 'growth_partners'].includes(permission)) {
+      return children;
+    }
+    const isRelationshipManager = [roleLower, roleNameLower, desigLower].some(
+      f => f.includes('relationship manager') || f.includes('relationship_manager') || f.includes('school rm') || f.includes('school_rm')
+    );
+    if (isRelationshipManager && ['schools', 'telecalling'].includes(permission)) {
       return children;
     }
     const perms = user?.permissions || [];
