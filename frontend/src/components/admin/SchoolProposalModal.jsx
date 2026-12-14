@@ -48,6 +48,9 @@ export default function SchoolProposalModal({
 
   const [previewBlobUrl, setPreviewBlobUrl] = useState('');
   const previewUrlRef = useRef('');
+  const previewAbortRef = useRef(null);
+  const previewBlobCacheRef = useRef(new Map());
+  const [previewMeta, setPreviewMeta] = useState({ mode: 'fast', totalPages: 0 });
   const [loadingPdfPreview, setLoadingPdfPreview] = useState(false);
   const [pdfPreviewError, setPdfPreviewError] = useState('');
 
@@ -70,23 +73,56 @@ export default function SchoolProposalModal({
   const [loadingEmailPreview, setLoadingEmailPreview] = useState(false);
 
   const revokePreviewUrl = () => {
+    if (previewAbortRef.current) {
+      previewAbortRef.current.abort();
+      previewAbortRef.current = null;
+    }
+    previewBlobCacheRef.current.forEach((entry) => {
+      if (entry?.url) URL.revokeObjectURL(entry.url);
+    });
+    previewBlobCacheRef.current.clear();
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = '';
     }
     setPreviewBlobUrl('');
+    setPreviewMeta({ mode: 'fast', totalPages: 0 });
   };
 
   useEffect(() => {
     return () => {
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+      }
+      previewBlobCacheRef.current.forEach((entry) => {
+        if (entry?.url) URL.revokeObjectURL(entry.url);
+      });
+      previewBlobCacheRef.current.clear();
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
       }
     };
   }, []);
 
-  const fetchPdfPreview = async (schoolObj, brochureId, nameVal, dateVal) => {
+  const fetchPdfPreview = async (schoolObj, brochureId, nameVal, dateVal, mode = 'fast') => {
     if (!schoolObj?.id || !brochureId) return;
+    const cacheKey = `${schoolObj.id}|${brochureId}|${(nameVal || '').trim()}|${(dateVal || '').trim()}|${mode}`;
+    const cached = previewBlobCacheRef.current.get(cacheKey);
+    if (cached?.url) {
+      previewUrlRef.current = cached.url;
+      setPreviewBlobUrl(cached.url);
+      setPreviewMeta({ mode: cached.mode, totalPages: cached.totalPages });
+      setPdfPreviewError('');
+      setLoadingPdfPreview(false);
+      return;
+    }
+
+    if (previewAbortRef.current) {
+      previewAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+
     setLoadingPdfPreview(true);
     setPdfPreviewError('');
     try {
@@ -95,27 +131,36 @@ export default function SchoolProposalModal({
         {
           school_name_override: nameVal,
           date_override: dateVal,
+          preview_mode: mode,
         },
         {
           headers: getAuthHeaders(),
           responseType: 'blob',
           timeout: 120000,
+          signal: controller.signal,
         }
       );
+      if (controller.signal.aborted) return;
+      const totalPages = Number(res.headers?.['x-total-pages'] || res.headers?.['X-Total-Pages'] || 0);
+      const actualMode = (res.headers?.['x-preview-mode'] || res.headers?.['X-Preview-Mode'] || mode).toLowerCase();
       const blob = new Blob([res.data], { type: 'application/pdf' });
       const nextUrl = URL.createObjectURL(blob);
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
+      previewBlobCacheRef.current.set(cacheKey, { url: nextUrl, mode: actualMode, totalPages });
       previewUrlRef.current = nextUrl;
       setPreviewBlobUrl(nextUrl);
+      setPreviewMeta({ mode: actualMode, totalPages });
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return;
+      }
       const msg =
         err?.response?.data?.detail ||
         'Failed to render PDF preview (make sure the PDF file is uploaded on the AWS server)';
       setPdfPreviewError(typeof msg === 'string' ? msg : 'Failed to render PDF preview');
     } finally {
-      setLoadingPdfPreview(false);
+      if (previewAbortRef.current === controller) {
+        setLoadingPdfPreview(false);
+      }
     }
   };
 
@@ -195,10 +240,19 @@ export default function SchoolProposalModal({
           null;
         setActivePreviewId(firstPreview);
 
-        await refreshEmailPreview(school, picked, initialTo, '', initName, initDate);
-        if (firstPreview) {
-          await fetchPdfPreview(school, firstPreview, initName, initDate);
+        // Use server-bundled email preview to avoid an extra blocking round-trip before PDF preview
+        const initPreview = res.data?.initial_email_preview;
+        if (initPreview?.subject) setSubject(initPreview.subject);
+        if (initPreview?.html) setBodyHtml(initPreview.html);
+
+        const tasks = [];
+        if (!initPreview?.html) {
+          tasks.push(refreshEmailPreview(school, picked, initialTo, '', initName, initDate));
         }
+        if (firstPreview) {
+          tasks.push(fetchPdfPreview(school, firstPreview, initName, initDate, 'fast'));
+        }
+        await Promise.all(tasks);
       } catch (err) {
         toast?.error(err?.response?.data?.detail || 'Failed to load offering proposal PDFs');
       } finally {
@@ -246,14 +300,16 @@ export default function SchoolProposalModal({
 
   const handleSelectForPreview = (id) => {
     setActivePreviewId(id);
-    fetchPdfPreview(school, id, pdfSchoolName, pdfDate);
+    fetchPdfPreview(school, id, pdfSchoolName, pdfDate, 'fast');
   };
 
-  const handleApplyAndRefreshPreview = async () => {
-    await refreshEmailPreview(school, selectedIds, toEmail, customMessage, pdfSchoolName, pdfDate);
+  const handleApplyAndRefreshPreview = async (mode = 'fast') => {
+    const safeMode = mode === 'full' ? 'full' : 'fast';
+    const tasks = [refreshEmailPreview(school, selectedIds, toEmail, customMessage, pdfSchoolName, pdfDate)];
     if (activePreviewId) {
-      await fetchPdfPreview(school, activePreviewId, pdfSchoolName, pdfDate);
+      tasks.push(fetchPdfPreview(school, activePreviewId, pdfSchoolName, pdfDate, safeMode));
     }
+    await Promise.all(tasks);
   };
 
   const handleSendMail = async () => {
@@ -499,7 +555,7 @@ export default function SchoolProposalModal({
 
                   <Button
                     type="button"
-                    onClick={handleApplyAndRefreshPreview}
+                    onClick={() => handleApplyAndRefreshPreview(previewMeta.mode)}
                     disabled={loadingPdfPreview || !activePreviewId}
                     className="w-full bg-amber-500 hover:bg-amber-600 text-white"
                     size="sm"
@@ -611,18 +667,37 @@ export default function SchoolProposalModal({
                 <span className="text-xs font-semibold text-slate-800 truncate">
                   Live PDF Preview: {activeBrochure?.label || 'Select an offering PDF'}
                 </span>
+                {previewMeta.mode === 'fast' && previewMeta.totalPages > 3 && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium shrink-0">
+                    Fast Preview · Full {previewMeta.totalPages}p sent on Mail
+                  </span>
+                )}
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleApplyAndRefreshPreview}
-                disabled={loadingPdfPreview || !activePreviewId}
-                className="h-7 text-xs shrink-0"
-              >
-                <RefreshCw className={`w-3 h-3 mr-1 ${loadingPdfPreview ? 'animate-spin' : ''}`} />
-                Refresh Preview
-              </Button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {previewMeta.mode === 'fast' && previewMeta.totalPages > 3 && activePreviewId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fetchPdfPreview(school, activePreviewId, pdfSchoolName, pdfDate, 'full')}
+                    disabled={loadingPdfPreview}
+                    className="h-7 text-xs border-amber-300 text-amber-800 hover:bg-amber-50"
+                  >
+                    Load All {previewMeta.totalPages} Pages
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleApplyAndRefreshPreview(previewMeta.mode)}
+                  disabled={loadingPdfPreview || !activePreviewId}
+                  className="h-7 text-xs shrink-0"
+                >
+                  <RefreshCw className={`w-3 h-3 mr-1 ${loadingPdfPreview ? 'animate-spin' : ''}`} />
+                  Refresh Preview
+                </Button>
+              </div>
             </div>
 
             <div className="flex-1 min-h-0 p-3 relative">

@@ -9,17 +9,19 @@ School CRM Offering Brochures — In-Place Personalization & Email Delivery
 """
 import asyncio
 import base64
+from collections import OrderedDict
 import hashlib
 import hmac
 import io
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import resend
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -785,6 +787,31 @@ def _wrap_and_fit_text(
     return lines[:max_lines], min_size
 
 
+_CLEAN_TEMPLATE_CACHE: "OrderedDict[Tuple[str, str, int], Tuple[bytes, int]]" = OrderedDict()
+_RESULT_PDF_CACHE: "OrderedDict[Tuple[str, int, str, str, str], Tuple[bytes, str, int]]" = OrderedDict()
+_PDF_CACHE_LOCK = threading.Lock()
+_CLEAN_CACHE_MAX_BYTES = 120 * 1024 * 1024
+_RESULT_CACHE_MAX_BYTES = 120 * 1024 * 1024
+
+
+def _lru_get(cache: OrderedDict, key):
+    with _PDF_CACHE_LOCK:
+        val = cache.get(key)
+        if val is not None:
+            cache.move_to_end(key)
+        return val
+
+
+def _lru_put(cache: OrderedDict, key, val, max_bytes: int, size_fn) -> None:
+    with _PDF_CACHE_LOCK:
+        cache[key] = val
+        cache.move_to_end(key)
+        total = sum(size_fn(v) for v in cache.values())
+        while len(cache) > 1 and total > max_bytes:
+            _, evicted = cache.popitem(last=False)
+            total -= size_fn(evicted)
+
+
 def _page_outer_scale(page) -> float:
     """Detect Canva's outer page scale (typically ~0.24 on 595.5pt pages)."""
     try:
@@ -874,7 +901,7 @@ def _strip_placeholder_in_page_xobjects(
                 return m.group(0)
 
             new_txt = re.sub(
-                r"([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+cm(.*?)(BT.*?ET)",
+                r"([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+cm((?:(?!\s+cm\b).){0,350}?)(BT(?:(?!\bET\b).){0,2000}?ET)",
                 _repl_cm_bt,
                 stream_txt,
                 flags=re.S,
@@ -892,7 +919,7 @@ def _strip_placeholder_in_page_xobjects(
                 return m.group(0)
 
             new_txt = re.sub(
-                r"([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+cm(.*?)(/([A-Za-z0-9_.-]+)\s+Do)",
+                r"([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+cm((?:(?!\s+cm\b).){0,350}?)(/([A-Za-z0-9_.-]+)\s+Do)",
                 _repl_cm_do,
                 new_txt,
                 flags=re.S,
@@ -965,42 +992,52 @@ def _build_overlay_pdf(
     return buf.getvalue()
 
 
-def generate_personalized_brochure_pdf(
+def _get_clean_template_bytes(
     brochure_id: str,
-    school_name: str,
-    date_str: Optional[str] = None,
-) -> tuple[bytes, str]:
-    """Replace the school name and date directly inside the requested brochure PDF.
-
-    Returns `(pdf_bytes, safe_download_filename)`.
+    template_path: Path,
+    stamps: List[Dict[str, Any]],
+) -> Tuple[bytes, int]:
+    """Return pre-stripped template bytes (old placeholders removed & stamped /Contents detached)
+    and total page count, cached in RAM and on disk by template mtime so expensive regex/stream
+    stripping runs at most ONCE per brochure file version.
     """
-    spec = BROCHURE_BY_ID.get(brochure_id)
-    if not spec:
-        raise ValueError(f"Unknown brochure_id: {brochure_id}")
-
-    template_path = _resolve_brochure_path(spec)
-    if not template_path:
-        raise FileNotFoundError(f"Brochure file not found on server: {spec['filename']}")
-
-    clean_school = (school_name or "Your School").strip()
-    formatted_date = (date_str or "").strip() or _ordinal_date()
-
-    stamps = _stamps_for_file(spec, template_path)
-    safe_school_slug = re.sub(r"[^A-Za-z0-9]+", "_", clean_school).strip("_")[:40] or "School"
-    out_filename = f"{spec['download_prefix']}_{safe_school_slug}.pdf"
+    mtime_ns = template_path.stat().st_mtime_ns
+    cache_key = (brochure_id, template_path.name, mtime_ns)
+    cached = _lru_get(_CLEAN_TEMPLATE_CACHE, cache_key)
+    if cached is not None:
+        return cached
 
     if not stamps:
-        return template_path.read_bytes(), out_filename
+        raw_bytes = template_path.read_bytes()
+        try:
+            total_pages = len(PdfReader(io.BytesIO(raw_bytes)).pages)
+        except Exception:
+            total_pages = 0
+        val = (raw_bytes, total_pages)
+        _lru_put(_CLEAN_TEMPLATE_CACHE, cache_key, val, _CLEAN_CACHE_MAX_BYTES, lambda v: len(v[0]))
+        return val
+
+    clean_cache_dir = GENERATED_PROPOSALS_DIR / ".clean_cache"
+    clean_cache_file = clean_cache_dir / f"{brochure_id}_{mtime_ns}.pdf"
+    if clean_cache_file.exists():
+        try:
+            clean_bytes = clean_cache_file.read_bytes()
+            total_pages = len(PdfReader(io.BytesIO(clean_bytes)).pages)
+            val = (clean_bytes, total_pages)
+            _lru_put(_CLEAN_TEMPLATE_CACHE, cache_key, val, _CLEAN_CACHE_MAX_BYTES, lambda v: len(v[0]))
+            return val
+        except Exception:
+            pass
 
     writer = PdfWriter(clone_from=str(template_path))
+    total_pages = len(writer.pages)
 
     stamps_by_page: Dict[int, List[Dict[str, Any]]] = {}
     for st in stamps:
         stamps_by_page.setdefault(int(st["page"]), []).append(st)
 
-    # Detach /Contents on every page we plan to stamp BEFORE merge_page()
-    for page_idx in stamps_by_page:
-        if page_idx >= len(writer.pages):
+    for page_idx, page_stamps in stamps_by_page.items():
+        if page_idx >= total_pages:
             continue
         page = writer.pages[page_idx]
         raw_contents = page.raw_get("/Contents")
@@ -1013,15 +1050,127 @@ def generate_personalized_brochure_pdf(
             fresh_stream = DecodedStreamObject()
             fresh_stream.set_data(raw_bytes)
             page[NameObject("/Contents")] = writer._add_object(fresh_stream)
+        _strip_placeholder_in_page_xobjects(writer, page, page_stamps)
 
+    out_buf = io.BytesIO()
+    writer.write(out_buf)
+    clean_bytes = out_buf.getvalue()
+
+    try:
+        clean_cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = clean_cache_file.with_suffix(".tmp")
+        tmp_path.write_bytes(clean_bytes)
+        tmp_path.replace(clean_cache_file)
+    except Exception as exc:
+        logger.debug("Clean cache disk write skipped: %s", exc)
+
+    val = (clean_bytes, total_pages)
+    _lru_put(_CLEAN_TEMPLATE_CACHE, cache_key, val, _CLEAN_CACHE_MAX_BYTES, lambda v: len(v[0]))
+    return val
+
+
+def generate_personalized_brochure_pdf(
+    brochure_id: str,
+    school_name: str,
+    date_str: Optional[str] = None,
+    preview_mode: str = "full",
+) -> tuple[bytes, str]:
+    """Replace the school name and date directly inside the requested brochure PDF.
+
+    When ``preview_mode == "fast"``, returns only the cover & personalized pages for
+    near-instant modal live preview; ``"full"`` returns all pages for email / full view.
+    """
+    pdf_bytes, out_filename, _ = generate_personalized_brochure_pdf_with_meta(
+        brochure_id=brochure_id,
+        school_name=school_name,
+        date_str=date_str,
+        preview_mode=preview_mode,
+    )
+    return pdf_bytes, out_filename
+
+
+def generate_personalized_brochure_pdf_with_meta(
+    brochure_id: str,
+    school_name: str,
+    date_str: Optional[str] = None,
+    preview_mode: str = "full",
+) -> Tuple[bytes, str, int]:
+    """Cached personalized brochure PDF builder returning ``(pdf_bytes, filename, total_pages)``."""
+    spec = BROCHURE_BY_ID.get(brochure_id)
+    if not spec:
+        raise ValueError(f"Unknown brochure_id: {brochure_id}")
+
+    template_path = _resolve_brochure_path(spec)
+    if not template_path:
+        raise FileNotFoundError(f"Brochure file not found on server: {spec['filename']}")
+
+    mtime_ns = template_path.stat().st_mtime_ns
+    clean_school = (school_name or "Your School").strip()
+    formatted_date = (date_str or "").strip() or _ordinal_date()
+    mode_norm = "fast" if preview_mode == "fast" else "full"
+
+    result_key = (brochure_id, mtime_ns, clean_school, formatted_date, mode_norm)
+    cached_res = _lru_get(_RESULT_PDF_CACHE, result_key)
+    if cached_res is not None:
+        return cached_res
+
+    stamps = _stamps_for_file(spec, template_path)
+    safe_school_slug = re.sub(r"[^A-Za-z0-9]+", "_", clean_school).strip("_")[:40] or "School"
+    out_filename = f"{spec['download_prefix']}_{safe_school_slug}.pdf"
+
+    clean_bytes, total_pages = _get_clean_template_bytes(brochure_id, template_path, stamps)
+
+    stamps_by_page: Dict[int, List[Dict[str, Any]]] = {}
+    for st in stamps:
+        stamps_by_page.setdefault(int(st["page"]), []).append(st)
+
+    # Fast preview: include only cover + personalized pages so live preview loads in <1s
+    selected_indices: Optional[List[int]] = None
+    if mode_norm == "fast" and total_pages > 3:
+        keep = {0, 1} | {idx for idx in stamps_by_page if 0 <= idx < total_pages}
+        selected_indices = sorted(keep)
+
+    if selected_indices is not None:
+        clean_reader = PdfReader(io.BytesIO(clean_bytes))
+        writer = PdfWriter()
+        writer.append(clean_reader, pages=selected_indices)
+        idx_map = {orig: pos for pos, orig in enumerate(selected_indices)}
+        target_stamps = {idx_map[k]: v for k, v in stamps_by_page.items() if k in idx_map}
+    else:
+        if not stamps:
+            res_val = (clean_bytes, out_filename, total_pages)
+            _lru_put(_RESULT_PDF_CACHE, result_key, res_val, _RESULT_CACHE_MAX_BYTES, lambda v: len(v[0]))
+            return res_val
+        # Fast C-native stamping via PyMuPDF when installed; falls back cleanly to pypdf
+        try:
+            import pymupdf  # type: ignore
+            doc = pymupdf.open(stream=clean_bytes, filetype="pdf")
+            for page_idx, page_stamps in stamps_by_page.items():
+                if page_idx >= len(doc):
+                    continue
+                mpage = doc[page_idx]
+                overlay_bytes = _build_overlay_pdf(
+                    float(mpage.rect.width), float(mpage.rect.height),
+                    page_stamps, clean_school, formatted_date,
+                )
+                overlay_doc = pymupdf.open(stream=overlay_bytes, filetype="pdf")
+                mpage.show_pdf_page(mpage.rect, overlay_doc, 0)
+                overlay_doc.close()
+            out_bytes = doc.tobytes(garbage=0, deflate=False)
+            doc.close()
+            res_val = (out_bytes, out_filename, total_pages)
+            _lru_put(_RESULT_PDF_CACHE, result_key, res_val, _RESULT_CACHE_MAX_BYTES, lambda v: len(v[0]))
+            return res_val
+        except Exception:
+            writer = PdfWriter(clone_from=io.BytesIO(clean_bytes))
+            target_stamps = stamps_by_page
+
+    # Stamp overlays using pypdf
     overlay_readers: List[PdfReader] = []
-    for page_idx, page_stamps in stamps_by_page.items():
+    for page_idx, page_stamps in target_stamps.items():
         if page_idx >= len(writer.pages):
             continue
         page = writer.pages[page_idx]
-        # Cleanly erase any old hardcoded school name / date placeholders at those positions
-        _strip_placeholder_in_page_xobjects(writer, page, page_stamps)
-
         page_w = float(page.mediabox.width)
         page_h = float(page.mediabox.height)
         overlay_bytes = _build_overlay_pdf(
@@ -1034,7 +1183,11 @@ def generate_personalized_brochure_pdf(
     out_buf = io.BytesIO()
     writer.write(out_buf)
     del overlay_readers
-    return out_buf.getvalue(), out_filename
+    out_bytes = out_buf.getvalue()
+
+    res_val = (out_bytes, out_filename, total_pages)
+    _lru_put(_RESULT_PDF_CACHE, result_key, res_val, _RESULT_CACHE_MAX_BYTES, lambda v: len(v[0]))
+    return res_val
 
 
 def _sign_proposal_file(file_id: str, exp: int) -> str:
@@ -1195,19 +1348,67 @@ async def list_brochure_offerings(user: dict = Depends(get_current_user)):
 
 @router.get("/schools/{school_id}/brochures/resolve")
 async def resolve_school_brochures(school_id: str, user: dict = Depends(get_current_user)):
-    """Resolve the brochure IDs matching a school lead's selected offerings."""
+    """Resolve the brochure IDs matching a school lead's selected offerings and pre-build email preview."""
     school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
     selected = extract_school_offerings(school)
     matched_ids = resolve_brochure_ids_for_offerings(selected)
+    catalog = _catalog_summary()
+
+    # Pre-build initial email preview in the same response to save a sequential round-trip
+    available_set = {b["id"] for b in catalog if b.get("available")}
+    picked = [bid for bid in matched_ids if bid in available_set] or list(matched_ids)
+    brochure_labels = [BROCHURE_BY_ID[bid]["label"] for bid in picked if bid in BROCHURE_BY_ID]
+    school_name = (school.get("school_name") or school.get("name") or "").strip()
+    short_programs = ", ".join(brochure_labels[:2]) + (
+        f" (+{len(brochure_labels) - 2} more)" if len(brochure_labels) > 2 else ""
+    )
+    default_subject = (
+        f"OLL Program Proposal for {school_name} — {short_programs}"
+        if brochure_labels
+        else f"OLL Program Proposal for {school_name}"
+    )
+    estimated_mb = sum(
+        (next((b.get("size_mb", 0.0) for b in catalog if b["id"] == bid), 0.0))
+        for bid in picked
+    )
+    will_use_links = estimated_mb > (MAX_TOTAL_ATTACHMENT_BYTES / (1024 * 1024))
+    preview_links = (
+        [
+            {
+                "label": BROCHURE_BY_ID[bid]["label"],
+                "filename": f"{BROCHURE_BY_ID[bid]['download_prefix']}.pdf",
+                "size_mb": next((b.get("size_mb", 0.0) for b in catalog if b["id"] == bid), 0.0),
+                "url": "#aws-proposal-download-link",
+            }
+            for bid in picked if bid in BROCHURE_BY_ID
+        ]
+        if will_use_links
+        else None
+    )
+    initial_html = _build_brochure_email_html(
+        contact_name=(school.get("contact_name") or "").strip(),
+        school_name=school_name or "your school",
+        brochure_labels=brochure_labels or ["OLL Skill Education Programs"],
+        sender_name=user.get("name") or "OLL Team",
+        custom_message="",
+        download_links=preview_links,
+    )
+
     return {
         "school_id": school_id,
-        "school_name": school.get("school_name", ""),
+        "school_name": school_name,
         "selected_offerings": selected,
         "matched_brochure_ids": matched_ids,
-        "brochures": _catalog_summary(),
+        "brochures": catalog,
+        "initial_email_preview": {
+            "subject": default_subject,
+            "html": initial_html,
+            "estimated_size_mb": round(estimated_mb, 2),
+            "delivery_method": "aws_link" if will_use_links else "attachment",
+        },
     }
 
 
@@ -1217,6 +1418,7 @@ async def preview_personalized_brochure(
     brochure_id: str,
     school_name_override: Optional[str] = Query(default=None),
     date_override: Optional[str] = Query(default=None),
+    preview_mode: str = Query(default="full"),
     user: dict = Depends(get_current_user),
 ):
     """Stream a live personalized brochure PDF with the school name & date edited inside."""
@@ -1226,11 +1428,12 @@ async def preview_personalized_brochure(
 
     target_name = (school_name_override or school.get("school_name") or "Your School").strip()
     try:
-        pdf_bytes, out_filename = await asyncio.to_thread(
-            generate_personalized_brochure_pdf,
+        pdf_bytes, out_filename, total_pages = await asyncio.to_thread(
+            generate_personalized_brochure_pdf_with_meta,
             brochure_id,
             target_name,
             date_override,
+            preview_mode,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1245,7 +1448,10 @@ async def preview_personalized_brochure(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="{out_filename}"',
-            "Cache-Control": "no-store",
+            "Cache-Control": "private, max-age=300",
+            "X-Total-Pages": str(total_pages),
+            "X-Preview-Mode": "fast" if preview_mode == "fast" and total_pages > 3 else "full",
+            "Access-Control-Expose-Headers": "X-Total-Pages, X-Preview-Mode",
         },
     )
 
@@ -1264,13 +1470,15 @@ async def preview_editable_brochure_post(
 
     target_name = (data.get("school_name_override") or school.get("school_name") or "Your School").strip()
     date_override = (data.get("date_override") or "").strip() or None
+    preview_mode = (data.get("preview_mode") or "fast").strip().lower()
 
     try:
-        pdf_bytes, out_filename = await asyncio.to_thread(
-            generate_personalized_brochure_pdf,
+        pdf_bytes, out_filename, total_pages = await asyncio.to_thread(
+            generate_personalized_brochure_pdf_with_meta,
             brochure_id,
             target_name,
             date_override,
+            preview_mode,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1285,7 +1493,10 @@ async def preview_editable_brochure_post(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="{out_filename}"',
-            "Cache-Control": "no-store",
+            "Cache-Control": "private, max-age=300",
+            "X-Total-Pages": str(total_pages),
+            "X-Preview-Mode": "fast" if preview_mode == "fast" and total_pages > 3 else "full",
+            "Access-Control-Expose-Headers": "X-Total-Pages, X-Preview-Mode",
         },
     )
 
@@ -1437,24 +1648,28 @@ async def send_brochure_email(
         )
     resend.api_key = api_key
 
-    # Generate all personalized proposal PDFs off the event loop
+    # Generate all personalized proposal PDFs concurrently off the event loop
+    async def _gen_one(bid: str):
+        pdf_bytes, out_filename, _ = await asyncio.to_thread(
+            generate_personalized_brochure_pdf_with_meta,
+            bid,
+            school_name,
+            date_override,
+            "full",
+        )
+        return bid, pdf_bytes, out_filename
+
+    try:
+        gen_results = await asyncio.gather(*[_gen_one(bid) for bid in brochure_ids])
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.exception("Failed generating brochure(s) for school %s", school_id)
+        raise HTTPException(status_code=500, detail=f"Failed preparing brochure(s): {e}")
+
     generated_pdfs: List[Dict[str, Any]] = []
     total_raw_bytes = 0
-
-    for bid in brochure_ids:
-        try:
-            pdf_bytes, out_filename = await asyncio.to_thread(
-                generate_personalized_brochure_pdf,
-                bid,
-                school_name,
-                date_override,
-            )
-        except FileNotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-        except Exception as e:
-            logger.exception("Failed generating brochure %s for school %s", bid, school_id)
-            raise HTTPException(status_code=500, detail=f"Failed preparing brochure '{bid}': {e}")
-
+    for bid, pdf_bytes, out_filename in gen_results:
         total_raw_bytes += len(pdf_bytes)
         generated_pdfs.append({
             "id": bid,
