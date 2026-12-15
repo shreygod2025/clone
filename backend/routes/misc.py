@@ -2478,6 +2478,7 @@ import re as _re
 _TRUSTED = [
     r'res\.cloudinary\.com',
     r'[^.]+\.emergent\.host',
+    r'vendor-panel-6kjc\.onrender\.com',
 ]
 
 

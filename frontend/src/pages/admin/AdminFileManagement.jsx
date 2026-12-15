@@ -32,7 +32,7 @@ const resolveHubRedirectUrl = (rawUrl) => {
   if (!rawUrl) return '';
   const url = String(rawUrl).trim();
   const jwt = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
-  if (/res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url)) {
+  if (/res\.cloudinary\.com|[^.]+\.emergent\.host|vendor-panel-6kjc\.onrender\.com/i.test(url)) {
     const normalized = normalizeVendorUrl(url);
     return `${API}/proxy/file?url=${encodeURIComponent(normalized)}${jwt ? `&token=${encodeURIComponent(jwt)}` : ''}`;
   }
@@ -476,7 +476,57 @@ export default function AdminFileManagement() {
     }
     if (item.type === 'link') {
       if (item.is_virtual_hub && item.external_url) {
-        window.open(resolveHubRedirectUrl(item.external_url), '_blank', 'noopener,noreferrer');
+        const rawUrl = String(item.external_url).trim();
+        const customInvMatch = rawUrl.match(/^\/api\/file-management\/hub\/custom-invoice\/([^/?#]+)/);
+        if (customInvMatch) {
+          const invoiceId = customInvMatch[1];
+          const win = window.open('', '_blank');
+          if (win) {
+            try {
+              win.opener = null;
+              win.document.title = item.name || 'Loading Invoice PDF';
+              win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;color:#334155;">Loading invoice PDF…</p>';
+            } catch {
+              // ignore cross-context doc access issues
+            }
+          }
+          try {
+            let pdfRes;
+            try {
+              pdfRes = await fetchClient.get(`${API}/file-management/hub/custom-invoice/${invoiceId}`, {
+                headers: getAuthHeaders(),
+                responseType: 'blob',
+                skipCache: true,
+                timeout: 60000,
+              });
+            } catch (hubErr) {
+              if (hubErr?.response?.status === 404) {
+                pdfRes = await fetchClient.get(`${API}/admin/custom-invoices/${invoiceId}/pdf`, {
+                  headers: getAuthHeaders(),
+                  responseType: 'blob',
+                  skipCache: true,
+                  timeout: 60000,
+                });
+              } else {
+                throw hubErr;
+              }
+            }
+            const pdfBlob = new Blob([pdfRes.data], { type: 'application/pdf' });
+            const blobUrl = URL.createObjectURL(pdfBlob);
+            if (win) {
+              win.location.replace(blobUrl);
+            } else {
+              window.open(blobUrl, '_blank', 'noopener,noreferrer');
+            }
+          } catch (err) {
+            if (win) {
+              try { win.close(); } catch {}
+            }
+            toast.error(err?.response?.data?.detail || 'Could not load invoice PDF');
+          }
+          return;
+        }
+        window.open(resolveHubRedirectUrl(rawUrl), '_blank', 'noopener,noreferrer');
         return;
       }
       try {

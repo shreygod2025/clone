@@ -28,7 +28,7 @@ const normalizeVendorUrl = (url) => {
     .replace(OLD, VENDOR_HOST);
 };
 
-const needsFileProxy = (url) => /res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url || '');
+const needsFileProxy = (url) => /res\.cloudinary\.com|[^.]+\.emergent\.host|vendor-panel-6kjc\.onrender\.com/i.test(url || '');
 
 const resolveExpenseFileUrl = (url) => {
   if (!url) return '';
