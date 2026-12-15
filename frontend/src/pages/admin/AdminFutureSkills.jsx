@@ -144,9 +144,11 @@ const AdminFutureSkills = () => {
   const [sortKey, setSortKey] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  // Client-side column filters (source/centre) — driven by SheetFilterTh headers.
+  // Client-side column filters (source/centre/batch/plan/payMonth) — driven by SheetFilterTh headers.
   const [sourceFilter, setSourceFilter] = useState('');
   const [centerNameFilter, setCenterNameFilter] = useState('');
+  const [colFilters, setColFilters] = useState({ centerBatch: '', center: '', plan: '', payMonth: '' });
+  const setColFilter = (key, val) => setColFilters(prev => ({ ...prev, [key]: val }));
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25); // 25 | 50 | 100 | 'all'
   const fileInputRef = useRef(null);
@@ -232,7 +234,7 @@ const AdminFutureSkills = () => {
 
   // Client-side sort A→Z / date range applied on top of the fetched rows.
   // Different tabs use different name fields, so we cover all common ones.
-  const filteredRows = useMemo(() => {
+  const sortedBaseRows = useMemo(() => {
     let out = applySortFilter(rows, sortKey, dateFrom, dateTo, {
       nameFields: ['child_name', 'student_name', 'name', 'parent_name'],
       dateFields: ['created_at', 'trial_date', 'payment_date', 'renewal_date', 'due_date'],
@@ -241,15 +243,42 @@ const AdminFutureSkills = () => {
     if (duplicatesOnly) {
       out = out.filter(r => r.is_duplicate);
     }
-    if (sourceFilter) {
-      out = out.filter(r => (r.source || '') === sourceFilter);
+    return out;
+  }, [rows, sortKey, dateFrom, dateTo, duplicatesOnly]);
+
+  const filteredRows = useMemo(() => {
+    let out = sortedBaseRows;
+    if (tab === 'leads') {
+      if (sourceFilter) {
+        out = out.filter(r => (r.source || '') === sourceFilter);
+      }
+      if (centerNameFilter) {
+        const centerId = centersForFilter.find(c => c.name === centerNameFilter)?.id;
+        out = out.filter(r => (r.center_id || '') === centerId || centerNameFilter === (r.preferred_center || r.center_name || ''));
+      }
     }
-    if (centerNameFilter) {
-      const centerId = centersForFilter.find(c => c.name === centerNameFilter)?.id;
-      out = out.filter(r => (r.center_id || '') === centerId || centerNameFilter === (r.preferred_center || r.center_name || ''));
+    if (tab === 'trials' && colFilters.centerBatch) {
+      out = out.filter(r => {
+        const cname = centersForFilter.find(c => c.id === r.center_id)?.name || r.preferred_center || '';
+        const b = batchesForFilter.find(x => x.id === r.batch_id);
+        const binfo = b ? `${b.name} · ${(b.days || []).join('/')}` : (r.batch_label || '');
+        const label = [cname, binfo].filter(Boolean).join(' · ');
+        return label === colFilters.centerBatch;
+      });
+    }
+    if (tab === 'customers' || tab === 'renewals') {
+      if (colFilters.center) {
+        out = out.filter(r => (centersForFilter.find(c => c.id === r.center_id)?.name || r.preferred_center || '') === colFilters.center);
+      }
+      if (colFilters.plan) {
+        out = out.filter(r => (r.plan_label || '') === colFilters.plan);
+      }
+    }
+    if (tab === 'customers' && colFilters.payMonth) {
+      out = out.filter(r => (r.payment_month || (r.payment_date || '').slice(0, 7)) === colFilters.payMonth);
     }
     return out;
-  }, [rows, sortKey, dateFrom, dateTo, duplicatesOnly, sourceFilter, centerNameFilter, centersForFilter]);
+  }, [sortedBaseRows, tab, sourceFilter, centerNameFilter, colFilters, centersForFilter, batchesForFilter]);
 
   const totalFiltered = filteredRows.length;
   const isAll = pageSize === 'all';
@@ -269,6 +298,7 @@ const AdminFutureSkills = () => {
     setDateTo('');
     setSourceFilter('');
     setCenterNameFilter('');
+    setColFilters({ centerBatch: '', center: '', plan: '', payMonth: '' });
     setDuplicatesOnly(false);
     setPage(1);
   }, [tab, statusFilter]);
@@ -276,7 +306,7 @@ const AdminFutureSkills = () => {
   // Reset page whenever search or other filters change
   useEffect(() => {
     setPage(1);
-  }, [search, centerFilter, assigneeFilter, renewalBucket, sortKey, dateFrom, dateTo, sourceFilter, centerNameFilter, pageSize]);
+  }, [search, centerFilter, assigneeFilter, renewalBucket, sortKey, dateFrom, dateTo, sourceFilter, centerNameFilter, colFilters, pageSize]);
 
   // Clear bulk-selection whenever the underlying tab or filters change.
   useEffect(() => { setSelectedIds(new Set()); }, [tab, statusFilter, search, centerFilter, renewalBucket]);
@@ -720,7 +750,7 @@ const AdminFutureSkills = () => {
                   </div>
                 </div>
               )}
-              {tab === 'leads'     && <LeadsTable rows={paginatedRows} allRows={filteredRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
+              {tab === 'leads'     && <LeadsTable rows={paginatedRows} allRows={sortedBaseRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
                 selectedIds={selectedIds} onToggleSelect={toggleLeadSelection} onToggleSelectAll={toggleSelectAllLeads}
                 onSaveNotes={handleInlineNotesSave}
                 onUpdateStatus={handleUpdateLeadStatus}
@@ -737,9 +767,10 @@ const AdminFutureSkills = () => {
                 if (action === 'mark-lost')  setModal({ type: 'lost', entity: r, entityType: 'lead' });
                 if (action === 'delete')     setModal({ type: 'delete', entity: r, entityType: 'lead' });
               }} />}
-              {tab === 'trials'    && <TrialsTable rows={paginatedRows} allRows={filteredRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
+              {tab === 'trials'    && <TrialsTable rows={paginatedRows} allRows={sortedBaseRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
                 onSaveNotes={handleInlineNotesSaveTrial}
                 sortKey={sortKey} onSortChange={setSortKey}
+                centerBatchFilter={colFilters.centerBatch} onCenterBatchFilterChange={(v) => setColFilter('centerBatch', v)}
                 onAction={async (action, r) => {
                 if (action === 'convert')      setModal({ type: 'convert-trial', trial: r });
                 if (action === 'reschedule')   setModal({ type: 'reschedule', trial: r });
@@ -763,18 +794,23 @@ const AdminFutureSkills = () => {
                   } catch (e) { toast.error(e.response?.data?.detail || 'Failed'); }
                 }
               }} />}
-              {tab === 'customers' && <CustomersTable rows={paginatedRows} allRows={filteredRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
+              {tab === 'customers' && <CustomersTable rows={paginatedRows} allRows={sortedBaseRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
                 onSaveNotes={handleInlineNotesSaveCustomer}
                 sortKey={sortKey} onSortChange={setSortKey}
+                centerFilter={colFilters.center} onCenterFilterChange={(v) => setColFilter('center', v)}
+                planFilter={colFilters.plan} onPlanFilterChange={(v) => setColFilter('plan', v)}
+                payMonthFilter={colFilters.payMonth} onPayMonthFilterChange={(v) => setColFilter('payMonth', v)}
                 onAction={(action, r) => {
                 if (action === 'renew')      setModal({ type: 'renew', customer: r });
                 if (action === 'notes')      setModal({ type: 'notes', entity: r, entityType: 'customer' });
                 if (action === 'mark-lost')  setModal({ type: 'lost', entity: r, entityType: 'customer' });
                 if (action === 'delete')     setModal({ type: 'delete', entity: r, entityType: 'customer' });
               }} />}
-              {tab === 'renewals'  && <RenewalsTable  rows={paginatedRows} allRows={filteredRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
+              {tab === 'renewals'  && <RenewalsTable  rows={paginatedRows} allRows={sortedBaseRows} pageOffset={pageOffset} onOpen={setSelected} centers={centersForFilter} batches={batchesForFilter}
                 onSaveNotes={handleInlineNotesSaveCustomer}
                 sortKey={sortKey} onSortChange={setSortKey}
+                centerFilter={colFilters.center} onCenterFilterChange={(v) => setColFilter('center', v)}
+                planFilter={colFilters.plan} onPlanFilterChange={(v) => setColFilter('plan', v)}
                 onAction={(action, r) => {
                 if (action === 'renew')        setModal({ type: 'renew', customer: r });
                 if (action === 'followup')     setModal({ type: 'followup', entity: r, entityType: 'customer' });
@@ -1271,16 +1307,14 @@ const LeadsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, ce
 // Statuses that have an auto-tint in ExcelSheet (kept in sync with STATUS_TINT there).
 const STATUS_TINT_KNOWN = ['new', 'followup', 'no_answer', 'interested'];
 
-const TrialsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, centers = [], batches = [], onSaveNotes, sortKey, onSortChange }) => {
+const TrialsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, centers = [], batches = [], onSaveNotes, sortKey, onSortChange, centerBatchFilter = '', onCenterBatchFilterChange = () => {} }) => {
   const centerName = (cid) => centers.find(c => c.id === cid)?.name || '';
   const batchInfo = (bid, fallback) => {
     const b = batches.find(x => x.id === bid);
     if (b) return `${b.name} · ${(b.days || []).join('/')}`;
     return fallback || '';
   };
-  // Column-level filter (Centre + Batch). Applied client-side so the
-  // filter menu can be hosted directly on the header, Excel-style.
-  const [centerBatchFilter, setCenterBatchFilter] = useState('');
+  // Column-level filter (Centre + Batch). Filtering is applied in parent before pagination.
   const centerBatchOptions = useMemo(() => {
     const seen = new Map();
     (allRows || rows).forEach(r => {
@@ -1292,16 +1326,6 @@ const TrialsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, c
     });
     return Array.from(seen.entries()).sort().map(([v, c]) => ({ value: v, label: v, count: c }));
   }, [allRows, rows, centers, batches]);
-  const visibleRows = useMemo(() => {
-    if (!centerBatchFilter) return rows;
-    return rows.filter(r => {
-      const label = [
-        centerName(r.center_id) || r.preferred_center || '',
-        batchInfo(r.batch_id, r.batch_label) || '',
-      ].filter(Boolean).join(' · ');
-      return label === centerBatchFilter;
-    });
-  }, [rows, centerBatchFilter, centers, batches]);
   return (
     <SheetTable testId="trials-sheet">
       <thead>
@@ -1314,7 +1338,7 @@ const TrialsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, c
             label="Centre · Batch"
             options={centerBatchOptions}
             selected={centerBatchFilter}
-            onChange={setCenterBatchFilter}
+            onChange={onCenterBatchFilterChange}
             testId="filter-trial-center-batch"
           />
           <SheetSortTh label="Scheduled" sortKey="scheduled" currentSort={sortKey} onSort={onSortChange} />
@@ -1325,7 +1349,7 @@ const TrialsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, c
         </tr>
       </thead>
       <tbody>
-        {visibleRows.map((r, idx) => (
+        {rows.map((r, idx) => (
           <tr key={r.id}
             className={`${rowTintClass(r.crm_status)} ${!STATUS_TINT_KNOWN.includes(r.crm_status) && idx % 2 === 1 ? 'bg-slate-50/40' : ''} hover:bg-blue-50/50`}
             data-testid={`row-${r.trial_ref}`}>
@@ -1465,11 +1489,10 @@ const AttendanceCell = ({ trial, onAction }) => {
   );
 };
 
-const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, centers = [], batches = [], onSaveNotes, sortKey, onSortChange }) => {
+const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, centers = [], batches = [], onSaveNotes, sortKey, onSortChange, centerFilter = '', onCenterFilterChange = () => {}, planFilter = '', onPlanFilterChange = () => {}, payMonthFilter = '', onPayMonthFilterChange = () => {} }) => {
   const centerName = (cid) => centers.find(c => c.id === cid)?.name || '';
   const batchName  = (bid) => batches.find(x => x.id === bid)?.name || '';
-  // Column-level Centre filter — shows unique centre names from loaded rows.
-  const [centerFilter, setCenterFilter] = useState('');
+  // Column-level Centre/Plan/PaymentMonth options (filtering is applied in parent before pagination).
   const centerOptions = useMemo(() => {
     const seen = new Map();
     (allRows || rows).forEach(r => {
@@ -1479,13 +1502,11 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
     return Array.from(seen.entries()).sort().map(([v, c]) => ({ value: v, label: v, count: c }));
   }, [allRows, rows, centers]);
   // Plan filter — Monthly / Half-yearly / Yearly (uses plan_label saved on the sub).
-  const [planFilter, setPlanFilter] = useState('');
   const planOptions = useMemo(() => {
     const seen = new Map();
     (allRows || rows).forEach(r => { const v = r.plan_label || ''; if (v) seen.set(v, (seen.get(v) || 0) + 1); });
     return Array.from(seen.entries()).sort().map(([v, c]) => ({ value: v, label: v, count: c }));
   }, [allRows, rows]);
-  const [payMonthFilter, setPayMonthFilter] = useState('');
   const payMonthOptions = useMemo(() => {
     const seen = new Map();
     (allRows || rows).forEach(r => {
@@ -1494,14 +1515,6 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
     });
     return Array.from(seen.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(([v, c]) => ({ value: v, label: fmtMonth(v), count: c }));
   }, [allRows, rows]);
-  const visibleRows = useMemo(() => {
-    return rows.filter(r => {
-      if (centerFilter && (centerName(r.center_id) || r.preferred_center || '') !== centerFilter) return false;
-      if (planFilter && (r.plan_label || '') !== planFilter) return false;
-      if (payMonthFilter && (r.payment_month || (r.payment_date || '').slice(0, 7)) !== payMonthFilter) return false;
-      return true;
-    });
-  }, [rows, centerFilter, planFilter, payMonthFilter, centers]);
   return (
     <SheetTable testId="customers-sheet">
       <thead>
@@ -1513,14 +1526,14 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
             label="Centre · Batch"
             options={centerOptions}
             selected={centerFilter}
-            onChange={setCenterFilter}
+            onChange={onCenterFilterChange}
             testId="filter-customer-center"
           />
           <SheetFilterTh
             label="Plan"
             options={planOptions}
             selected={planFilter}
-            onChange={setPlanFilter}
+            onChange={onPlanFilterChange}
             testId="filter-customer-plan"
           />
           <SheetTh>Amount Paid</SheetTh>
@@ -1529,7 +1542,7 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
             label="Payment Month"
             options={payMonthOptions}
             selected={payMonthFilter}
-            onChange={setPayMonthFilter}
+            onChange={onPayMonthFilterChange}
             testId="filter-customer-paymonth"
           />
           <SheetSortTh label="Renewal Date" sortKey="renewal" currentSort={sortKey} onSort={onSortChange} />
@@ -1539,7 +1552,7 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
         </tr>
       </thead>
       <tbody>
-        {visibleRows.map((r, idx) => (
+        {rows.map((r, idx) => (
           <tr key={r.id}
             className={`${idx % 2 === 1 ? 'bg-slate-50/40' : ''} hover:bg-blue-50/50`}
             data-testid={`row-${r.subscription_ref}`}>
@@ -1600,11 +1613,10 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
   );
 };
 
-const RenewalsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, centers = [], batches = [], onSaveNotes, sortKey, onSortChange }) => {
+const RenewalsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, centers = [], batches = [], onSaveNotes, sortKey, onSortChange, centerFilter = '', onCenterFilterChange = () => {}, planFilter = '', onPlanFilterChange = () => {} }) => {
   const centerName = (cid) => centers.find(c => c.id === cid)?.name || '';
   const batchName  = (bid) => batches.find(x => x.id === bid)?.name || '';
-  // Column-level filters — Centre + Plan (client-side).
-  const [centerFilter, setCenterFilter] = useState('');
+  // Column-level filters — Centre + Plan (filtering is applied in parent before pagination).
   const centerOptions = useMemo(() => {
     const seen = new Map();
     (allRows || rows).forEach(r => {
@@ -1613,17 +1625,11 @@ const RenewalsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction,
     });
     return Array.from(seen.entries()).sort().map(([v, c]) => ({ value: v, label: v, count: c }));
   }, [allRows, rows, centers]);
-  const [planFilter, setPlanFilter] = useState('');
   const planOptions = useMemo(() => {
     const seen = new Map();
     (allRows || rows).forEach(r => { const v = r.plan_label || ''; if (v) seen.set(v, (seen.get(v) || 0) + 1); });
     return Array.from(seen.entries()).sort().map(([v, c]) => ({ value: v, label: v, count: c }));
   }, [allRows, rows]);
-  const visibleRows = useMemo(() => rows.filter(r => {
-    if (centerFilter && (centerName(r.center_id) || r.preferred_center || '') !== centerFilter) return false;
-    if (planFilter && (r.plan_label || '') !== planFilter) return false;
-    return true;
-  }), [rows, centerFilter, planFilter, centers]);
   return (
     <SheetTable testId="renewals-sheet">
       <thead>
@@ -1635,14 +1641,14 @@ const RenewalsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction,
             label="Centre · Batch"
             options={centerOptions}
             selected={centerFilter}
-            onChange={setCenterFilter}
+            onChange={onCenterFilterChange}
             testId="filter-renewal-center"
           />
           <SheetFilterTh
             label="Plan"
             options={planOptions}
             selected={planFilter}
-            onChange={setPlanFilter}
+            onChange={onPlanFilterChange}
             testId="filter-renewal-plan"
           />
           <SheetSortTh label="Renewal" sortKey="renewal" currentSort={sortKey} onSort={onSortChange} />
@@ -1653,7 +1659,7 @@ const RenewalsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction,
         </tr>
       </thead>
       <tbody>
-        {visibleRows.map((r, idx) => (
+        {rows.map((r, idx) => (
           <tr key={r.id}
             className={`${r.renewal_bucket === 'overdue' ? 'bg-rose-50/40' : (idx % 2 === 1 ? 'bg-slate-50/40' : '')} hover:bg-blue-50/50`}
             data-testid={`row-${r.subscription_ref}`}>
