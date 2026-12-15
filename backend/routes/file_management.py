@@ -349,19 +349,55 @@ def _uid(user: dict) -> str:
     return str(user.get("id") or user.get("_id") or "")
 
 
+def _is_dummy_actor(user: Optional[dict]) -> bool:
+    """Return True if the acting user is a dummy/test account that must not pollute File Management logs."""
+    if not user:
+        return False
+    if user.get("is_dummy") is True or user.get("is_test") is True:
+        return True
+    email = (user.get("email") or user.get("user_email") or "").strip().lower()
+    name = (user.get("name") or user.get("user_name") or "").strip().lower()
+    username = (user.get("username") or "").strip().lower()
+    if email == "dummy@oll.co" or email.endswith(("@test.com", "@example.com", "@example.org", "@dummy.com")):
+        return True
+    local = email.split("@")[0] if "@" in email else email
+    if local.startswith("dummy") or username.startswith("dummy") or "dummy" in email:
+        return True
+    if name == "dummy" or name.startswith("dummy ") or "dummy" in name.split():
+        return True
+    return False
+
+
 def _direct_access(item: dict, user: dict) -> Optional[str]:
-    """Return direct access level ('write' | 'read' | None) for a single item."""
+    """Return direct access level ('write' | 'read' | None) for a single item across user & role permissions."""
     uid = _uid(user)
     email = (user.get("email") or "").strip().lower()
+    u_role_id = str(user.get("role_id") or "").strip()
+    u_role_name = (user.get("role_name") or "").strip().lower()
+    u_role = (user.get("role") or "").strip().lower()
     if item.get("owner_id") == uid:
         return "write"
+    best: Optional[str] = None
     for perm in item.get("permissions") or []:
-        p_uid = str(perm.get("user_id") or "")
-        p_email = (perm.get("user_email") or "").strip().lower()
-        if (uid and p_uid == uid) or (email and p_email == email):
+        ptype = (perm.get("target_type") or ("role" if perm.get("role_id") and not perm.get("user_id") else "user")).lower()
+        matched = False
+        if ptype == "role":
+            p_rid = str(perm.get("role_id") or "").strip()
+            p_rname = (perm.get("role_name") or "").strip().lower()
+            matched = bool(
+                (u_role_id and p_rid == u_role_id)
+                or (p_rname and p_rname in (u_role_name, u_role))
+            )
+        else:
+            p_uid = str(perm.get("user_id") or "")
+            p_email = (perm.get("user_email") or "").strip().lower()
+            matched = bool((uid and p_uid == uid) or (email and p_email == email))
+        if matched:
             lvl = (perm.get("access") or "read").lower()
-            return "write" if lvl in ("write", "edit") else "read"
-    return None
+            if lvl in ("write", "edit"):
+                return "write"
+            best = "read"
+    return best
 
 
 async def _effective_access(item: dict, user: dict) -> Optional[str]:
@@ -405,6 +441,8 @@ async def _log_file_event(
     details: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Persist every read/write operation into MongoDB (`db.file_management_logs`)."""
+    if _is_dummy_actor(user):
+        return
     uid = _uid(user)
     clean_details = details or {}
     now = datetime.now(timezone.utc)
@@ -490,9 +528,12 @@ class UpdateItemRequest(BaseModel):
 
 
 class PermissionEntry(BaseModel):
-    user_id: str
+    target_type: str = "user"  # "user" | "role"
+    user_id: Optional[str] = ""
     user_name: Optional[str] = ""
     user_email: Optional[str] = ""
+    role_id: Optional[str] = ""
+    role_name: Optional[str] = ""
     access: str = "read"  # "read" | "write"
 
 
@@ -528,6 +569,26 @@ HUB_EXPENSES_ID = "__hub__expenses"
 HUB_PROPOSALS_ID = "__hub__proposals"
 HUB_BROCHURES_ID = "__hub__brochures"
 
+HUB_PERM_STATE_ID = "file_management_hub_permissions"
+
+_HUB_FOLDER_META = {
+    HUB_ROOT_ID: ("Central Documents Hub", None, "Invoices, Proposals & Brochures"),
+    HUB_INV_EXP_ID: ("Invoices & Expenses", HUB_ROOT_ID, "Invoices, Orders & PO Bills"),
+    HUB_INVOICES_ID: ("Invoices & Orders", HUB_INV_EXP_ID, "School, Custom & Project Invoices"),
+    HUB_EXPENSES_ID: ("Expenses & PO Bills", HUB_INV_EXP_ID, "Cloudinary & Server Bills"),
+    HUB_PROPOSALS_ID: ("Proposals & MOUs", HUB_ROOT_ID, "School Proposals & MOUs"),
+    HUB_BROCHURES_ID: ("Brochures", HUB_ROOT_ID, "EC2 & Public Brochures"),
+}
+
+_HUB_CHILDREN = {
+    HUB_ROOT_ID: [HUB_INV_EXP_ID, HUB_PROPOSALS_ID, HUB_BROCHURES_ID],
+    HUB_INV_EXP_ID: [HUB_INVOICES_ID, HUB_EXPENSES_ID],
+    HUB_INVOICES_ID: [],
+    HUB_EXPENSES_ID: [],
+    HUB_PROPOSALS_ID: [],
+    HUB_BROCHURES_ID: [],
+}
+
 _HUB_BREADCRUMBS = {
     HUB_ROOT_ID: [{"id": HUB_ROOT_ID, "name": "Central Documents Hub"}],
     HUB_INV_EXP_ID: [
@@ -553,6 +614,36 @@ _HUB_BREADCRUMBS = {
         {"id": HUB_BROCHURES_ID, "name": "Brochures"},
     ],
 }
+
+
+async def _load_hub_permissions_map() -> Dict[str, List[dict]]:
+    doc = await db.system_state.find_one({"id": HUB_PERM_STATE_ID}, {"_id": 0, "folders": 1})
+    return dict((doc or {}).get("folders") or {})
+
+
+def _has_direct_hub_access(folder_id: str, user: dict, perms_map: Dict[str, List[dict]]) -> bool:
+    perms = perms_map.get(folder_id) or []
+    return _direct_access({"owner_id": "system_hub", "permissions": perms}, user) is not None
+
+
+def _has_hub_folder_access(folder_id: str, user: dict, perms_map: Dict[str, List[dict]]) -> bool:
+    if _is_admin(user):
+        return True
+    curr: Optional[str] = folder_id
+    visited = set()
+    while curr and curr not in visited:
+        visited.add(curr)
+        if _has_direct_hub_access(curr, user, perms_map):
+            return True
+        meta = _HUB_FOLDER_META.get(curr)
+        curr = meta[1] if meta else None
+    return False
+
+
+def _can_browse_hub_node(folder_id: str, user: dict, perms_map: Dict[str, List[dict]]) -> bool:
+    if _has_hub_folder_access(folder_id, user, perms_map):
+        return True
+    return any(_can_browse_hub_node(cid, user, perms_map) for cid in _HUB_CHILDREN.get(folder_id, []))
 
 
 def _is_valid_redirect_url(url: Any) -> bool:
@@ -581,7 +672,14 @@ def _origin_source_label(url: str) -> str:
     return "External Link"
 
 
-def _make_hub_folder(fid: str, name: str, parent_id: Optional[str], subtitle: str = "") -> dict:
+def _make_hub_folder(
+    fid: str,
+    name: str,
+    parent_id: Optional[str],
+    subtitle: str = "",
+    permissions: Optional[List[dict]] = None,
+    can_manage_access: bool = False,
+) -> dict:
     now_iso = datetime.now(timezone.utc).isoformat()
     return {
         "id": fid,
@@ -589,12 +687,12 @@ def _make_hub_folder(fid: str, name: str, parent_id: Optional[str], subtitle: st
         "type": "folder",
         "parent_id": parent_id,
         "owner_id": "system_hub",
-        "owner_name": subtitle or "Admin Central Hub",
-        "permissions": [],
+        "owner_name": subtitle or "Central Documents Hub",
+        "permissions": permissions or [],
         "storage_backend": "redirect_hub",
         "is_virtual_hub": True,
         "can_edit": False,
-        "can_manage_access": False,
+        "can_manage_access": can_manage_access,
         "effective_access": "read",
         "created_at": now_iso,
         "updated_at": now_iso,
@@ -842,17 +940,30 @@ async def _gather_hub_brochures() -> List[dict]:
     return items
 
 
-async def _list_hub_items(folder_id: str, search: Optional[str] = None) -> List[dict]:
-    if folder_id == HUB_ROOT_ID:
+async def _list_hub_items(
+    folder_id: str,
+    user: dict,
+    perms_map: Dict[str, List[dict]],
+    search: Optional[str] = None,
+) -> List[dict]:
+    admin = _is_admin(user)
+
+    def _build_folder(fid: str) -> dict:
+        name, parent, subtitle = _HUB_FOLDER_META[fid]
+        return _make_hub_folder(
+            fid,
+            name,
+            parent,
+            subtitle,
+            permissions=perms_map.get(fid, []),
+            can_manage_access=admin,
+        )
+
+    if folder_id in (HUB_ROOT_ID, HUB_INV_EXP_ID):
         items = [
-            _make_hub_folder(HUB_INV_EXP_ID, "Invoices & Expenses", HUB_ROOT_ID, "Invoices, Orders & PO Bills"),
-            _make_hub_folder(HUB_PROPOSALS_ID, "Proposals & MOUs", HUB_ROOT_ID, "School Proposals & MOUs"),
-            _make_hub_folder(HUB_BROCHURES_ID, "Brochures", HUB_ROOT_ID, "EC2 & Public Brochures"),
-        ]
-    elif folder_id == HUB_INV_EXP_ID:
-        items = [
-            _make_hub_folder(HUB_INVOICES_ID, "Invoices & Orders", HUB_INV_EXP_ID, "School, Custom & Project Invoices"),
-            _make_hub_folder(HUB_EXPENSES_ID, "Expenses & PO Bills", HUB_INV_EXP_ID, "Cloudinary & Server Bills"),
+            _build_folder(cid)
+            for cid in _HUB_CHILDREN[folder_id]
+            if _can_browse_hub_node(cid, user, perms_map)
         ]
     elif folder_id == HUB_INVOICES_ID:
         items = await _gather_hub_invoices()
@@ -874,7 +985,8 @@ async def _list_hub_items(folder_id: str, search: Optional[str] = None) -> List[
     return items
 
 
-async def _require_admin_from_header_or_query(
+async def _require_hub_access_from_header_or_query(
+    folder_id: str,
     token: Optional[str] = None,
     authorization: Optional[str] = None,
 ) -> dict:
@@ -887,7 +999,9 @@ async def _require_admin_from_header_or_query(
         raise HTTPException(status_code=401, detail="Not authenticated")
     user = await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=raw))
     if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin access required")
+        perms_map = await _load_hub_permissions_map()
+        if not _has_hub_folder_access(folder_id, user, perms_map):
+            raise HTTPException(status_code=403, detail="Access required for this Central Hub folder")
     return user
 
 
@@ -897,8 +1011,8 @@ async def open_hub_brochure(
     token: Optional[str] = Query(default=None),
     authorization: Optional[str] = Header(default=None),
 ):
-    """Admin-only redirect/stream for EC2 offering brochures (no R2 duplication)."""
-    await _require_admin_from_header_or_query(token, authorization)
+    """Redirect/stream for EC2 offering brochures (Admins + permitted users/roles, no R2 duplication)."""
+    await _require_hub_access_from_header_or_query(HUB_BROCHURES_ID, token, authorization)
     from routes.school_brochures import BROCHURE_BY_ID, _resolve_brochure_path
 
     spec = BROCHURE_BY_ID.get(brochure_id)
@@ -920,8 +1034,8 @@ async def open_hub_custom_invoice(
     token: Optional[str] = Query(default=None),
     authorization: Optional[str] = Header(default=None),
 ):
-    """Admin-only inline PDF stream for Custom Invoices."""
-    await _require_admin_from_header_or_query(token, authorization)
+    """Inline PDF stream for Custom Invoices (Admins + permitted users/roles)."""
+    await _require_hub_access_from_header_or_query(HUB_INVOICES_ID, token, authorization)
     doc = await db.custom_invoices.find_one({"id": invoice_id}, {"_id": 0, "invoice_no": 1, "pdf_base64": 1})
     if not doc or not doc.get("pdf_base64"):
         raise HTTPException(status_code=404, detail="Custom invoice PDF not found")
@@ -945,16 +1059,20 @@ async def list_items(
     user: dict = Depends(get_current_user),
 ):
     """List folders and files accessible to the current user.
-    Admins see all files & folders (read-only for non-owned items, full read/write for their own)
-    plus the virtual Admin-only Central Documents Hub for Cloudinary / EC2 / CRM links.
+    Admins see all files & folders plus the Central Documents Hub.
+    Non-admins see items/folders shared directly with them or their role,
+    including any Central Hub folder(s) granted to them or their role.
     """
     uid = _uid(user)
     admin = _is_admin(user)
+    perms_map = await _load_hub_permissions_map()
 
     if parent_id and parent_id.startswith("__hub__"):
-        if not admin:
-            raise HTTPException(status_code=403, detail="Admin access required for Central Documents Hub")
-        hub_items = await _list_hub_items(parent_id, search)
+        if parent_id not in _HUB_FOLDER_META:
+            raise HTTPException(status_code=404, detail="Hub folder not found")
+        if not admin and not _can_browse_hub_node(parent_id, user, perms_map):
+            raise HTTPException(status_code=403, detail="You do not have access to this Central Hub folder")
+        hub_items = await _list_hub_items(parent_id, user, perms_map, search)
         return {
             "items": hub_items,
             "breadcrumbs": _HUB_BREADCRUMBS.get(parent_id, _HUB_BREADCRUMBS[HUB_ROOT_ID]),
@@ -994,15 +1112,38 @@ async def list_items(
         item["can_manage_access"] = item.get("owner_id") == uid
         visible.append(item)
 
-    if admin and scope == "all" and not parent_id:
+    if not parent_id and scope in ("all", "shared"):
         if search and search.strip():
             q = search.strip()
             hub_matches = []
             for fid in (HUB_INVOICES_ID, HUB_EXPENSES_ID, HUB_PROPOSALS_ID, HUB_BROCHURES_ID):
-                hub_matches.extend(await _list_hub_items(fid, q))
+                if admin or _has_hub_folder_access(fid, user, perms_map):
+                    hub_matches.extend(await _list_hub_items(fid, user, perms_map, q))
             visible = hub_matches + visible
-        else:
-            visible.insert(0, _make_hub_folder(HUB_ROOT_ID, "Central Documents Hub", None, "Admin Only · Invoices, Proposals & Brochures"))
+        elif scope == "all" and _can_browse_hub_node(HUB_ROOT_ID, user, perms_map):
+            root_name, _, root_sub = _HUB_FOLDER_META[HUB_ROOT_ID]
+            visible.insert(0, _make_hub_folder(
+                HUB_ROOT_ID,
+                root_name,
+                None,
+                root_sub,
+                permissions=perms_map.get(HUB_ROOT_ID, []),
+                can_manage_access=admin,
+            ))
+        elif scope == "shared" and not admin:
+            shared_hub_folders = []
+            for fid, (fname, fparent, fsub) in _HUB_FOLDER_META.items():
+                if _has_direct_hub_access(fid, user, perms_map):
+                    shared_hub_folders.append(_make_hub_folder(
+                        fid,
+                        fname,
+                        fparent,
+                        fsub,
+                        permissions=perms_map.get(fid, []),
+                        can_manage_access=False,
+                    ))
+            if shared_hub_folders:
+                visible = shared_hub_folders + visible
 
     # Build breadcrumb trail if inside a folder
     breadcrumbs: List[dict] = []
@@ -1621,15 +1762,78 @@ async def update_item(
     return updated
 
 
+def _clean_permission_entries(entries: List[PermissionEntry], owner_id: Optional[str] = None, read_only_hub: bool = False) -> List[dict]:
+    cleaned: List[dict] = []
+    seen = set()
+    for p in entries:
+        ptype = (p.target_type or ("role" if p.role_id and not p.user_id else "user")).strip().lower()
+        if ptype == "role":
+            rid = (p.role_id or "").strip()
+            rname = (p.role_name or "").strip()
+            if not rid and not rname:
+                continue
+            key = ("role", rid or rname.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            access_val = "read" if read_only_hub else ("write" if (p.access or "").lower() in ("write", "edit") else "read")
+            cleaned.append({
+                "target_type": "role",
+                "role_id": rid,
+                "role_name": rname,
+                "access": access_val,
+            })
+        else:
+            uid_val = (p.user_id or "").strip()
+            if not uid_val or uid_val == owner_id:
+                continue
+            key = ("user", uid_val)
+            if key in seen:
+                continue
+            seen.add(key)
+            access_val = "read" if read_only_hub else ("write" if (p.access or "").lower() in ("write", "edit") else "read")
+            cleaned.append({
+                "target_type": "user",
+                "user_id": uid_val,
+                "user_name": p.user_name or "",
+                "user_email": p.user_email or "",
+                "access": access_val,
+            })
+    return cleaned
+
+
 @router.put("/items/{item_id}/permissions")
 async def update_item_permissions(
     item_id: str,
     payload: UpdatePermissionsRequest,
     user: dict = Depends(get_current_user),
 ):
-    """Grant, update, or revoke user read/write access on a file or folder.
-    Only the item owner can modify permissions. Logs a `write` event.
+    """Grant, update, or revoke user/role read/write access on a file, folder, or Central Hub folder.
+    Central Hub folders require Admin; Drive items require owner. Logs a `write` event.
     """
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if item_id in _HUB_FOLDER_META:
+        if not _is_admin(user):
+            raise HTTPException(status_code=403, detail="Only admins can manage Central Documents Hub access")
+        cleaned = _clean_permission_entries(payload.permissions, owner_id="system_hub", read_only_hub=True)
+        await db.system_state.update_one(
+            {"id": HUB_PERM_STATE_ID},
+            {"$set": {f"folders.{item_id}": cleaned, "updated_at": now_iso, "updated_by": _uid(user)}},
+            upsert=True,
+        )
+        hub_name = _HUB_FOLDER_META[item_id][0]
+        await _log_file_event(
+            item_id=item_id,
+            item_name=hub_name,
+            item_type="folder",
+            action="write",
+            operation="update_permissions",
+            user=user,
+            storage_backend="redirect_hub",
+            details={"shared_with_count": len(cleaned), "permissions": cleaned, "is_virtual_hub": True},
+        )
+        return {"id": item_id, "permissions": cleaned}
+
     item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -1637,21 +1841,8 @@ async def update_item_permissions(
     if item.get("owner_id") != _uid(user):
         raise HTTPException(status_code=403, detail="Only the owner can manage access")
 
-    cleaned: List[dict] = []
-    seen = set()
-    for p in payload.permissions:
-        if not p.user_id or p.user_id in seen or p.user_id == item.get("owner_id"):
-            continue
-        seen.add(p.user_id)
-        access_val = "write" if (p.access or "").lower() in ("write", "edit") else "read"
-        cleaned.append({
-            "user_id": p.user_id,
-            "user_name": p.user_name or "",
-            "user_email": p.user_email or "",
-            "access": access_val,
-        })
+    cleaned = _clean_permission_entries(payload.permissions, owner_id=item.get("owner_id"), read_only_hub=False)
 
-    now_iso = datetime.now(timezone.utc).isoformat()
     await db.file_management_items.update_one(
         {"id": item_id},
         {"$set": {"permissions": cleaned, "updated_at": now_iso}},
@@ -1731,7 +1922,12 @@ async def list_file_management_logs(
     """Fetch MongoDB read/write audit logs for File Management.
     Admins see all logs; non-admins see logs for their own actions or items they own.
     """
-    query: Dict[str, Any] = {}
+    query: Dict[str, Any] = {
+        "$nor": [
+            {"user_email": {"$regex": "dummy", "$options": "i"}},
+            {"user_name": {"$regex": "dummy", "$options": "i"}},
+        ]
+    }
     if item_id:
         query["item_id"] = item_id
     if action:
@@ -1749,6 +1945,7 @@ async def list_file_management_logs(
         ]
 
     logs = await db.file_management_logs.find(query, {"_id": 0}).sort("timestamp", -1).to_list(limit)
+    logs = [l for l in logs if not _is_dummy_actor(l)]
     return {"logs": logs, "total": len(logs)}
 
 

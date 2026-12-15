@@ -98,6 +98,16 @@ const guessMimeFromName = (name, fallback = 'application/octet-stream') => {
   return fallback;
 };
 
+const formatSharedSummary = (permissions = []) => {
+  const perms = Array.isArray(permissions) ? permissions : [];
+  const roleCount = perms.filter((p) => p.target_type === 'role' || (p.role_id && !p.user_id)).length;
+  const userCount = perms.length - roleCount;
+  const parts = [];
+  if (roleCount > 0) parts.push(`${roleCount} role${roleCount === 1 ? '' : 's'}`);
+  if (userCount > 0) parts.push(`${userCount} user${userCount === 1 ? '' : 's'}`);
+  return parts.join(', ');
+};
+
 export default function AdminFileManagement() {
   const { user, getAuthHeaders } = useAuth();
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
@@ -118,6 +128,10 @@ export default function AdminFileManagement() {
   const [allUsers, setAllUsers] = useState(() => {
     const cached = getCachedData('/users', { active_only: true });
     return Array.isArray(cached) ? cached : [];
+  });
+  const [allRoles, setAllRoles] = useState(() => {
+    const cached = getCachedData('/roles');
+    return Array.isArray(cached) ? cached.filter((r) => r.is_active !== false) : [];
   });
 
   // Logs state
@@ -182,7 +196,9 @@ export default function AdminFileManagement() {
   // Share / Permissions Modal
   const [shareTarget, setShareTarget] = useState(null);
   const [sharePermissions, setSharePermissions] = useState([]);
+  const [shareTargetType, setShareTargetType] = useState('user'); // 'user' | 'role'
   const [selectedShareUserId, setSelectedShareUserId] = useState('');
+  const [selectedShareRoleId, setSelectedShareRoleId] = useState('');
   const [selectedShareAccess, setSelectedShareAccess] = useState('read');
   const [savingShare, setSavingShare] = useState(false);
 
@@ -190,12 +206,19 @@ export default function AdminFileManagement() {
   const [deletingIds, setDeletingIds] = useState({});
   const deletingIdsRef = useRef(new Set());
 
-  // Load active users for sharing (uses in-memory cache across page switches)
+  // Load active users & roles for sharing (uses in-memory cache across page switches)
   useEffect(() => {
     const headers = getAuthHeaders();
     fetchClient
-      .get(`${API}/users`, { headers, params: { active_only: true } })
+      .get(`${API}/users`, { headers, params: { active_only: true, exclude_dummy: true } })
       .then((res) => setAllUsers(Array.isArray(res.data) ? res.data : []))
+      .catch(() => {});
+    fetchClient
+      .get(`${API}/roles`, { headers })
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        setAllRoles(list.filter((r) => r.is_active !== false));
+      })
       .catch(() => {});
   }, [getAuthHeaders]);
 
@@ -621,8 +644,15 @@ export default function AdminFileManagement() {
   // Share / Access Management
   const openShareModal = (item) => {
     setShareTarget(item);
-    setSharePermissions(item.permissions || []);
+    const normalized = (item.permissions || []).map((p) => ({
+      ...p,
+      target_type: p.target_type || (p.role_id && !p.user_id ? 'role' : 'user'),
+      access: item.is_virtual_hub ? 'read' : (p.access || 'read'),
+    }));
+    setSharePermissions(normalized);
+    setShareTargetType('user');
     setSelectedShareUserId('');
+    setSelectedShareRoleId('');
     setSelectedShareAccess('read');
   };
 
@@ -633,19 +663,44 @@ export default function AdminFileManagement() {
     }
     const targetUser = allUsers.find((u) => u.id === selectedShareUserId);
     if (!targetUser) return;
+    const accessVal = shareTarget?.is_virtual_hub ? 'read' : selectedShareAccess;
     setSharePermissions((prev) => {
-      const filtered = prev.filter((p) => p.user_id !== targetUser.id);
+      const filtered = prev.filter((p) => !(p.target_type !== 'role' && p.user_id === targetUser.id));
       return [
         ...filtered,
         {
+          target_type: 'user',
           user_id: targetUser.id,
           user_name: targetUser.name || targetUser.email,
           user_email: targetUser.email || '',
-          access: selectedShareAccess,
+          access: accessVal,
         },
       ];
     });
     setSelectedShareUserId('');
+  };
+
+  const handleAddShareRole = () => {
+    if (!selectedShareRoleId) {
+      toast.error('Please select a role');
+      return;
+    }
+    const targetRole = allRoles.find((r) => r.id === selectedShareRoleId);
+    if (!targetRole) return;
+    const accessVal = shareTarget?.is_virtual_hub ? 'read' : selectedShareAccess;
+    setSharePermissions((prev) => {
+      const filtered = prev.filter((p) => !(p.target_type === 'role' && p.role_id === targetRole.id));
+      return [
+        ...filtered,
+        {
+          target_type: 'role',
+          role_id: targetRole.id,
+          role_name: targetRole.name,
+          access: accessVal,
+        },
+      ];
+    });
+    setSelectedShareRoleId('');
   };
 
   const handleSavePermissions = async () => {
@@ -659,7 +714,7 @@ export default function AdminFileManagement() {
       );
       toast.success('Access permissions updated');
       setShareTarget(null);
-      fetchItems();
+      fetchItems({ force: true });
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to update permissions');
     } finally {
@@ -944,7 +999,7 @@ export default function AdminFileManagement() {
                   </>
                 ) : currentFolderId?.startsWith('__hub__') ? (
                   <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-800">
-                    <ExternalLink className="w-3.5 h-3.5" /> Admin Redirect Hub (Cloudinary / EC2 · Not in R2)
+                    <ExternalLink className="w-3.5 h-3.5" /> Central Documents Hub (Cloudinary / EC2 · Not in R2)
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
@@ -1051,7 +1106,7 @@ export default function AdminFileManagement() {
 
                       {(item.permissions || []).length > 0 && (
                         <div className="mt-2 inline-flex items-center gap-1 text-[10px] text-slate-500">
-                          <Users className="w-3 h-3" /> Shared with {item.permissions.length} user(s)
+                          <Users className="w-3 h-3" /> Shared with {formatSharedSummary(item.permissions)}
                         </div>
                       )}
                     </div>
@@ -1104,7 +1159,7 @@ export default function AdminFileManagement() {
                             <Share2 className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {item.can_manage_access && (
+                        {item.can_manage_access && !item.is_virtual_hub && (
                           <button
                             type="button"
                             onClick={() => handleDeleteItem(item)}
@@ -1158,7 +1213,9 @@ export default function AdminFileManagement() {
                           <td className="px-4 py-2.5">{renderAccessBadge(item)}</td>
                           <td className="px-4 py-2.5 text-slate-500">
                             {(item.permissions || []).length > 0
-                              ? `${item.permissions.length} user(s)`
+                              ? formatSharedSummary(item.permissions)
+                              : item.is_virtual_hub
+                              ? 'Admins Only'
                               : 'Private'}
                           </td>
                           <td className="px-4 py-2.5 text-slate-500">
@@ -1213,7 +1270,7 @@ export default function AdminFileManagement() {
                                   <Share2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                              {item.can_manage_access && (
+                              {item.can_manage_access && !item.is_virtual_hub && (
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteItem(item)}
@@ -1635,85 +1692,174 @@ export default function AdminFileManagement() {
           </DialogHeader>
 
           <div className="space-y-4">
-            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 flex items-center gap-2">
-              <Shield className="w-4 h-4 shrink-0" />
-              <span>Admins automatically have <strong>Read-Only</strong> access to view all files and folders.</span>
+            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 flex items-start gap-2">
+              <Shield className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {shareTarget?.is_virtual_hub ? (
+                  <>
+                    Grant <strong>Read-Only</strong> access to specific people or an entire role (e.g. <strong>Relationship Manager</strong>). Sharing <strong>Central Documents Hub</strong> grants access to all folders inside it; sharing a subfolder grants access only to that folder.
+                  </>
+                ) : (
+                  <>
+                    Share with individual users or directly with a <strong>Role</strong> (everyone assigned that role gets access). Admins automatically have <strong>Read-Only</strong> access to view all files and folders.
+                  </>
+                )}
+              </span>
             </div>
 
-            {/* Add User Row */}
-            <div className="flex flex-wrap gap-2">
-              <UserPicker
-                users={allUsers.filter((u) => u.id !== shareTarget?.owner_id)}
-                value={selectedShareUserId}
-                onChange={setSelectedShareUserId}
-                showSelfShortcut={false}
-                placeholder="Select or type user name/email..."
-                compact
-                className="flex-1 min-w-[200px]"
-                testid="fm-share-user-picker"
-              />
-
-              <select
-                value={selectedShareAccess}
-                onChange={(e) => setSelectedShareAccess(e.target.value)}
-                className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold"
+            {/* Mode Toggle: Person vs Role */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setShareTargetType('user')}
+                className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                  shareTargetType === 'user'
+                    ? 'bg-white text-[#1E3A5F] shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                data-testid="fm-share-mode-user"
               >
-                <option value="read">Read Only</option>
-                <option value="write">Can Edit (Read &amp; Write)</option>
-              </select>
+                <Users className="w-3.5 h-3.5" /> Specific Person
+              </button>
+              <button
+                type="button"
+                onClick={() => setShareTargetType('role')}
+                className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                  shareTargetType === 'role'
+                    ? 'bg-white text-[#1E3A5F] shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                data-testid="fm-share-mode-role"
+              >
+                <Shield className="w-3.5 h-3.5" /> By Role (Team Role)
+              </button>
+            </div>
 
-              <Button type="button" onClick={handleAddShareUser} className="h-9 bg-[#1E3A5F]">
+            {/* Add Person or Role Row */}
+            <div className="flex flex-wrap gap-2">
+              {shareTargetType === 'user' ? (
+                <UserPicker
+                  users={allUsers.filter((u) => u.id !== shareTarget?.owner_id)}
+                  value={selectedShareUserId}
+                  onChange={setSelectedShareUserId}
+                  showSelfShortcut={false}
+                  placeholder="Select or type user name/email..."
+                  compact
+                  className="flex-1 min-w-[200px]"
+                  testid="fm-share-user-picker"
+                />
+              ) : (
+                <select
+                  value={selectedShareRoleId}
+                  onChange={(e) => setSelectedShareRoleId(e.target.value)}
+                  className="flex-1 min-w-[200px] h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold text-slate-700"
+                  data-testid="fm-share-role-select"
+                >
+                  <option value="">Select a role (e.g. Relationship Manager)...</option>
+                  {allRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {shareTarget?.is_virtual_hub ? (
+                <span className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-slate-50 font-semibold text-slate-600 inline-flex items-center">
+                  Read Only
+                </span>
+              ) : (
+                <select
+                  value={selectedShareAccess}
+                  onChange={(e) => setSelectedShareAccess(e.target.value)}
+                  className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold"
+                >
+                  <option value="read">Read Only</option>
+                  <option value="write">Can Edit (Read &amp; Write)</option>
+                </select>
+              )}
+
+              <Button
+                type="button"
+                onClick={shareTargetType === 'role' ? handleAddShareRole : handleAddShareUser}
+                className="h-9 bg-[#1E3A5F]"
+                data-testid="fm-share-add-btn"
+              >
                 Add
               </Button>
             </div>
 
-            {/* Current Shared Users List */}
+            {/* Current Shared Users & Roles List */}
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {sharePermissions.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-4">
-                  Not shared with any other users yet (Owner full access; Admins read-only).
+                  {shareTarget?.is_virtual_hub
+                    ? 'Restricted to Admins only right now. Add a user or role above to grant access.'
+                    : 'Not shared with any other users or roles yet (Owner full access; Admins read-only).'}
                 </p>
               ) : (
-                sharePermissions.map((perm) => (
-                  <div
-                    key={perm.user_id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-800 truncate">{perm.user_name}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{perm.user_email}</div>
+                sharePermissions.map((perm) => {
+                  const isRole = perm.target_type === 'role' || (perm.role_id && !perm.user_id);
+                  const permKey = isRole ? `role:${perm.role_id || perm.role_name}` : `user:${perm.user_id}`;
+                  const matchesPerm = (p) => {
+                    const pIsRole = p.target_type === 'role' || (p.role_id && !p.user_id);
+                    if (isRole !== pIsRole) return false;
+                    return isRole ? (p.role_id || p.role_name) === (perm.role_id || perm.role_name) : p.user_id === perm.user_id;
+                  };
+                  return (
+                    <div
+                      key={permKey}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          {isRole && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold uppercase shrink-0">
+                              <Shield className="w-2.5 h-2.5" /> Role
+                            </span>
+                          )}
+                          <div className="text-xs font-semibold text-slate-800 truncate">
+                            {isRole ? perm.role_name : perm.user_name}
+                          </div>
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {isRole ? 'All active users with this role' : perm.user_email}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {shareTarget?.is_virtual_hub ? (
+                          <span className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-md">
+                            Read Only
+                          </span>
+                        ) : (
+                          <select
+                            value={perm.access}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setSharePermissions((prev) =>
+                                prev.map((p) => (matchesPerm(p) ? { ...p, access: nextVal } : p))
+                              );
+                            }}
+                            className="h-7 px-2 text-[11px] font-semibold border border-slate-200 rounded-md bg-white"
+                          >
+                            <option value="read">Read Only</option>
+                            <option value="write">Read &amp; Write</option>
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSharePermissions((prev) => prev.filter((p) => !matchesPerm(p)))
+                          }
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                          title="Remove access"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={perm.access}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          setSharePermissions((prev) =>
-                            prev.map((p) =>
-                              p.user_id === perm.user_id ? { ...p, access: nextVal } : p
-                            )
-                          );
-                        }}
-                        className="h-7 px-2 text-[11px] font-semibold border border-slate-200 rounded-md bg-white"
-                      >
-                        <option value="read">Read Only</option>
-                        <option value="write">Read &amp; Write</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSharePermissions((prev) =>
-                            prev.filter((p) => p.user_id !== perm.user_id)
-                          )
-                        }
-                        className="p-1 text-slate-400 hover:text-rose-600"
-                        title="Remove access"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
