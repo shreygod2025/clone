@@ -1569,7 +1569,8 @@ const AdminSupportUnified = () => {
     ['admin', 'super_admin'].includes((user?.role || '').toLowerCase()) ||
     (user?.role_name || '').toLowerCase().includes('support') ||
     (Array.isArray(user?.permissions) && user.permissions.includes('support.view_all'));
-  const allQueries = !hasFullSupportAccess
+  const isTeamMember = !hasFullSupportAccess;
+  const allQueries = isTeamMember
     ? allQueriesRaw.filter(q => 
         q.assigned_to === user?.id || 
         q.assigned_to === user?.email ||
