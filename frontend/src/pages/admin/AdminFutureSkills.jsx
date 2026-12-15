@@ -14,6 +14,7 @@ import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import { applySortFilter } from '../../components/SortFilterBar';
 import { FsAssigneeContext, AssigneeCell, AssigneeFilter, entityForRow } from './FsAssignee';
+import { ClassesAttendancePanel, DuplicatesModal } from './FutureSkillsOps';
 import {
   rowTintClass,
   SheetTabs,
@@ -33,8 +34,9 @@ const TABS = [
   { key: 'customers',       label: 'Active Customers', icon: Sparkles },
   { key: 'renewals',        label: 'Renewals',         icon: RotateCcw },
   { key: 'lost',            label: 'Lost',             icon: XCircle },
-  { key: 'centers',         label: 'Centres & Batches', icon: MapPin },
-  { key: 'batch_requests',  label: 'Batch Requests',   icon: Clock },
+  { key: 'centers',         label: 'Centres & Batches',    icon: MapPin },
+  { key: 'classes',         label: 'Classes & Attendance', icon: GraduationCap },
+  { key: 'batch_requests',  label: 'Batch Requests',       icon: Clock },
   { key: 'sources',         label: 'Source Links',     icon: LinkIcon },
   { key: 'economics',       label: 'Centre Economics', icon: IndianRupee },
   { key: 'reports',         label: 'Reports',          icon: BarChart3 },
@@ -107,6 +109,7 @@ const PLAN_OPTIONS = [
 
 const fmtMoney = (v) => `₹${(v || 0).toLocaleString('en-IN')}`;
 const fmtDate  = (s) => { try { return s ? format(parseISO(s), 'MMM d, yyyy') : '—'; } catch { return '—'; } };
+const fmtMonth = (ym) => { try { return ym && /^\d{4}-\d{2}$/.test(ym) ? format(parseISO(`${ym}-01`), 'MMM yyyy') : (ym || '—'); } catch { return ym || '—'; } };
 const fmtDateTime = (s) => { try { return s ? format(parseISO(s), 'MMM d · h:mm a') : '—'; } catch { return '—'; } };
 // Convert "HH:MM" 24h → "h:MM AM/PM" 12h for batch time display.
 const to12h = (t) => {
@@ -149,6 +152,7 @@ const AdminFutureSkills = () => {
   const [pageSize, setPageSize] = useState(25); // 25 | 50 | 100 | 'all'
   const fileInputRef = useRef(null);
   const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [duplicatesOnly, setDuplicatesOnly] = useState(false);
   const [assigneeMeta, setAssigneeMeta] = useState({ assignees: [], me: null, isManager: false });
 
   useEffect(() => {
@@ -190,7 +194,7 @@ const AdminFutureSkills = () => {
   }, [getAuthHeaders]);
 
   const fetchData = useCallback(async () => {
-    if (tab === 'centers' || tab === 'reports' || tab === 'sources' || tab === 'economics' || tab === 'batch_requests') { setRows([]); setStats(null); return; }
+    if (tab === 'centers' || tab === 'classes' || tab === 'reports' || tab === 'sources' || tab === 'economics' || tab === 'batch_requests') { setRows([]); setStats(null); return; }
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -232,9 +236,12 @@ const AdminFutureSkills = () => {
   const filteredRows = useMemo(() => {
     let out = applySortFilter(rows, sortKey, dateFrom, dateTo, {
       nameFields: ['child_name', 'student_name', 'name', 'parent_name'],
-      dateFields: ['created_at', 'trial_date', 'renewal_date', 'due_date'],
-      sortFieldMap: { scheduled: 'scheduled_at', renewal: 'renewal_date' },
+      dateFields: ['created_at', 'trial_date', 'payment_date', 'renewal_date', 'due_date'],
+      sortFieldMap: { scheduled: 'scheduled_at', renewal: 'renewal_date', payment_date: 'payment_date' },
     });
+    if (duplicatesOnly) {
+      out = out.filter(r => r.is_duplicate);
+    }
     if (sourceFilter) {
       out = out.filter(r => (r.source || '') === sourceFilter);
     }
@@ -243,7 +250,7 @@ const AdminFutureSkills = () => {
       out = out.filter(r => (r.center_id || '') === centerId || centerNameFilter === (r.preferred_center || r.center_name || ''));
     }
     return out;
-  }, [rows, sortKey, dateFrom, dateTo, sourceFilter, centerNameFilter, centersForFilter]);
+  }, [rows, sortKey, dateFrom, dateTo, duplicatesOnly, sourceFilter, centerNameFilter, centersForFilter]);
 
   const totalFiltered = filteredRows.length;
   const isAll = pageSize === 'all';
@@ -263,6 +270,7 @@ const AdminFutureSkills = () => {
     setDateTo('');
     setSourceFilter('');
     setCenterNameFilter('');
+    setDuplicatesOnly(false);
     setPage(1);
   }, [tab, statusFilter]);
 
@@ -518,7 +526,7 @@ const AdminFutureSkills = () => {
             One tight row on the Leads tab — search on left, status chips inline,
             Add/Import pushed right. Date filtering lives on the Date column
             header (Excel-style). Sort is triggered by clicking column headers. */}
-        {tab !== 'centers' && tab !== 'reports' && tab !== 'sources' && tab !== 'economics' && (
+        {tab !== 'centers' && tab !== 'classes' && tab !== 'reports' && tab !== 'sources' && tab !== 'economics' && (
           <div className="bg-white rounded-2xl border border-slate-100 p-3">
             <div className="flex flex-wrap items-center gap-2" data-testid="fs-toolbar">
               {/* Compact search */}
@@ -590,6 +598,31 @@ const AdminFutureSkills = () => {
               )}
 
               <div className="ml-auto flex flex-wrap items-center gap-2">
+                {['leads', 'trials', 'customers'].includes(tab) && (stats?.duplicates || 0) > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setDuplicatesOnly(d => !d)}
+                      className={`text-xs px-2.5 py-1.5 rounded-lg font-bold border flex items-center gap-1 transition-colors ${
+                        duplicatesOnly
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                      }`}
+                      data-testid="toggle-duplicates-only"
+                      title="Show only rows sharing phone/student"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" /> Duplicates ({stats.duplicates})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModal({ type: 'duplicates', entity: tab })}
+                      className="text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold"
+                      data-testid="clean-duplicates-btn"
+                    >
+                      Clean Duplicates
+                    </button>
+                  </>
+                )}
                 {['leads', 'trials', 'customers', 'renewals', 'lost'].includes(tab) && (
                   <span className="text-[11px] text-slate-400" data-testid="fs-row-count">
                     {filteredRows.length === rows.length ? `${rows.length} total` : `${filteredRows.length} of ${rows.length}`}
@@ -641,6 +674,8 @@ const AdminFutureSkills = () => {
           <ReportsPanel getAuthHeaders={getAuthHeaders} kpi={kpi} />
         ) : tab === 'centers' ? (
           <CentersManager getAuthHeaders={getAuthHeaders} />
+        ) : tab === 'classes' ? (
+          <ClassesAttendancePanel getAuthHeaders={getAuthHeaders} />
         ) : tab === 'sources' ? (
           <SourceLinksPanel getAuthHeaders={getAuthHeaders} />
         ) : tab === 'economics' ? (
@@ -882,6 +917,7 @@ const AdminFutureSkills = () => {
         onRequestLost={(ent, entType, prefillNote) => setModal({ type: 'lost', entity: ent, entityType: entType, prefillNote })} getAuthHeaders={getAuthHeaders} />}
       {modal?.type === 'notes'        && <NotesModal       entity={modal.entity} entityType={modal.entityType} onClose={() => setModal(null)} onSaved={() => { refreshAll(); }} getAuthHeaders={getAuthHeaders} />}
       {modal?.type === 'delete'       && <DeleteConfirmModal entity={modal.entity} entityType={modal.entityType} onClose={() => setModal(null)} onSaved={() => { setModal(null); refreshAll(); }} getAuthHeaders={getAuthHeaders} />}
+      {modal?.type === 'duplicates'   && <DuplicatesModal entity={modal.entity} onClose={() => setModal(null)} onCleaned={refreshAll} getAuthHeaders={getAuthHeaders} />}
 
       {/* Detail drawer */}
       {selected && (
@@ -1159,7 +1195,12 @@ const LeadsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, ce
               <div className="font-bold text-[#0F1E33] leading-tight text-xs">{fmtDateTime(r.created_at)}</div>
             </SheetTd>
             <SheetTd className="cursor-pointer" onClick={() => onOpen(r)}>
-              <div className="font-bold text-[#0F1E33] leading-tight text-xs">{r.name || <span className="text-slate-400 font-normal italic">no name</span>}</div>
+              <div className="font-bold text-[#0F1E33] leading-tight text-xs flex items-center gap-1.5 flex-wrap">
+                <span>{r.name || <span className="text-slate-400 font-normal italic">no name</span>}</span>
+                {r.is_duplicate && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-black" title="Duplicate phone entry">DUP ×{r.duplicate_count}</span>
+                )}
+              </div>
               {(r.age_group || r.child_age) && (
                 <div className="text-xs text-slate-500" data-testid={`row-age-${r.lead_ref}`}>
                   {r.age_group || r.child_age}
@@ -1296,7 +1337,12 @@ const TrialsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction, c
               <div className="font-bold text-[#0F1E33] leading-tight text-xs">{fmtDateTime(r.created_at)}</div>
             </SheetTd>
             <SheetTd className="cursor-pointer" onClick={() => onOpen(r)}>
-              <div className="font-bold text-[#0F1E33] leading-tight">{r.student_name || <span className="text-slate-400 font-normal italic">no name</span>}</div>
+              <div className="font-bold text-[#0F1E33] leading-tight flex items-center gap-1.5 flex-wrap">
+                <span>{r.student_name || <span className="text-slate-400 font-normal italic">no name</span>}</span>
+                {r.is_duplicate && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-black" title="Duplicate entry">DUP ×{r.duplicate_count}</span>
+                )}
+              </div>
               {(r.age_group || r.student_age) && (
                 <div className="text-[10px] text-slate-500" data-testid={`row-trial-age-${r.trial_ref}`}>
                   {r.age_group || r.student_age}
@@ -1442,13 +1488,23 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
     (allRows || rows).forEach(r => { const v = r.plan_label || ''; if (v) seen.set(v, (seen.get(v) || 0) + 1); });
     return Array.from(seen.entries()).sort().map(([v, c]) => ({ value: v, label: v, count: c }));
   }, [allRows, rows]);
+  const [payMonthFilter, setPayMonthFilter] = useState('');
+  const payMonthOptions = useMemo(() => {
+    const seen = new Map();
+    (allRows || rows).forEach(r => {
+      const ym = r.payment_month || (r.payment_date || '').slice(0, 7);
+      if (ym) seen.set(ym, (seen.get(ym) || 0) + 1);
+    });
+    return Array.from(seen.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(([v, c]) => ({ value: v, label: fmtMonth(v), count: c }));
+  }, [allRows, rows]);
   const visibleRows = useMemo(() => {
     return rows.filter(r => {
       if (centerFilter && (centerName(r.center_id) || r.preferred_center || '') !== centerFilter) return false;
       if (planFilter && (r.plan_label || '') !== planFilter) return false;
+      if (payMonthFilter && (r.payment_month || (r.payment_date || '').slice(0, 7)) !== payMonthFilter) return false;
       return true;
     });
-  }, [rows, centerFilter, planFilter, centers]);
+  }, [rows, centerFilter, planFilter, payMonthFilter, centers]);
   return (
     <SheetTable testId="customers-sheet">
       <thead>
@@ -1471,6 +1527,14 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
             testId="filter-customer-plan"
           />
           <SheetTh>Amount Paid</SheetTh>
+          <SheetSortTh label="Payment Date" sortKey="payment_date" currentSort={sortKey} onSort={onSortChange} />
+          <SheetFilterTh
+            label="Payment Month"
+            options={payMonthOptions}
+            selected={payMonthFilter}
+            onChange={setPayMonthFilter}
+            testId="filter-customer-paymonth"
+          />
           <SheetSortTh label="Renewal Date" sortKey="renewal" currentSort={sortKey} onSort={onSortChange} />
           <SheetTh>Assignee</SheetTh>
           <SheetTh width={220}>Notes</SheetTh>
@@ -1484,7 +1548,12 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
             data-testid={`row-${r.subscription_ref}`}>
             <SheetTd className="text-center text-slate-500 font-bold text-[11px] bg-slate-50/60">{(pageOffset || 0) + idx + 1}</SheetTd>
             <SheetTd className="cursor-pointer" onClick={() => onOpen(r)}>
-              <div className="font-bold text-[#0F1E33] leading-tight">{r.student_name}</div>
+              <div className="font-bold text-[#0F1E33] leading-tight flex items-center gap-1.5 flex-wrap">
+                <span>{r.student_name}</span>
+                {r.is_duplicate && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-black" title="Duplicate entry">DUP ×{r.duplicate_count}</span>
+                )}
+              </div>
             </SheetTd>
             <SheetTd className="text-xs text-slate-700 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
               <PhoneCell phone={r.parent_phone} name={r.student_name} refId={r.subscription_ref} />
@@ -1499,6 +1568,10 @@ const CustomersTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction
               <div className="font-bold text-[#0F1E33] text-[11px] leading-tight">{r.plan_label || '—'}</div>
             </SheetTd>
             <SheetTd className="font-bold text-emerald-700 cursor-pointer" onClick={() => onOpen(r)}>{fmtMoney(r.amount_paid || r.amount)}</SheetTd>
+            <SheetTd className="text-[11px] text-slate-700 cursor-pointer whitespace-nowrap" onClick={() => onOpen(r)}>{fmtDate(r.payment_date)}</SheetTd>
+            <SheetTd className="text-[11px] font-semibold text-[#1E3A5F] cursor-pointer whitespace-nowrap" onClick={() => onOpen(r)}>
+              {fmtMonth(r.payment_month || (r.payment_date || '').slice(0, 7))}
+            </SheetTd>
             <SheetTd className="text-[11px] font-semibold text-[#0F1E33] cursor-pointer whitespace-nowrap" onClick={() => onOpen(r)}>{fmtDate(r.renewal_date)}</SheetTd>
             <SheetTd className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}><AssigneeCell row={r} entity="subscriptions" /></SheetTd>
             <SheetTd className="w-[220px]" onClick={(e) => e.stopPropagation()}>
@@ -1589,7 +1662,12 @@ const RenewalsTable = ({ rows, allRows = rows, pageOffset = 0, onOpen, onAction,
             data-testid={`row-${r.subscription_ref}`}>
             <SheetTd className="text-center text-slate-500 font-bold text-[11px] bg-slate-50/60">{(pageOffset || 0) + idx + 1}</SheetTd>
             <SheetTd className="cursor-pointer" onClick={() => onOpen(r)}>
-              <div className="font-bold text-[#0F1E33] leading-tight">{r.student_name}</div>
+              <div className="font-bold text-[#0F1E33] leading-tight flex items-center gap-1.5 flex-wrap">
+                <span>{r.student_name}</span>
+                {r.is_duplicate && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-black" title="Duplicate entry">DUP ×{r.duplicate_count}</span>
+                )}
+              </div>
             </SheetTd>
             <SheetTd className="text-xs text-slate-700 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
               <PhoneCell phone={r.parent_phone} name={r.student_name} refId={r.subscription_ref} />
@@ -1708,9 +1786,12 @@ const DetailDrawer = ({ tab, entity, centers = [], batches = [], onClose, onActi
         batch_id:  entity.batch_id  || '',
       });
     } else if (tab === 'customers' || tab === 'renewals') {
+      const pDate = (entity.payment_date || '').slice(0, 10);
       setEdit({
         notes: entity.notes,
         amount_paid: entity.amount_paid,
+        payment_date: pDate,
+        payment_month: entity.payment_month || (pDate ? pDate.slice(0, 7) : ''),
         renewal_date: (entity.renewal_date || '').slice(0, 10),
         plan: entity.plan,
         center_id: entity.center_id || '',
@@ -1731,8 +1812,10 @@ const DetailDrawer = ({ tab, entity, centers = [], batches = [], onClose, onActi
         await fetchClient.patch(`${API}/admin/future-skills/leads/${entity.id}`, edit, { headers: getAuthHeaders() });
       } else if (tab === 'trials') {
         await fetchClient.patch(`${API}/admin/future-skills/trials/${entity.id}`, edit, { headers: getAuthHeaders() });
-      } else if (tab === 'customers') {
+      } else if (tab === 'customers' || tab === 'renewals') {
         const payload = { ...edit };
+        if (payload.payment_date) payload.payment_date = new Date(payload.payment_date).toISOString();
+        else delete payload.payment_date;
         if (payload.renewal_date) payload.renewal_date = new Date(payload.renewal_date).toISOString();
         await fetchClient.patch(`${API}/admin/future-skills/subscriptions/${entity.id}`, payload, { headers: getAuthHeaders() });
       }
@@ -1871,6 +1954,10 @@ const DetailDrawer = ({ tab, entity, centers = [], batches = [], onClose, onActi
                 options={[{ value: '', label: '— Not assigned —' }, ...availableBatches.map(b => ({ value: b.id, label: `${b.name}${b.days && b.days.length ? ' · ' + b.days.join('/') : ''}` }))]}
                 testid="edit-customer-batch" />
               <TextField label="Amount Paid (₹)" type="number" value={edit.amount_paid ?? ''} onChange={v => setEdit({ ...edit, amount_paid: parseFloat(v) || 0 })} testid="edit-amount-paid" />
+              <div className="grid grid-cols-2 gap-3">
+                <TextField label="Payment Date" type="date" value={edit.payment_date || ''} onChange={v => setEdit(prev => ({ ...prev, payment_date: v, payment_month: v ? v.slice(0, 7) : prev.payment_month }))} testid="edit-payment-date" />
+                <TextField label="Payment Month" type="month" value={edit.payment_month || ''} onChange={v => setEdit({ ...edit, payment_month: v })} testid="edit-payment-month" />
+              </div>
               <TextField label="Renewal Date" type="date" value={edit.renewal_date || ''} onChange={v => setEdit({ ...edit, renewal_date: v })} testid="edit-renewal-date" />
               <TextAreaField label="Notes" value={edit.notes || ''} onChange={v => setEdit({ ...edit, notes: v })} />
               {tab === 'renewals' && entity.renewal_bucket === 'overdue' && (
@@ -2127,7 +2214,7 @@ const AddCustomerModal = ({ onClose, onSaved, getAuthHeaders }) => {
     parent_name: '', parent_phone: '', parent_email: '',
     student_name: '', student_age: '',
     center_id: '', batch_id: '',
-    plan: 'monthly', amount_paid: 2000, payment_date: today, renewal_date: '',
+    plan: 'monthly', amount_paid: 2000, payment_date: today, payment_month: today.slice(0, 7), renewal_date: '',
     notes: '',
   });
   const [centers, setCenters] = useState([]);
@@ -2192,8 +2279,9 @@ const AddCustomerModal = ({ onClose, onSaved, getAuthHeaders }) => {
           testid="cust-batch-select" colSpan={2} />
         <SelectField label="Plan" value={f.plan} onChange={onPlanChange} options={PLAN_OPTIONS} testid="cust-plan-select" />
         <TextField label="Amount Paid (₹)" type="number" value={f.amount_paid} onChange={v => setF({ ...f, amount_paid: parseFloat(v) || 0 })} required testid="cust-amount-input" />
-        <TextField label="Payment Date" type="date" value={f.payment_date} onChange={v => setF({ ...f, payment_date: v })} />
-        <TextField label="Renewal Date (auto if empty)" type="date" value={f.renewal_date} onChange={v => setF({ ...f, renewal_date: v })} testid="cust-renewal-input" />
+        <TextField label="Payment Date" type="date" value={f.payment_date} onChange={v => setF(prev => ({ ...prev, payment_date: v, payment_month: v ? v.slice(0, 7) : prev.payment_month }))} testid="cust-payment-date-input" />
+        <TextField label="Payment Month" type="month" value={f.payment_month} onChange={v => setF({ ...f, payment_month: v })} testid="cust-payment-month-input" />
+        <TextField label="Renewal Date (auto if empty)" type="date" value={f.renewal_date} onChange={v => setF({ ...f, renewal_date: v })} testid="cust-renewal-input" colSpan={2} />
       </FieldGroup>
       <div className="mt-3"><TextAreaField label="Notes" value={f.notes} onChange={v => setF({ ...f, notes: v })} /></div>
       <button onClick={submit} disabled={saving}
@@ -2350,6 +2438,7 @@ const RenewModal = ({ customer, onClose, onSaved, getAuthHeaders }) => {
     plan: customer.plan || 'monthly',
     amount_paid: customer.amount || 2000,
     payment_date: today,
+    payment_month: today.slice(0, 7),
     renewal_date: '',
     notes: '',
   });
@@ -2382,8 +2471,9 @@ const RenewModal = ({ customer, onClose, onSaved, getAuthHeaders }) => {
       <FieldGroup>
         <SelectField label="Plan" value={f.plan} onChange={onPlanChange} options={PLAN_OPTIONS} testid="renew-plan-select" />
         <TextField label="Amount Paid (₹)" type="number" value={f.amount_paid} onChange={v => setF({ ...f, amount_paid: parseFloat(v) || 0 })} required testid="renew-amount-input" />
-        <TextField label="Payment Date" type="date" value={f.payment_date} onChange={v => setF({ ...f, payment_date: v })} />
-        <TextField label="New Renewal Date (auto if empty)" type="date" value={f.renewal_date} onChange={v => setF({ ...f, renewal_date: v })} testid="renew-renewal-input" />
+        <TextField label="Payment Date" type="date" value={f.payment_date} onChange={v => setF(prev => ({ ...prev, payment_date: v, payment_month: v ? v.slice(0, 7) : prev.payment_month }))} testid="renew-payment-date-input" />
+        <TextField label="Payment Month" type="month" value={f.payment_month} onChange={v => setF({ ...f, payment_month: v })} testid="renew-payment-month-input" />
+        <TextField label="New Renewal Date (auto if empty)" type="date" value={f.renewal_date} onChange={v => setF({ ...f, renewal_date: v })} testid="renew-renewal-input" colSpan={2} />
       </FieldGroup>
       <div className="mt-3"><TextAreaField label="Notes" value={f.notes} onChange={v => setF({ ...f, notes: v })} /></div>
       <button onClick={submit} disabled={saving}
@@ -2517,7 +2607,7 @@ const MarkLostModal = ({ entity, entityType, prefillNote, onClose, onSaved, getA
 
 const ConvertTrialModal = ({ trial, onClose, onSaved, getAuthHeaders }) => {
   const today = new Date().toISOString().slice(0, 10);
-  const [f, setF] = useState({ plan: 'monthly', amount_paid: 2000, payment_date: today, renewal_date: '', payment_mode: '', payment_status: 'paid', notes: '' });
+  const [f, setF] = useState({ plan: 'monthly', amount_paid: 2000, payment_date: today, payment_month: today.slice(0, 7), renewal_date: '', payment_mode: '', payment_status: 'paid', notes: '' });
   const [saving, setSaving] = useState(false);
 
   const onPlanChange = (plan) => {
@@ -2548,8 +2638,9 @@ const ConvertTrialModal = ({ trial, onClose, onSaved, getAuthHeaders }) => {
         <TextField label="Amount Paid (₹)" type="number" value={f.amount_paid} onChange={v => setF({ ...f, amount_paid: parseFloat(v) || 0 })} required testid="convert-amount-input" />
         <SelectField label="Payment Mode" value={f.payment_mode} onChange={v => setF({ ...f, payment_mode: v })} options={PAYMENT_MODES} testid="convert-mode-select" />
         <SelectField label="Payment Status" value={f.payment_status} onChange={v => setF({ ...f, payment_status: v })} options={PAYMENT_STATUSES} testid="convert-status-select" />
-        <TextField label="Payment Date" type="date" value={f.payment_date} onChange={v => setF({ ...f, payment_date: v })} />
-        <TextField label="Renewal Date (auto if empty)" type="date" value={f.renewal_date} onChange={v => setF({ ...f, renewal_date: v })} />
+        <TextField label="Payment Date" type="date" value={f.payment_date} onChange={v => setF(prev => ({ ...prev, payment_date: v, payment_month: v ? v.slice(0, 7) : prev.payment_month }))} />
+        <TextField label="Payment Month" type="month" value={f.payment_month} onChange={v => setF({ ...f, payment_month: v })} />
+        <TextField label="Renewal Date (auto if empty)" type="date" value={f.renewal_date} onChange={v => setF({ ...f, renewal_date: v })} colSpan={2} />
       </FieldGroup>
       <div className="mt-3"><TextAreaField label="Notes" value={f.notes} onChange={v => setF({ ...f, notes: v })} /></div>
       <button onClick={submit} disabled={saving}
@@ -3717,13 +3808,14 @@ const RateBadge = ({ label, pct }) => (
 // every entry into main /admin/expenses via program_key=future_skills.
 // ═══════════════════════════════════════════════════════════════════════
 const CATEGORY_META = [
-  { key: 'rent',           label: 'Rent',             color: '#1E3A5F' },
-  { key: 'teacher_cost',   label: 'Teacher Cost',     color: '#3B82F6' },
-  { key: 'capex',          label: 'Capex',            color: '#8B5CF6' },
-  { key: 'marketing',      label: 'Marketing',        color: '#D63031' },
-  { key: 'printing_gifts', label: 'Printing & Gifts', color: '#F59E0B' },
-  { key: 'logistics',      label: 'Logistics Cost',   color: '#10B981' },
-  { key: 'other',          label: 'Other',            color: '#64748B' },
+  { key: 'rent',           label: 'Rent',                color: '#1E3A5F' },
+  { key: 'teacher_cost',   label: 'Teacher Cost',        color: '#3B82F6' },
+  { key: 'team_expense',   label: 'Team Member Expense', color: '#0284C7' },
+  { key: 'capex',          label: 'Capex',               color: '#8B5CF6' },
+  { key: 'marketing',      label: 'Marketing',           color: '#D63031' },
+  { key: 'printing_gifts', label: 'Printing & Gifts',    color: '#F59E0B' },
+  { key: 'logistics',      label: 'Logistics Cost',      color: '#10B981' },
+  { key: 'other',          label: 'Other',               color: '#64748B' },
 ];
 
 const EconField = ({ label, children }) => (
@@ -3840,7 +3932,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
         <div className="text-[11px] uppercase tracking-widest text-slate-500 font-bold mb-3 flex items-center gap-1.5">
           <PieChart className="w-3.5 h-3.5" /> Cost by category
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {CATEGORY_META.map(cat => {
             const c = costByCat[cat.key] || { label: cat.label, amount: 0 };
             const pct = summary.cost > 0 ? Math.round((c.amount / summary.cost) * 100) : 0;
@@ -3930,7 +4022,14 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-700">
                         <div>{e.description || <span className="text-slate-400">—</span>}</div>
-                        {e.vendor_name && <div className="text-[11px] text-slate-500">{e.vendor_name}</div>}
+                        {(e.team_member_name || e.vendor_name) && (
+                          <div className="text-[11px] text-slate-500">{e.team_member_name || e.vendor_name}</div>
+                        )}
+                        {e.calc_mode === 'hourly_travel' && (
+                          <div className="text-[10px] font-bold text-[#1E3A5F] mt-0.5">
+                            {e.hours || 0}h × {fmtMoney(e.hourly_rate || 0)} + {fmtMoney(e.travel_expense || 0)} travel
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-[#0F1E33]">{fmtMoney(e.amount)}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -4002,9 +4101,16 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
 
 const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, onSaved, getAuthHeaders }) => {
   const isEdit = type === 'edit';
+  const [staffOptions, setStaffOptions] = useState([]);
   const [form, setForm] = useState({
     center_id:   entry?.fs_center_id  || defaultCenterId || '',
     category:    entry?.fs_category   || 'rent',
+    calc_mode:   entry?.calc_mode     || 'flat',
+    hours:       entry?.hours != null ? String(entry.hours) : '1',
+    hourly_rate: entry?.hourly_rate != null ? String(entry.hourly_rate) : '700',
+    travel_expense: entry?.travel_expense != null ? String(entry.travel_expense) : '200',
+    team_member_id:   entry?.team_member_id   || '',
+    team_member_name: entry?.team_member_name || '',
     amount:      entry?.amount ? String(entry.amount) : '',
     expense_date: entry?.expense_date || new Date().toISOString().slice(0, 10),
     description: entry?.description || '',
@@ -4013,18 +4119,36 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
   });
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    fetchClient.get(`${API}/admin/future-skills/staff-options`, { headers: getAuthHeaders() })
+      .then(r => setStaffOptions(r.data?.staff || []))
+      .catch(() => {});
+  }, [getAuthHeaders]);
+
+  const supportsHourlyTravel = form.category === 'teacher_cost' || form.category === 'team_expense';
+  const isHourlyTravel = supportsHourlyTravel && form.calc_mode === 'hourly_travel';
+  const computedTeaching = Math.round((Number(form.hours) || 0) * (Number(form.hourly_rate) || 0) * 100) / 100;
+  const computedTotal = Math.round((computedTeaching + (Number(form.travel_expense) || 0)) * 100) / 100;
+
   const submit = async () => {
     if (!isEdit && !form.center_id) { toast.error('Pick a centre'); return; }
-    if (!form.amount || Number(form.amount) <= 0) { toast.error('Enter an amount'); return; }
+    const effectiveAmount = isHourlyTravel ? computedTotal : Number(form.amount);
+    if (!effectiveAmount || effectiveAmount <= 0) { toast.error('Enter an amount'); return; }
     setSaving(true);
     try {
       const payload = {
         category: form.category,
-        amount: Number(form.amount),
+        amount: effectiveAmount,
         expense_date: form.expense_date,
         description: form.description,
-        vendor_name: form.vendor_name,
+        vendor_name: form.vendor_name || form.team_member_name,
         other_label: form.other_label,
+        calc_mode: isHourlyTravel ? 'hourly_travel' : 'flat',
+        hours: isHourlyTravel ? (Number(form.hours) || 0) : null,
+        hourly_rate: isHourlyTravel ? (Number(form.hourly_rate) || 0) : null,
+        travel_expense: isHourlyTravel ? (Number(form.travel_expense) || 0) : null,
+        team_member_id: form.team_member_id || '',
+        team_member_name: form.team_member_name || '',
       };
       if (!isEdit) payload.center_id = form.center_id;
       let savedEntry;
@@ -4065,12 +4189,89 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
           </EconField>
         )}
         <EconField label="Category *">
-          <select value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}
+          <select value={form.category} onChange={e => {
+            const cat = e.target.value;
+            const autoCalc = (cat === 'teacher_cost' || cat === 'team_expense') && !isEdit ? 'hourly_travel' : (cat === 'teacher_cost' || cat === 'team_expense' ? form.calc_mode : 'flat');
+            setForm({ ...form, category: cat, calc_mode: autoCalc });
+          }}
             className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
             data-testid="econ-modal-category">
             {CATEGORY_META.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
           </select>
         </EconField>
+        {supportsHourlyTravel && (
+          <div className="bg-blue-50/60 border border-blue-100 rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-[#1E3A5F]">Class Hours + Travel Formula</span>
+              <div className="flex bg-white border border-slate-200 rounded-lg p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, calc_mode: 'hourly_travel' })}
+                  className={`px-2.5 py-1 rounded font-bold ${isHourlyTravel ? 'bg-[#1E3A5F] text-white' : 'text-slate-600'}`}
+                  data-testid="econ-mode-hourly"
+                >
+                  Hours + Travel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, calc_mode: 'flat' })}
+                  className={`px-2.5 py-1 rounded font-bold ${!isHourlyTravel ? 'bg-[#1E3A5F] text-white' : 'text-slate-600'}`}
+                  data-testid="econ-mode-flat"
+                >
+                  Flat Amount
+                </button>
+              </div>
+            </div>
+            <EconField label="Team Member / Educator">
+              <select
+                value={form.team_member_id}
+                onChange={e => {
+                  const sid = e.target.value;
+                  const match = staffOptions.find(s => s.id === sid);
+                  setForm({
+                    ...form,
+                    team_member_id: sid,
+                    team_member_name: match ? match.name : form.team_member_name,
+                    vendor_name: match ? match.name : form.vendor_name,
+                  });
+                }}
+                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                data-testid="econ-modal-staff"
+              >
+                <option value="">Select team member / educator (or enter Vendor below)…</option>
+                {staffOptions.map(s => <option key={`${s.kind}-${s.id}`} value={s.id}>{s.label}</option>)}
+              </select>
+            </EconField>
+            {isHourlyTravel && (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <EconField label="Hours">
+                    <input type="number" min="0.5" step="0.5" value={form.hours}
+                      onChange={e => setForm({ ...form, hours: e.target.value })}
+                      className="w-full text-sm px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                      data-testid="econ-modal-hours" />
+                  </EconField>
+                  <EconField label="Rate / Hr (₹)">
+                    <input type="number" min="0" step="50" value={form.hourly_rate}
+                      onChange={e => setForm({ ...form, hourly_rate: e.target.value })}
+                      className="w-full text-sm px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                      data-testid="econ-modal-rate" />
+                  </EconField>
+                  <EconField label="Travel (₹)">
+                    <input type="number" min="0" step="50" value={form.travel_expense}
+                      onChange={e => setForm({ ...form, travel_expense: e.target.value })}
+                      className="w-full text-sm px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                      data-testid="econ-modal-travel" />
+                  </EconField>
+                </div>
+                <div className="bg-white border border-blue-200 rounded-lg px-3 py-2 flex items-center justify-between text-xs" data-testid="econ-formula-preview">
+                  <span className="text-slate-600">{form.hours || 0}h × {fmtMoney(form.hourly_rate || 0)} ({fmtMoney(computedTeaching)}) + {fmtMoney(form.travel_expense || 0)} travel</span>
+                  <span className="font-black text-[#1E3A5F]">= {fmtMoney(computedTotal)}</span>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         {form.category === 'other' && (
           <EconField label="Custom label (Other)">
             <input type="text" value={form.other_label}
@@ -4082,9 +4283,11 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
         )}
         <div className="grid grid-cols-2 gap-3">
           <EconField label="Amount (₹) *">
-            <input type="number" min="0" step="1" value={form.amount}
+            <input type="number" min="0" step="1"
+              value={isHourlyTravel ? String(computedTotal) : form.amount}
+              readOnly={isHourlyTravel}
               onChange={e => setForm({ ...form, amount: e.target.value })}
-              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
+              className={`w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 ${isHourlyTravel ? 'bg-slate-50 font-bold text-[#1E3A5F]' : ''}`}
               data-testid="econ-modal-amount" />
           </EconField>
           <EconField label="Date">
@@ -4603,7 +4806,7 @@ const ImportCustomersModal = ({ onClose, onImported, getAuthHeaders }) => {
   const batchesForCenter = f.center_id ? batches.filter(b => b.center_id === f.center_id) : [];
 
   const downloadSample = () => {
-    const csv = 'parent_name,parent_phone,parent_email,student_name,age,amount_paid,payment_date,notes\nRahul Kapoor,9812345600,rahul@x.com,Aarav Kapoor,9,2000,2026-07-01,Interested in AI\n';
+    const csv = 'parent_name,parent_phone,parent_email,student_name,age,amount_paid,payment_date,payment_month,notes\nRahul Kapoor,9812345600,rahul@x.com,Aarav Kapoor,9,2000,2026-07-01,2026-07,Interested in AI\n';
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -4655,7 +4858,7 @@ const ImportCustomersModal = ({ onClose, onImported, getAuthHeaders }) => {
 
       <div className="bg-slate-50 rounded-lg p-3 my-4 text-xs text-slate-600">
         <div className="font-bold mb-1">Supported columns:</div>
-        <div className="font-mono">parent_phone*, parent_name, parent_email, student_name, age, amount_paid, payment_date, renewal_date, notes</div>
+        <div className="font-mono">parent_phone*, parent_name, parent_email, student_name, age, amount_paid, payment_date, payment_month, renewal_date, notes</div>
         <div className="mt-1 text-slate-500">* required · amount_paid defaults to plan price · dates auto-computed</div>
       </div>
 

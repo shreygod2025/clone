@@ -168,6 +168,7 @@ class TrialBooking(BaseModel):
     parent_phone: str = Field(..., min_length=6, max_length=15)
     center_id: Optional[str] = Field(default="", max_length=64)
     batch_id: Optional[str] = Field(default="", max_length=64)
+    allow_duplicate: Optional[bool] = False
     parent_name: Optional[str] = Field(default="", max_length=120)
     parent_email: Optional[str] = Field(default="", max_length=120)
     student_name: Optional[str] = Field(default="", max_length=120)
@@ -718,6 +719,7 @@ async def create_subscription(data: SubscriptionCreate):
         "billing_cycle": plan_info["billing_cycle"],
         "amount": plan_info["price"],
         "monthly_equivalent": plan_info["monthly_equivalent"],
+        "payment_month": datetime.now(timezone.utc).strftime("%Y-%m"),
         "kit_included": True,
         "payment_status": "pending",
         "crm_status": "subscription_lead",
@@ -1202,6 +1204,7 @@ async def admin_list_trials(
     query.update(_assignee_q(user, assignee))
     cursor = db.future_skills_trials.find(query, {"_id": 0}).sort("created_at", -1).limit(500)
     rows = [r async for r in cursor]
+    dup_extra = _annotate_duplicates(rows, "trials")
     scope_q = {**({"center_id": scope_cid} if scope_cid else {}), **_assignee_q(user, assignee)}
     total = await db.future_skills_trials.count_documents({**scope_q, "crm_status": {"$in": BOOKED_STATUSES}})
     scheduled_count   = await db.future_skills_trials.count_documents({**scope_q, "crm_status": {"$in": ["scheduled", "trial_scheduled"]}})
@@ -1218,6 +1221,7 @@ async def admin_list_trials(
             "completed": completed_count,
             "followup": followup_count,
             "absent": absent_count,
+            "duplicates": dup_extra,
         },
     }
 
@@ -1251,6 +1255,10 @@ async def admin_list_subs(
     query.update(_assignee_q(user, assignee))
     cursor = db.future_skills_subscriptions.find(query, {"_id": 0}).sort("created_at", -1).limit(500)
     rows = [r async for r in cursor]
+    for r in rows:
+        if not r.get("payment_month") and r.get("payment_date"):
+            r["payment_month"] = _derive_payment_month(r.get("payment_date"))
+    dup_extra = _annotate_duplicates(rows, "customers")
     scope_q = {**({"center_id": scope_cid} if scope_cid else {}), **_assignee_q(user, assignee)}
     total = await db.future_skills_subscriptions.count_documents(scope_q)
     active = await db.future_skills_subscriptions.count_documents({**scope_q, "crm_status": "active"})
@@ -1264,6 +1272,7 @@ async def admin_list_subs(
         "stats": {
             "total": total, "active": active, "leads": total - active,
             "revenue": revenue,
+            "duplicates": dup_extra,
         },
     }
 
@@ -1301,6 +1310,16 @@ async def admin_update_trial(trial_id: str, data: TrialUpdate, user: dict = Depe
         b = await db.future_skills_batches.find_one({"id": update["batch_id"]}, {"_id": 0, "name": 1})
         if b:
             update["batch_name"] = b.get("name", "")
+    # Keep payment_month synced when payment_date updates unless explicitly provided
+    if "payment_month" in update:
+        pm = (update["payment_month"] or "").strip()
+        if pm and not re.match(r"^\d{4}-\d{2}$", pm):
+            raise HTTPException(status_code=400, detail="payment_month must be YYYY-MM")
+        update["payment_month"] = pm
+    elif "payment_date" in update and update["payment_date"]:
+        derived = _derive_payment_month(update["payment_date"])
+        if derived:
+            update["payment_month"] = derived
     update["updated_at"] = datetime.now(timezone.utc).isoformat()
     res = await db.future_skills_trials.update_one({"id": trial_id}, {"$set": update})
     if res.matched_count == 0:
@@ -1316,6 +1335,7 @@ class SubscriptionUpdate(BaseModel):
     plan: Optional[str] = None
     amount_paid: Optional[float] = None
     payment_date: Optional[str] = None
+    payment_month: Optional[str] = None
     renewal_date: Optional[str] = None
     parent_name: Optional[str] = None
     parent_phone: Optional[str] = None
@@ -1352,6 +1372,16 @@ async def admin_update_sub(sub_id: str, data: SubscriptionUpdate, user: dict = D
         b = await db.future_skills_batches.find_one({"id": update["batch_id"]}, {"_id": 0, "name": 1})
         if b:
             update["batch_name"] = b.get("name", "")
+    # Keep payment_month synced when payment_date updates unless explicitly provided
+    if "payment_month" in update:
+        pm = (update["payment_month"] or "").strip()
+        if pm and not re.match(r"^\d{4}-\d{2}$", pm):
+            raise HTTPException(status_code=400, detail="payment_month must be YYYY-MM")
+        update["payment_month"] = pm
+    elif "payment_date" in update and update["payment_date"]:
+        derived = _derive_payment_month(update["payment_date"])
+        if derived:
+            update["payment_month"] = derived
     update["updated_at"] = datetime.now(timezone.utc).isoformat()
     res = await db.future_skills_subscriptions.update_one({"id": sub_id}, {"$set": update})
     if res.matched_count == 0:
@@ -1401,6 +1431,100 @@ def _norm_phone(p: str) -> str:
     if not p:
         return ""
     return re.sub(r"\D", "", str(p))
+
+
+def _tail10(p: str) -> str:
+    """Canonical 10-digit Indian phone key for duplicate matching."""
+    d = _norm_phone(p)
+    return d[-10:] if len(d) >= 10 else d
+
+
+def _derive_payment_month(payment_date_val, explicit_month: Optional[str] = None) -> str:
+    """Return YYYY-MM from explicit payment_month or payment_date string/datetime."""
+    exp = (explicit_month or "").strip()
+    if exp and re.match(r"^\d{4}-\d{2}$", exp):
+        return exp
+    if isinstance(payment_date_val, datetime):
+        return payment_date_val.strftime("%Y-%m")
+    if isinstance(payment_date_val, str):
+        s = payment_date_val.strip()
+        m = re.match(r"^(\d{4}-\d{2})", s)
+        if m:
+            return m.group(1)
+        dt = _parse_date(s)
+        if dt:
+            return dt.strftime("%Y-%m")
+    return ""
+
+
+def _compute_hourly_travel_cost(hours: float, hourly_rate: float, travel_expense: float) -> tuple[float, float]:
+    """Compute (teaching_amount, total_amount) = (hours * hourly_rate, hours * hourly_rate + travel_expense)."""
+    h = max(0.0, float(hours or 0.0))
+    r = max(0.0, float(hourly_rate or 0.0))
+    t = max(0.0, float(travel_expense or 0.0))
+    teaching = round(h * r, 2)
+    return teaching, round(teaching + t, 2)
+
+
+def _duplicate_key(row: dict, entity: str) -> Optional[str]:
+    if entity == "leads":
+        k = _tail10(row.get("phone") or "")
+        return k or None
+    phone_k = _tail10(row.get("parent_phone") or row.get("phone") or "")
+    if not phone_k:
+        return None
+    sname = " ".join((row.get("student_name") or "").strip().lower().split())
+    return f"{phone_k}::{sname}" if sname else phone_k
+
+
+def _annotate_duplicates(rows: list, entity: str) -> int:
+    """Annotate `is_duplicate` + `duplicate_count` in-place; return extra duplicate count."""
+    from collections import Counter
+    counts = Counter()
+    keys = []
+    for r in rows:
+        k = _duplicate_key(r, entity)
+        keys.append(k)
+        if k:
+            counts[k] += 1
+    extra = 0
+    for r, k in zip(rows, keys):
+        c = counts.get(k, 1) if k else 1
+        r["is_duplicate"] = c > 1
+        r["duplicate_count"] = c
+    for c in counts.values():
+        if c > 1:
+            extra += (c - 1)
+    return extra
+
+
+async def _find_existing_duplicate(
+    coll,
+    phone_field: str,
+    phone_val: str,
+    student_name: Optional[str] = None,
+    extra_filter: Optional[dict] = None,
+) -> Optional[dict]:
+    """Find an existing record matching normalized last-10 phone (and optional student_name)."""
+    t10 = _tail10(phone_val)
+    if not t10:
+        return None
+    q: dict = {phone_field: {"$regex": f"{re.escape(t10)}$"}}
+    if extra_filter:
+        q.update(extra_filter)
+    candidates = await coll.find(q, {"_id": 0}).limit(25).to_list(25)
+    if not candidates:
+        return None
+    if student_name is None:
+        return candidates[0]
+    target = " ".join((student_name or "").strip().lower().split())
+    if not target:
+        return candidates[0]
+    for c in candidates:
+        cand_name = " ".join((c.get("student_name") or "").strip().lower().split())
+        if cand_name == target:
+            return c
+    return None
 
 
 # ── SOURCE LINK ENDPOINTS ─────────────────────────────────────────────────
@@ -1490,6 +1614,7 @@ class LeadCreate(BaseModel):
     status: Optional[str] = Field(default="new", max_length=32)
     center_id: Optional[str] = Field(default="", max_length=64)
     batch_id: Optional[str] = Field(default="", max_length=64)
+    allow_duplicate: Optional[bool] = False
 
 
 class LeadUpdate(BaseModel):
@@ -1511,6 +1636,14 @@ class LeadUpdate(BaseModel):
 async def admin_create_lead(data: LeadCreate, user: dict = Depends(get_current_user)):
     if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
+    norm_phone = _norm_phone(data.phone)
+    if not data.allow_duplicate:
+        existing = await _find_existing_duplicate(db.future_skills_leads, "phone", norm_phone)
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Duplicate entry: Lead {existing.get('lead_ref') or existing.get('name')} already exists with phone {norm_phone}",
+            )
     lead_id = str(uuid.uuid4())
     lead_ref = await _next_ref("FSL")
     # Auto-scope: if user is a fs_center_owner, force their center_id
@@ -1590,6 +1723,7 @@ async def admin_list_leads(
     else:
         cursor = cursor.limit(1000)
     rows = [r async for r in cursor]
+    dup_extra = _annotate_duplicates(rows, "leads")
     scope_q = {**({"center_id": scope_cid} if scope_cid else {}), **_assignee_q(user, assignee)}
     total = await db.future_skills_leads.count_documents(scope_q)
     active = await db.future_skills_leads.count_documents({**scope_q, "status": {"$in": ACTIVE_STATUSES}})
@@ -1613,6 +1747,7 @@ async def admin_list_leads(
             "interested": interested_count,
             "lost": lost,
             "showing": len(rows),
+            "duplicates": dup_extra,
         },
     }
 
@@ -2213,21 +2348,28 @@ async def admin_import_leads(
             return ""
         return v if allow_all else ""
 
+    seen_phones_in_file: set = set()
     for idx, row in df.iterrows():
         try:
             record = {alias_map.get(c, c): str(row.get(c, "")).strip() for c in df.columns}
             name = record.get("name", "").strip()
             phone = _norm_phone(record.get("phone", ""))
+            phone_k = _tail10(phone)
             if not name or not phone:
                 skipped += 1
                 errors.append(f"Row {int(idx) + 2}: missing name/phone")
                 continue
 
-            # Dedup on phone
-            existing = await db.future_skills_leads.find_one({"phone": phone}, {"_id": 0, "id": 1})
+            # Normalized dedup on tail-10 phone (both within CSV and existing DB)
+            if phone_k in seen_phones_in_file:
+                skipped += 1
+                continue
+            existing = await _find_existing_duplicate(db.future_skills_leads, "phone", phone)
             if existing:
                 skipped += 1
                 continue
+            if phone_k:
+                seen_phones_in_file.add(phone_k)
 
             lead_id = str(uuid.uuid4())
             lead_ref = await _next_ref("FSL")
@@ -2461,12 +2603,27 @@ class TrialCreateAdmin(BaseModel):
     source_lead_id: Optional[str] = Field(default="", max_length=64)
     center_id: Optional[str] = Field(default="", max_length=64)
     batch_id: Optional[str] = Field(default="", max_length=64)
+    allow_duplicate: Optional[bool] = False
 
 
 @router.post("/admin/future-skills/trials")
 async def admin_create_trial(data: TrialCreateAdmin, user: dict = Depends(get_current_user)):
     if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
+    norm_phone = _norm_phone(data.parent_phone)
+    if not data.allow_duplicate:
+        existing = await _find_existing_duplicate(
+            db.future_skills_trials,
+            "parent_phone",
+            norm_phone,
+            student_name=data.student_name,
+            extra_filter={"crm_status": {"$ne": "lost"}},
+        )
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Duplicate entry: Trial {existing.get('trial_ref') or existing.get('student_name')} already exists for {norm_phone}",
+            )
     trial_id = str(uuid.uuid4())
     trial_ref = await _next_ref("FST")
     scope_cid = _fs_scope_center_id(user)
@@ -2539,6 +2696,7 @@ class TrialConvertBody(BaseModel):
     plan: str = Field(..., pattern=r"^(monthly|half_yearly|yearly)$")
     amount_paid: float = Field(..., ge=0)
     payment_date: Optional[str] = None
+    payment_month: Optional[str] = None
     renewal_date: Optional[str] = None
     payment_mode: Optional[str] = Field(default="", max_length=32)
     payment_status: Optional[str] = Field(default="paid", max_length=32)
@@ -2557,6 +2715,7 @@ async def admin_trial_convert(trial_id: str, data: TrialConvertBody, user: dict 
     now = datetime.now(timezone.utc)
     pay_dt = _parse_date(data.payment_date) or now
     ren_dt = _parse_date(data.renewal_date) or _add_months(pay_dt, plan_info["months"])
+    pay_month = _derive_payment_month(pay_dt, data.payment_month)
 
     sub_id = str(uuid.uuid4())
     sub_ref = await _next_ref("FSP")
@@ -2582,6 +2741,7 @@ async def admin_trial_convert(trial_id: str, data: TrialConvertBody, user: dict 
         "monthly_equivalent": plan_info["monthly_equivalent"],
         "amount_paid": data.amount_paid,
         "payment_date": _iso(pay_dt),
+        "payment_month": pay_month,
         "renewal_date": _iso(ren_dt),
         "payment_mode": (data.payment_mode or "").strip(),
         "kit_included": True,
@@ -2620,10 +2780,12 @@ class CustomerCreateAdmin(BaseModel):
     plan: str = Field(..., pattern=r"^(monthly|half_yearly|yearly)$")
     amount_paid: float = Field(..., ge=0)
     payment_date: Optional[str] = None
+    payment_month: Optional[str] = None
     renewal_date: Optional[str] = None
     preferred_center: Optional[str] = Field(default="", max_length=80)
     center_id: Optional[str] = Field(default="", max_length=64)
     batch_id: Optional[str] = Field(default="", max_length=64)
+    allow_duplicate: Optional[bool] = False
     notes: Optional[str] = Field(default="", max_length=1000)
     source_ref: Optional[str] = Field(default="", max_length=64)
 
@@ -2633,10 +2795,25 @@ async def admin_create_customer(data: CustomerCreateAdmin, user: dict = Depends(
     if not _is_admin(user):
         raise HTTPException(status_code=403, detail="Admin only")
     plan_info = PLANS[data.plan]
+    norm_phone = _norm_phone(data.parent_phone)
+    if not data.allow_duplicate:
+        existing = await _find_existing_duplicate(
+            db.future_skills_subscriptions,
+            "parent_phone",
+            norm_phone,
+            student_name=data.student_name,
+            extra_filter={"crm_status": {"$ne": "lost"}},
+        )
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Duplicate entry: Customer {existing.get('subscription_ref') or existing.get('student_name')} already exists with phone {norm_phone}",
+            )
 
     now = datetime.now(timezone.utc)
     pay_dt = _parse_date(data.payment_date) or now
     ren_dt = _parse_date(data.renewal_date) or _add_months(pay_dt, plan_info["months"])
+    pay_month = _derive_payment_month(pay_dt, data.payment_month)
 
     scope_cid = _fs_scope_center_id(user)
     center_id_final = scope_cid or (data.center_id or "")
@@ -2675,6 +2852,7 @@ async def admin_create_customer(data: CustomerCreateAdmin, user: dict = Depends(
         "monthly_equivalent": plan_info["monthly_equivalent"],
         "amount_paid": data.amount_paid,
         "payment_date": _iso(pay_dt),
+        "payment_month": pay_month,
         "renewal_date": _iso(ren_dt),
         "kit_included": True,
         "payment_status": "paid",
@@ -2695,6 +2873,7 @@ class RenewBody(BaseModel):
     plan: Optional[str] = None
     amount_paid: float = Field(..., ge=0)
     payment_date: Optional[str] = None
+    payment_month: Optional[str] = None
     renewal_date: Optional[str] = None
     notes: Optional[str] = ""
 
@@ -2714,6 +2893,7 @@ async def admin_customer_renew(sub_id: str, data: RenewBody, user: dict = Depend
 
     now = datetime.now(timezone.utc)
     pay_dt = _parse_date(data.payment_date) or now
+    pay_month = _derive_payment_month(pay_dt, data.payment_month)
     if data.renewal_date:
         ren_dt = _parse_date(data.renewal_date) or _add_months(pay_dt, plan_info["months"])
     else:
@@ -2726,6 +2906,8 @@ async def admin_customer_renew(sub_id: str, data: RenewBody, user: dict = Depend
         "renewed_at": _now_iso(),
         "previous_renewal_date": sub.get("renewal_date"),
         "amount_paid": data.amount_paid,
+        "payment_date": _iso(pay_dt),
+        "payment_month": pay_month,
         "plan": plan_key,
         "renewed_by": user.get("email"),
         "notes": (data.notes or "").strip(),
@@ -2739,6 +2921,7 @@ async def admin_customer_renew(sub_id: str, data: RenewBody, user: dict = Depend
         "monthly_equivalent": plan_info["monthly_equivalent"],
         "amount_paid": data.amount_paid,
         "payment_date": _iso(pay_dt),
+        "payment_month": pay_month,
         "renewal_date": _iso(ren_dt),
         "payment_status": "paid",
         "crm_status": "active",
@@ -3265,6 +3448,7 @@ async def admin_import_customers(
         "student_age": "student_age", "age": "student_age",
         "amount_paid": "amount_paid", "amount": "amount_paid", "paid": "amount_paid",
         "payment_date": "payment_date", "paid_on": "payment_date",
+        "payment_month": "payment_month", "month": "payment_month",
         "renewal_date": "renewal_date", "next_renewal": "renewal_date",
         "notes": "notes", "remarks": "notes",
     }
@@ -3272,6 +3456,7 @@ async def admin_import_customers(
     inserted = 0
     skipped = 0
     errors: list = []
+    seen_in_file: set = set()
 
     for idx, row in df.iterrows():
         try:
@@ -3282,16 +3467,28 @@ async def admin_import_customers(
                 errors.append(f"Row {int(idx) + 2}: missing parent_phone")
                 continue
 
-            # Dedup by phone within this centre
-            existing = await db.future_skills_subscriptions.find_one(
-                {"parent_phone": phone, "center_id": effective_cid}, {"_id": 0, "id": 1}
+            student_name = rec.get("student_name", "") or ""
+            file_key = f"{_tail10(phone)}::{student_name.strip().lower()}"
+            if file_key in seen_in_file:
+                skipped += 1
+                continue
+
+            # Normalized dedup by tail-10 phone (+ student_name) within this centre
+            existing = await _find_existing_duplicate(
+                db.future_skills_subscriptions,
+                "parent_phone",
+                phone,
+                student_name=student_name or None,
+                extra_filter={"center_id": effective_cid},
             )
             if existing:
                 skipped += 1
                 continue
+            seen_in_file.add(file_key)
 
             now = datetime.now(timezone.utc)
             pay_dt = _parse_date(rec.get("payment_date")) or now
+            pay_month = _derive_payment_month(pay_dt, rec.get("payment_month"))
             ren_dt = _parse_date(rec.get("renewal_date")) or _add_months(pay_dt, plan_info["months"])
 
             try:
@@ -3324,6 +3521,7 @@ async def admin_import_customers(
                 "monthly_equivalent": plan_info["monthly_equivalent"],
                 "amount_paid": amount_paid,
                 "payment_date": _iso(pay_dt),
+                "payment_month": pay_month,
                 "renewal_date": _iso(ren_dt),
                 "kit_included": True,
                 "payment_status": "paid",
@@ -3398,12 +3596,25 @@ async def admin_future_skills_reports(
             return {}
         return {field: {"$gte": _iso(month_start), "$lt": _iso(month_end)}}
 
+    def payment_month_q() -> dict:
+        if not month_start or not month_end or not month:
+            return {}
+        return {
+            "$or": [
+                {"payment_month": month},
+                {
+                    "payment_month": {"$in": [None, ""]},
+                    "payment_date": {"$gte": _iso(month_start), "$lt": _iso(month_end)},
+                },
+            ]
+        }
+
     # ── Funnel (respecting month if set on created_at) ────────────────
     lead_q = {**scope_q, **month_range_q("created_at")}
     trial_q = {**scope_q, **month_range_q("created_at")}
     active_sub_q = {**scope_q, "crm_status": "active"}
-    # Revenue uses payment_date to catch when money came in
-    rev_sub_q = {**scope_q, **month_range_q("payment_date")}
+    # Revenue uses payment_month (or payment_date fallback when payment_month is blank)
+    rev_sub_q = {**scope_q, **payment_month_q()}
 
     leads_total_raw = await db.future_skills_leads.count_documents(lead_q)
     # ── True lead count includes trials + subscriptions created directly
@@ -3682,24 +3893,35 @@ async def admin_future_skills_reports(
 # UI label → main-expenses category id. Kept in sync with EXPENSE_CATEGORIES
 # defined in routes/expenses.py so P&L rollups stay coherent.
 FS_ECONOMICS_CATEGORIES = {
-    "rent":              {"label": "Rent",              "expense_category": "rent"},
-    "teacher_cost":      {"label": "Teacher Cost",      "expense_category": "teacher_cost"},
-    "capex":             {"label": "Capex",             "expense_category": "kit_cost"},
-    "marketing":         {"label": "Marketing",         "expense_category": "marketing_cost"},
-    "printing_gifts":    {"label": "Printing & Gifts",  "expense_category": "printing_certification"},
-    "logistics":         {"label": "Logistics Cost",    "expense_category": "logistics_cost"},
-    "other":             {"label": "Other",             "expense_category": "other"},
+    "rent":              {"label": "Rent",                "expense_category": "rent"},
+    "teacher_cost":      {"label": "Teacher Cost",        "expense_category": "teacher_cost"},
+    "team_expense":      {"label": "Team Member Expense", "expense_category": "team_expense"},
+    "capex":             {"label": "Capex",               "expense_category": "kit_cost"},
+    "marketing":         {"label": "Marketing",           "expense_category": "marketing_cost"},
+    "printing_gifts":    {"label": "Printing & Gifts",    "expense_category": "printing_certification"},
+    "logistics":         {"label": "Logistics Cost",      "expense_category": "logistics_cost"},
+    "other":             {"label": "Other",               "expense_category": "other"},
 }
 
 
 class CentreEconomicsBody(BaseModel):
     center_id: str = Field(..., min_length=1, max_length=64)
-    category: str = Field(..., min_length=1, max_length=32)  # rent|teacher_cost|capex|marketing|other
+    category: str = Field(..., min_length=1, max_length=32)  # rent|teacher_cost|team_expense|capex|marketing|...
     amount: float = Field(..., ge=0)
     expense_date: Optional[str] = Field(default="", max_length=20)  # YYYY-MM-DD
     description: Optional[str] = Field(default="", max_length=500)
     vendor_name: Optional[str] = Field(default="", max_length=120)
     other_label: Optional[str] = Field(default="", max_length=80)  # only for category=other
+    # Class-wise / team member hourly + travel formula fields:
+    # e.g. 1h * 700 + 200 travel = 900; 2h * 700 + 200 travel = 1600
+    calc_mode: Optional[str] = Field(default="flat", max_length=20)  # flat | hourly_travel
+    hours: Optional[float] = Field(default=None, ge=0)
+    hourly_rate: Optional[float] = Field(default=None, ge=0)
+    travel_expense: Optional[float] = Field(default=None, ge=0)
+    team_member_id: Optional[str] = Field(default="", max_length=64)
+    team_member_name: Optional[str] = Field(default="", max_length=120)
+    batch_id: Optional[str] = Field(default="", max_length=64)
+    batch_name: Optional[str] = Field(default="", max_length=120)
 
 
 class CentreEconomicsUpdate(BaseModel):
@@ -3709,6 +3931,46 @@ class CentreEconomicsUpdate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=500)
     vendor_name: Optional[str] = Field(default=None, max_length=120)
     other_label: Optional[str] = Field(default=None, max_length=80)
+    calc_mode: Optional[str] = Field(default=None, max_length=20)
+    hours: Optional[float] = Field(default=None, ge=0)
+    hourly_rate: Optional[float] = Field(default=None, ge=0)
+    travel_expense: Optional[float] = Field(default=None, ge=0)
+    team_member_id: Optional[str] = Field(default=None, max_length=64)
+    team_member_name: Optional[str] = Field(default=None, max_length=120)
+    batch_id: Optional[str] = Field(default=None, max_length=64)
+    batch_name: Optional[str] = Field(default=None, max_length=120)
+
+
+def _resolve_econ_cost_fields(
+    *,
+    amount: float,
+    calc_mode: Optional[str],
+    hours: Optional[float],
+    hourly_rate: Optional[float],
+    travel_expense: Optional[float],
+) -> dict:
+    mode = (calc_mode or "flat").strip().lower()
+    if mode == "hourly_travel":
+        h = float(hours or 0.0)
+        r = float(hourly_rate or 0.0)
+        t = float(travel_expense or 0.0)
+        teaching, total = _compute_hourly_travel_cost(h, r, t)
+        return {
+            "calc_mode": "hourly_travel",
+            "hours": h,
+            "hourly_rate": r,
+            "travel_expense": t,
+            "teaching_amount": teaching,
+            "amount": total,
+        }
+    return {
+        "calc_mode": "flat",
+        "hours": None,
+        "hourly_rate": None,
+        "travel_expense": None,
+        "teaching_amount": None,
+        "amount": round(float(amount or 0.0), 2),
+    }
 
 
 def _fs_econ_check_permission(user: dict) -> None:
@@ -3744,6 +4006,15 @@ async def admin_centre_economics_create(
     if cat_key not in FS_ECONOMICS_CATEGORIES:
         raise HTTPException(status_code=400, detail="Invalid category")
 
+    cost_fields = _resolve_econ_cost_fields(
+        amount=body.amount,
+        calc_mode=body.calc_mode,
+        hours=body.hours,
+        hourly_rate=body.hourly_rate,
+        travel_expense=body.travel_expense,
+    )
+    resolved_amount = cost_fields["amount"]
+
     scope_cid = _fs_scope_center_id(user)
 
     # ── ALL centres branch ───────────────────────────────────────────
@@ -3757,7 +4028,7 @@ async def admin_centre_economics_create(
         if not active_centers:
             raise HTTPException(status_code=400, detail="No active centres to allocate this expense to")
 
-        share = round(float(body.amount or 0) / len(active_centers), 2)
+        share = round(resolved_amount / len(active_centers), 2)
         group_id = str(uuid.uuid4())
         now = _now_iso()
         exp_date = (body.expense_date or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -3774,11 +4045,16 @@ async def admin_centre_economics_create(
                 "project_name": "",
                 "category": cat_info["expense_category"],
                 "category_name": cat_info["label"],
+                **cost_fields,
                 "amount": share,
                 "description": (body.description or "").strip(),
                 "expense_date": exp_date,
                 "invoice_number": "",
-                "vendor_name": (body.vendor_name or "").strip(),
+                "vendor_name": (body.vendor_name or body.team_member_name or "").strip(),
+                "team_member_id": (body.team_member_id or "").strip(),
+                "team_member_name": (body.team_member_name or "").strip(),
+                "batch_id": (body.batch_id or "").strip(),
+                "batch_name": (body.batch_name or "").strip(),
                 "payment_status": "paid",
                 "payment_mode": "",
                 "notes": "",
@@ -3791,7 +4067,7 @@ async def admin_centre_economics_create(
                 "fs_category_label": fs_label,
                 # Shared-cost markers so edits/deletes can affect siblings.
                 "fs_shared_group_id": group_id,
-                "fs_shared_total": float(body.amount or 0),
+                "fs_shared_total": resolved_amount,
                 "fs_shared_all_centres": True,
                 "created_by": user.get("email"),
                 "created_by_name": user.get("name"),
@@ -3833,11 +4109,15 @@ async def admin_centre_economics_create(
         "project_name": "",
         "category": cat_info["expense_category"],
         "category_name": cat_info["label"],
-        "amount": float(body.amount or 0),
+        **cost_fields,
         "description": (body.description or "").strip(),
         "expense_date": exp_date,
         "invoice_number": "",
-        "vendor_name": (body.vendor_name or "").strip(),
+        "vendor_name": (body.vendor_name or body.team_member_name or "").strip(),
+        "team_member_id": (body.team_member_id or "").strip(),
+        "team_member_name": (body.team_member_name or "").strip(),
+        "batch_id": (body.batch_id or "").strip(),
+        "batch_name": (body.batch_name or "").strip(),
         "payment_status": "paid",
         "payment_mode": "",
         "notes": "",
@@ -3901,11 +4181,19 @@ async def admin_centre_economics_list(
     rev_q: dict = {"amount_paid": {"$gt": 0}}
     if effective_cid:
         rev_q["center_id"] = effective_cid
+    rev_month_or = None
     if month and re.match(r"^\d{4}-\d{2}$", month):
         try:
             m_start = datetime.strptime(month + "-01", "%Y-%m-%d").replace(tzinfo=timezone.utc)
             m_end = m_start.replace(year=m_start.year + 1, month=1) if m_start.month == 12 else m_start.replace(month=m_start.month + 1)
-            rev_q["payment_date"] = {"$gte": _iso(m_start), "$lt": _iso(m_end)}
+            rev_month_or = [
+                {"payment_month": month},
+                {
+                    "payment_month": {"$in": [None, ""]},
+                    "payment_date": {"$gte": _iso(m_start), "$lt": _iso(m_end)},
+                },
+            ]
+            rev_q["$or"] = rev_month_or
         except Exception:
             pass
 
@@ -3940,8 +4228,8 @@ async def admin_centre_economics_list(
         rev_group: list = [
             {"$match": {"amount_paid": {"$gt": 0}}},
         ]
-        if "payment_date" in rev_q:
-            rev_group[0]["$match"]["payment_date"] = rev_q["payment_date"]
+        if rev_month_or:
+            rev_group[0]["$match"]["$or"] = rev_month_or
         rev_group += [
             {"$group": {"_id": "$center_id", "revenue": {"$sum": "$amount_paid"}}},
         ]
@@ -4020,14 +4308,33 @@ async def admin_centre_economics_update(
         update["category"] = info["expense_category"]
         update["category_name"] = info["label"]
 
-    if body.amount is not None:
-        update["amount"] = float(body.amount)
+    if any(v is not None for v in (body.calc_mode, body.hours, body.hourly_rate, body.travel_expense)):
+        cost_fields = _resolve_econ_cost_fields(
+            amount=body.amount if body.amount is not None else float(existing.get("amount") or 0),
+            calc_mode=body.calc_mode if body.calc_mode is not None else existing.get("calc_mode"),
+            hours=body.hours if body.hours is not None else existing.get("hours"),
+            hourly_rate=body.hourly_rate if body.hourly_rate is not None else existing.get("hourly_rate"),
+            travel_expense=body.travel_expense if body.travel_expense is not None else existing.get("travel_expense"),
+        )
+        update.update(cost_fields)
+    elif body.amount is not None:
+        update["amount"] = round(float(body.amount), 2)
     if body.expense_date is not None:
         update["expense_date"] = body.expense_date.strip()
     if body.description is not None:
         update["description"] = body.description.strip()
     if body.vendor_name is not None:
         update["vendor_name"] = body.vendor_name.strip()
+    if body.team_member_id is not None:
+        update["team_member_id"] = body.team_member_id.strip()
+    if body.team_member_name is not None:
+        update["team_member_name"] = body.team_member_name.strip()
+        if not body.vendor_name and not existing.get("vendor_name"):
+            update["vendor_name"] = body.team_member_name.strip()
+    if body.batch_id is not None:
+        update["batch_id"] = body.batch_id.strip()
+    if body.batch_name is not None:
+        update["batch_name"] = body.batch_name.strip()
     if body.other_label is not None:
         # Update the free-text label; if category is now 'other' use it, else
         # keep it stored but display uses the standard label.
@@ -4151,3 +4458,551 @@ async def admin_fs_assign(entity: str, entity_id: str, body: AssignBody, user: d
         await db.future_skills_subscriptions.update_many(
             {"$or": [{"source_trial_id": {"$in": trial_ids}}, {"trial_id": {"$in": trial_ids}}]}, update)
     return {"ok": True, "assignee_id": new_id, "assignee_name": new_name}
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# DUPLICATES INSPECTION & CLEANUP
+# ══════════════════════════════════════════════════════════════════════════
+_DUP_ENTITY_CONF = {
+    "leads":     ("future_skills_leads",         "phone",        False, "lead_ref"),
+    "trials":    ("future_skills_trials",        "parent_phone", True,  "trial_ref"),
+    "customers": ("future_skills_subscriptions", "parent_phone", True,  "subscription_ref"),
+}
+
+
+@router.get("/admin/future-skills/duplicates")
+async def admin_list_duplicates(
+    entity: str = Query("leads", pattern=r"^(leads|trials|customers)$"),
+    center_id: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user),
+):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    coll_name, phone_f, use_student, ref_f = _DUP_ENTITY_CONF[entity]
+    scope_cid = _fs_scope_center_id(user)
+    effective_cid = scope_cid or (center_id if center_id and center_id != "all" else None)
+    q: dict = {"center_id": effective_cid} if effective_cid else {}
+    if entity == "leads":
+        q.setdefault("status", {"$ne": "lost"})
+    elif entity in ("trials", "customers"):
+        q.setdefault("crm_status", {"$ne": "lost"})
+    docs = await db[coll_name].find(q, {"_id": 0}).sort("created_at", 1).to_list(5000)
+
+    buckets: dict = {}
+    for d in docs:
+        k = _duplicate_key(d, entity)
+        if not k:
+            continue
+        buckets.setdefault(k, []).append(d)
+
+    groups = []
+    extra_total = 0
+    for k, items in buckets.items():
+        if len(items) < 2:
+            continue
+        # Primary record preference: active/converted first, then most complete fields, then earliest
+        def _score(item):
+            s = 0
+            if item.get("crm_status") == "active" or item.get("status") == "converted":
+                s += 100
+            if item.get("amount_paid"):
+                s += 20
+            if item.get("batch_id"):
+                s += 10
+            if item.get("notes"):
+                s += 5
+            return (s, -(len(item.get("created_at") or "")), item.get("created_at") or "")
+        ordered = sorted(items, key=_score, reverse=True)
+        primary, extras = ordered[0], ordered[1:]
+        extra_total += len(extras)
+        groups.append({
+            "key": k,
+            "count": len(ordered),
+            "primary": primary,
+            "duplicates": extras,
+            "ref_field": ref_f,
+            "phone_field": phone_f,
+        })
+    groups.sort(key=lambda g: -g["count"])
+    return {"entity": entity, "group_count": len(groups), "extra_count": extra_total, "groups": groups}
+
+
+class DuplicateCleanupBody(BaseModel):
+    entity: str = Field(..., pattern=r"^(leads|trials|customers)$")
+    delete_ids: list[str] = Field(default_factory=list)
+
+
+@router.post("/admin/future-skills/duplicates/cleanup")
+async def admin_cleanup_duplicates(body: DuplicateCleanupBody, user: dict = Depends(get_current_user)):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    if not _fs_is_manager(user):
+        raise HTTPException(status_code=403, detail="Only admins or centre owners can remove duplicate records")
+    coll_name, _, _, _ = _DUP_ENTITY_CONF[body.entity]
+    ids = [str(i).strip() for i in (body.delete_ids or []) if str(i).strip()]
+    if not ids:
+        return {"deleted": 0}
+    q: dict = {"id": {"$in": ids}}
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid:
+        q["center_id"] = scope_cid
+    res = await db[coll_name].delete_many(q)
+    return {"deleted": int(res.deleted_count)}
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# CLASS SESSIONS · CLASS-WISE EDUCATOR PAY (HR + TRAVEL) · ATTENDANCE
+# ══════════════════════════════════════════════════════════════════════════
+_ATTENDANCE_STATUSES = {"present", "absent", "late", "excused"}
+
+
+def _hours_from_batch(batch_doc: Optional[dict]) -> float:
+    if not batch_doc:
+        return 1.0
+    st = (batch_doc.get("start_time") or "").strip()
+    et = (batch_doc.get("end_time") or "").strip()
+    if ":" in st and ":" in et:
+        try:
+            sh, sm = [int(x) for x in st.split(":")[:2]]
+            eh, em = [int(x) for x in et.split(":")[:2]]
+            mins = (eh * 60 + em) - (sh * 60 + sm)
+            if mins > 0:
+                return round(mins / 60.0, 2)
+        except Exception:
+            pass
+    return 1.0
+
+
+class AttendanceItem(BaseModel):
+    student_id: str = Field(..., min_length=1, max_length=64)
+    student_name: str = Field(default="", max_length=120)
+    parent_phone: Optional[str] = Field(default="", max_length=24)
+    status: str = Field(default="present", pattern=r"^(present|absent|late|excused)$")
+    note: Optional[str] = Field(default="", max_length=200)
+
+
+class ClassSessionCreate(BaseModel):
+    center_id: str = Field(..., min_length=1, max_length=64)
+    batch_id: str = Field(..., min_length=1, max_length=64)
+    class_date: str = Field(..., min_length=8, max_length=20)  # YYYY-MM-DD
+    hours: Optional[float] = Field(default=None, gt=0)
+    hourly_rate: float = Field(default=700.0, ge=0)
+    travel_expense: float = Field(default=200.0, ge=0)
+    educator_id: Optional[str] = Field(default="", max_length=64)
+    educator_name: Optional[str] = Field(default="", max_length=120)
+    topic: Optional[str] = Field(default="", max_length=200)
+    notes: Optional[str] = Field(default="", max_length=500)
+    attendance: list[AttendanceItem] = Field(default_factory=list)
+    sync_to_economics: bool = True
+
+
+class ClassSessionUpdate(BaseModel):
+    class_date: Optional[str] = Field(default=None, min_length=8, max_length=20)
+    hours: Optional[float] = Field(default=None, gt=0)
+    hourly_rate: Optional[float] = Field(default=None, ge=0)
+    travel_expense: Optional[float] = Field(default=None, ge=0)
+    educator_id: Optional[str] = Field(default=None, max_length=64)
+    educator_name: Optional[str] = Field(default=None, max_length=120)
+    topic: Optional[str] = Field(default=None, max_length=200)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    attendance: Optional[list[AttendanceItem]] = None
+    sync_to_economics: Optional[bool] = None
+
+
+async def _sync_class_session_expense(session_doc: dict, user: dict) -> Optional[str]:
+    """Upsert or remove the linked `school_expenses` row for a class session."""
+    sid = session_doc["id"]
+    if not session_doc.get("sync_to_economics", True) or float(session_doc.get("total_educator_pay") or 0) <= 0:
+        await db.school_expenses.delete_many({"fs_session_id": sid, "program_key": PROGRAM_KEY})
+        return None
+
+    hours = float(session_doc.get("hours") or 0)
+    rate = float(session_doc.get("hourly_rate") or 0)
+    travel = float(session_doc.get("travel_expense") or 0)
+    teaching = float(session_doc.get("teaching_amount") or 0)
+    total = float(session_doc.get("total_educator_pay") or 0)
+    educator_name = (session_doc.get("educator_name") or "").strip() or "Educator"
+    batch_name = session_doc.get("batch_name") or "Class"
+    center_id = session_doc.get("center_id") or ""
+    center_name = session_doc.get("center_name") or "Centre"
+    hours_label = f"{int(hours) if hours.is_integer() else hours}h"
+    desc = f"{batch_name} · {hours_label} × ₹{int(rate) if rate.is_integer() else rate} + ₹{int(travel) if travel.is_integer() else travel} travel"
+    if session_doc.get("topic"):
+        desc += f" ({session_doc['topic']})"
+
+    existing = await db.school_expenses.find_one({"fs_session_id": sid, "program_key": PROGRAM_KEY}, {"_id": 0, "id": 1})
+    now = _now_iso()
+    fields = {
+        "school_id": "",
+        "school_name": center_name,
+        "project_id": "",
+        "project_name": "",
+        "category": "teacher_cost",
+        "category_name": "Teacher Cost",
+        "amount": total,
+        "calc_mode": "hourly_travel",
+        "hours": hours,
+        "hourly_rate": rate,
+        "travel_expense": travel,
+        "teaching_amount": teaching,
+        "description": desc,
+        "expense_date": session_doc.get("class_date"),
+        "vendor_name": educator_name,
+        "team_member_id": session_doc.get("educator_id") or "",
+        "team_member_name": educator_name,
+        "batch_id": session_doc.get("batch_id") or "",
+        "batch_name": batch_name,
+        "program_key": PROGRAM_KEY,
+        "fs_center_id": center_id,
+        "fs_center_name": center_name,
+        "fs_category": "teacher_cost",
+        "fs_category_label": "Teacher Cost",
+        "fs_session_id": sid,
+        "payment_status": "paid",
+        "updated_at": now,
+    }
+    if existing:
+        await db.school_expenses.update_one({"id": existing["id"]}, {"$set": fields})
+        return existing["id"]
+    exp_id = str(uuid.uuid4())
+    await db.school_expenses.insert_one({
+        "id": exp_id,
+        "invoice_number": "",
+        "payment_mode": "",
+        "notes": "",
+        "attachments": [],
+        "invoice_file_url": "",
+        "created_by": user.get("email"),
+        "created_by_name": user.get("name"),
+        "created_at": now,
+        **fields,
+    })
+    return exp_id
+
+
+@router.get("/admin/future-skills/staff-options")
+async def admin_fs_staff_options(user: dict = Depends(get_current_user)):
+    """Combined list of active team members & onboarded educators for class pay & team expenses."""
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    seen_names: set = set()
+    items: list = []
+    async for t in db.team_users.find({"is_active": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1, "email": 1, "phone": 1, "role": 1}):
+        name = (t.get("name") or t.get("email") or "").strip()
+        if not name:
+            continue
+        seen_names.add(name.lower())
+        items.append({
+            "id": t.get("id") or "",
+            "name": name,
+            "email": t.get("email") or "",
+            "phone": t.get("phone") or "",
+            "kind": "team",
+            "label": f"{name} (Team)",
+        })
+    async for e in db.educator_applications.find({"status": {"$in": ["onboarded", "approved", "active"]}}, {"_id": 0, "id": 1, "name": 1, "full_name": 1, "email": 1, "phone": 1}):
+        name = (e.get("name") or e.get("full_name") or "").strip()
+        if not name or name.lower() in seen_names:
+            continue
+        seen_names.add(name.lower())
+        items.append({
+            "id": e.get("id") or "",
+            "name": name,
+            "email": e.get("email") or "",
+            "phone": e.get("phone") or "",
+            "kind": "educator",
+            "label": f"{name} (Educator)",
+        })
+    items.sort(key=lambda x: x["name"].lower())
+    return {"staff": items}
+
+
+@router.get("/admin/future-skills/batches/{batch_id}/students")
+async def admin_batch_students(
+    batch_id: str,
+    include_center: bool = Query(True),
+    user: dict = Depends(get_current_user),
+):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    batch = await db.future_skills_batches.find_one({"id": batch_id}, {"_id": 0})
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and batch.get("center_id") != scope_cid:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    proj = {"_id": 0, "id": 1, "subscription_ref": 1, "student_name": 1, "parent_name": 1, "parent_phone": 1, "batch_id": 1, "center_id": 1, "plan_label": 1}
+    batch_students = await db.future_skills_subscriptions.find(
+        {"batch_id": batch_id, "crm_status": "active"}, proj
+    ).sort("student_name", 1).to_list(500)
+    extra_center_students: list = []
+    if include_center and batch.get("center_id"):
+        seen = {s["id"] for s in batch_students}
+        cursor = db.future_skills_subscriptions.find(
+            {"center_id": batch["center_id"], "crm_status": "active"}, proj
+        ).sort("student_name", 1).limit(500)
+        async for s in cursor:
+            if s["id"] not in seen:
+                extra_center_students.append(s)
+    return {
+        "batch": batch,
+        "default_hours": _hours_from_batch(batch),
+        "students": batch_students,
+        "other_center_students": extra_center_students,
+    }
+
+
+@router.get("/admin/future-skills/classes")
+async def admin_list_classes(
+    center_id: Optional[str] = Query(None),
+    batch_id: Optional[str] = Query(None),
+    month: Optional[str] = Query(None),
+    educator: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user),
+):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    scope_cid = _fs_scope_center_id(user)
+    effective_cid = scope_cid or (center_id if center_id and center_id != "all" else None)
+
+    q: dict = {}
+    if effective_cid:
+        q["center_id"] = effective_cid
+    if batch_id and batch_id != "all":
+        q["batch_id"] = batch_id
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        q["class_date"] = {"$regex": f"^{month}"}
+    if educator and educator.strip():
+        q["educator_name"] = {"$regex": re.escape(educator.strip()), "$options": "i"}
+
+    sessions = await db.future_skills_class_sessions.find(q, {"_id": 0}).sort([("class_date", -1), ("created_at", -1)]).to_list(1000)
+
+    total_hours = sum(float(s.get("hours") or 0) for s in sessions)
+    total_teaching = sum(float(s.get("teaching_amount") or 0) for s in sessions)
+    total_travel = sum(float(s.get("travel_expense") or 0) for s in sessions)
+    total_pay = sum(float(s.get("total_educator_pay") or 0) for s in sessions)
+    total_marked = sum(int(s.get("total_students") or 0) for s in sessions)
+    total_present = sum(int(s.get("present_count") or 0) for s in sessions)
+    avg_attendance = round((total_present / total_marked) * 100, 1) if total_marked > 0 else 0.0
+
+    # Educator payout summary grouped by educator
+    by_educator: dict = {}
+    for s in sessions:
+        ekey = (s.get("educator_name") or "Unassigned").strip() or "Unassigned"
+        slot = by_educator.setdefault(ekey, {"educator_name": ekey, "classes": 0, "hours": 0.0, "teaching_amount": 0.0, "travel_expense": 0.0, "total_pay": 0.0})
+        slot["classes"] += 1
+        slot["hours"] = round(slot["hours"] + float(s.get("hours") or 0), 2)
+        slot["teaching_amount"] = round(slot["teaching_amount"] + float(s.get("teaching_amount") or 0), 2)
+        slot["travel_expense"] = round(slot["travel_expense"] + float(s.get("travel_expense") or 0), 2)
+        slot["total_pay"] = round(slot["total_pay"] + float(s.get("total_educator_pay") or 0), 2)
+
+    return {
+        "sessions": sessions,
+        "summary": {
+            "total_classes": len(sessions),
+            "total_hours": round(total_hours, 2),
+            "total_teaching": round(total_teaching, 2),
+            "total_travel": round(total_travel, 2),
+            "total_pay": round(total_pay, 2),
+            "avg_attendance_pct": avg_attendance,
+            "total_present": total_present,
+            "total_marked": total_marked,
+        },
+        "by_educator": sorted(by_educator.values(), key=lambda x: -x["total_pay"]),
+    }
+
+
+@router.post("/admin/future-skills/classes")
+async def admin_create_class(body: ClassSessionCreate, user: dict = Depends(get_current_user)):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    scope_cid = _fs_scope_center_id(user)
+    center_id_final = scope_cid or body.center_id
+    centre = await db.centers.find_one({"id": center_id_final}, {"_id": 0, "id": 1, "name": 1})
+    if not centre:
+        raise HTTPException(status_code=404, detail="Centre not found")
+    batch = await db.future_skills_batches.find_one({"id": body.batch_id}, {"_id": 0})
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+
+    hours = float(body.hours if body.hours is not None else _hours_from_batch(batch))
+    teaching, total_pay = _compute_hourly_travel_cost(hours, body.hourly_rate, body.travel_expense)
+
+    att_list = [a.model_dump() for a in (body.attendance or [])]
+    present_count = sum(1 for a in att_list if a["status"] in ("present", "late"))
+    absent_count = sum(1 for a in att_list if a["status"] == "absent")
+
+    sid = str(uuid.uuid4())
+    now = _now_iso()
+    doc = {
+        "id": sid,
+        "program_key": PROGRAM_KEY,
+        "center_id": center_id_final,
+        "center_name": centre.get("name", ""),
+        "batch_id": body.batch_id,
+        "batch_name": batch.get("name", ""),
+        "class_date": body.class_date.strip()[:10],
+        "hours": hours,
+        "hourly_rate": float(body.hourly_rate),
+        "teaching_amount": teaching,
+        "travel_expense": float(body.travel_expense),
+        "total_educator_pay": total_pay,
+        "educator_id": (body.educator_id or "").strip(),
+        "educator_name": (body.educator_name or "").strip(),
+        "topic": (body.topic or "").strip(),
+        "notes": (body.notes or "").strip(),
+        "attendance": att_list,
+        "present_count": present_count,
+        "absent_count": absent_count,
+        "total_students": len(att_list),
+        "sync_to_economics": bool(body.sync_to_economics),
+        "linked_expense_id": None,
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.future_skills_class_sessions.insert_one(doc)
+    exp_id = await _sync_class_session_expense(doc, user)
+    if exp_id:
+        await db.future_skills_class_sessions.update_one({"id": sid}, {"$set": {"linked_expense_id": exp_id}})
+        doc["linked_expense_id"] = exp_id
+    doc.pop("_id", None)
+    return {"session": doc}
+
+
+@router.patch("/admin/future-skills/classes/session/{session_id}")
+async def admin_update_class(session_id: str, body: ClassSessionUpdate, user: dict = Depends(get_current_user)):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    existing = await db.future_skills_class_sessions.find_one({"id": session_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Class session not found")
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and existing.get("center_id") != scope_cid:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    update: dict = {"updated_at": _now_iso()}
+    if body.class_date is not None:
+        update["class_date"] = body.class_date.strip()[:10]
+    if body.educator_id is not None:
+        update["educator_id"] = body.educator_id.strip()
+    if body.educator_name is not None:
+        update["educator_name"] = body.educator_name.strip()
+    if body.topic is not None:
+        update["topic"] = body.topic.strip()
+    if body.notes is not None:
+        update["notes"] = body.notes.strip()
+    if body.sync_to_economics is not None:
+        update["sync_to_economics"] = bool(body.sync_to_economics)
+
+    hours = float(body.hours if body.hours is not None else existing.get("hours") or 1.0)
+    rate = float(body.hourly_rate if body.hourly_rate is not None else existing.get("hourly_rate") or 0.0)
+    travel = float(body.travel_expense if body.travel_expense is not None else existing.get("travel_expense") or 0.0)
+    teaching, total_pay = _compute_hourly_travel_cost(hours, rate, travel)
+    update.update({
+        "hours": hours,
+        "hourly_rate": rate,
+        "travel_expense": travel,
+        "teaching_amount": teaching,
+        "total_educator_pay": total_pay,
+    })
+
+    if body.attendance is not None:
+        att_list = [a.model_dump() for a in body.attendance]
+        update["attendance"] = att_list
+        update["present_count"] = sum(1 for a in att_list if a["status"] in ("present", "late"))
+        update["absent_count"] = sum(1 for a in att_list if a["status"] == "absent")
+        update["total_students"] = len(att_list)
+
+    merged = {**existing, **update}
+    exp_id = await _sync_class_session_expense(merged, user)
+    update["linked_expense_id"] = exp_id
+    await db.future_skills_class_sessions.update_one({"id": session_id}, {"$set": update})
+    updated = await db.future_skills_class_sessions.find_one({"id": session_id}, {"_id": 0})
+    return {"session": updated}
+
+
+@router.delete("/admin/future-skills/classes/session/{session_id}")
+async def admin_delete_class(session_id: str, user: dict = Depends(get_current_user)):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    existing = await db.future_skills_class_sessions.find_one({"id": session_id}, {"_id": 0, "id": 1, "center_id": 1})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Class session not found")
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and existing.get("center_id") != scope_cid:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.future_skills_class_sessions.delete_one({"id": session_id})
+    await db.school_expenses.delete_many({"fs_session_id": session_id, "program_key": PROGRAM_KEY})
+    return {"deleted": True}
+
+
+@router.get("/admin/future-skills/attendance-matrix")
+async def admin_attendance_matrix(
+    batch_id: str = Query(..., min_length=1),
+    month: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user),
+):
+    """Per-student × per-class-date attendance matrix for a batch."""
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    batch = await db.future_skills_batches.find_one({"id": batch_id}, {"_id": 0})
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and batch.get("center_id") != scope_cid:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    q: dict = {"batch_id": batch_id}
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        q["class_date"] = {"$regex": f"^{month}"}
+    sessions = await db.future_skills_class_sessions.find(q, {"_id": 0}).sort("class_date", 1).to_list(500)
+
+    # Collect active enrolled students + any students present in past attendance logs for this batch
+    student_map: dict = {}
+    async for s in db.future_skills_subscriptions.find(
+        {"batch_id": batch_id, "crm_status": "active"},
+        {"_id": 0, "id": 1, "student_name": 1, "parent_phone": 1},
+    ):
+        student_map[s["id"]] = {
+            "student_id": s["id"],
+            "student_name": s.get("student_name") or "Student",
+            "parent_phone": s.get("parent_phone") or "",
+            "statuses": {},
+        }
+
+    columns: list = []
+    for sess in sessions:
+        col_id = sess["id"]
+        columns.append({
+            "session_id": col_id,
+            "class_date": sess.get("class_date"),
+            "topic": sess.get("topic") or "",
+            "educator_name": sess.get("educator_name") or "",
+        })
+        for att in (sess.get("attendance") or []):
+            sid = att.get("student_id")
+            if not sid:
+                continue
+            slot = student_map.setdefault(sid, {
+                "student_id": sid,
+                "student_name": att.get("student_name") or "Student",
+                "parent_phone": att.get("parent_phone") or "",
+                "statuses": {},
+            })
+            slot["statuses"][col_id] = att.get("status") or ""
+
+    rows = []
+    for slot in sorted(student_map.values(), key=lambda x: x["student_name"].lower()):
+        marked_vals = [v for v in slot["statuses"].values() if v]
+        present = sum(1 for v in marked_vals if v in ("present", "late"))
+        total = len(marked_vals)
+        rows.append({
+            **slot,
+            "present_count": present,
+            "total_classes": total,
+            "attendance_pct": round((present / total) * 100, 1) if total > 0 else 0.0,
+        })
+
+    return {"batch": batch, "columns": columns, "students": rows}

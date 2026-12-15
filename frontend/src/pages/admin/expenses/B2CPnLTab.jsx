@@ -23,13 +23,16 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const fmtINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
-const CATEGORY_ORDER = ['rent', 'teacher_cost', 'capex', 'marketing', 'other'];
+const CATEGORY_ORDER = ['rent', 'teacher_cost', 'team_expense', 'capex', 'marketing', 'printing_gifts', 'logistics', 'other'];
 const CATEGORY_COLOUR = {
-  rent:         '#1E3A5F',
-  teacher_cost: '#DC2626',
-  capex:        '#F59E0B',
-  marketing:    '#10B981',
-  other:        '#7C3AED',
+  rent:           '#1E3A5F',
+  teacher_cost:   '#DC2626',
+  team_expense:   '#0284C7',
+  capex:          '#F59E0B',
+  marketing:      '#10B981',
+  printing_gifts: '#EA580C',
+  logistics:      '#0D9488',
+  other:          '#7C3AED',
 };
 
 export default function B2CPnLTab() {

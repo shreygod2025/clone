@@ -65,6 +65,7 @@ COLLECTION_MAPPING = {
     # 11. future_skills_batches
     "batches": ("future_skills_batches", {"_source_collection": "batches"}, {"record_type": "general_batch"}),
     "centers": ("future_skills_batches", {"_source_collection": "centers"}, {"record_type": "center"}),
+    "future_skills_class_sessions": ("future_skills_batches", {"_source_collection": "future_skills_class_sessions"}, {"record_type": "class_session"}),
     
     # 12. payments
     "school_student_payments": ("payments", {"_source_collection": "school_student_payments"}, {"payment_category": "school_student"}),
