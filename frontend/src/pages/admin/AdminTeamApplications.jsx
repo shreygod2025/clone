@@ -48,7 +48,7 @@ const AdminTeamApplications = () => {
   const [roles, setRoles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeSection, setActiveSection] = useState('applicant');
+  const [activeSection, setActiveSection] = useState('requirements');
   
   // Modal states
   const [viewApplication, setViewApplication] = useState(null);
@@ -974,13 +974,13 @@ const AdminTeamApplications = () => {
   });
 
   const sections = [
+    { value: 'requirements', label: 'Requirements', count: teamRequirements.length, color: 'bg-indigo-600' },
     { value: 'applicant', label: 'Applicants', count: applications.filter(a => a.status === 'applicant' || a.status === 'new').length, color: 'bg-blue-500' },
     { value: 'candidate', label: 'Candidates', count: applications.filter(a => a.status === 'candidate').length, color: 'bg-purple-500' },
     { value: 'onboarding', label: 'Onboarding', count: applications.filter(a => a.status === 'onboarding').length, color: 'bg-orange-500' },
     { value: 'active', label: 'Active', count: applications.filter(a => a.status === 'active').length, color: 'bg-emerald-500' },
     { value: 'past_member', label: 'Past Members', count: applications.filter(a => a.status === 'past_member').length, color: 'bg-slate-400' },
     { value: 'rejected', label: 'Rejected', count: applications.filter(a => a.status === 'rejected' || a.status === 'archived').length, color: 'bg-red-500' },
-    { value: 'requirements', label: 'Requirements', count: teamRequirements.length, color: 'bg-indigo-600' },
   ];
 
   // Helper functions for onboarding
