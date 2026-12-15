@@ -30,7 +30,7 @@ const normalizeVendorUrl = (url) => {
 
 const needsFileProxy = (url) => /res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url || '');
 
-const resolveExpenseFileUrl = (url, filename = '') => {
+const resolveExpenseFileUrl = (url) => {
   if (!url) return '';
   const raw = String(url).trim();
   if (!raw || raw === 'null' || raw === 'undefined') return '';
@@ -39,20 +39,21 @@ const resolveExpenseFileUrl = (url, filename = '') => {
   if (!needsFileProxy(normalized)) return normalized;
   const jwtToken = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
   const tokenParam = jwtToken ? `&token=${encodeURIComponent(jwtToken)}` : '';
-  return `${API}/proxy/file?url=${encodeURIComponent(normalized)}&filename=${encodeURIComponent(filename)}${tokenParam}`;
+  // Omit `filename` so /proxy/file serves Content-Disposition: inline (opens in new tab instead of downloading).
+  return `${API}/proxy/file?url=${encodeURIComponent(normalized)}${tokenParam}`;
 };
 
 const collectExpenseAttachments = (e) => {
   const out = [];
   const seen = new Set();
-  const pushItem = (rawUrl, label, filename = '') => {
+  const pushItem = (rawUrl, label) => {
     const clean = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (!clean || clean === 'null' || clean === 'undefined') return;
     if (!/^https?:\/\//i.test(clean) && !clean.startsWith('/')) return;
     if (seen.has(clean)) return;
     seen.add(clean);
     out.push({
-      url: resolveExpenseFileUrl(clean, filename || label || ''),
+      url: resolveExpenseFileUrl(clean),
       label: label || 'File',
     });
   };
@@ -65,15 +66,15 @@ const collectExpenseAttachments = (e) => {
         const u = att.url || att.file_url || att.path || '';
         const name = att.name || att.original_name || att.filename || '';
         const shortLabel = att.type === 'po_file' ? 'PO' : att.type === 'invoice' ? 'INV' : (name || `File ${idx + 1}`);
-        pushItem(u, shortLabel, name);
+        pushItem(u, shortLabel);
       }
     });
   }
 
-  pushItem(e?.po_pdf_url, 'PO', `PO-${e?.po_number || e?.id || 'file'}.pdf`);
-  pushItem(e?.invoice_file_url, 'INV', `Invoice-${e?.po_number || e?.id || 'file'}.pdf`);
-  pushItem(e?.logistics_bill_url, 'LB', `Logistics-${e?.po_number || e?.id || 'file'}.pdf`);
-  pushItem(e?.delivery_proof_url, 'DP', `DeliveryProof-${e?.po_number || e?.id || 'file'}.pdf`);
+  pushItem(e?.po_pdf_url, 'PO');
+  pushItem(e?.invoice_file_url, 'INV');
+  pushItem(e?.logistics_bill_url, 'LB');
+  pushItem(e?.delivery_proof_url, 'DP');
   return out;
 };
 
@@ -195,7 +196,7 @@ const AdminProjectDetail = () => {
 
   return (
     <AdminLayout>
-      <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-5" data-testid="admin-project-detail-page">
+      <div className="w-full max-w-7xl mx-auto space-y-5" data-testid="admin-project-detail-page">
         <button onClick={() => navigate('/admin/projects')}
           className="inline-flex items-center gap-1.5 text-sm text-slate-600 hover:text-slate-900"
           data-testid="back-to-projects-btn">
@@ -510,18 +511,18 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-xs table-auto">
             <thead className="bg-slate-50 border-b border-slate-200">
-              <tr className="text-left text-xs font-semibold text-slate-600">
-                <th className="px-3 py-2">Date</th>
-                <th className="px-3 py-2">Category</th>
-                <th className="px-3 py-2">Description</th>
-                <th className="px-3 py-2">Vendor</th>
-                <th className="px-3 py-2 text-right">Amount</th>
-                <th className="px-3 py-2 text-right">GST Amount</th>
-                <th className="px-3 py-2 text-right">Total</th>
-                <th className="px-3 py-2 text-center">Status</th>
-                <th className="px-3 py-2 text-center">Attachments</th>
+              <tr className="text-left text-[11px] font-semibold text-slate-600">
+                <th className="px-2 py-2 whitespace-nowrap">Date</th>
+                <th className="px-2 py-2">Category</th>
+                <th className="px-2 py-2">Description</th>
+                <th className="px-2 py-2">Vendor</th>
+                <th className="px-2 py-2 text-right whitespace-nowrap">Amount</th>
+                <th className="px-2 py-2 text-right whitespace-nowrap">GST Amt</th>
+                <th className="px-2 py-2 text-right whitespace-nowrap">Total</th>
+                <th className="px-2 py-2 text-center whitespace-nowrap">Status</th>
+                <th className="px-2 py-2 text-center whitespace-nowrap">Files</th>
               </tr>
             </thead>
             <tbody>
@@ -534,18 +535,18 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
                     className="border-b border-slate-100 hover:bg-slate-50/60"
                     data-testid={`project-expense-row-${e.id}`}
                   >
-                    <td className="px-3 py-2 whitespace-nowrap text-slate-700">{_formatDate(e.expense_date)}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">
-                      <span className="text-xs text-slate-700">{e.category_name || e.category || '—'}</span>
+                    <td className="px-2 py-2 whitespace-nowrap text-slate-700">{_formatDate(e.expense_date)}</td>
+                    <td className="px-2 py-2 max-w-[115px] leading-tight">
+                      <span className="text-xs text-slate-700 break-words">{e.category_name || e.category || '—'}</span>
                     </td>
-                    <td className="px-3 py-2 text-slate-600 max-w-xs">
-                      <div className="line-clamp-2">{e.description || '—'}</div>
+                    <td className="px-2 py-2 text-slate-600 max-w-[210px]">
+                      <div className="line-clamp-2 break-words leading-snug">{e.description || '—'}</div>
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-slate-700">{e.vendor_name || '—'}</td>
-                    <td className="px-3 py-2 whitespace-nowrap text-right font-medium text-slate-800">
+                    <td className="px-2 py-2 max-w-[115px] text-slate-700 break-words leading-tight">{e.vendor_name || '—'}</td>
+                    <td className="px-2 py-2 whitespace-nowrap text-right font-medium text-slate-800">
                       ₹{_formatINR(amount)}
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-right text-slate-600">
+                    <td className="px-2 py-2 whitespace-nowrap text-right text-slate-600">
                       {gstAmount > 0 ? (
                         <div>
                           <div className="font-medium text-slate-700">₹{_formatINR(gstAmount)}</div>
@@ -559,31 +560,31 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
                         <span className="text-slate-400">₹0</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-right font-semibold text-slate-900">
+                    <td className="px-2 py-2 whitespace-nowrap text-right font-semibold text-slate-900">
                       ₹{_formatINR(total)}
                     </td>
-                    <td className="px-3 py-2 text-center">{_statusPill(e.payment_status)}</td>
-                    <td className="px-3 py-2 text-center">
+                    <td className="px-2 py-2 text-center whitespace-nowrap">{_statusPill(e.payment_status)}</td>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
                       {attachments.length === 0 ? (
                         <span className="text-xs text-slate-300">—</span>
                       ) : (
                         <div className="inline-flex items-center gap-1 justify-center flex-wrap">
-                          {attachments.slice(0, 4).map((att, i) => (
+                          {attachments.slice(0, 3).map((att, i) => (
                             <a
                               key={i}
                               href={att.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-medium"
-                              title={`Open ${att.label}`}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[10px] font-medium"
+                              title={`Open ${att.label} in new tab`}
                               data-testid={`project-expense-attach-${e.id}-${i}`}
                             >
                               <Paperclip className="w-3 h-3" />
-                              <span className="max-w-[70px] truncate">{att.label}</span>
+                              <span className="max-w-[44px] truncate">{att.label}</span>
                             </a>
                           ))}
-                          {attachments.length > 4 && (
-                            <span className="text-[10px] text-slate-500">+{attachments.length - 4}</span>
+                          {attachments.length > 3 && (
+                            <span className="text-[10px] text-slate-500">+{attachments.length - 3}</span>
                           )}
                         </div>
                       )}
@@ -594,10 +595,10 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
             </tbody>
             <tfoot className="bg-slate-50 border-t border-slate-200">
               <tr>
-                <td colSpan={4} className="px-3 py-2 text-right text-xs font-semibold text-slate-600">Total</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-800">₹{_formatINR(sums.amount)}</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-700">₹{_formatINR(sums.gstAmount)}</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-900">₹{_formatINR(sums.total)}</td>
+                <td colSpan={4} className="px-2 py-2 text-right text-xs font-semibold text-slate-600">Total</td>
+                <td className="px-2 py-2 text-right font-bold text-slate-800 whitespace-nowrap">₹{_formatINR(sums.amount)}</td>
+                <td className="px-2 py-2 text-right font-bold text-slate-700 whitespace-nowrap">₹{_formatINR(sums.gstAmount)}</td>
+                <td className="px-2 py-2 text-right font-bold text-slate-900 whitespace-nowrap">₹{_formatINR(sums.total)}</td>
                 <td colSpan={2}></td>
               </tr>
             </tfoot>

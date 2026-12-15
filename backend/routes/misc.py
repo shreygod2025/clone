@@ -2594,9 +2594,19 @@ async def proxy_file(
             ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         }
         for ext, ct in ext_map.items():
-            if url_path.endswith(ext) or "invoice" in url_path and ext == ".pdf":
+            if url_path.endswith(ext) or ("invoice" in url_path and ext == ".pdf"):
                 content_type = ct
                 break
+        if content_type in ("application/octet-stream", "binary/octet-stream", "application/x-download"):
+            head = resp.content[:16]
+            if head.startswith(b"%PDF"):
+                content_type = "application/pdf"
+            elif head.startswith(b"\xff\xd8\xff"):
+                content_type = "image/jpeg"
+            elif head.startswith(b"\x89PNG"):
+                content_type = "image/png"
+            elif head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+                content_type = "image/webp"
 
         disp_name = (
             filename
