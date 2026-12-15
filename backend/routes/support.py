@@ -11,7 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
-from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number
+from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number, get_user_identifiers
 from .notifications import (
     send_whatsapp_notification,
     send_support_ticket_assignment_email,
@@ -276,6 +276,22 @@ def _assigned_to_clause(assigned_to: Optional[str]) -> Optional[dict]:
     return {"assigned_to": val}
 
 
+def build_user_support_visibility_clause(user: dict) -> dict:
+    """Build visibility filter across all user identifiers for non-full-access users."""
+    idents = list(get_user_identifiers(user))
+    if not idents:
+        return {"_id": None}
+    return {
+        "$or": [
+            {"assigned_to": {"$in": idents}},
+            {"viewers": {"$in": idents}},
+            {"created_by": {"$in": idents}},
+            {"added_by": {"$in": idents}},
+            {"team_user_id": {"$in": idents}},
+        ]
+    }
+
+
 @router.get("/support/queries")
 async def get_support_queries(
     status: Optional[str] = None,
@@ -284,26 +300,15 @@ async def get_support_queries(
     limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
-    """Get support queries - filters by assigned_to OR viewers for non-admin/non-support users"""
+    """Get support queries - filters by assigned_to, viewers, creator, or team_user_id for non-admin/non-support users"""
     clauses = []
 
-    # If my_tickets is true or user lacks full support queue access, scope to their own tickets
-    user_id = user.get("id") or user.get("email")
-
     if my_tickets or not has_full_support_access(user):
-        # For center users, team users, etc. - show tickets assigned to them OR where they are viewers OR created by them
-        clauses.append({
-            "$or": [
-                {"assigned_to": user_id},
-                {"viewers": user_id},
-                {"created_by": user_id},
-                {"created_by": user.get("email")},
-            ]
-        })
-    else:
-        assignee_clause = _assigned_to_clause(assigned_to)
-        if assignee_clause:
-            clauses.append(assignee_clause)
+        clauses.append(build_user_support_visibility_clause(user))
+
+    assignee_clause = _assigned_to_clause(assigned_to)
+    if assignee_clause:
+        clauses.append(assignee_clause)
 
     query = clauses[0] if len(clauses) == 1 else ({"$and": clauses} if clauses else {})
     return await fetch_support_collection_for_list(db.support_queries, query, status, limit)
@@ -396,8 +401,7 @@ async def get_support_counts(
     """Return exact live Support Center tab counts across all 4 ticket sources,
     honoring active filters (assignee, source, query_type, user_type, search)."""
     full_access = has_full_support_access(user)
-    user_id = user.get("id") or user.get("email")
-    email = user.get("email")
+    visibility_clause = None if full_access else build_user_support_visibility_clause(user)
 
     assignee_clause = _assigned_to_clause(assigned_to)
     search_clause = _search_clause(search)
@@ -411,21 +415,8 @@ async def get_support_counts(
             clauses.append(base_extra)
         if src_extra:
             clauses.append(src_extra)
-        if not full_access:
-            or_list = [
-                {"assigned_to": user_id},
-                {"viewers": user_id},
-                {"created_by": user_id},
-                {"added_by": user_id},
-            ]
-            if email:
-                or_list.extend([
-                    {"assigned_to": email},
-                    {"viewers": email},
-                    {"created_by": email},
-                    {"added_by": email},
-                ])
-            clauses.append({"$or": or_list})
+        if visibility_clause is not None:
+            clauses.append(visibility_clause)
         if assignee_clause:
             clauses.append(assignee_clause)
         qt_clause = _query_type_clause(source_key, query_type)
@@ -797,6 +788,8 @@ async def assign_support_query(query_id: str, data: dict, user: dict = Depends(g
     notif_result = await send_assignment_notifications(
         query, assignee, assignee_name, query_id, deadline,
         assigned_by=user.get("name") or user.get("email"),
+        include_inapp=True,
+        assigned_by_id=str(user.get("id") or ""),
     )
     return {
         "message": "Query assigned successfully",
@@ -877,6 +870,8 @@ async def send_assignment_notifications(
     query_id: str,
     deadline,
     assigned_by: str = None,
+    include_inapp: bool = False,
+    assigned_by_id: str = "",
 ):
     """Shared helper — fires WhatsApp + Email when a query is assigned.
 
@@ -952,6 +947,27 @@ async def send_assignment_notifications(
         deadline=deadline,
         assigned_by=assigned_by,
     )
+
+    if include_inapp and assignee.get("id"):
+        try:
+            from .inapp_notifications import create_notification
+            tlabel = query.get("ticket_number") or query_id[:8]
+            subject_label = (
+                query.get("subject")
+                or query.get("name")
+                or query.get("query_type")
+                or "Support Query"
+            )
+            await create_notification(
+                user_id=str(assignee["id"]),
+                type_="ticket_assigned",
+                title=f"Ticket #{tlabel} Assigned",
+                message=f"Ticket #{tlabel}: {subject_label} assigned to you" + (f" by {assigned_by}" if assigned_by else ""),
+                actor_id=str(assigned_by_id or ""),
+                cta_path="/admin/support",
+            )
+        except Exception as e:
+            print(f"[ASSIGN] In-app notification failed: {e}")
 
     return result
 
@@ -1386,12 +1402,15 @@ async def get_school_support_queries(user: dict = Depends(get_current_user)):
 @router.get("/support/tickets")
 async def get_support_tickets(status: Optional[str] = None, user: dict = Depends(get_current_user)):
     """Return ONLY legacy support_tickets (excluding docs already served by /support/queries and /inquiry/queries)."""
-    query: dict = {
+    clauses: list = [{
         "source": {"$ne": "tracking_page"},
         "_source_collection": {"$nin": ["support_queries", "inquiry_queries"]},
-    }
+    }]
+    if not has_full_support_access(user):
+        clauses.append(build_user_support_visibility_clause(user))
     if status:
-        query["status"] = status
+        clauses.append({"status": status})
+    query = clauses[0] if len(clauses) == 1 else {"$and": clauses}
     tickets = await db.support_tickets.find(query, _SUPPORT_LIST_PROJECTION).sort("created_at", -1).batch_size(100).to_list(100)
     for ticket in tickets:
         if isinstance(ticket.get('created_at'), str):
@@ -1456,6 +1475,8 @@ async def update_support_ticket(ticket_id: str, data: dict, user: dict = Depends
                 ticket_id,
                 data.get("deadline") or ticket.get("deadline"),
                 assigned_by=user.get("name") or user.get("email"),
+                include_inapp=True,
+                assigned_by_id=str(user.get("id") or ""),
             )
             print(f"Ticket assignment notifications sent to {assignee_name}: {notif_result}")
     
@@ -1505,9 +1526,27 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
             }
 
     query_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
+    team_user_id = (data.get("team_user_id") or "").strip()
+    raw_assigned_to = (data.get("assigned_to") or "").strip()
+    if not raw_assigned_to and not data.get("skip_auto_assign") and data.get("inquiry_type") == "team" and team_user_id:
+        raw_assigned_to = team_user_id
 
-    # Initialize viewers with the creator
-    viewers = [user_id] if user_id else []
+    assignee = None
+    resolved_assigned_to = None
+    assignee_name = ""
+    if raw_assigned_to:
+        assignee = await _resolve_assignee(raw_assigned_to)
+        if not assignee:
+            assignee = await db.users.find_one({"id": raw_assigned_to}, {"_id": 0})
+        resolved_assigned_to = (assignee or {}).get("id") or raw_assigned_to
+        assignee_name = (assignee or {}).get("name") or (assignee or {}).get("username") or "Team Member"
+
+    # Initialize viewers with the creator (and team_user / assignee if present)
+    viewers = []
+    for vid in (user_id, team_user_id, resolved_assigned_to):
+        if vid and vid not in viewers:
+            viewers.append(vid)
 
     doc = {
         "id": query_id,
@@ -1517,7 +1556,7 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
         "query_type": data.get("query_type", "other"),
         "related_to": data.get("related_to", ""),  # Sub-category
         "inquiry_type": data.get("inquiry_type", "student"),
-        "team_user_id": data.get("team_user_id", ""),
+        "team_user_id": team_user_id,
         "message": message,
         "query_details": message,  # Also store as query_details for consistency
         "priority": data.get("priority", "normal"),
@@ -1527,10 +1566,14 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
         "created_by": user_id,
         "created_by_name": user.get("name", "Admin"),
         "viewers": viewers,  # Array of user IDs who can view this query
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_iso,
+        "updated_at": now_iso,
         "comments": [],
-        "assigned_to": data.get("assigned_to"),
+        "assigned_to": resolved_assigned_to,
+        "assigned_to_name": assignee_name or None,
+        "assigned_by": (user.get("email") or user_id) if resolved_assigned_to else None,
+        "assigned_at": now_iso if resolved_assigned_to else None,
+        "deadline": data.get("deadline"),
         "ticket_number": await get_next_ticket_number(),
     }
     await db.support_queries.insert_one(doc)
@@ -1538,9 +1581,15 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
     # ── Customer acknowledgment email ───────────────────────────────────────
     # Sent via Resend. We also send for admin-created tickets so the customer
     # gets the same "ticket #XXXX received, replying within 48h" promise that
-    # Gmail-bot auto-tickets get. Skip if no customer email is on record.
+    # Gmail-bot auto-tickets get. Skip for internal Team queries or when the
+    # email belongs to the assigned team member (they get an assignment email).
     customer_email = (data.get("email") or "").strip()
-    if customer_email and "@" in customer_email:
+    assignee_email_norm = ((assignee or {}).get("email") or "").strip().lower()
+    skip_customer_ack = (
+        data.get("inquiry_type") == "team"
+        or (assignee_email_norm and customer_email.lower() == assignee_email_norm)
+    )
+    if customer_email and "@" in customer_email and not skip_customer_ack:
         try:
             resend_ready = await ensure_resend_api_key()
             if resend_ready:
@@ -1633,25 +1682,28 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
                 {"$set": {"ack_error": str(e)[:200]}},
             )
 
-    # Send WhatsApp + Email notification if assigned to someone on creation
+    # Send WhatsApp + Email + In-App notification if assigned to someone on creation
     notif_result = None
-    if data.get("assigned_to"):
-        assignee = await _resolve_assignee(data["assigned_to"])
-        if not assignee:
-            assignee = await db.users.find_one({"id": data["assigned_to"]}, {"_id": 0})
-        if assignee:
-            assignee_name = assignee.get("name") or assignee.get("username") or "Team Member"
-            notif_result = await send_assignment_notifications(
-                doc,
-                assignee,
-                assignee_name,
-                query_id,
-                data.get("deadline"),
-                assigned_by=user.get("name") or user.get("email"),
-            )
-            print(f"Query creation assignment notifications sent to {assignee_name}: {notif_result}")
-    
-    resp = {"message": "Query created successfully", "id": query_id, "ticket_number": doc["ticket_number"]}
+    if resolved_assigned_to and assignee:
+        notif_result = await send_assignment_notifications(
+            doc,
+            assignee,
+            assignee_name or "Team Member",
+            query_id,
+            data.get("deadline"),
+            assigned_by=user.get("name") or user.get("email"),
+            include_inapp=True,
+            assigned_by_id=str(user.get("id") or ""),
+        )
+        print(f"Query creation assignment notifications sent to {assignee_name}: {notif_result}")
+
+    resp = {
+        "message": "Query created successfully",
+        "id": query_id,
+        "ticket_number": doc["ticket_number"],
+        "assigned_to": resolved_assigned_to,
+        "assigned_to_name": assignee_name or None,
+    }
     if notif_result is not None:
         resp["notifications"] = notif_result
     return resp

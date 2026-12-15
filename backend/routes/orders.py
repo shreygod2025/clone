@@ -26,10 +26,14 @@ async def get_tracking_page_tickets(
     user: dict = Depends(get_current_user)
 ):
     """Get support tickets created from tracking pages"""
-    query = {"source": "tracking_page"}
+    from .support import build_user_support_visibility_clause, has_full_support_access
+    clauses: list = [{"source": "tracking_page"}]
+    if not has_full_support_access(user):
+        clauses.append(build_user_support_visibility_clause(user))
     if status:
-        query["status"] = status
-    
+        clauses.append({"status": status})
+    query = clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
     tickets = await db.support_tickets.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
     return {"tickets": tickets, "total": len(tickets)}
 
@@ -115,6 +119,8 @@ async def assign_tracking_ticket(ticket_id: str, data: dict, user: dict = Depend
             ticket_id,
             deadline,
             assigned_by=user.get("name") or user.get("email"),
+            include_inapp=True,
+            assigned_by_id=str(user.get("id") or ""),
         )
     except Exception as e:
         print(f"[TrackingAssign] notification error: {e}")

@@ -421,8 +421,9 @@ const AdminSupportUnified = () => {
   const [replyText, setReplyText] = useState('');
   const [replyAttachment, setReplyAttachment] = useState(null); // {url, filename, original_name, file_type}
   const [newTicket, setNewTicket] = useState({
-    name: '', phone: '', email: '', query_type: 'course_info', related_to: 'course_content', inquiry_type: 'student', message: '', priority: 'normal', source: 'admin_created'
+    name: '', phone: '', email: '', query_type: 'course_info', related_to: 'course_content', inquiry_type: 'student', message: '', priority: 'normal', source: 'admin_created', assigned_to: '', deadline: ''
   });
+  const [assigneeManuallySet, setAssigneeManuallySet] = useState(false);
   const [multipleUsers, setMultipleUsers] = useState([]); // For creating tickets for multiple users
   const [creatingTicket, setCreatingTicket] = useState(false); // Guard against double-click submission
   
@@ -1120,6 +1121,33 @@ const AdminSupportUnified = () => {
   const [assignSearch, setAssignSearch] = useState('');
   const [expandedReplyIds, setExpandedReplyIds] = useState(new Set());
 
+  const notifyAssignmentDelivery = (actionLabel, notif, { hasAssignee = true } = {}) => {
+    const waOk = notif?.whatsapp?.sent;
+    const emOk = notif?.email?.sent;
+    const waMsg = notif?.whatsapp?.message || '';
+    const emMsg = notif?.email?.message || '';
+    const skipWords = ['no phone', 'not configured', 'skipped', 'not set', 'missing'];
+    const waSkipped = !waOk && skipWords.some(w => waMsg.toLowerCase().includes(w));
+    const emSkipped = !emOk && skipWords.some(w => emMsg.toLowerCase().includes(w));
+
+    if (!hasAssignee) {
+      toast.success(actionLabel);
+    } else if (waOk && emOk) {
+      toast.success(`${actionLabel} · WhatsApp + Email sent`);
+    } else if (waOk || emOk) {
+      const sentBits = [waOk && 'WhatsApp', emOk && 'Email'].filter(Boolean).join(' + ');
+      const otherIssue = !waOk && !waSkipped ? `WhatsApp issue: ${waMsg}`
+                      : !emOk && !emSkipped ? `Email issue: ${emMsg}` : '';
+      toast.success(`${actionLabel} · ${sentBits} sent${otherIssue ? ` · ${otherIssue}` : ''}`);
+    } else if (waSkipped && emSkipped) {
+      toast.success(`${actionLabel} · No notification sent (no phone / email on file)`);
+    } else if (notif?.whatsapp || notif?.email) {
+      toast.error(`${actionLabel} but notifications failed — WA: ${waMsg || '?'} · Email: ${emMsg || '?'}`, { duration: 10000 });
+    } else {
+      toast.success(actionLabel);
+    }
+  };
+
   const handleCreateTicket = async () => {
     // Guard against double-submission (double-click, slow-network rage clicks).
     // Prevents the same ticket being created twice with sequential numbers.
@@ -1168,36 +1196,51 @@ const AdminSupportUnified = () => {
       // Create tickets for each user
       let successCount = 0;
       let failCount = 0;
-      
-      for (const user of usersToCreate) {
+      let lastNotif = null;
+      let anyAssigned = false;
+
+      for (const targetUser of usersToCreate) {
         try {
-          await fetchClient.post(`${API}/support/queries/create`, {
+          const explicitAssignedTo = (newTicket.assigned_to || '').trim();
+          const fallbackTeamId = !assigneeManuallySet && newTicket.inquiry_type === 'team'
+            ? (targetUser.team_user_id || selectedTeamUser?.id || '')
+            : '';
+          const effectiveAssignedTo = explicitAssignedTo || fallbackTeamId;
+          if (effectiveAssignedTo) anyAssigned = true;
+
+          const createRes = await fetchClient.post(`${API}/support/queries/create`, {
             ...newTicket,
-            name: user.name,
-            phone: user.phone,
-            email: user.email || '',
-            team_user_id: user.team_user_id || selectedTeamUser?.id || '',
+            name: targetUser.name,
+            phone: targetUser.phone,
+            email: targetUser.email || '',
+            team_user_id: targetUser.team_user_id || selectedTeamUser?.id || '',
+            assigned_to: effectiveAssignedTo || null,
+            skip_auto_assign: assigneeManuallySet && !explicitAssignedTo,
+            deadline: newTicket.deadline || null,
             school_name: selectedSchool?.school_name || '',
             school_id: selectedSchool?.id || '',
             attachments: allAttachments
           }, {
             headers: getAuthHeaders()
           });
+          if (createRes?.data?.notifications) lastNotif = createRes.data.notifications;
           successCount++;
         } catch (err) {
           failCount++;
-          console.error(`Failed to create ticket for ${user.name}:`, err);
+          console.error(`Failed to create ticket for ${targetUser.name}:`, err);
         }
       }
-      
+
       if (successCount > 0) {
-        toast.success(`${successCount} ticket${successCount > 1 ? 's' : ''} created successfully${failCount > 0 ? `, ${failCount} failed` : ''}`);
+        const baseMsg = `${successCount} ticket${successCount > 1 ? 's' : ''} created successfully${failCount > 0 ? `, ${failCount} failed` : ''}`;
+        notifyAssignmentDelivery(baseMsg, lastNotif || {}, { hasAssignee: anyAssigned && Boolean(lastNotif) });
       } else {
         toast.error('Failed to create tickets');
       }
-      
+
       setShowCreateModal(false);
-      setNewTicket({ name: '', phone: '', email: '', query_type: 'course_info', related_to: 'course_content', inquiry_type: 'student', message: '', priority: 'normal', source: 'admin_created' });
+      setNewTicket({ name: '', phone: '', email: '', query_type: 'course_info', related_to: 'course_content', inquiry_type: 'student', message: '', priority: 'normal', source: 'admin_created', assigned_to: '', deadline: '' });
+      setAssigneeManuallySet(false);
       setMultipleUsers([]);
       setAttachments([]);
       setAudioBlob(null);
@@ -1246,36 +1289,11 @@ const AdminSupportUnified = () => {
         headers: getAuthHeaders()
       });
 
-      // Surface WhatsApp / Email delivery status returned by the backend so
-      // admin can see immediately if AiSensy credits ran out, the assignee has
-      // no phone on file, etc. (was a silent failure on production before.)
       const notif = res?.data?.notifications || {};
-      const waOk = notif.whatsapp?.sent;
-      const emOk = notif.email?.sent;
-      const waMsg = notif.whatsapp?.message || '';
-      const emMsg = notif.email?.message || '';
-      // "No phone number" / "not configured" style skips are NOT failures.
-      const skipWords = ['no phone', 'not configured', 'skipped', 'not set', 'missing'];
-      const waSkipped = !waOk && skipWords.some(w => waMsg.toLowerCase().includes(w));
-      const emSkipped = !emOk && skipWords.some(w => emMsg.toLowerCase().includes(w));
-
       if (!userId) {
         toast.success('Query unassigned');
-      } else if (waOk && emOk) {
-        toast.success('Query assigned · WhatsApp + Email sent');
-      } else if (waOk || emOk) {
-        // At least one notification went through. If the other was just
-        // skipped (no phone / no email), still treat it as a success.
-        const sentBits = [waOk && 'WhatsApp', emOk && 'Email'].filter(Boolean).join(' + ');
-        const otherIssue = !waOk && !waSkipped ? `WhatsApp issue: ${waMsg}`
-                        : !emOk && !emSkipped ? `Email issue: ${emMsg}` : '';
-        toast.success(`Query assigned · ${sentBits} sent${otherIssue ? ` · ${otherIssue}` : ''}`);
-      } else if (waSkipped && emSkipped) {
-        toast.success('Query assigned · No notification sent (no phone / email on file)');
-      } else if (notif.whatsapp || notif.email) {
-        toast.error(`Query assigned but both notifications failed — WA: ${waMsg || '?'} · Email: ${emMsg || '?'}`, { duration: 10000 });
       } else {
-        toast.success('Query assigned');
+        notifyAssignmentDelivery('Query assigned', notif, { hasAssignee: true });
       }
       const assignedTicket = {
         ...showAssignModal,
@@ -1551,11 +1569,12 @@ const AdminSupportUnified = () => {
     ['admin', 'super_admin'].includes((user?.role || '').toLowerCase()) ||
     (user?.role_name || '').toLowerCase().includes('support') ||
     (Array.isArray(user?.permissions) && user.permissions.includes('support.view_all'));
-  const isTeamMember = user?.role === 'team_member' && !hasFullSupportAccess;
-  const allQueries = isTeamMember 
+  const allQueries = !hasFullSupportAccess
     ? allQueriesRaw.filter(q => 
         q.assigned_to === user?.id || 
         q.assigned_to === user?.email ||
+        q.team_user_id === user?.id ||
+        q.team_user_id === user?.email ||
         q.viewers?.includes(user?.id) ||
         q.viewers?.includes(user?.email) ||
         q.created_by === user?.id ||
@@ -2716,12 +2735,13 @@ const AdminSupportUnified = () => {
                       type="button"
                       onClick={() => {
                         const defaults = DEFAULT_RELATED_TO[type.value] || DEFAULT_RELATED_TO.student;
-                        setNewTicket({ 
-                          ...newTicket, 
+                        setNewTicket((prev) => ({ 
+                          ...prev, 
                           inquiry_type: type.value,
                           query_type: defaults.query_type,
-                          related_to: defaults.related_to
-                        });
+                          related_to: defaults.related_to,
+                          ...(type.value !== 'team' && !assigneeManuallySet ? { assigned_to: '' } : {}),
+                        }));
                         // Reset school & team pickers when switching types
                         if (type.value !== 'school') {
                           setSelectedSchool(null);
@@ -2761,6 +2781,9 @@ const AdminSupportUnified = () => {
                         setSelectedTeamUser(null);
                         setTeamUserSearchQuery('');
                         setShowTeamUserDropdown(true);
+                        if (!assigneeManuallySet) {
+                          setNewTicket((prev) => ({ ...prev, assigned_to: '' }));
+                        }
                       }}
                       className="text-xs text-violet-700 hover:underline"
                     >
@@ -2819,6 +2842,7 @@ const AdminSupportUnified = () => {
                                 name: tu.name || prev.name,
                                 phone: tu.phone || prev.phone || '',
                                 email: tu.email || prev.email || '',
+                                ...(!assigneeManuallySet ? { assigned_to: tu.id } : {}),
                               }));
                             }}
                             className={`w-full px-3 py-2 text-left hover:bg-violet-50 flex items-center justify-between gap-2 ${
@@ -3048,7 +3072,8 @@ const AdminSupportUnified = () => {
                   setMultipleUsers([...multipleUsers, { 
                     name: newTicket.name, 
                     phone: newTicket.phone, 
-                    email: newTicket.email 
+                    email: newTicket.email,
+                    team_user_id: selectedTeamUser?.id || '',
                   }]);
                   setNewTicket({ ...newTicket, name: '', phone: '', email: '' });
                   toast.success('User added to list');
@@ -3152,6 +3177,42 @@ const AdminSupportUnified = () => {
                 </select>
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-sm font-medium text-slate-700">Assign To (Optional)</label>
+                <select
+                  value={newTicket.assigned_to || ''}
+                  onChange={(e) => {
+                    setAssigneeManuallySet(true);
+                    setNewTicket({ ...newTicket, assigned_to: e.target.value });
+                  }}
+                  className="w-full h-10 px-3 border border-slate-200 rounded-lg bg-white"
+                  data-testid="create-ticket-assignee"
+                >
+                  <option value="">Unassigned</option>
+                  {teamUsers.filter((u) => u.is_active).map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}{u.role ? ` (${u.role})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {newTicket.assigned_to && (
+                  <p className="text-[11px] text-indigo-700 mt-1">
+                    Assignee will receive WhatsApp &amp; Email notification
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="text-sm font-medium text-slate-700">Deadline (Optional)</label>
+                <Input
+                  type="datetime-local"
+                  value={newTicket.deadline || ''}
+                  onChange={(e) => setNewTicket({ ...newTicket, deadline: e.target.value })}
+                  className="w-full h-10"
+                  data-testid="create-ticket-deadline"
+                />
+              </div>
+            </div>
             <div>
               <label className="text-sm font-medium text-slate-700">Message</label>
               <Textarea
@@ -3250,6 +3311,8 @@ const AdminSupportUnified = () => {
                 setAttachments([]);
                 setAudioBlob(null);
                 setAudioUrl(null);
+                setAssigneeManuallySet(false);
+                setNewTicket((prev) => ({ ...prev, assigned_to: '', deadline: '' }));
               }} className="flex-1">
                 Cancel
               </Button>

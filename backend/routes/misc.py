@@ -1437,24 +1437,13 @@ async def get_inquiry_queries(
         clauses.append({"inquiry_type": inquiry_type})
 
     # Non-admin / non-support users can only see queries assigned to them, where they are viewers, or created by them
-    from .support import _assigned_to_clause, has_full_support_access, fetch_support_collection_for_list
-    user_id = user.get("id") or user.get("email")
+    from .support import _assigned_to_clause, build_user_support_visibility_clause, has_full_support_access, fetch_support_collection_for_list
 
     if not has_full_support_access(user):
-        clauses.append({
-            "$or": [
-                {"assigned_to": user_id},
-                {"viewers": user_id},
-                {"added_by": user_id},
-                {"added_by": user.get("email")},
-                {"created_by": user_id},
-                {"created_by": user.get("email")},
-            ]
-        })
-    else:
-        assignee_clause = _assigned_to_clause(assigned_to)
-        if assignee_clause:
-            clauses.append(assignee_clause)
+        clauses.append(build_user_support_visibility_clause(user))
+    assignee_clause = _assigned_to_clause(assigned_to)
+    if assignee_clause:
+        clauses.append(assignee_clause)
 
     query = clauses[0] if len(clauses) == 1 else ({"$and": clauses} if clauses else {})
     return await fetch_support_collection_for_list(db.inquiry_queries, query, status, limit)
@@ -1573,6 +1562,8 @@ async def assign_inquiry_query(query_id: str, data: dict, user: dict = Depends(g
             query_id,
             deadline,
             assigned_by=user.get("name") or user.get("email"),
+            include_inapp=True,
+            assigned_by_id=str(user.get("id") or ""),
         )
     except Exception as e:
         print(f"[InquiryAssign] notification error: {e}")
