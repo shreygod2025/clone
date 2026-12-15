@@ -39,16 +39,53 @@ const SCHOOL_CONTACT_ROLES = [
   'Other',
 ];
 const OLL_PRODUCTS = [
-  { id: 'robotics_lab', label: 'Robotics Lab Setup' },
-  { id: 'individual_kit', label: 'Individual Robotics Kit' },
-  { id: 'stem_curriculum', label: 'STEM Curriculum Integration' },
-  { id: 'after_school', label: 'After School Program' },
-  { id: 'teacher_training', label: 'Teacher Training' },
-  { id: 'future_skills', label: 'Future Skills (AI/Coding)' },
-  { id: 'exhibition', label: 'Robotics Exhibition' },
-  { id: 'competition', label: 'Robotics Competition' },
-  { id: 'techfest_iit_bombay', label: 'Techfest, IIT Bombay' },
+  { id: 'Robotics Foundations - Individual Kit+Book', label: 'Robotics Foundations - Individual Kit+Book' },
+  { id: 'Robotics Foundations - Individual Kit with Teacher', label: 'Robotics Foundations - Individual Kit with Teacher' },
+  { id: 'Robotics Foundations - Package Lab + Book', label: 'Robotics Foundations - Package Lab + Book' },
+  { id: 'Robotics Foundations - Lab + Book with Teacher', label: 'Robotics Foundations - Lab + Book with Teacher' },
+  { id: 'Robotics Foundations - Only Lab Kit', label: 'Robotics Foundations - Only Lab Kit' },
+  { id: 'Future Skills - ICT Books', label: 'Future Skills - ICT Books' },
+  { id: 'Entrepreneurship & Financial Literacy Bootcamp', label: 'Entrepreneurship & Financial Literacy Bootcamp' },
+  { id: 'Atal', label: 'Atal (ATL)' },
+  { id: 'After school - School Managed Robo Club', label: 'After School - School Managed Robo Club' },
+  { id: 'After school - OLL Managed Robo Club', label: 'After School - OLL Managed Robo Club' },
+  { id: 'Advance Robotics', label: 'Advance Robotics' },
+  { id: 'Grade 9&10 ICSE', label: 'Grade 9&10 ICSE' },
+  { id: 'Computational Thinking & AI', label: 'Computational Thinking & AI' },
+  { id: 'Composite', label: 'Composite' },
 ];
+const LEGACY_PRODUCT_LABELS = {
+  robotics_lab: 'Robotics Lab Setup',
+  individual_kit: 'Individual Robotics Kit',
+  stem_curriculum: 'STEM Curriculum Integration',
+  after_school: 'After School Program',
+  teacher_training: 'Teacher Training',
+  future_skills: 'Future Skills (AI/Coding)',
+  exhibition: 'Robotics Exhibition',
+  competition: 'Robotics Competition',
+  techfest_iit_bombay: 'Techfest, IIT Bombay',
+};
+const FALLBACK_CITIES = [
+  { id: 'mumbai', name: 'Mumbai', state: 'Maharashtra' },
+  { id: 'pune', name: 'Pune', state: 'Maharashtra' },
+  { id: 'thane', name: 'Thane', state: 'Maharashtra' },
+  { id: 'navi-mumbai', name: 'Navi Mumbai', state: 'Maharashtra' },
+  { id: 'nagpur', name: 'Nagpur', state: 'Maharashtra' },
+  { id: 'nashik', name: 'Nashik', state: 'Maharashtra' },
+  { id: 'delhi', name: 'New Delhi', state: 'Delhi' },
+  { id: 'bangalore', name: 'Bangalore', state: 'Karnataka' },
+  { id: 'hyderabad', name: 'Hyderabad', state: 'Telangana' },
+  { id: 'chennai', name: 'Chennai', state: 'Tamil Nadu' },
+  { id: 'ahmedabad', name: 'Ahmedabad', state: 'Gujarat' },
+  { id: 'surat', name: 'Surat', state: 'Gujarat' },
+  { id: 'jaipur', name: 'Jaipur', state: 'Rajasthan' },
+  { id: 'kolkata', name: 'Kolkata', state: 'West Bengal' },
+  { id: 'indore', name: 'Indore', state: 'Madhya Pradesh' },
+  { id: 'lucknow', name: 'Lucknow', state: 'Uttar Pradesh' },
+  { id: 'noida', name: 'Noida', state: 'Uttar Pradesh' },
+  { id: 'gurugram', name: 'Gurugram', state: 'Haryana' },
+];
+let cachedCitiesList = null;
 const EMAIL_TEMPLATES = [
   {
     id: 'intro',
@@ -85,7 +122,10 @@ const emptyVisitForm = () => ({
   met_with: '',
   got_entry: '',
   lead_interested: '',
+  followup_mode: 'online',
   products_interested: [],
+  book_samples_given: '',
+  book_samples_qty: '',
   photo_url: null,
   latitude: null,
   longitude: null,
@@ -126,7 +166,61 @@ const getInitials = (name) => {
 };
 
 const getProductLabel = (pid) =>
-  OLL_PRODUCTS.find((p) => p.id === pid)?.label || pid;
+  OLL_PRODUCTS.find((p) => p.id === pid)?.label || LEGACY_PRODUCT_LABELS[pid] || pid;
+
+const toRad = (deg) => (deg * Math.PI) / 180;
+
+// Great-circle Haversine distance in kilometers matching backend _haversine_km
+function haversineKm(aLat, aLon, bLat, bLon) {
+  if (![aLat, aLon, bLat, bLon].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    return 0;
+  }
+  const R = 6371.0;
+  const dLat = toRad(bLat - aLat);
+  const dLon = toRad(bLon - aLon);
+  const la1 = toRad(aLat);
+  const la2 = toRad(bLat);
+  const sinDLat = Math.sin(dLat / 2);
+  const sinDLon = Math.sin(dLon / 2);
+  const x = Math.min(
+    1,
+    Math.max(0, sinDLat * sinDLat + Math.cos(la1) * Math.cos(la2) * sinDLon * sinDLon)
+  );
+  return Math.round(2 * R * Math.asin(Math.sqrt(x)) * 100) / 100;
+}
+
+// Compute field-day route distance in km: check-in -> school visits in order -> check-out
+function getReportDistanceKm(report) {
+  if (!report) return 0;
+  const pts = [];
+  const pushPoint = (node) => {
+    if (!node) return;
+    const lat = typeof node.latitude === 'string' ? parseFloat(node.latitude) : node.latitude;
+    const lon = typeof node.longitude === 'string' ? parseFloat(node.longitude) : node.longitude;
+    if (
+      typeof lat === 'number' &&
+      typeof lon === 'number' &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      !(lat === 0 && lon === 0)
+    ) {
+      pts.push([lat, lon]);
+    }
+  };
+  pushPoint(report.check_in);
+  (report.school_visits || []).forEach(pushPoint);
+  pushPoint(report.check_out);
+
+  if (pts.length >= 2) {
+    let total = 0;
+    for (let i = 1; i < pts.length; i += 1) {
+      total += haversineKm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+    }
+    return Math.round(total * 100) / 100;
+  }
+  const serverKm = Number(report.distance_km || 0);
+  return Number.isFinite(serverKm) ? Math.round(serverKm * 100) / 100 : 0;
+}
 
 const dayKey = (iso) => (iso ? String(iso).slice(0, 10) : '');
 
@@ -163,43 +257,212 @@ const shiftMonthIso = (ym, delta) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 
-// Safe GPS coordinate capture + Nominatim reverse geocode (works on web and compatible RN runtimes)
-async function captureGpsLocation() {
-  const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
-  if (!geo || typeof geo.getCurrentPosition !== 'function') {
-    throw new Error('GPS geolocation is not supported on this device runtime');
+// Parse numeric or EXIF DMS coordinate values (e.g. [19, 4, 32.1] or "19/1,4/1,32/1")
+function parseExifDms(val, ref) {
+  let deg = null;
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    deg = val;
+  } else if (Array.isArray(val) && val.length >= 3) {
+    const nums = val.map((n) => Number(n));
+    if (nums.every((n) => Number.isFinite(n))) {
+      deg = Math.abs(nums[0]) + nums[1] / 60 + nums[2] / 3600;
+      if (nums[0] < 0) deg = -deg;
+    }
+  } else if (typeof val === 'string' && val.trim()) {
+    const trimmed = val.trim();
+    if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      deg = parseFloat(trimmed);
+    } else {
+      const parts = trimmed.split(/[,;\s]+/).filter(Boolean).map((part) => {
+        if (part.includes('/')) {
+          const [num, den] = part.split('/').map(Number);
+          return den ? num / den : NaN;
+        }
+        return Number(part);
+      });
+      if (parts.length >= 3 && parts.slice(0, 3).every((n) => Number.isFinite(n))) {
+        deg = Math.abs(parts[0]) + parts[1] / 60 + parts[2] / 3600;
+        if (parts[0] < 0) deg = -deg;
+      }
+    }
   }
-  const coords = await new Promise((resolve, reject) => {
-    geo.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-      (err) => {
-        geo.getCurrentPosition(
-          (pos2) => resolve({ lat: pos2.coords.latitude, lon: pos2.coords.longitude }),
-          (err2) => reject(new Error(err2?.message || err?.message || 'Unable to fetch GPS location')),
-          { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
-    );
-  });
+  if (deg === null || !Number.isFinite(deg)) return null;
+  const r = String(ref || '').trim().toUpperCase();
+  if ((r === 'S' || r === 'W') && deg > 0) deg = -deg;
+  return deg;
+}
 
+function extractExifCoords(exif) {
+  if (!exif || typeof exif !== 'object') return null;
+  const lat = parseExifDms(exif.GPSLatitude, exif.GPSLatitudeRef);
+  const lon = parseExifDms(exif.GPSLongitude, exif.GPSLongitudeRef);
+  if (
+    typeof lat === 'number' &&
+    typeof lon === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    !(lat === 0 && lon === 0)
+  ) {
+    return { latitude: lat, longitude: lon };
+  }
+  return null;
+}
+
+async function reverseGeocodeCoords(lat, lon) {
   let city = '';
-  let label = `${coords.lat.toFixed(5)}, ${coords.lon.toFixed(5)}`;
+  let label = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
   try {
     const resp = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&addressdetails=1&lat=${coords.lat}&lon=${coords.lon}`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=16&addressdetails=1&lat=${lat}&lon=${lon}`,
       { headers: { Accept: 'application/json' } }
     );
     if (resp.ok) {
       const json = await resp.json();
       const addr = json.address || {};
-      city = addr.city || addr.town || addr.village || addr.suburb || addr.county || '';
-      if (json.display_name) label = json.display_name;
+      city = addr.city || addr.town || addr.village || addr.state_district || addr.county || '';
+      const area = addr.neighbourhood || addr.suburb || addr.road || addr.quarter || '';
+      const shortLabel = [area, city, addr.state].filter(Boolean).join(', ');
+      if (shortLabel) label = shortLabel;
+      else if (json.display_name) label = json.display_name;
     }
   } catch {
-    // Keep coordinate fallback label if reverse geocoding is offline
+    // Offline fallback stays coordinate label
   }
-  return { latitude: coords.lat, longitude: coords.lon, city, location_label: label };
+  return { city, location_label: label };
+}
+
+async function fetchIpLocationFallback() {
+  const endpoints = [
+    async () => {
+      const r = await fetch('https://ipwho.is/', { headers: { Accept: 'application/json' } });
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (d && d.success !== false && d.latitude != null && d.longitude != null) {
+        return {
+          latitude: Number(d.latitude),
+          longitude: Number(d.longitude),
+          city: d.city || '',
+          region: d.region || '',
+        };
+      }
+      return null;
+    },
+    async () => {
+      const r = await fetch('https://get.geojs.io/v1/ip/geo.json', {
+        headers: { Accept: 'application/json' },
+      });
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (d && d.latitude != null && d.longitude != null) {
+        return {
+          latitude: parseFloat(d.latitude),
+          longitude: parseFloat(d.longitude),
+          city: d.city || '',
+          region: d.region || '',
+        };
+      }
+      return null;
+    },
+    async () => {
+      const r = await fetch('https://ipapi.co/json/', { headers: { Accept: 'application/json' } });
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (d && d.latitude != null && d.longitude != null) {
+        return {
+          latitude: Number(d.latitude),
+          longitude: Number(d.longitude),
+          city: d.city || '',
+          region: d.region || '',
+        };
+      }
+      return null;
+    },
+  ];
+  for (const fn of endpoints) {
+    try {
+      const res = await fn();
+      if (
+        res &&
+        Number.isFinite(res.latitude) &&
+        Number.isFinite(res.longitude) &&
+        !(res.latitude === 0 && res.longitude === 0)
+      ) {
+        return res;
+      }
+    } catch {
+      // Try next provider
+    }
+  }
+  return null;
+}
+
+// Multi-layer location auto-detection: browser/RN GPS -> photo EXIF GPS -> IP geolocation
+async function captureLocationAndAddress(photoAsset = null) {
+  let coords = null;
+  let source = 'gps';
+
+  const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
+  if (geo && typeof geo.getCurrentPosition === 'function') {
+    try {
+      coords = await new Promise((resolve, reject) => {
+        geo.getCurrentPosition(
+          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+          (err) => {
+            geo.getCurrentPosition(
+              (pos2) =>
+                resolve({ latitude: pos2.coords.latitude, longitude: pos2.coords.longitude }),
+              (err2) => reject(err2 || err),
+              { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+            );
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+        );
+      });
+      source = 'gps';
+    } catch {
+      coords = null;
+    }
+  }
+
+  if (!coords && photoAsset?.exif) {
+    const exifCoords = extractExifCoords(photoAsset.exif);
+    if (exifCoords) {
+      coords = exifCoords;
+      source = 'exif';
+    }
+  }
+
+  let fallbackCity = '';
+  let fallbackRegion = '';
+  if (!coords) {
+    const ipLoc = await fetchIpLocationFallback();
+    if (ipLoc) {
+      coords = { latitude: ipLoc.latitude, longitude: ipLoc.longitude };
+      fallbackCity = ipLoc.city || '';
+      fallbackRegion = ipLoc.region || '';
+      source = 'ip';
+    }
+  }
+
+  if (!coords) {
+    throw new Error('Could not detect location automatically. Please select City below.');
+  }
+
+  const geoInfo = await reverseGeocodeCoords(coords.latitude, coords.longitude);
+  const city = geoInfo.city || fallbackCity || '';
+  const defaultArea = [fallbackCity, fallbackRegion].filter(Boolean).join(', ');
+  const location_label =
+    geoInfo.location_label && !/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(geoInfo.location_label)
+      ? geoInfo.location_label
+      : defaultArea || geoInfo.location_label;
+
+  return {
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    city,
+    location_label,
+    source,
+  };
 }
 
 function VisitBadgeChip({ label, tone = 'slate' }) {
@@ -356,8 +619,8 @@ function PhotoCardWithUserAttached({
   );
 }
 
-function FieldVisitScreen({ user, onBackToChat, onLogout }) {
-  // Sub-tabs scoped strictly to the logged-in user's own field visits
+function FieldVisitScreen({ user, onBackToChat }) {
+  // Sub-tabs matching Web-Admin: My Field Day | Reports | Calendar
   const [subTab, setSubTab] = useState('field_day'); // 'field_day' | 'reports' | 'calendar'
 
   const [reports, setReports] = useState([]);
@@ -365,10 +628,16 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Check-In Form / Modal states (Camera only — no gallery)
+  // Cities dropdown dataset from /api/cities
+  const [citiesList, setCitiesList] = useState(() => cachedCitiesList || FALLBACK_CITIES);
+  const [cityPickerVisible, setCityPickerVisible] = useState(false);
+  const [citySearchQuery, setCitySearchQuery] = useState('');
+
+  // Check-In Form / Modal states (Camera ONLY — no gallery)
   const [checkinModalVisible, setCheckinModalVisible] = useState(false);
   const [locationLabel, setLocationLabel] = useState('');
   const [checkinCoords, setCheckinCoords] = useState({ latitude: null, longitude: null });
+  const [isDetectingCheckinLoc, setIsDetectingCheckinLoc] = useState(false);
   const [checkinNotes, setCheckinNotes] = useState('');
   const [selectedImageUri, setSelectedImageUri] = useState(null);
   const [selectedImageAsset, setSelectedImageAsset] = useState(null);
@@ -529,7 +798,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
       u.reports.forEach((r) => {
         const d = dayKey(r.check_in?.at || r.created_at);
         daysSet.add(d);
-        km += Number(r.distance_km || 0);
+        km += getReportDistanceKm(r);
         (r.school_visits || []).forEach((v) => {
           visits += 1;
           if (v.got_entry === 'yes') entries += 1;
@@ -561,7 +830,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     let km = 0;
     filteredReports.forEach((r) => {
       daysSet.add(dayKey(r.check_in?.at || r.created_at));
-      km += Number(r.distance_km || 0);
+      km += getReportDistanceKm(r);
       (r.school_visits || []).forEach((v) => {
         visits += 1;
         if (v.got_entry === 'yes') entries += 1;
@@ -637,12 +906,39 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     loadReports();
   }, [loadReports]);
 
+  useEffect(() => {
+    if (cachedCitiesList && cachedCitiesList.length > 0) {
+      setCitiesList(cachedCitiesList);
+      return;
+    }
+    if (typeof api?.fetchCities === 'function') {
+      api.fetchCities().then((res) => {
+        if (res?.success && Array.isArray(res.cities) && res.cities.length > 0) {
+          cachedCitiesList = res.cities;
+          setCitiesList(res.cities);
+        }
+      }).catch(() => {});
+    }
+  }, []);
+
+  const filteredCitiesList = useMemo(() => {
+    const q = (citySearchQuery || '').trim().toLowerCase();
+    if (!q) return citiesList.slice(0, 40);
+    return citiesList
+      .filter(
+        (c) =>
+          (c.name || '').toLowerCase().includes(q) ||
+          (c.state || '').toLowerCase().includes(q)
+      )
+      .slice(0, 40);
+  }, [citiesList, citySearchQuery]);
+
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadReports();
   }, [loadReports]);
 
-  // Camera-only image capture helper (no gallery access)
+  // Strict Camera-only capture helper (no gallery access; allowsEditing=false keeps GPS EXIF)
   const launchCameraOnly = async (permissionMsg) => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
@@ -651,8 +947,8 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     }
     const result = await ImagePicker.launchCameraAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [4, 3],
+      allowsEditing: false,
+      exif: true,
       quality: 0.8,
     });
     if (result.canceled || !result.assets || result.assets.length === 0) {
@@ -661,7 +957,27 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     return result.assets[0];
   };
 
-  // Check-In: Click Photo (camera only) -> capture GPS + upload -> show confirmation modal
+  const handleDetectCheckinLocation = async (assetOverride = null, silent = false) => {
+    setIsDetectingCheckinLoc(true);
+    try {
+      const loc = await captureLocationAndAddress(assetOverride || selectedImageAsset);
+      setCheckinCoords({ latitude: loc.latitude, longitude: loc.longitude });
+      setLocationLabel(loc.location_label || loc.city || '');
+      return loc;
+    } catch (err) {
+      if (!silent) {
+        Alert.alert(
+          'Location Unavailable',
+          err?.message || 'Could not auto-detect location. You can type your location manually.'
+        );
+      }
+      return null;
+    } finally {
+      setIsDetectingCheckinLoc(false);
+    }
+  };
+
+  // Check-In: Click Photo (camera only) -> capture GPS/EXIF + upload -> show confirmation modal
   const handlePickCheckinCameraPhoto = async (openModalAfter = true) => {
     try {
       const asset = await launchCameraOnly(
@@ -676,13 +992,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
         setCheckinModalVisible(true);
       }
 
-      // Attempt GPS capture silently in parallel with upload
-      captureGpsLocation()
-        .then((loc) => {
-          setCheckinCoords({ latitude: loc.latitude, longitude: loc.longitude });
-          setLocationLabel((prev) => prev || loc.city || loc.location_label || '');
-        })
-        .catch(() => {});
+      handleDetectCheckinLocation(asset, true);
 
       setIsUploadingPhoto(true);
       const uploadRes = await api.uploadPhotoToCloudinary(asset);
@@ -721,11 +1031,23 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
       }
     }
 
+    let finalLat = checkinCoords.latitude;
+    let finalLon = checkinCoords.longitude;
+    let finalLabel = locationLabel.trim();
+    if (finalLat == null || finalLon == null) {
+      const detected = await handleDetectCheckinLocation(selectedImageAsset, true);
+      if (detected) {
+        finalLat = detected.latitude;
+        finalLon = detected.longitude;
+        if (!finalLabel) finalLabel = detected.location_label || detected.city || '';
+      }
+    }
+
     const checkinData = {
       photo_url: finalPhotoUrl || selectedImageUri,
-      location_label: locationLabel.trim() || 'Field Check-In',
-      latitude: checkinCoords.latitude,
-      longitude: checkinCoords.longitude,
+      location_label: finalLabel || 'Field Check-In',
+      latitude: finalLat,
+      longitude: finalLon,
       notes: checkinNotes.trim(),
     };
 
@@ -754,6 +1076,8 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     setEditingReportId(null);
     setVisitForm(emptyVisitForm());
     setVisitPhotoLocalUri(null);
+    setCityPickerVisible(false);
+    setCitySearchQuery('');
     setFollowupDate('');
     setFollowupNote('');
     setWantEmail(false);
@@ -761,16 +1085,48 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     setEmailTo('');
   };
 
+  const handleCaptureVisitLocation = useCallback(
+    async (silent = false, photoAsset = null) => {
+      setIsCapturingLocation(true);
+      try {
+        const loc = await captureLocationAndAddress(photoAsset);
+        setVisitForm((prev) => ({
+          ...prev,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          city: (!silent || !prev.city) ? (loc.city || prev.city) : prev.city,
+          location_label: (!silent || !prev.location_label)
+            ? (loc.location_label || prev.location_label)
+            : prev.location_label,
+        }));
+      } catch (err) {
+        if (!silent) {
+          Alert.alert(
+            'Location Unavailable',
+            err?.message || 'Could not auto-detect location. Please select City below.'
+          );
+        }
+      } finally {
+        setIsCapturingLocation(false);
+      }
+    },
+    []
+  );
+
   const openNewVisitModal = async (capturePhotoFirst = true) => {
     resetVisitModalState();
+    let capturedAsset = null;
     if (capturePhotoFirst) {
       try {
         const asset = await launchCameraOnly(
           'Please enable camera access to click a school visit photo.'
         );
         if (asset) {
+          capturedAsset = asset;
           setVisitPhotoLocalUri(asset.uri);
           setVisitModalVisible(true);
+          // Auto-detect city & location immediately using GPS/EXIF/IP
+          handleCaptureVisitLocation(true, asset);
           setIsUploadingVisitPhoto(true);
           const uploadRes = await api.uploadPhotoToCloudinary(asset);
           setIsUploadingVisitPhoto(false);
@@ -785,8 +1141,8 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
         setIsUploadingVisitPhoto(false);
       }
     }
-    // Open form even if user wants to click photo from inside the form
     setVisitModalVisible(true);
+    handleCaptureVisitLocation(true, capturedAsset);
   };
 
   const openEditVisitModal = (reportId, visit) => {
@@ -795,6 +1151,10 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     setVisitForm({
       ...emptyVisitForm(),
       ...visit,
+      followup_mode: visit.followup_mode || 'online',
+      book_samples_given: visit.book_samples_given || '',
+      book_samples_qty:
+        visit.book_samples_qty != null ? String(visit.book_samples_qty) : '',
       contacts:
         Array.isArray(visit.contacts) && visit.contacts.length > 0
           ? visit.contacts.map((c) => ({
@@ -809,6 +1169,8 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
         : [],
     });
     setVisitPhotoLocalUri(visit.photo_url || null);
+    setCityPickerVisible(false);
+    setCitySearchQuery('');
     setFollowupDate('');
     setFollowupNote('');
     setWantEmail(false);
@@ -827,6 +1189,9 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
       if (!asset) return;
 
       setVisitPhotoLocalUri(asset.uri);
+      if (visitForm.latitude == null || visitForm.longitude == null) {
+        handleCaptureVisitLocation(true, asset);
+      }
       setIsUploadingVisitPhoto(true);
       const uploadRes = await api.uploadPhotoToCloudinary(asset);
       setIsUploadingVisitPhoto(false);
@@ -839,27 +1204,6 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     } catch (err) {
       setIsUploadingVisitPhoto(false);
       Alert.alert('Camera Error', err.message || 'Unable to click photo');
-    }
-  };
-
-  const handleCaptureVisitLocation = async () => {
-    setIsCapturingLocation(true);
-    try {
-      const loc = await captureGpsLocation();
-      setVisitForm((prev) => ({
-        ...prev,
-        latitude: loc.latitude,
-        longitude: loc.longitude,
-        city: prev.city || loc.city || '',
-        location_label: loc.location_label || prev.location_label || '',
-      }));
-    } catch (err) {
-      Alert.alert(
-        'Location Unavailable',
-        err.message || 'Could not detect GPS location automatically. Please type City below.'
-      );
-    } finally {
-      setIsCapturingLocation(false);
     }
   };
 
@@ -910,6 +1254,33 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
       Alert.alert('Visit Photo Required', 'Please click a camera photo of the visit.');
       return;
     }
+    if (!['yes', 'no'].includes(visitForm.got_entry)) {
+      Alert.alert('Entry Status Required', 'Please select whether you got entry (Yes/No).');
+      return;
+    }
+    if (visitForm.got_entry === 'yes' && !visitForm.met_with.trim()) {
+      Alert.alert('Met With Required', 'Please enter who you met since entry was completed.');
+      return;
+    }
+    if (!['yes', 'no'].includes(visitForm.has_robotics)) {
+      Alert.alert('Robotics Status Required', 'Please select whether the school has Robotics (Yes/No).');
+      return;
+    }
+    if (!['yes', 'no'].includes(visitForm.lead_interested)) {
+      Alert.alert('Interest Status Required', 'Please select whether the lead is interested (Yes/No).');
+      return;
+    }
+    if (!['yes', 'no'].includes(visitForm.book_samples_given)) {
+      Alert.alert('Book Samples Required', 'Please select whether book samples were given (Yes/No).');
+      return;
+    }
+    if (
+      visitForm.book_samples_given === 'yes' &&
+      (!visitForm.book_samples_qty || parseInt(visitForm.book_samples_qty, 10) < 1)
+    ) {
+      Alert.alert('Sample Quantity Required', 'Please enter how many book samples were given.');
+      return;
+    }
     if (isUploadingVisitPhoto) {
       Alert.alert('Please Wait', 'Visit photo is still uploading...');
       return;
@@ -945,6 +1316,12 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
         visitForm.has_robotics === 'yes' ? (visitForm.robotics_provider || '').trim() : null,
       got_entry: visitForm.got_entry || undefined,
       lead_interested: visitForm.lead_interested || undefined,
+      followup_mode: visitForm.followup_mode || 'online',
+      book_samples_given: visitForm.book_samples_given || undefined,
+      book_samples_qty:
+        visitForm.book_samples_given === 'yes'
+          ? parseInt(visitForm.book_samples_qty, 10)
+          : null,
       met_with: (visitForm.met_with || '').trim() || undefined,
       products_interested:
         visitForm.lead_interested === 'yes' ? visitForm.products_interested : [],
@@ -1001,30 +1378,38 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
       if (!eRes.success) actionErrors.push(eRes.error || 'Email send failed.');
     }
 
-    setIsSubmittingVisit(false);
+    // Recompute distance locally AND sync with fresh server report so km updates live
+    const patchReportWithVisit = (r) => {
+      const visitsList = r.school_visits || [];
+      const nextVisits = editingVisitId
+        ? visitsList.map((v) => (v.id === editingVisitId ? saved : v))
+        : [...visitsList, saved];
+      const nextReport = { ...r, school_visits: nextVisits };
+      return { ...nextReport, distance_km: getReportDistanceKm(nextReport) };
+    };
 
-    // Sync local state
     setReports((prev) =>
-      prev.map((r) => {
-        if (r.id !== targetReportId) return r;
-        const visitsList = r.school_visits || [];
-        const nextVisits = editingVisitId
-          ? visitsList.map((v) => (v.id === editingVisitId ? saved : v))
-          : [...visitsList, saved];
-        return { ...r, school_visits: nextVisits };
-      })
+      prev.map((r) => (r.id !== targetReportId ? r : patchReportWithVisit(r)))
     );
     if (activeReport?.id === targetReportId) {
-      setActiveReport((prev) => {
-        if (!prev) return prev;
-        const visitsList = prev.school_visits || [];
-        const nextVisits = editingVisitId
-          ? visitsList.map((v) => (v.id === editingVisitId ? saved : v))
-          : [...visitsList, saved];
-        return { ...prev, school_visits: nextVisits };
-      });
+      setActiveReport((prev) => (prev ? patchReportWithVisit(prev) : prev));
     }
 
+    try {
+      const freshRes = await api.fetchFieldReportById(targetReportId);
+      if (freshRes?.success && freshRes.report) {
+        const freshKm = getReportDistanceKm(freshRes.report);
+        const synced = { ...freshRes.report, distance_km: freshKm };
+        setReports((prev) => prev.map((r) => (r.id === targetReportId ? synced : r)));
+        if (activeReport?.id === targetReportId) {
+          setActiveReport(synced);
+        }
+      }
+    } catch {
+      // Optimistic distance already applied
+    }
+
+    setIsSubmittingVisit(false);
     setVisitModalVisible(false);
     resetVisitModalState();
 
@@ -1097,7 +1482,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     let lat = null;
     let lon = null;
     try {
-      const loc = await captureGpsLocation();
+      const loc = await captureLocationAndAddress();
       lat = loc.latitude;
       lon = loc.longitude;
     } catch {
@@ -1112,15 +1497,17 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
     setIsSubmittingCheckout(false);
 
     if (res.success && res.report) {
+      const totalKm = getReportDistanceKm(res.report);
+      const syncedReport = { ...res.report, distance_km: totalKm };
       setActiveReport(null);
       setReports((prev) =>
-        prev.map((r) => (r.id === activeReport.id ? res.report : r))
+        prev.map((r) => (r.id === activeReport.id ? syncedReport : r))
       );
       setCheckoutModalVisible(false);
       setCheckoutNotes('');
       Alert.alert(
         'Field Day Completed',
-        `Good work, ${currentUserName}! Total distance: ${res.report.distance_km || 0} km.`
+        `Good work, ${currentUserName}! Total distance: ${totalKm.toFixed(2)} km.`
       );
     } else {
       Alert.alert('Checkout Failed', res.error || 'Could not conclude day.');
@@ -1139,29 +1526,16 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
           onPress: async () => {
             const res = await api.deleteFieldSchoolVisit(reportId, visitId);
             if (res.success) {
+              const pruneVisit = (r) => {
+                const nextVisits = (r.school_visits || []).filter((v) => v.id !== visitId);
+                const nextReport = { ...r, school_visits: nextVisits };
+                return { ...nextReport, distance_km: getReportDistanceKm(nextReport) };
+              };
               setReports((prev) =>
-                prev.map((r) =>
-                  r.id === reportId
-                    ? {
-                        ...r,
-                        school_visits: (r.school_visits || []).filter(
-                          (v) => v.id !== visitId
-                        ),
-                      }
-                    : r
-                )
+                prev.map((r) => (r.id === reportId ? pruneVisit(r) : r))
               );
               if (activeReport?.id === reportId) {
-                setActiveReport((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        school_visits: (prev.school_visits || []).filter(
-                          (v) => v.id !== visitId
-                        ),
-                      }
-                    : prev
-                );
+                setActiveReport((prev) => (prev ? pruneVisit(prev) : prev));
               }
             } else {
               Alert.alert('Error', res.error || 'Failed to delete visit');
@@ -1350,12 +1724,11 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
         <View style={styles.headerRightRow}>
           <TouchableOpacity
             activeOpacity={0.8}
-            style={styles.logoutBtn}
-            onPress={onLogout}
-            accessibilityLabel="Logout"
+            style={styles.refreshHeaderBtn}
+            onPress={onRefresh}
+            accessibilityLabel="Refresh Field Reports"
           >
-            <Feather name="log-out" size={12} color="#EF4444" style={{ marginRight: 4 }} />
-            <Text style={styles.logoutBtnText}>Logout</Text>
+            <Feather name="rotate-cw" size={16} color="#182858" />
           </TouchableOpacity>
         </View>
       </View>
@@ -1512,7 +1885,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                       <View style={styles.metricDivider} />
                       <View style={styles.metricItem}>
                         <Text style={styles.metricValue}>
-                          {activeReport.distance_km ? `${activeReport.distance_km} km` : '0.0 km'}
+                          {`${getReportDistanceKm(activeReport).toFixed(2)} km`}
                         </Text>
                         <Text style={styles.metricLabel}>Distance</Text>
                       </View>
@@ -1808,7 +2181,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                             0
                           );
                           const dayKm = rows.reduce(
-                            (n, r) => n + Number(r.distance_km || 0),
+                            (n, r) => n + getReportDistanceKm(r),
                             0
                           );
                           return (
@@ -1901,7 +2274,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                       (n, r) => n + (r.school_visits?.length || 0),
                       0
                     );
-                    const dayKm = rows.reduce((n, r) => n + Number(r.distance_km || 0), 0);
+                    const dayKm = rows.reduce((n, r) => n + getReportDistanceKm(r), 0);
                     return (
                       <View key={day} style={styles.dayGroupCard}>
                         <TouchableOpacity
@@ -2068,8 +2441,43 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                 </View>
               )}
 
+              <View style={styles.webSectionBox}>
+                <View style={styles.webSectionHeaderRow}>
+                  <Text style={styles.webSectionLabel}>CHECK-IN LOCATION</Text>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    style={styles.smallOutlineBtn}
+                    onPress={() => handleDetectCheckinLocation(null, false)}
+                    disabled={isDetectingCheckinLoc}
+                  >
+                    {isDetectingCheckinLoc ? (
+                      <ActivityIndicator size="small" color="#2563EB" />
+                    ) : (
+                      <>
+                        <Feather name="navigation" size={12} color="#2563EB" style={{ marginRight: 4 }} />
+                        <Text style={styles.smallOutlineBtnText}>
+                          {checkinCoords.latitude != null ? 'Re-Detect Location' : 'Auto-Detect Location'}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
+                {checkinCoords.latitude != null && checkinCoords.longitude != null ? (
+                  <View style={styles.coordsStrip}>
+                    <Text style={styles.coordsText}>
+                      {checkinCoords.latitude.toFixed(5)}, {checkinCoords.longitude.toFixed(5)}
+                    </Text>
+                    <Text style={styles.coordsBadgeText}>GPS Captured</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.webSectionHint}>
+                    Tap "Auto-Detect Location" or fill your City / Area below.
+                  </Text>
+                )}
+              </View>
+
               <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Location Label (Optional)</Text>
+                <Text style={styles.inputLabel}>Location Label (Auto-filled, editable)</Text>
                 <TextInput
                   style={styles.formInput}
                   value={locationLabel}
@@ -2201,22 +2609,24 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                 )}
               </View>
 
-              {/* 2. School Location */}
+              {/* 2. School Location (Auto-Detected) */}
               <View style={styles.webSectionBox}>
                 <View style={styles.webSectionHeaderRow}>
-                  <Text style={styles.webSectionLabel}>SCHOOL LOCATION</Text>
+                  <Text style={styles.webSectionLabel}>SCHOOL LOCATION (AUTO-DETECT)</Text>
                   <TouchableOpacity
                     activeOpacity={0.85}
                     style={styles.smallOutlineBtn}
-                    onPress={handleCaptureVisitLocation}
+                    onPress={() => handleCaptureVisitLocation(false)}
                     disabled={isCapturingLocation}
                   >
                     {isCapturingLocation ? (
                       <ActivityIndicator size="small" color="#2563EB" />
                     ) : (
                       <>
-                        <Feather name="map-pin" size={12} color="#2563EB" style={{ marginRight: 4 }} />
-                        <Text style={styles.smallOutlineBtnText}>Capture Location</Text>
+                        <Feather name="navigation" size={12} color="#2563EB" style={{ marginRight: 4 }} />
+                        <Text style={styles.smallOutlineBtnText}>
+                          {visitForm.latitude != null ? 'Refresh Location' : 'Auto-Detect Location'}
+                        </Text>
                       </>
                     )}
                   </TouchableOpacity>
@@ -2238,12 +2648,12 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                   </View>
                 ) : (
                   <Text style={styles.webSectionHint}>
-                    Tap "Capture Location" to attach GPS coordinates.
+                    Tap "Auto-Detect Location" to detect City & GPS coordinates.
                   </Text>
                 )}
               </View>
 
-              {/* 3. School Name * + Got Entry */}
+              {/* 3. School Name * + Got Entry * */}
               <View style={styles.formGroup}>
                 <Text style={styles.inputLabel}>School Name *</Text>
                 <TextInput
@@ -2256,21 +2666,58 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
               </View>
 
               <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Did you get entry?</Text>
+                <Text style={styles.inputLabel}>Did you get entry? *</Text>
                 <YesNoToggle
                   value={visitForm.got_entry}
                   onChange={(v) => setVisitForm((f) => ({ ...f, got_entry: v }))}
                 />
               </View>
 
-              {/* 4. City */}
+              {/* 4. City Dropdown (Auto-filled, searchable / custom) + Location Area */}
               <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>City</Text>
+                <Text style={styles.inputLabel}>City (Auto-filled, selectable)</Text>
+                <View style={styles.cityDropdownRow}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={[styles.formInput, styles.cityDropdownTrigger]}
+                    onPress={() => {
+                      setCitySearchQuery('');
+                      setCityPickerVisible(true);
+                    }}
+                  >
+                    <Feather name="map-pin" size={14} color="#64748B" style={{ marginRight: 8 }} />
+                    <Text
+                      style={{
+                        flex: 1,
+                        fontSize: 13,
+                        color: visitForm.city ? '#0F172A' : '#94A3B8',
+                        fontWeight: visitForm.city ? '600' : '400',
+                      }}
+                      numberOfLines={1}
+                    >
+                      {visitForm.city || 'Select or search city...'}
+                    </Text>
+                    {visitForm.city ? (
+                      <TouchableOpacity
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        onPress={() => setVisitForm((f) => ({ ...f, city: '' }))}
+                        style={{ marginRight: 6 }}
+                      >
+                        <Feather name="x" size={14} color="#64748B" />
+                      </TouchableOpacity>
+                    ) : null}
+                    <Feather name="chevron-down" size={16} color="#64748B" />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.formGroup}>
+                <Text style={styles.inputLabel}>Location / Area (Auto-filled, editable)</Text>
                 <TextInput
                   style={styles.formInput}
-                  value={visitForm.city}
-                  onChangeText={(v) => setVisitForm((f) => ({ ...f, city: v }))}
-                  placeholder="Enter city"
+                  value={visitForm.location_label}
+                  onChangeText={(v) => setVisitForm((f) => ({ ...f, location_label: v }))}
+                  placeholder="Auto-filled from location or enter locality"
                   placeholderTextColor="#94A3B8"
                 />
               </View>
@@ -2364,7 +2811,9 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
 
               {/* 8. Who did you meet? */}
               <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Who did you meet?</Text>
+                <Text style={styles.inputLabel}>
+                  Who did you meet? {visitForm.got_entry === 'yes' ? '*' : ''}
+                </Text>
                 <TextInput
                   style={styles.formInput}
                   value={visitForm.met_with}
@@ -2444,7 +2893,7 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
 
               {/* 10. Has Robotics? + Provider */}
               <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Has Robotics?</Text>
+                <Text style={styles.inputLabel}>Has Robotics? *</Text>
                 <YesNoToggle
                   value={visitForm.has_robotics}
                   onChange={(v) =>
@@ -2472,9 +2921,9 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                 </View>
               )}
 
-              {/* 11. Lead Interested? */}
+              {/* 11. Lead Interested? * */}
               <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Lead Interested?</Text>
+                <Text style={styles.inputLabel}>Lead Interested? *</Text>
                 <YesNoToggle
                   value={visitForm.lead_interested}
                   onChange={(v) =>
@@ -2515,6 +2964,40 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
                       );
                     })}
                   </View>
+                </View>
+              )}
+
+              {/* 12b. Book Samples Given * + Qty */}
+              <View style={styles.formGroup}>
+                <Text style={styles.inputLabel}>Book Samples Given? *</Text>
+                <YesNoToggle
+                  value={visitForm.book_samples_given}
+                  onChange={(v) =>
+                    setVisitForm((f) => ({
+                      ...f,
+                      book_samples_given: v,
+                      book_samples_qty: v === 'yes' ? f.book_samples_qty : '',
+                    }))
+                  }
+                />
+              </View>
+
+              {visitForm.book_samples_given === 'yes' && (
+                <View style={styles.formGroup}>
+                  <Text style={styles.inputLabel}>Sample Quantity *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    value={String(visitForm.book_samples_qty || '')}
+                    onChangeText={(v) =>
+                      setVisitForm((f) => ({
+                        ...f,
+                        book_samples_qty: v.replace(/[^0-9]/g, ''),
+                      }))
+                    }
+                    placeholder="e.g. 5"
+                    placeholderTextColor="#94A3B8"
+                    keyboardType="number-pad"
+                  />
                 </View>
               )}
 
@@ -2642,6 +3125,73 @@ function FieldVisitScreen({ user, onBackToChat, onLogout }) {
             </View>
           </View>
         </View>
+
+        {/* Searchable City Selection Sheet (matched with Web CitySearch) */}
+        {cityPickerVisible && (
+          <View style={styles.rolePickerOverlay}>
+            <View style={[styles.rolePickerCard, { maxHeight: '78%' }]}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Select City</Text>
+                <TouchableOpacity onPress={() => setCityPickerVisible(false)}>
+                  <Ionicons name="close" size={20} color="#64748B" />
+                </TouchableOpacity>
+              </View>
+              <View style={styles.citySearchInputWrap}>
+                <Feather name="search" size={14} color="#64748B" style={{ marginRight: 6 }} />
+                <TextInput
+                  style={styles.citySearchInput}
+                  value={citySearchQuery}
+                  onChangeText={setCitySearchQuery}
+                  placeholder="Search city or state..."
+                  placeholderTextColor="#94A3B8"
+                  autoFocus={true}
+                />
+                {citySearchQuery.length > 0 ? (
+                  <TouchableOpacity onPress={() => setCitySearchQuery('')}>
+                    <Feather name="x" size={14} color="#64748B" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <ScrollView style={{ maxHeight: 300 }} keyboardShouldPersistTaps="handled">
+                {citySearchQuery.trim().length > 0 &&
+                !filteredCitiesList.some(
+                  (c) => (c.name || '').toLowerCase() === citySearchQuery.trim().toLowerCase()
+                ) ? (
+                  <TouchableOpacity
+                    style={[styles.roleOptionRow, { backgroundColor: '#EFF6FF' }]}
+                    onPress={() => {
+                      const custom = citySearchQuery.trim();
+                      setVisitForm((f) => ({ ...f, city: custom }));
+                      setCityPickerVisible(false);
+                    }}
+                  >
+                    <Text style={[styles.roleOptionText, { color: '#1D4ED8' }]}>
+                      Use "{citySearchQuery.trim()}"
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                {filteredCitiesList.map((c) => (
+                  <TouchableOpacity
+                    key={c.id || c.name}
+                    style={[styles.roleOptionRow, styles.cityOptionRow]}
+                    onPress={() => {
+                      setVisitForm((f) => ({ ...f, city: c.name }));
+                      setCityPickerVisible(false);
+                    }}
+                  >
+                    <Text style={styles.roleOptionText}>{c.name}</Text>
+                    {c.state ? <Text style={styles.cityStateText}>{c.state}</Text> : null}
+                  </TouchableOpacity>
+                ))}
+                {filteredCitiesList.length === 0 && !citySearchQuery.trim() ? (
+                  <Text style={{ padding: 14, color: '#64748B', fontSize: 12 }}>
+                    Type a city name above.
+                  </Text>
+                ) : null}
+              </ScrollView>
+            </View>
+          </View>
+        )}
 
         {/* Contact Role Selection Sheet */}
         {rolePickerIdx !== null && (
@@ -2984,20 +3534,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF2F2',
+  refreshHeaderBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#FECDD3',
-    borderRadius: 7,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-  },
-  logoutBtnText: {
-    color: '#EF4444',
-    fontSize: 11,
-    fontWeight: '600',
+    borderColor: '#BFDBFE',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   subTabsContainer: {
@@ -4036,6 +4581,52 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#2563EB',
+  },
+  coordsBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#1D4ED8',
+    backgroundColor: '#DBEAFE',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  cityDropdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  cityDropdownTrigger: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  citySearchInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginVertical: 10,
+  },
+  citySearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: '#0F172A',
+    paddingVertical: 0,
+  },
+  cityOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 6,
+  },
+  cityStateText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginLeft: 8,
   },
 
   formGroup: {

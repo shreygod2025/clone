@@ -44,13 +44,26 @@ const getStatusInfo = (s = 'pending') =>
 const TaskCard = React.memo(function TaskCard({
   task,
   canEdit,
+  currentUserId,
+  isUserAdmin,
   onComplete,
+  onReject,
   onEdit,
   onDelete,
 }) {
   const priority = getPriorityInfo(task.priority);
-  const status = getStatusInfo(task.status);
-  const isCompleted = normalizeTaskStatus(task.status) === 'completed';
+  const st = normalizeTaskStatus(task.status);
+  const status = getStatusInfo(st);
+  const isCompleted = st === 'completed';
+  const isPendingApproval = st === 'pending_approval';
+  const assignerId = task.assigned_by ? String(task.assigned_by) : '';
+  const assigneeId = task.assigned_to ? String(task.assigned_to) : '';
+  const uid = currentUserId ? String(currentUserId) : '';
+  const isAssignee = Boolean(uid && assigneeId && uid === assigneeId);
+  const isApprover = Boolean(uid && assignerId && uid === assignerId);
+  const isSelfAssigned = !assignerId || !assigneeId || assignerId === assigneeId;
+  const canApproveOrReject = isPendingApproval && (isApprover || isUserAdmin);
+  const canActComplete = !isCompleted && !isPendingApproval && isAssignee;
 
   return (
     <View style={styles.taskCard}>
@@ -89,6 +102,14 @@ const TaskCard = React.memo(function TaskCard({
             {task.assigned_to_name || 'Assigned User'}
           </Text>
         </View>
+        {task.assigned_by_name && !isSelfAssigned ? (
+          <View style={styles.metaItem}>
+            <Feather name="user-check" size={12} color="#64748B" style={{ marginRight: 4 }} />
+            <Text style={styles.metaText} numberOfLines={1}>
+              By: {task.assigned_by_name}
+            </Text>
+          </View>
+        ) : null}
         {task.due_date ? (
           <View style={styles.metaItem}>
             <Feather name="calendar" size={12} color="#64748B" style={{ marginRight: 4 }} />
@@ -101,16 +122,50 @@ const TaskCard = React.memo(function TaskCard({
 
       {/* Actions Row */}
       <View style={styles.cardActionsRow}>
-        {!isCompleted && (
+        {canApproveOrReject ? (
+          <>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={[styles.taskActionBtn, styles.btnApprove]}
+              onPress={() => onComplete(task)}
+            >
+              <Feather name="check-circle" size={12} color="#B45309" style={{ marginRight: 4 }} />
+              <Text style={[styles.taskActionText, { color: '#B45309' }]}>Approve</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={[styles.taskActionBtn, styles.btnDelete]}
+              onPress={() => onReject && onReject(task)}
+            >
+              <Feather name="x-circle" size={12} color="#EF4444" style={{ marginRight: 4 }} />
+              <Text style={[styles.taskActionText, { color: '#EF4444' }]}>Reject</Text>
+            </TouchableOpacity>
+          </>
+        ) : canActComplete ? (
           <TouchableOpacity
             activeOpacity={0.8}
-            style={[styles.taskActionBtn, styles.btnComplete]}
+            style={[
+              styles.taskActionBtn,
+              isSelfAssigned ? styles.btnComplete : styles.btnSubmitApproval,
+            ]}
             onPress={() => onComplete(task)}
           >
-            <Feather name="check" size={12} color="#2563EB" style={{ marginRight: 4 }} />
-            <Text style={[styles.taskActionText, { color: '#2563EB' }]}>Complete</Text>
+            <Feather
+              name={isSelfAssigned ? 'check' : 'send'}
+              size={12}
+              color={isSelfAssigned ? '#2563EB' : '#B45309'}
+              style={{ marginRight: 4 }}
+            />
+            <Text
+              style={[
+                styles.taskActionText,
+                { color: isSelfAssigned ? '#2563EB' : '#B45309' },
+              ]}
+            >
+              {isSelfAssigned ? 'Complete' : 'Submit for Approval'}
+            </Text>
           </TouchableOpacity>
-        )}
+        ) : null}
 
         {canEdit && (
           <TouchableOpacity
@@ -138,7 +193,7 @@ const TaskCard = React.memo(function TaskCard({
   );
 });
 
-function TasksScreen({ user, onBackToChat, onLogout }) {
+function TasksScreen({ user, onBackToChat }) {
   const tasksCacheRef = useRef({});
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -427,6 +482,31 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
   // ── On Confirming Task Update: Call Backend API ──
   const handleExecuteUpdateTask = async () => {
     if (!editingTask) return;
+    const isSelfAssigned =
+      !editingTask.assigned_by ||
+      !editingTask.assigned_to ||
+      String(editingTask.assigned_by) === String(editingTask.assigned_to);
+    const isApprover = Boolean(
+      currentUserId && editingTask.assigned_by && String(editingTask.assigned_by) === String(currentUserId)
+    );
+
+    if (editStatus === 'completed' && !isSelfAssigned && !isApprover && !isUserAdmin) {
+      setIsSubmitting(true);
+      const res = await api.submitTaskForApproval(editingTask.id);
+      setIsSubmitting(false);
+      if (res.success && res.task) {
+        setConfirmModalVisible(false);
+        setEditModalVisible(false);
+        tasksCacheRef.current = {};
+        await loadTasks(true);
+        Alert.alert('Submitted for Approval', `Task "${res.task.title}" was submitted for approval.`);
+      } else {
+        setConfirmModalVisible(false);
+        Alert.alert('Error', res.error || 'Failed to submit task for approval.');
+      }
+      return;
+    }
+
     setIsSubmitting(true);
 
     const updatePayload = {
@@ -457,21 +537,82 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
     }
   };
 
-  // ── Mark Task Completed ──
+  // ── Complete / Submit for Approval / Approve Task ──
   const handleCompleteTask = useCallback(async (task) => {
     try {
-      const res = await api.updateTask(task.id, { status: 'completed' });
+      const st = normalizeTaskStatus(task?.status);
+      const assignerId = task?.assigned_by ? String(task.assigned_by) : '';
+      const assigneeId = task?.assigned_to ? String(task.assigned_to) : '';
+      const uid = currentUserId ? String(currentUserId) : '';
+      const isApprover = Boolean(uid && assignerId && uid === assignerId);
+      const isSelfAssigned = !assignerId || !assigneeId || assignerId === assigneeId;
+
+      let res;
+      let nextStatus = 'completed';
+
+      if (st === 'pending_approval') {
+        if (!isApprover && !isUserAdmin) {
+          Alert.alert('Pending Approval', 'This task is already awaiting approval from the assigner.');
+          return;
+        }
+        res = await api.approveTask(task.id);
+        nextStatus = 'completed';
+      } else if (!isSelfAssigned) {
+        // Assigned by someone else -> send for approval instead of marking completed directly
+        res = await api.submitTaskForApproval(task.id);
+        nextStatus = 'pending_approval';
+      } else {
+        res = await api.updateTask(task.id, { status: 'completed' });
+        nextStatus = 'completed';
+      }
+
       if (res.success) {
+        const updatedTask = res.task || { ...task, status: nextStatus };
         tasksCacheRef.current = {};
         setTasks((prev) =>
-          prev.map((t) => (t.id === task.id ? { ...t, status: 'completed' } : t))
+          prev.map((t) => (t.id === task.id ? updatedTask : t))
         );
+        if (nextStatus === 'pending_approval') {
+          Alert.alert('Submitted for Approval', `"${task.title}" has been sent for approval.`);
+        } else if (st === 'pending_approval') {
+          Alert.alert('Approved & Completed', `"${task.title}" has been approved and completed.`);
+        }
       } else {
-        Alert.alert('Error', res.error || 'Failed to complete task.');
+        Alert.alert('Error', res.error || 'Failed to update task.');
       }
     } catch (e) {
-      Alert.alert('Error', 'Network error completing task.');
+      Alert.alert('Error', 'Network error updating task.');
     }
+  }, [currentUserId, isUserAdmin]);
+
+  // ── Reject Task (Assigner / Admin) ──
+  const handleRejectTask = useCallback((task) => {
+    Alert.alert(
+      'Reject Task',
+      `Reject "${task.title}" and return it to ${task.assigned_to_name || 'the assignee'}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reject',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const res = await api.rejectTask(task.id, 'Returned for revision');
+              if (res.success) {
+                const updatedTask = res.task || { ...task, status: 'rejected' };
+                tasksCacheRef.current = {};
+                setTasks((prev) => prev.map((t) => (t.id === task.id ? updatedTask : t)));
+                Alert.alert('Rejected', 'Task marked as Rejected.');
+              } else {
+                Alert.alert('Error', res.error || 'Failed to reject task.');
+              }
+            } catch {
+              Alert.alert('Error', 'Network error rejecting task.');
+            }
+          },
+        },
+      ]
+    );
   }, []);
 
   // ── Delete Task with confirmation ──
@@ -512,12 +653,15 @@ function TasksScreen({ user, onBackToChat, onLogout }) {
       <TaskCard
         task={item}
         canEdit={canEditTask(item)}
+        currentUserId={currentUserId}
+        isUserAdmin={isUserAdmin}
         onComplete={handleCompleteTask}
+        onReject={handleRejectTask}
         onEdit={openEditTask}
         onDelete={handleDeleteTask}
       />
     ),
-    [canEditTask, handleCompleteTask, openEditTask, handleDeleteTask]
+    [canEditTask, currentUserId, isUserAdmin, handleCompleteTask, handleRejectTask, openEditTask, handleDeleteTask]
   );
 
   const keyExtractor = useCallback((item, idx) => String(item.id || idx), []);
@@ -1420,6 +1564,14 @@ const styles = StyleSheet.create({
   btnComplete: {
     backgroundColor: '#EFF6FF',
     borderColor: '#BFDBFE',
+  },
+  btnSubmitApproval: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#FDE68A',
+  },
+  btnApprove: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#F59E0B',
   },
   btnEdit: {
     backgroundColor: '#F0F9FF',

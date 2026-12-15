@@ -505,7 +505,7 @@ const LeadTableRow = React.memo(function LeadTableRow({
   );
 });
 
-export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
+export default function SchoolsCrmScreen({ user, onBackToChat }) {
   const userRole = (user?.role || '').toLowerCase();
   const isUserAdmin = userRole === 'admin' || userRole === 'super_admin' || user?.is_admin === true;
 
@@ -1256,17 +1256,7 @@ export default function SchoolsCrmScreen({ user, onBackToChat, onLogout }) {
           <Text style={styles.headerTitle}>School CRM</Text>
         </View>
 
-        <View style={styles.headerRightActions}>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={styles.crmLogoutBtn}
-            onPress={onLogout}
-            accessibilityLabel="Sign Out"
-          >
-            <Feather name="log-out" size={13} color="#EF4444" style={{ marginRight: 4 }} />
-            <Text style={styles.crmLogoutText}>Logout</Text>
-          </TouchableOpacity>
-        </View>
+        <View style={styles.headerRightActions} />
       </View>
 
       {/* ── Sub-Tabs Navigation (Dashboard, Leads & Schools, Contact Management) ─ */}

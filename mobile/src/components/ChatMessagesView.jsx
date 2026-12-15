@@ -46,6 +46,8 @@ function TaskItemCard({
   onDeleteTask,
   onCommentTask,
   canEdit = false,
+  currentUserId = '',
+  isUserAdmin = false,
 }) {
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -53,8 +55,18 @@ function TaskItemCard({
 
   const priorityMeta = getPriorityBadge(task.priority);
   const statusMeta = getStatusBadge(task.status);
-  const isCompleted = (task.status || '').toLowerCase() === 'completed';
-  const isInProgress = (task.status || '').toLowerCase() === 'in_progress';
+  const st = (task.status || '').toLowerCase();
+  const isCompleted = st === 'completed';
+  const isPendingApproval = st === 'pending_approval';
+  const isInProgress = st === 'in_progress';
+  const assignerId = task.assigned_by ? String(task.assigned_by) : '';
+  const assigneeId = task.assigned_to ? String(task.assigned_to) : '';
+  const uid = currentUserId ? String(currentUserId) : '';
+  const isAssignee = Boolean(uid && assigneeId && uid === assigneeId);
+  const isApprover = Boolean(uid && assignerId && uid === assignerId);
+  const isSelfAssigned = !assignerId || !assigneeId || assignerId === assigneeId;
+  const canApprove = isPendingApproval && (isApprover || isUserAdmin);
+  const canSubmitOrComplete = !isCompleted && !isPendingApproval && (isAssignee || isSelfAssigned);
 
   const handleSendComment = async () => {
     if (!commentText.trim()) return;
@@ -107,18 +119,29 @@ function TaskItemCard({
       </View>
 
       <View style={styles.taskActionsRow}>
-        {!isCompleted && (
+        {canApprove ? (
           <TouchableOpacity
             activeOpacity={0.8}
             style={[styles.taskActionBtn, styles.taskBtnComplete]}
             onPress={() => onCompleteTask && onCompleteTask(task)}
           >
-            <Feather name="check" size={11} color="#2563EB" style={{ marginRight: 3 }} />
-            <Text style={[styles.taskActionBtnText, { color: '#2563EB' }]}>Complete</Text>
+            <Feather name="check-circle" size={11} color="#B45309" style={{ marginRight: 3 }} />
+            <Text style={[styles.taskActionBtnText, { color: '#B45309' }]}>Approve</Text>
           </TouchableOpacity>
-        )}
+        ) : canSubmitOrComplete ? (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={[styles.taskActionBtn, styles.taskBtnComplete]}
+            onPress={() => onCompleteTask && onCompleteTask(task)}
+          >
+            <Feather name={isSelfAssigned ? 'check' : 'send'} size={11} color="#2563EB" style={{ marginRight: 3 }} />
+            <Text style={[styles.taskActionBtnText, { color: '#2563EB' }]}>
+              {isSelfAssigned ? 'Complete' : 'Submit for Approval'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
 
-        {!isCompleted && !isInProgress && (
+        {!isCompleted && !isPendingApproval && !isInProgress && (
           <TouchableOpacity
             activeOpacity={0.8}
             style={[styles.taskActionBtn, styles.taskBtnStart]}
@@ -196,6 +219,8 @@ function TaskListCard({
   onCommentTask,
   canAssignToOthers = false,
   canEditTask,
+  currentUserId = '',
+  isUserAdmin = false,
   onCreateTaskPress,
   onAddTaskPress,
 }) {
@@ -241,6 +266,8 @@ function TaskListCard({
               onDeleteTask={onDeleteTask}
               onCommentTask={onCommentTask}
               canEdit={canEdit}
+              currentUserId={currentUserId}
+              isUserAdmin={isUserAdmin}
             />
           );
         })
@@ -433,6 +460,7 @@ export default function ChatMessagesView({
   teamUsers = [],
   canAssignToOthers = false,
   canEditTask,
+  currentUserId = '',
   isUserAdmin = false,
   onMyTaskPress,
   onCreateTaskPress,
@@ -1139,6 +1167,8 @@ export default function ChatMessagesView({
                     onCommentTask={onCommentTask}
                     canAssignToOthers={canAssignToOthers}
                     canEditTask={canEditTask}
+                    currentUserId={currentUserId}
+                    isUserAdmin={isUserAdmin}
                     onCreateTaskPress={onCreateTaskPress || onAddTaskPress}
                     onAddTaskPress={onAddTaskPress || onCreateTaskPress}
                   />
@@ -1155,6 +1185,8 @@ export default function ChatMessagesView({
                       onDeleteTask={onDeleteTask}
                       onCommentTask={onCommentTask}
                       canEdit={typeof canEditTask === 'function' ? Boolean(canEditTask(msg.taskCard)) : false}
+                      currentUserId={currentUserId}
+                      isUserAdmin={isUserAdmin}
                     />
                   </View>
                 )}

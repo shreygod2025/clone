@@ -620,6 +620,26 @@ class ApiService {
           if (action.priority) payload.priority = action.priority;
           if (action.due_date) payload.due_date = action.due_date;
           if (action.title) payload.title = action.title;
+
+          if (payload.status === 'completed') {
+            const lookup = await this.fetchTaskById(action.task_id);
+            const t = lookup?.task;
+            if (t && t.assigned_by && t.assigned_to && String(t.assigned_by) !== String(t.assigned_to)) {
+              const st = String(t.status || '').toLowerCase();
+              const res = st === 'pending_approval'
+                ? await this.approveTask(action.task_id)
+                : await this.submitTaskForApproval(action.task_id);
+              return res.success
+                ? {
+                    status: 'success',
+                    detail: st === 'pending_approval'
+                      ? `Approved task ${action.title || t.title || ''}`
+                      : `Submitted ${action.title || t.title || 'task'} for approval`,
+                  }
+                : { status: 'error', detail: res.error || 'Failed to update task' };
+            }
+          }
+
           const r = await this.updateTask(action.task_id, payload);
           return r.success
             ? { status: 'success', detail: `Updated task ${action.title || ''}` }
@@ -1019,6 +1039,24 @@ class ApiService {
     }
   }
 
+  // Fetch Cities for Searchable City Dropdown: GET /api/cities
+  async fetchCities(search = '') {
+    try {
+      const qs = search && search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/cities${qs}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 15000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, cities: Array.isArray(data) ? data : [] };
+      }
+      return { success: false, cities: [] };
+    } catch (err) {
+      return { success: false, cities: [], error: err.message };
+    }
+  }
+
   // Create Field Check-In: POST /api/field-reports/checkin
   async createFieldCheckin(checkinData) {
     try {
@@ -1026,8 +1064,8 @@ class ApiService {
         method: 'POST',
         headers: this.getHeaders(),
         body: JSON.stringify({
-          latitude: checkinData.latitude || null,
-          longitude: checkinData.longitude || null,
+          latitude: checkinData.latitude ?? null,
+          longitude: checkinData.longitude ?? null,
           photo_url: checkinData.photo_url || null,
           location_label: checkinData.location_label || 'Current Location',
           notes: checkinData.notes || '',
@@ -1208,8 +1246,8 @@ class ApiService {
         method: 'PATCH',
         headers: this.getHeaders(),
         body: JSON.stringify({
-          latitude: checkoutData.latitude || null,
-          longitude: checkoutData.longitude || null,
+          latitude: checkoutData.latitude ?? null,
+          longitude: checkoutData.longitude ?? null,
           end_notes: checkoutData.end_notes || 'Day concluded successfully',
         }),
       }, 15000);

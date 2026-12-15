@@ -104,7 +104,7 @@ function getItemIconMeta(item) {
   return { name: 'file-text', color: '#182858', bg: '#EFF6FF' };
 }
 
-function FileManagementScreen({ user, onBackToChat, onLogout }) {
+function FileManagementScreen({ user, onBackToChat }) {
   const insets = useSafeAreaInsets();
   const viewerTopPadding =
     Platform.OS === 'web'

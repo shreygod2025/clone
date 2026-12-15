@@ -1614,16 +1614,45 @@ export default function MainScreen({ user, onLogout }) {
 
   const handleCompleteTask = async (task) => {
     if (!task?.id) return;
+    const st = String(task.status || 'pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const assignerId = task.assigned_by ? String(task.assigned_by) : '';
+    const assigneeId = task.assigned_to ? String(task.assigned_to) : '';
+    const uid = currentUserId ? String(currentUserId) : '';
+    const isApprover = Boolean(uid && assignerId && uid === assignerId);
+    const isSelfAssigned = !assignerId || !assigneeId || assignerId === assigneeId;
+
+    if (st === 'pending_approval' && !isApprover && !isUserAdmin) {
+      Alert.alert('Pending Approval', 'This task has already been submitted and is awaiting approval.');
+      return;
+    }
+
     setIsTyping(true);
-    const res = await api.updateTask(task.id, { status: 'completed' });
+    let res;
+    let mode = 'completed';
+    if (st === 'pending_approval') {
+      res = await api.approveTask(task.id);
+      mode = 'approved';
+    } else if (!isSelfAssigned) {
+      res = await api.submitTaskForApproval(task.id);
+      mode = 'submitted';
+    } else {
+      res = await api.updateTask(task.id, { status: 'completed' });
+      mode = 'completed';
+    }
     setIsTyping(false);
 
     if (res.success && res.task) {
+      const msgText =
+        mode === 'submitted'
+          ? `📋 **Submitted for Approval!** Task **${res.task.code || ''} — "${res.task.title}"** has been marked **Pending Approval** for ${res.task.assigned_by_name || 'the assigner'}.`
+          : mode === 'approved'
+            ? `✅ **Task Approved & Completed!** Task **${res.task.code || ''} — "${res.task.title}"** is now Completed.`
+            : `🎉 **Task Completed!** Task **${res.task.code || ''} — "${res.task.title}"** has been marked as Completed in Mission Control.`;
       setMessages((prev) => [
         ...prev,
         {
           sender: 'ai',
-          text: `🎉 **Task Completed!** Task **${res.task.code || ''} — "${res.task.title}"** has been marked as Completed in Mission Control.`,
+          text: msgText,
           taskCard: res.task,
           nextActions: ['My Tasks', 'Create Task'],
           time: 'Just now',
@@ -5474,8 +5503,8 @@ export default function MainScreen({ user, onLogout }) {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.headerBg} />
 
-      {/* Top Navy Header (hidden when File Management, Field Visit, or Tasks is active, as they have dedicated headers) */}
-      {activeTab !== 'file_management' && activeTab !== 'field_visit' && activeTab !== 'my_space' && (
+      {/* Top Navy Header (shown ONLY on the AI Chat page) */}
+      {activeTab === 'ai_chat' && (
         <Header
           user={effectiveUser}
           onLogout={onLogout}
@@ -5529,6 +5558,7 @@ export default function MainScreen({ user, onLogout }) {
               teamUsers={chatTeamUsers}
               canAssignToOthers={canAssignToOthers}
               canEditTask={canEditTask}
+              currentUserId={currentUserId}
               isUserAdmin={isUserAdmin}
               onCreateTaskPress={() => handleSend('Create Task')}
               onAddTaskPress={() => handleSend('Create Task')}
@@ -5579,7 +5609,6 @@ export default function MainScreen({ user, onLogout }) {
               <FieldVisitScreen
                 user={effectiveUser}
                 onBackToChat={handleBackToChat}
-                onLogout={onLogout}
               />
             ) : (
               <AccessDeniedView
@@ -5595,7 +5624,6 @@ export default function MainScreen({ user, onLogout }) {
             <FileManagementScreen
               user={effectiveUser}
               onBackToChat={handleBackToChat}
-              onLogout={onLogout}
             />
           </View>
         )}
@@ -5605,7 +5633,6 @@ export default function MainScreen({ user, onLogout }) {
             <TasksScreen
               user={effectiveUser}
               onBackToChat={handleBackToChat}
-              onLogout={onLogout}
             />
           </View>
         )}
