@@ -230,7 +230,7 @@ export default function AdminFileManagement() {
       parent_id: currentFolderId || undefined,
       search: search.trim() || undefined,
       scope: activeTab,
-      owner_id: userFilter || undefined,
+      owner_id: activeTab !== 'my_drive' && userFilter ? userFilter : undefined,
     };
     const cached = !force ? getCachedData('/file-management/items', reqParams) : undefined;
     if (cached) {
@@ -977,7 +977,7 @@ export default function AdminFileManagement() {
                   />
                 </div>
 
-                {!currentFolderId?.startsWith('__hub__') && (
+                {activeTab !== 'my_drive' && !currentFolderId?.startsWith('__hub__') && (
                   <select
                     value={userFilter}
                     onChange={(e) => setUserFilter(e.target.value)}
