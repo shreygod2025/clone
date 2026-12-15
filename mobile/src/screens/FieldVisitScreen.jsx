@@ -619,7 +619,7 @@ function PhotoCardWithUserAttached({
   );
 }
 
-function FieldVisitScreen({ user, onBackToChat }) {
+function FieldVisitScreen({ user, onBackToChat, onOpenSchoolInCrm }) {
   // Sub-tabs matching Web-Admin: My Field Day | Reports | Calendar
   const [subTab, setSubTab] = useState('field_day'); // 'field_day' | 'reports' | 'calendar'
 
@@ -1344,7 +1344,50 @@ function FieldVisitScreen({ user, onBackToChat }) {
       return;
     }
 
-    const saved = res.visit;
+    let saved = res.visit;
+
+    // Fallback CRM New Lead sync if backend response did not include school_inquiry_id
+    if (visitPayload.lead_interested === 'yes' && !saved.school_inquiry_id) {
+      try {
+        const firstContact = (saved.contacts || cleanedContacts || [])[0] || {};
+        const fallbackLeadRes = await api.createSchoolLead({
+          school_name: visitPayload.school_name,
+          contact_name: firstContact.name || visitPayload.met_with || visitPayload.school_name,
+          contact_role: firstContact.role || '',
+          phone: firstContact.phone || '',
+          email: firstContact.email || '',
+          location: visitPayload.city || visitPayload.location_label || '',
+          address: visitPayload.location_label || visitPayload.city || '',
+          latitude: visitPayload.latitude,
+          longitude: visitPayload.longitude,
+          board: visitPayload.board || '',
+          student_count: visitPayload.student_count || '',
+          school_size: visitPayload.student_count || '',
+          fee_range: visitPayload.fees_range || '',
+          has_robotics: visitPayload.has_robotics || '',
+          robotics_provider: visitPayload.robotics_provider || '',
+          met_with: visitPayload.met_with || '',
+          meeting_type: visitPayload.followup_mode || 'offline',
+          school_contacts: cleanedContacts.length > 0
+            ? cleanedContacts
+            : (visitPayload.met_with ? [{ name: visitPayload.met_with, role: '', phone: '', email: '' }] : []),
+          selected_offerings: visitPayload.products_interested || [],
+          programs_interested: visitPayload.products_interested || [],
+          book_samples_given: visitPayload.book_samples_given || '',
+          book_samples_qty: visitPayload.book_samples_qty ?? undefined,
+          notes: visitPayload.notes || '',
+          status: 'new',
+          source: 'field_visit',
+          field_report_id: targetReportId,
+          field_visit_id: saved.id,
+        });
+        if (fallbackLeadRes?.success && fallbackLeadRes.lead?.id) {
+          saved = { ...saved, school_inquiry_id: fallbackLeadRes.lead.id };
+        }
+      } catch {
+        // Keep visit saved even if fallback CRM sync fails
+      }
+    }
 
     // Post-save Action Points matching Web App
     const actionErrors = [];
@@ -1415,11 +1458,14 @@ function FieldVisitScreen({ user, onBackToChat }) {
 
     const summaryNote =
       actionErrors.length > 0 ? `\n\nNote: ${actionErrors.join(' ')}` : '';
+    const crmConfirmText = saved?.school_inquiry_id
+      ? editingVisitId
+        ? `Visit to ${saved.school_name} updated & synced to School CRM.${summaryNote}`
+        : `Visit to ${saved.school_name} saved & added as New Lead in School CRM.${summaryNote}`
+      : `Visit to ${saved.school_name} saved.${summaryNote}`;
     Alert.alert(
       editingVisitId ? 'Visit Updated' : 'School Visit Saved',
-      `Visit to ${saved.school_name} saved.${
-        visitPayload.lead_interested === 'yes' ? ' Lead synced to School CRM.' : ''
-      }${summaryNote}`
+      crmConfirmText
     );
   };
 
@@ -1546,6 +1592,24 @@ function FieldVisitScreen({ user, onBackToChat }) {
     );
   };
 
+  const handleOpenCrmLead = async (visit) => {
+    if (!visit?.school_inquiry_id) return;
+    if (typeof onOpenSchoolInCrm === 'function') {
+      onOpenSchoolInCrm(visit.school_inquiry_id, visit.school_name);
+      return;
+    }
+    const res = await api.fetchSchoolInquiryById(visit.school_inquiry_id);
+    if (res?.success && res.inquiry) {
+      const lead = res.inquiry;
+      Alert.alert(
+        'School CRM New Lead',
+        `${lead.school_name}\nStage: ${(lead.status || 'new').toUpperCase()}\nLocation: ${lead.location || '—'}\nContact: ${lead.contact_name || '—'}`
+      );
+    } else {
+      Alert.alert('School CRM', res?.error || 'Could not load linked School CRM lead.');
+    }
+  };
+
   const renderVisitCard = (reportId, visit, idx) => (
     <View key={visit.id || idx} style={styles.visitCard}>
       <View style={styles.visitCardTop}>
@@ -1558,6 +1622,15 @@ function FieldVisitScreen({ user, onBackToChat }) {
         </View>
 
         <View style={styles.visitActionsRow}>
+          {visit.school_inquiry_id ? (
+            <TouchableOpacity
+              activeOpacity={0.75}
+              style={styles.crmLinkPill}
+              onPress={() => handleOpenCrmLead(visit)}
+            >
+              <Text style={styles.crmLinkPillText}>CRM →</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             activeOpacity={0.7}
             style={styles.iconActionBtn}
@@ -1605,6 +1678,21 @@ function FieldVisitScreen({ user, onBackToChat }) {
         ) : null}
         {visit.has_robotics === 'no' ? (
           <VisitBadgeChip label="No robotics" tone="slate" />
+        ) : null}
+        {visit.book_samples_given === 'yes' ? (
+          <VisitBadgeChip
+            label={`Book samples: ${visit.book_samples_qty || 1}`}
+            tone="blue"
+          />
+        ) : null}
+        {visit.book_samples_given === 'no' ? (
+          <VisitBadgeChip label="No book samples" tone="slate" />
+        ) : null}
+        {visit.followup_mode ? (
+          <VisitBadgeChip
+            label={`Follow-up: ${visit.followup_mode === 'online' ? 'Online' : 'Offline'}`}
+            tone={visit.followup_mode === 'online' ? 'blue' : 'amber'}
+          />
         ) : null}
       </View>
 
@@ -3255,6 +3343,18 @@ function FieldVisitScreen({ user, onBackToChat }) {
               >
                 <Text style={styles.modalCancelText}>Close</Text>
               </TouchableOpacity>
+              {viewVisitModal.visit?.school_inquiry_id && (
+                <TouchableOpacity
+                  style={[styles.modalCancelBtn, styles.crmModalBtn]}
+                  onPress={() => {
+                    const targetVisit = viewVisitModal.visit;
+                    setViewVisitModal({ visible: false, reportId: null, visit: null });
+                    handleOpenCrmLead(targetVisit);
+                  }}
+                >
+                  <Text style={styles.crmModalBtnText}>CRM →</Text>
+                </TouchableOpacity>
+              )}
               {viewVisitModal.visit && (
                 <TouchableOpacity
                   style={styles.modalSubmitBtn}
@@ -4036,6 +4136,29 @@ const styles = StyleSheet.create({
     padding: 5,
     borderRadius: 6,
     backgroundColor: '#F8FAFC',
+  },
+  crmLinkPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  crmLinkPillText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#4338CA',
+  },
+  crmModalBtn: {
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  crmModalBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#4338CA',
   },
   badgesWrapRow: {
     flexDirection: 'row',

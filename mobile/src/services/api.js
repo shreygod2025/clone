@@ -122,14 +122,37 @@ class ApiService {
         school_name: leadData.school_name || leadData.schoolName || 'Unknown School',
         contact_name: leadData.contact_name || leadData.contactPerson || 'School Representative',
         contact_role: leadData.contact_role || 'Principal',
-        email: leadData.email || 'admissions@school.edu.in',
-        phone: leadData.phone || '9820144921',
+        email: leadData.email || '',
+        phone: leadData.phone || '',
         location: leadData.location || 'Mumbai, Maharashtra',
+        address: leadData.address || leadData.location || '',
         board: leadData.board || 'CBSE',
         programs_interested: leadData.programs_interested || ['Agentic AI & Coding Excellence Lab'],
+        selected_offerings: leadData.selected_offerings || leadData.programs_interested || [],
         notes: leadData.notes || 'In discussion for Agentic AI curriculum setup.',
-        source: 'ai_assistant_mobile',
+        source: leadData.source || 'ai_assistant_mobile',
       };
+      [
+        'latitude',
+        'longitude',
+        'student_count',
+        'school_size',
+        'fee_range',
+        'has_robotics',
+        'robotics_provider',
+        'met_with',
+        'meeting_type',
+        'school_contacts',
+        'book_samples_given',
+        'book_samples_qty',
+        'field_report_id',
+        'field_visit_id',
+        'status',
+      ].forEach((k) => {
+        if (leadData[k] !== undefined && leadData[k] !== null && leadData[k] !== '') {
+          payload[k] = leadData[k];
+        }
+      });
 
       const response = await this.fetchWithTimeout(`${this.baseUrl}/api/schools/inquiry`, {
         method: 'POST',
@@ -146,6 +169,25 @@ class ApiService {
       }
     } catch (err) {
       return { success: false, error: err.message };
+    }
+  }
+
+  // 2b. Fetch single School CRM Inquiry by ID: GET /api/schools/inquiry/{inquiry_id}
+  async fetchSchoolInquiryById(inquiryId) {
+    try {
+      if (!inquiryId) return { success: false, error: 'Missing school inquiry ID' };
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/api/schools/inquiry/${inquiryId}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      }, 12000);
+      if (response.ok) {
+        const data = await response.json();
+        return { success: true, inquiry: data };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Failed to fetch school lead (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Network error fetching school lead' };
     }
   }
 

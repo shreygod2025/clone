@@ -391,6 +391,70 @@ export default function MainScreen({ user, onLogout }) {
     setActiveTab('ai_chat');
   }, []);
 
+  const handleOpenSchoolInCrm = useCallback(async (schoolInquiryId, schoolName = '') => {
+    if (!schoolInquiryId) return;
+    setActiveTab('ai_chat');
+    setChatMode(true);
+    setIsTyping(true);
+
+    let inquiry = null;
+    try {
+      const res = await api.fetchSchoolInquiryById(schoolInquiryId);
+      if (res?.success && res.inquiry) {
+        inquiry = res.inquiry;
+      } else {
+        const listRes = await api.fetchSchoolInquiries(100);
+        if (listRes?.success && Array.isArray(listRes.inquiries)) {
+          inquiry =
+            listRes.inquiries.find((x) => x.id === schoolInquiryId) ||
+            listRes.inquiries.find(
+              (x) => schoolName && (x.school_name || '').toLowerCase() === schoolName.toLowerCase()
+            ) ||
+            null;
+        }
+      }
+    } catch {
+      inquiry = null;
+    }
+
+    setIsTyping(false);
+
+    if (!inquiry) {
+      Alert.alert(
+        'School CRM',
+        schoolName
+          ? `Lead "${schoolName}" was added to School CRM as New Lead.`
+          : 'Could not load linked School CRM lead.'
+      );
+      return;
+    }
+
+    const formattedLead = {
+      ...inquiry,
+      schoolName: inquiry.school_name || schoolName || 'School Lead',
+      contactPerson: inquiry.contact_name || inquiry.met_with || '',
+      location: inquiry.location || '',
+      board: inquiry.board || '',
+      studentCount: inquiry.student_count || inquiry.school_size || '',
+      program:
+        (Array.isArray(inquiry.selected_offerings) && inquiry.selected_offerings[0]) ||
+        (Array.isArray(inquiry.programs_interested) && inquiry.programs_interested[0]) ||
+        '',
+      status: inquiry.status || 'new',
+    };
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        sender: 'ai',
+        text: `🏫 **School CRM — New Lead Opened:** **${formattedLead.schoolName}** (synced from Field Visit).\n\n• **Stage:** \`${(formattedLead.status || 'new').toUpperCase()}\`\n• **Location:** ${formattedLead.location || '—'}\n• **Contact:** ${formattedLead.contactPerson || '—'}`,
+        leadCard: formattedLead,
+        time: 'Just now',
+      },
+    ]);
+    openViewLeadModal(formattedLead);
+  }, []);
+
   const getTaskActionChips = () => {
     return ['Create Task'];
   };
@@ -5609,6 +5673,7 @@ export default function MainScreen({ user, onLogout }) {
               <FieldVisitScreen
                 user={effectiveUser}
                 onBackToChat={handleBackToChat}
+                onOpenSchoolInCrm={handleOpenSchoolInCrm}
               />
             ) : (
               <AccessDeniedView
