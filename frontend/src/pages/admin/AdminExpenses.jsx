@@ -110,6 +110,8 @@ const AdminExpenses = () => {
     expense_breakup_type: '',
     expense_breakup_value: '',
     expected_payment_date: '',
+    payment_date: '',
+    payment_month: format(new Date(), 'yyyy-MM'),
     partial_amount_paid: '',
     partial_payment_date: '',
     invoice_file_url: '',
@@ -354,6 +356,8 @@ const AdminExpenses = () => {
       expense_breakup_type: '',
       expense_breakup_value: '',
       expected_payment_date: '',
+      payment_date: '',
+      payment_month: format(new Date(), 'yyyy-MM'),
       partial_amount_paid: '',
       partial_payment_date: '',
       invoice_file_url: ''
@@ -378,6 +382,8 @@ const AdminExpenses = () => {
       expense_breakup_type: expense.expense_breakup_type || '',
       expense_breakup_value: expense.expense_breakup_value || '',
       expected_payment_date: expense.expected_payment_date || '',
+      payment_date: expense.payment_date || '',
+      payment_month: expense.payment_month || (expense.payment_date || expense.expense_date || '').slice(0, 7),
       partial_amount_paid: expense.partial_amount_paid || '',
       partial_payment_date: expense.partial_payment_date || '',
       invoice_file_url: expense.invoice_file_url || ''
@@ -903,6 +909,12 @@ const AdminExpenses = () => {
                     {expense.expected_payment_date && expense.payment_status !== 'paid' && (
                       <p className="text-xs text-slate-400 mt-0.5">Due: {format(new Date(expense.expected_payment_date), 'dd MMM yy')}</p>
                     )}
+                    {expense.payment_date && (
+                      <p className="text-xs text-emerald-700 mt-0.5">Paid: {format(new Date(expense.payment_date), 'dd MMM yy')}</p>
+                    )}
+                    {expense.payment_month && (
+                      <p className="text-[11px] text-indigo-600 mt-0.5">Month: {expense.payment_month}</p>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-1">
@@ -1246,6 +1258,35 @@ const AdminExpenses = () => {
                   <option value="cheque">Cheque</option>
                   <option value="card">Card</option>
                 </select>
+              </div>
+            </div>
+
+            {/* Date of Payment and Which Month Payment */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Date of Payment</label>
+                <Input
+                  type="date"
+                  value={expenseForm.payment_date}
+                  onChange={(e) => {
+                    const pd = e.target.value;
+                    const prevAuto = (expenseForm.payment_date || expenseForm.expense_date || '').slice(0, 7);
+                    const nextMonth = (!expenseForm.payment_month || expenseForm.payment_month === prevAuto) && pd
+                      ? pd.slice(0, 7)
+                      : expenseForm.payment_month;
+                    setExpenseForm({ ...expenseForm, payment_date: pd, payment_month: nextMonth });
+                  }}
+                  data-testid="payment-date-input"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Payment Month (Which Month)</label>
+                <Input
+                  type="month"
+                  value={expenseForm.payment_month}
+                  onChange={(e) => setExpenseForm({ ...expenseForm, payment_month: e.target.value })}
+                  data-testid="payment-month-input"
+                />
               </div>
             </div>
 

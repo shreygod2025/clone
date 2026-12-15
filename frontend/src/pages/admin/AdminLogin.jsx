@@ -39,6 +39,8 @@ const AdminLogin = () => {
       // Redirect based on user role
       if (userData.role === 'center_user') {
         navigate('/center');
+      } else if (userData.role === 'edupreneur_partner') {
+        navigate('/admin/edupreneur-portal');
       } else {
         navigate('/admin');
       }

@@ -272,6 +272,34 @@ const LandingPage = () => {
             </div>
           ))}
         </div>
+
+        {/* Become an OLL Edupreneur — Main Page Feature Banner */}
+        <div className="max-w-6xl mx-auto w-full px-4 mt-6" data-testid="homepage-edupreneur-banner">
+          <div
+            onClick={() => navigate('/edupreneur')}
+            className="rounded-2xl md:rounded-3xl bg-gradient-to-r from-[#0A1F44] via-[#132E5E] to-[#1E3A5F] p-5 md:p-7 border border-white/15 shadow-lg hover:shadow-xl transition cursor-pointer flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-white"
+          >
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold uppercase tracking-wider">
+                New Partner Opportunity · ₹99 Launch Workshop
+              </span>
+              <h3 className="text-xl md:text-2xl font-bold" style={{ fontFamily: 'Manrope, sans-serif' }}>
+                Become an OLL Edupreneur — Build Your Own Education Business
+              </h3>
+              <p className="text-xs md:text-sm text-blue-100/85 max-w-2xl">
+                For ICT teachers, HODs &amp; school-connected professionals. Bring Future Skills (ICT, Coding, AI &amp; Robotics) to schools with OLL&apos;s ready ecosystem — transparent ₹275/₹690 &amp; ₹300/₹790 model, 12-module Academy &amp; Partner CRM.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); navigate('/edupreneur'); }}
+              className="shrink-0 inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#D63031] hover:bg-[#b52828] text-white font-bold text-sm shadow-md transition"
+              data-testid="homepage-edupreneur-cta"
+            >
+              Explore &amp; Apply <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
       </main>
 
       {/* Summer Camp section — HIDDEN (2026 camps closed; broadcast list flow only) */}

@@ -14,7 +14,7 @@ import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import { applySortFilter } from '../../components/SortFilterBar';
 import { FsAssigneeContext, AssigneeCell, AssigneeFilter, entityForRow } from './FsAssignee';
-import { ClassesAttendancePanel, DuplicatesModal } from './FutureSkillsOps';
+import { DuplicatesModal } from './FutureSkillsOps';
 import {
   rowTintClass,
   SheetTabs,
@@ -34,9 +34,8 @@ const TABS = [
   { key: 'customers',       label: 'Active Customers', icon: Sparkles },
   { key: 'renewals',        label: 'Renewals',         icon: RotateCcw },
   { key: 'lost',            label: 'Lost',             icon: XCircle },
-  { key: 'centers',         label: 'Centres & Batches',    icon: MapPin },
-  { key: 'classes',         label: 'Classes & Attendance', icon: GraduationCap },
-  { key: 'batch_requests',  label: 'Batch Requests',       icon: Clock },
+  { key: 'centers',         label: 'Centres & Batches', icon: MapPin },
+  { key: 'batch_requests',  label: 'Batch Requests',    icon: Clock },
   { key: 'sources',         label: 'Source Links',     icon: LinkIcon },
   { key: 'economics',       label: 'Centre Economics', icon: IndianRupee },
   { key: 'reports',         label: 'Reports',          icon: BarChart3 },
@@ -194,7 +193,7 @@ const AdminFutureSkills = () => {
   }, [getAuthHeaders]);
 
   const fetchData = useCallback(async () => {
-    if (tab === 'centers' || tab === 'classes' || tab === 'reports' || tab === 'sources' || tab === 'economics' || tab === 'batch_requests') { setRows([]); setStats(null); return; }
+    if (tab === 'centers' || tab === 'reports' || tab === 'sources' || tab === 'economics' || tab === 'batch_requests') { setRows([]); setStats(null); return; }
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -674,8 +673,6 @@ const AdminFutureSkills = () => {
           <ReportsPanel getAuthHeaders={getAuthHeaders} kpi={kpi} />
         ) : tab === 'centers' ? (
           <CentersManager getAuthHeaders={getAuthHeaders} />
-        ) : tab === 'classes' ? (
-          <ClassesAttendancePanel getAuthHeaders={getAuthHeaders} />
         ) : tab === 'sources' ? (
           <SourceLinksPanel getAuthHeaders={getAuthHeaders} />
         ) : tab === 'economics' ? (
@@ -4001,6 +3998,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider">
                 <tr>
                   <Th>Date</Th>
+                  <Th>Payment Date / Month</Th>
                   <Th>Centre</Th>
                   <Th>Category</Th>
                   <Th>Description / Vendor</Th>
@@ -4014,6 +4012,10 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
                   return (
                     <tr key={e.id} className="border-t border-slate-100" data-testid={`econ-row-${e.id}`}>
                       <td className="px-4 py-3 text-xs text-slate-700">{fmtDate(e.expense_date)}</td>
+                      <td className="px-4 py-3 text-xs text-slate-700 whitespace-nowrap">
+                        <div>{fmtDate(e.payment_date || e.expense_date)}</div>
+                        <div className="text-[11px] font-semibold text-indigo-700">{fmtMonth(e.payment_month || (e.payment_date || e.expense_date || '').slice(0, 7))}</div>
+                      </td>
                       <td className="px-4 py-3 text-xs font-bold text-[#0F1E33]">{e.fs_center_name || '—'}</td>
                       <td className="px-4 py-3 text-xs">
                         <span className="inline-block px-2 py-1 rounded-md font-bold text-white" style={{ background: meta.color }}>
@@ -4113,6 +4115,8 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
     team_member_name: entry?.team_member_name || '',
     amount:      entry?.amount ? String(entry.amount) : '',
     expense_date: entry?.expense_date || new Date().toISOString().slice(0, 10),
+    payment_date: entry?.payment_date || entry?.expense_date || new Date().toISOString().slice(0, 10),
+    payment_month: entry?.payment_month || (entry?.payment_date || entry?.expense_date || new Date().toISOString().slice(0, 10)).slice(0, 7),
     description: entry?.description || '',
     vendor_name: entry?.vendor_name || '',
     other_label: (entry?.fs_category === 'other' ? entry?.fs_category_label : '') || '',
@@ -4140,6 +4144,8 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
         category: form.category,
         amount: effectiveAmount,
         expense_date: form.expense_date,
+        payment_date: form.payment_date || form.expense_date,
+        payment_month: form.payment_month || (form.payment_date || form.expense_date || '').slice(0, 7),
         description: form.description,
         vendor_name: form.vendor_name || form.team_member_name,
         other_label: form.other_label,
@@ -4295,6 +4301,25 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
               onChange={e => setForm({ ...form, expense_date: e.target.value })}
               className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
               data-testid="econ-modal-date" />
+          </EconField>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <EconField label="Date of Payment">
+            <input type="date" value={form.payment_date}
+              onChange={e => {
+                const pd = e.target.value;
+                const prevAuto = (form.payment_date || '').slice(0, 7);
+                const nextMonth = (!form.payment_month || form.payment_month === prevAuto) && pd ? pd.slice(0, 7) : form.payment_month;
+                setForm({ ...form, payment_date: pd, payment_month: nextMonth });
+              }}
+              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
+              data-testid="econ-modal-payment-date" />
+          </EconField>
+          <EconField label="Payment Month (Which month)">
+            <input type="month" value={form.payment_month}
+              onChange={e => setForm({ ...form, payment_month: e.target.value })}
+              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
+              data-testid="econ-modal-payment-month" />
           </EconField>
         </div>
         <EconField label="Description">

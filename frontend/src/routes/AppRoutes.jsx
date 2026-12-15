@@ -56,6 +56,9 @@ const LoginPage = lazy(() => import('../pages/LoginPage'));
 const MyBookingsPage = lazy(() => import('../pages/MyBookingsPage'));
 const InquiryPage = lazy(() => import('../pages/InquiryPage'));
 const GrowthPartnerPage = lazy(() => import('../pages/GrowthPartnerPage'));
+const EdupreneurLandingPage = lazy(() => import('../pages/EdupreneurLandingPage'));
+const EdupreneurPayPage = lazy(() => import('../pages/EdupreneurPayPage').then((m) => ({ default: m.EdupreneurPayPage })));
+const EdupreneurAssessmentPage = lazy(() => import('../pages/EdupreneurPayPage').then((m) => ({ default: m.EdupreneurAssessmentPage })));
 const JoinTeamPage = lazy(() => import('../pages/JoinTeamPage'));
 const TermsPage = lazy(() => import('../pages/TermsPage'));
 const PrivacyPage = lazy(() => import('../pages/PrivacyPage'));
@@ -142,6 +145,8 @@ const AdminExpenses = lazy(() => import('../pages/admin/AdminExpenses'));
 const AdminEducators = lazy(() => import('../pages/admin/AdminEducators'));
 const AdminCompetitions = lazy(() => import('../pages/admin/AdminCompetitions'));
 const AdminGrowthPartners = lazy(() => import('../pages/admin/AdminGrowthPartners'));
+const AdminEdupreneurCRM = lazy(() => import('../pages/admin/AdminEdupreneurCRM'));
+const AdminEdupreneurPartnerPortal = lazy(() => import('../pages/admin/AdminEdupreneurPartnerPortal'));
 const AdminFranchiseCRM = lazy(() => import('../pages/admin/AdminFranchiseCRM'));
 const AdminB2BCRM = lazy(() => import('../pages/admin/AdminB2BCRM'));
 const AdminGPOnboarding = lazy(() => import('../pages/admin/AdminGPOnboarding'));
@@ -202,6 +207,10 @@ export const ProtectedRoute = ({ children, permission = null }) => {
 
   if (!isAuthenticated) {
     return <Navigate to="/admin/login" replace />;
+  }
+
+  if (user?.role === 'edupreneur_partner' && permission !== 'edupreneur_partner') {
+    return <Navigate to="/admin/edupreneur-portal" replace />;
   }
 
   if (permission) {
@@ -337,6 +346,9 @@ export const AppRoutes = () => {
           <Route path="/school-offerings/:categoryId/:offeringId" element={<SchoolOfferingDetailPage />} />
           <Route path="/offerings" element={<OfferingsPage />} />
           <Route path="/about" element={<AboutPage />} />
+          <Route path="/edupreneur" element={<EdupreneurLandingPage />} />
+          <Route path="/edupreneur/pay/:kind/:token" element={<><NoIndexMeta /><EdupreneurPayPage /></>} />
+          <Route path="/edupreneur/assessment/:token" element={<><NoIndexMeta /><EdupreneurAssessmentPage /></>} />
           <Route path="/join-team" element={<JoinTeamPage />} />
           <Route path="/blogs" element={<BlogsPage />} />
           <Route path="/blogs/how-to-build-robosumo-robot-iit-bombay-techfest" element={<RoboSumoBuildGuideBlog />} />
@@ -538,6 +550,8 @@ export const AppRoutes = () => {
           <Route path="/admin/educators" element={<ProtectedRoute permission="educators"><AdminEducators /></ProtectedRoute>} />
           <Route path="/admin/competitions" element={<ProtectedRoute permission="competitions"><AdminCompetitions /></ProtectedRoute>} />
           <Route path="/admin/growth-partners" element={<ProtectedRoute permission="growth_partners"><AdminGrowthPartners /></ProtectedRoute>} />
+          <Route path="/admin/edupreneur-crm" element={<ProtectedRoute permission="edupreneur_crm"><AdminEdupreneurCRM /></ProtectedRoute>} />
+          <Route path="/admin/edupreneur-portal" element={<ProtectedRoute permission="edupreneur_partner"><AdminEdupreneurPartnerPortal /></ProtectedRoute>} />
           <Route path="/admin/franchise-crm" element={<FranchiseCRMRoute><AdminFranchiseCRM /></FranchiseCRMRoute>} />
           <Route path="/admin/b2b-crm" element={<Navigate to="/admin/telecalling" replace />} />
           <Route path="/admin/gp-onboarding" element={<ProtectedRoute permission="growth_partners"><AdminGPOnboarding /></ProtectedRoute>} />

@@ -1599,6 +1599,8 @@ export default function AdminTelecalling() {
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [cities, setCities] = useState([]);
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [sortDesc, setSortDesc] = useState(true);   // Date Added sort direction
   const [showImport, setShowImport] = useState(false);
@@ -1629,7 +1631,7 @@ export default function AdminTelecalling() {
   // Reset to first page whenever search or filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, statusFilter, assigneeFilter, activeBatch, pageSize]);
+  }, [debouncedSearch, statusFilter, cityFilter, assigneeFilter, activeBatch, pageSize]);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -1651,15 +1653,22 @@ export default function AdminTelecalling() {
       const params = new URLSearchParams();
       params.set('limit', '2000');
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
       if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
       const r = await fetchClient.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
-      setContacts(r.data.contacts || []);
+      const loaded = r.data.contacts || [];
+      setContacts(loaded);
+      if (Array.isArray(r.data.cities)) {
+        setCities(r.data.cities);
+      } else if (cityFilter === 'all') {
+        setCities(Array.from(new Set(loaded.map(c => (c.city || '').trim()).filter(Boolean))).sort());
+      }
       setSelected(new Set());   // clear selection whenever the list changes
     } catch { toast.error('Failed to load contacts'); }
     finally { setLoading(false); }
-  }, [getAuthHeaders, statusFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
+  }, [getAuthHeaders, statusFilter, cityFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -1979,6 +1988,11 @@ export default function AdminTelecalling() {
                 <option value="interested">Interested</option>
                 <option value="not_picked">Not picked</option>
                 <option value="unworked">Unworked</option>
+              </select>
+              <select value={cityFilter} onChange={(e) => setCityFilter(e.target.value)}
+                className="h-9 px-2 border border-slate-200 rounded text-xs bg-white max-w-[160px]" data-testid="tc-filter-city">
+                <option value="all">All cities</option>
+                {cities.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
               {isAdmin && (
                 <select value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}

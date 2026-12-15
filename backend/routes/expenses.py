@@ -956,6 +956,8 @@ async def create_school_expense(data: dict, user: dict = Depends(get_current_use
         "expense_breakup_type": data.get("expense_breakup_type", ""),
         "expense_breakup_value": float(data.get("expense_breakup_value")) if data.get("expense_breakup_value") else None,
         "expected_payment_date": data.get("expected_payment_date", ""),
+        "payment_date": (data.get("payment_date") or "").strip(),
+        "payment_month": (data.get("payment_month") or "").strip() or ((data.get("payment_date") or data.get("expense_date") or "")[:7]),
         "partial_amount_paid": float(data.get("partial_amount_paid")) if data.get("partial_amount_paid") else None,
         "partial_payment_date": data.get("partial_payment_date", ""),
         "invoice_file_url": data.get("invoice_file_url", ""),
@@ -1046,6 +1048,7 @@ async def update_school_expense(expense_id: str, data: dict, user: dict = Depend
     allowed_fields = ["amount", "description", "expense_date", "invoice_number",
                       "vendor_name", "payment_status", "payment_mode", "notes", "attachments", "category",
                       "expense_breakup_type", "expense_breakup_value", "expected_payment_date",
+                      "payment_date", "payment_month",
                       "partial_amount_paid", "partial_payment_date", "invoice_file_url"]
 
     for field in allowed_fields:

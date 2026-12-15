@@ -4267,6 +4267,7 @@ from routes.team_reports import router as team_reports_router
 from routes.team_reports_cron import router as team_reports_cron_router
 from routes.telecalling import router as telecalling_router
 from routes.file_management import router as file_management_router
+from routes.edupreneur_crm import router as edupreneur_crm_router
 api_router.include_router(field_reports_router)
 api_router.include_router(live_dashboard_router)
 api_router.include_router(educator_reports_router)
@@ -4274,6 +4275,7 @@ api_router.include_router(team_reports_router)
 api_router.include_router(team_reports_cron_router)
 api_router.include_router(telecalling_router)
 api_router.include_router(file_management_router)
+api_router.include_router(edupreneur_crm_router)
 
 app.include_router(api_router)
 
@@ -4507,6 +4509,13 @@ async def _create_db_indexes():
         # Telecalling Activity indexes
         await db.telecalling_activity.create_index("user_id")
         await db.telecalling_activity.create_index([("user_id", 1), ("created_at", -1)])
+
+        # Edupreneur CRM indexes
+        await db.edupreneur_leads.create_index("id", unique=True)
+        await db.edupreneur_leads.create_index("phone_normalized")
+        await db.edupreneur_leads.create_index("stage")
+        await db.edupreneur_leads.create_index("seminar_payment_token")
+        await db.edupreneur_leads.create_index("onboarding_payment_token")
 
         print("[STARTUP] Database indexes created successfully")
     except Exception as e:
@@ -4750,6 +4759,18 @@ async def startup_db_client():
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2),
     )
     print("[STARTUP] Future Skills WhatsApp follow-ups scheduled (booking-tried @ 5min · 24h reminder @ 30min)")
+
+    # Edupreneur CRM — follow-ups, webinar reminders, ₹5k payment nudges & partner engagement
+    from routes.edupreneur_crm import run_edupreneur_automations
+    scheduler.add_job(
+        run_edupreneur_automations,
+        trigger=IntervalTrigger(minutes=10),
+        id="edupreneur_automations_job",
+        name="Edupreneur CRM — Automated Follow-ups, Reminders & Engagement",
+        replace_existing=True,
+        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2),
+    )
+    print("[STARTUP] Edupreneur CRM automations scheduled — runs every 10 minutes")
 
     # Social Media — daily Instagram + YouTube snapshots for trend charts
     from routes.social_media import snapshot_instagram_profile, snapshot_youtube_channel

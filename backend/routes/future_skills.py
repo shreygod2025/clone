@@ -3929,6 +3929,8 @@ class CentreEconomicsBody(BaseModel):
     category: str = Field(..., min_length=1, max_length=32)  # rent|teacher_cost|team_expense|capex|marketing|...
     amount: float = Field(..., ge=0)
     expense_date: Optional[str] = Field(default="", max_length=20)  # YYYY-MM-DD
+    payment_date: Optional[str] = Field(default="", max_length=20)  # YYYY-MM-DD
+    payment_month: Optional[str] = Field(default="", max_length=16)  # YYYY-MM
     description: Optional[str] = Field(default="", max_length=500)
     vendor_name: Optional[str] = Field(default="", max_length=120)
     other_label: Optional[str] = Field(default="", max_length=80)  # only for category=other
@@ -3948,6 +3950,8 @@ class CentreEconomicsUpdate(BaseModel):
     category: Optional[str] = Field(default=None, max_length=32)
     amount: Optional[float] = Field(default=None, ge=0)
     expense_date: Optional[str] = Field(default=None, max_length=20)
+    payment_date: Optional[str] = Field(default=None, max_length=20)
+    payment_month: Optional[str] = Field(default=None, max_length=16)
     description: Optional[str] = Field(default=None, max_length=500)
     vendor_name: Optional[str] = Field(default=None, max_length=120)
     other_label: Optional[str] = Field(default=None, max_length=80)
@@ -4052,6 +4056,8 @@ async def admin_centre_economics_create(
         group_id = str(uuid.uuid4())
         now = _now_iso()
         exp_date = (body.expense_date or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        pay_date = (body.payment_date or "").strip() or exp_date
+        pay_month = (body.payment_month or "").strip() or pay_date[:7]
         cat_info = FS_ECONOMICS_CATEGORIES[cat_key]
         fs_label = body.other_label.strip() if cat_key == "other" and body.other_label else cat_info["label"]
 
@@ -4069,6 +4075,8 @@ async def admin_centre_economics_create(
                 "amount": share,
                 "description": (body.description or "").strip(),
                 "expense_date": exp_date,
+                "payment_date": pay_date,
+                "payment_month": pay_month,
                 "invoice_number": "",
                 "vendor_name": (body.vendor_name or body.team_member_name or "").strip(),
                 "team_member_id": (body.team_member_id or "").strip(),
@@ -4117,6 +4125,8 @@ async def admin_centre_economics_create(
     now = _now_iso()
     exp_id = str(uuid.uuid4())
     exp_date = (body.expense_date or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    pay_date = (body.payment_date or "").strip() or exp_date
+    pay_month = (body.payment_month or "").strip() or pay_date[:7]
 
     fs_label = body.other_label.strip() if cat_key == "other" and body.other_label else cat_info["label"]
 
@@ -4132,6 +4142,8 @@ async def admin_centre_economics_create(
         **cost_fields,
         "description": (body.description or "").strip(),
         "expense_date": exp_date,
+        "payment_date": pay_date,
+        "payment_month": pay_month,
         "invoice_number": "",
         "vendor_name": (body.vendor_name or body.team_member_name or "").strip(),
         "team_member_id": (body.team_member_id or "").strip(),
@@ -4341,6 +4353,10 @@ async def admin_centre_economics_update(
         update["amount"] = round(float(body.amount), 2)
     if body.expense_date is not None:
         update["expense_date"] = body.expense_date.strip()
+    if body.payment_date is not None:
+        update["payment_date"] = body.payment_date.strip()
+    if body.payment_month is not None:
+        update["payment_month"] = body.payment_month.strip()
     if body.description is not None:
         update["description"] = body.description.strip()
     if body.vendor_name is not None:
@@ -4605,136 +4621,6 @@ async def admin_cleanup_duplicates(body: DuplicateCleanupBody, user: dict = Depe
     return {"deleted": int(res.deleted_count)}
 
 
-# ══════════════════════════════════════════════════════════════════════════
-# CLASS SESSIONS · CLASS-WISE EDUCATOR PAY (HR + TRAVEL) · ATTENDANCE
-# ══════════════════════════════════════════════════════════════════════════
-_ATTENDANCE_STATUSES = {"present", "absent", "late", "excused"}
-
-
-def _hours_from_batch(batch_doc: Optional[dict]) -> float:
-    if not batch_doc:
-        return 1.0
-    st = (batch_doc.get("start_time") or "").strip()
-    et = (batch_doc.get("end_time") or "").strip()
-    if ":" in st and ":" in et:
-        try:
-            sh, sm = [int(x) for x in st.split(":")[:2]]
-            eh, em = [int(x) for x in et.split(":")[:2]]
-            mins = (eh * 60 + em) - (sh * 60 + sm)
-            if mins > 0:
-                return round(mins / 60.0, 2)
-        except Exception:
-            pass
-    return 1.0
-
-
-class AttendanceItem(BaseModel):
-    student_id: str = Field(..., min_length=1, max_length=64)
-    student_name: str = Field(default="", max_length=120)
-    parent_phone: Optional[str] = Field(default="", max_length=24)
-    status: str = Field(default="present", pattern=r"^(present|absent|late|excused)$")
-    note: Optional[str] = Field(default="", max_length=200)
-
-
-class ClassSessionCreate(BaseModel):
-    center_id: str = Field(..., min_length=1, max_length=64)
-    batch_id: str = Field(..., min_length=1, max_length=64)
-    class_date: str = Field(..., min_length=8, max_length=20)  # YYYY-MM-DD
-    hours: Optional[float] = Field(default=None, gt=0)
-    hourly_rate: float = Field(default=700.0, ge=0)
-    travel_expense: float = Field(default=200.0, ge=0)
-    educator_id: Optional[str] = Field(default="", max_length=64)
-    educator_name: Optional[str] = Field(default="", max_length=120)
-    topic: Optional[str] = Field(default="", max_length=200)
-    notes: Optional[str] = Field(default="", max_length=500)
-    attendance: list[AttendanceItem] = Field(default_factory=list)
-    sync_to_economics: bool = True
-
-
-class ClassSessionUpdate(BaseModel):
-    class_date: Optional[str] = Field(default=None, min_length=8, max_length=20)
-    hours: Optional[float] = Field(default=None, gt=0)
-    hourly_rate: Optional[float] = Field(default=None, ge=0)
-    travel_expense: Optional[float] = Field(default=None, ge=0)
-    educator_id: Optional[str] = Field(default=None, max_length=64)
-    educator_name: Optional[str] = Field(default=None, max_length=120)
-    topic: Optional[str] = Field(default=None, max_length=200)
-    notes: Optional[str] = Field(default=None, max_length=500)
-    attendance: Optional[list[AttendanceItem]] = None
-    sync_to_economics: Optional[bool] = None
-
-
-async def _sync_class_session_expense(session_doc: dict, user: dict) -> Optional[str]:
-    """Upsert or remove the linked `school_expenses` row for a class session."""
-    sid = session_doc["id"]
-    if not session_doc.get("sync_to_economics", True) or float(session_doc.get("total_educator_pay") or 0) <= 0:
-        await db.school_expenses.delete_many({"fs_session_id": sid, "program_key": PROGRAM_KEY})
-        return None
-
-    hours = float(session_doc.get("hours") or 0)
-    rate = float(session_doc.get("hourly_rate") or 0)
-    travel = float(session_doc.get("travel_expense") or 0)
-    teaching = float(session_doc.get("teaching_amount") or 0)
-    total = float(session_doc.get("total_educator_pay") or 0)
-    educator_name = (session_doc.get("educator_name") or "").strip() or "Educator"
-    batch_name = session_doc.get("batch_name") or "Class"
-    center_id = session_doc.get("center_id") or ""
-    center_name = session_doc.get("center_name") or "Centre"
-    hours_label = f"{int(hours) if hours.is_integer() else hours}h"
-    desc = f"{batch_name} · {hours_label} × ₹{int(rate) if rate.is_integer() else rate} + ₹{int(travel) if travel.is_integer() else travel} travel"
-    if session_doc.get("topic"):
-        desc += f" ({session_doc['topic']})"
-
-    existing = await db.school_expenses.find_one({"fs_session_id": sid, "program_key": PROGRAM_KEY}, {"_id": 0, "id": 1})
-    now = _now_iso()
-    fields = {
-        "school_id": "",
-        "school_name": center_name,
-        "project_id": "",
-        "project_name": "",
-        "category": "teacher_cost",
-        "category_name": "Teacher Cost",
-        "amount": total,
-        "calc_mode": "hourly_travel",
-        "hours": hours,
-        "hourly_rate": rate,
-        "travel_expense": travel,
-        "teaching_amount": teaching,
-        "description": desc,
-        "expense_date": session_doc.get("class_date"),
-        "vendor_name": educator_name,
-        "team_member_id": session_doc.get("educator_id") or "",
-        "team_member_name": educator_name,
-        "batch_id": session_doc.get("batch_id") or "",
-        "batch_name": batch_name,
-        "program_key": PROGRAM_KEY,
-        "fs_center_id": center_id,
-        "fs_center_name": center_name,
-        "fs_category": "teacher_cost",
-        "fs_category_label": "Teacher Cost",
-        "fs_session_id": sid,
-        "payment_status": "paid",
-        "updated_at": now,
-    }
-    if existing:
-        await db.school_expenses.update_one({"id": existing["id"]}, {"$set": fields})
-        return existing["id"]
-    exp_id = str(uuid.uuid4())
-    await db.school_expenses.insert_one({
-        "id": exp_id,
-        "invoice_number": "",
-        "payment_mode": "",
-        "notes": "",
-        "attachments": [],
-        "invoice_file_url": "",
-        "created_by": user.get("email"),
-        "created_by_name": user.get("name"),
-        "created_at": now,
-        **fields,
-    })
-    return exp_id
-
-
 @router.get("/admin/future-skills/staff-options")
 async def admin_fs_staff_options(user: dict = Depends(get_current_user)):
     """Combined list of active team members & onboarded educators for class pay & team expenses."""
@@ -4771,293 +4657,3 @@ async def admin_fs_staff_options(user: dict = Depends(get_current_user)):
     items.sort(key=lambda x: x["name"].lower())
     return {"staff": items}
 
-
-@router.get("/admin/future-skills/batches/{batch_id}/students")
-async def admin_batch_students(
-    batch_id: str,
-    include_center: bool = Query(True),
-    user: dict = Depends(get_current_user),
-):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin only")
-    batch = await db.future_skills_batches.find_one({"id": batch_id}, {"_id": 0})
-    if not batch:
-        raise HTTPException(status_code=404, detail="Batch not found")
-    scope_cid = _fs_scope_center_id(user)
-    if scope_cid and batch.get("center_id") != scope_cid:
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    proj = {"_id": 0, "id": 1, "subscription_ref": 1, "student_name": 1, "parent_name": 1, "parent_phone": 1, "batch_id": 1, "center_id": 1, "plan_label": 1}
-    batch_students = await db.future_skills_subscriptions.find(
-        {"batch_id": batch_id, "crm_status": "active"}, proj
-    ).sort("student_name", 1).to_list(500)
-    extra_center_students: list = []
-    if include_center and batch.get("center_id"):
-        seen = {s["id"] for s in batch_students}
-        cursor = db.future_skills_subscriptions.find(
-            {"center_id": batch["center_id"], "crm_status": "active"}, proj
-        ).sort("student_name", 1).limit(500)
-        async for s in cursor:
-            if s["id"] not in seen:
-                extra_center_students.append(s)
-    return {
-        "batch": batch,
-        "default_hours": _hours_from_batch(batch),
-        "students": batch_students,
-        "other_center_students": extra_center_students,
-    }
-
-
-@router.get("/admin/future-skills/classes")
-async def admin_list_classes(
-    center_id: Optional[str] = Query(None),
-    batch_id: Optional[str] = Query(None),
-    month: Optional[str] = Query(None),
-    educator: Optional[str] = Query(None),
-    user: dict = Depends(get_current_user),
-):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin only")
-    scope_cid = _fs_scope_center_id(user)
-    effective_cid = scope_cid or (center_id if center_id and center_id != "all" else None)
-
-    q: dict = {}
-    if effective_cid:
-        q["center_id"] = effective_cid
-    if batch_id and batch_id != "all":
-        q["batch_id"] = batch_id
-    if month and re.match(r"^\d{4}-\d{2}$", month):
-        q["class_date"] = {"$regex": f"^{month}"}
-    if educator and educator.strip():
-        q["educator_name"] = {"$regex": re.escape(educator.strip()), "$options": "i"}
-
-    sessions = await db.future_skills_class_sessions.find(q, {"_id": 0}).sort([("class_date", -1), ("created_at", -1)]).to_list(1000)
-
-    total_hours = sum(float(s.get("hours") or 0) for s in sessions)
-    total_teaching = sum(float(s.get("teaching_amount") or 0) for s in sessions)
-    total_travel = sum(float(s.get("travel_expense") or 0) for s in sessions)
-    total_pay = sum(float(s.get("total_educator_pay") or 0) for s in sessions)
-    total_marked = sum(int(s.get("total_students") or 0) for s in sessions)
-    total_present = sum(int(s.get("present_count") or 0) for s in sessions)
-    avg_attendance = round((total_present / total_marked) * 100, 1) if total_marked > 0 else 0.0
-
-    # Educator payout summary grouped by educator
-    by_educator: dict = {}
-    for s in sessions:
-        ekey = (s.get("educator_name") or "Unassigned").strip() or "Unassigned"
-        slot = by_educator.setdefault(ekey, {"educator_name": ekey, "classes": 0, "hours": 0.0, "teaching_amount": 0.0, "travel_expense": 0.0, "total_pay": 0.0})
-        slot["classes"] += 1
-        slot["hours"] = round(slot["hours"] + float(s.get("hours") or 0), 2)
-        slot["teaching_amount"] = round(slot["teaching_amount"] + float(s.get("teaching_amount") or 0), 2)
-        slot["travel_expense"] = round(slot["travel_expense"] + float(s.get("travel_expense") or 0), 2)
-        slot["total_pay"] = round(slot["total_pay"] + float(s.get("total_educator_pay") or 0), 2)
-
-    return {
-        "sessions": sessions,
-        "summary": {
-            "total_classes": len(sessions),
-            "total_hours": round(total_hours, 2),
-            "total_teaching": round(total_teaching, 2),
-            "total_travel": round(total_travel, 2),
-            "total_pay": round(total_pay, 2),
-            "avg_attendance_pct": avg_attendance,
-            "total_present": total_present,
-            "total_marked": total_marked,
-        },
-        "by_educator": sorted(by_educator.values(), key=lambda x: -x["total_pay"]),
-    }
-
-
-@router.post("/admin/future-skills/classes")
-async def admin_create_class(body: ClassSessionCreate, user: dict = Depends(get_current_user)):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin only")
-    scope_cid = _fs_scope_center_id(user)
-    center_id_final = scope_cid or body.center_id
-    centre = await db.centers.find_one({"id": center_id_final}, {"_id": 0, "id": 1, "name": 1})
-    if not centre:
-        raise HTTPException(status_code=404, detail="Centre not found")
-    batch = await db.future_skills_batches.find_one({"id": body.batch_id}, {"_id": 0})
-    if not batch:
-        raise HTTPException(status_code=404, detail="Batch not found")
-
-    hours = float(body.hours if body.hours is not None else _hours_from_batch(batch))
-    teaching, total_pay = _compute_hourly_travel_cost(hours, body.hourly_rate, body.travel_expense)
-
-    att_list = [a.model_dump() for a in (body.attendance or [])]
-    present_count = sum(1 for a in att_list if a["status"] in ("present", "late"))
-    absent_count = sum(1 for a in att_list if a["status"] == "absent")
-
-    sid = str(uuid.uuid4())
-    now = _now_iso()
-    doc = {
-        "id": sid,
-        "program_key": PROGRAM_KEY,
-        "center_id": center_id_final,
-        "center_name": centre.get("name", ""),
-        "batch_id": body.batch_id,
-        "batch_name": batch.get("name", ""),
-        "class_date": body.class_date.strip()[:10],
-        "hours": hours,
-        "hourly_rate": float(body.hourly_rate),
-        "teaching_amount": teaching,
-        "travel_expense": float(body.travel_expense),
-        "total_educator_pay": total_pay,
-        "educator_id": (body.educator_id or "").strip(),
-        "educator_name": (body.educator_name or "").strip(),
-        "topic": (body.topic or "").strip(),
-        "notes": (body.notes or "").strip(),
-        "attendance": att_list,
-        "present_count": present_count,
-        "absent_count": absent_count,
-        "total_students": len(att_list),
-        "sync_to_economics": bool(body.sync_to_economics),
-        "linked_expense_id": None,
-        "created_by": user.get("email"),
-        "created_at": now,
-        "updated_at": now,
-    }
-    await db.future_skills_class_sessions.insert_one(doc)
-    exp_id = await _sync_class_session_expense(doc, user)
-    if exp_id:
-        await db.future_skills_class_sessions.update_one({"id": sid}, {"$set": {"linked_expense_id": exp_id}})
-        doc["linked_expense_id"] = exp_id
-    doc.pop("_id", None)
-    return {"session": doc}
-
-
-@router.patch("/admin/future-skills/classes/session/{session_id}")
-async def admin_update_class(session_id: str, body: ClassSessionUpdate, user: dict = Depends(get_current_user)):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin only")
-    existing = await db.future_skills_class_sessions.find_one({"id": session_id}, {"_id": 0})
-    if not existing:
-        raise HTTPException(status_code=404, detail="Class session not found")
-    scope_cid = _fs_scope_center_id(user)
-    if scope_cid and existing.get("center_id") != scope_cid:
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    update: dict = {"updated_at": _now_iso()}
-    if body.class_date is not None:
-        update["class_date"] = body.class_date.strip()[:10]
-    if body.educator_id is not None:
-        update["educator_id"] = body.educator_id.strip()
-    if body.educator_name is not None:
-        update["educator_name"] = body.educator_name.strip()
-    if body.topic is not None:
-        update["topic"] = body.topic.strip()
-    if body.notes is not None:
-        update["notes"] = body.notes.strip()
-    if body.sync_to_economics is not None:
-        update["sync_to_economics"] = bool(body.sync_to_economics)
-
-    hours = float(body.hours if body.hours is not None else existing.get("hours") or 1.0)
-    rate = float(body.hourly_rate if body.hourly_rate is not None else existing.get("hourly_rate") or 0.0)
-    travel = float(body.travel_expense if body.travel_expense is not None else existing.get("travel_expense") or 0.0)
-    teaching, total_pay = _compute_hourly_travel_cost(hours, rate, travel)
-    update.update({
-        "hours": hours,
-        "hourly_rate": rate,
-        "travel_expense": travel,
-        "teaching_amount": teaching,
-        "total_educator_pay": total_pay,
-    })
-
-    if body.attendance is not None:
-        att_list = [a.model_dump() for a in body.attendance]
-        update["attendance"] = att_list
-        update["present_count"] = sum(1 for a in att_list if a["status"] in ("present", "late"))
-        update["absent_count"] = sum(1 for a in att_list if a["status"] == "absent")
-        update["total_students"] = len(att_list)
-
-    merged = {**existing, **update}
-    exp_id = await _sync_class_session_expense(merged, user)
-    update["linked_expense_id"] = exp_id
-    await db.future_skills_class_sessions.update_one({"id": session_id}, {"$set": update})
-    updated = await db.future_skills_class_sessions.find_one({"id": session_id}, {"_id": 0})
-    return {"session": updated}
-
-
-@router.delete("/admin/future-skills/classes/session/{session_id}")
-async def admin_delete_class(session_id: str, user: dict = Depends(get_current_user)):
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin only")
-    existing = await db.future_skills_class_sessions.find_one({"id": session_id}, {"_id": 0, "id": 1, "center_id": 1})
-    if not existing:
-        raise HTTPException(status_code=404, detail="Class session not found")
-    scope_cid = _fs_scope_center_id(user)
-    if scope_cid and existing.get("center_id") != scope_cid:
-        raise HTTPException(status_code=403, detail="Forbidden")
-    await db.future_skills_class_sessions.delete_one({"id": session_id})
-    await db.school_expenses.delete_many({"fs_session_id": session_id, "program_key": PROGRAM_KEY})
-    return {"deleted": True}
-
-
-@router.get("/admin/future-skills/attendance-matrix")
-async def admin_attendance_matrix(
-    batch_id: str = Query(..., min_length=1),
-    month: Optional[str] = Query(None),
-    user: dict = Depends(get_current_user),
-):
-    """Per-student × per-class-date attendance matrix for a batch."""
-    if not _is_admin(user):
-        raise HTTPException(status_code=403, detail="Admin only")
-    batch = await db.future_skills_batches.find_one({"id": batch_id}, {"_id": 0})
-    if not batch:
-        raise HTTPException(status_code=404, detail="Batch not found")
-    scope_cid = _fs_scope_center_id(user)
-    if scope_cid and batch.get("center_id") != scope_cid:
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    q: dict = {"batch_id": batch_id}
-    if month and re.match(r"^\d{4}-\d{2}$", month):
-        q["class_date"] = {"$regex": f"^{month}"}
-    sessions = await db.future_skills_class_sessions.find(q, {"_id": 0}).sort("class_date", 1).to_list(500)
-
-    # Collect active enrolled students + any students present in past attendance logs for this batch
-    student_map: dict = {}
-    async for s in db.future_skills_subscriptions.find(
-        {"batch_id": batch_id, "crm_status": "active"},
-        {"_id": 0, "id": 1, "student_name": 1, "parent_phone": 1},
-    ):
-        student_map[s["id"]] = {
-            "student_id": s["id"],
-            "student_name": s.get("student_name") or "Student",
-            "parent_phone": s.get("parent_phone") or "",
-            "statuses": {},
-        }
-
-    columns: list = []
-    for sess in sessions:
-        col_id = sess["id"]
-        columns.append({
-            "session_id": col_id,
-            "class_date": sess.get("class_date"),
-            "topic": sess.get("topic") or "",
-            "educator_name": sess.get("educator_name") or "",
-        })
-        for att in (sess.get("attendance") or []):
-            sid = att.get("student_id")
-            if not sid:
-                continue
-            slot = student_map.setdefault(sid, {
-                "student_id": sid,
-                "student_name": att.get("student_name") or "Student",
-                "parent_phone": att.get("parent_phone") or "",
-                "statuses": {},
-            })
-            slot["statuses"][col_id] = att.get("status") or ""
-
-    rows = []
-    for slot in sorted(student_map.values(), key=lambda x: x["student_name"].lower()):
-        marked_vals = [v for v in slot["statuses"].values() if v]
-        present = sum(1 for v in marked_vals if v in ("present", "late"))
-        total = len(marked_vals)
-        rows.append({
-            **slot,
-            "present_count": present,
-            "total_classes": total,
-            "attendance_pct": round((present / total) * 100, 1) if total > 0 else 0.0,
-        })
-
-    return {"batch": batch, "columns": columns, "students": rows}

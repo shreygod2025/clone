@@ -43,6 +43,8 @@ const AdminLayout = ({ children, title }) => {
     { path: '/admin/educators', icon: Users, label: 'Educators', permission: 'educators' },
     { path: '/admin/competitions', icon: Trophy, label: 'Competitions', permission: 'competitions' },
     { path: '/admin/growth-partners', icon: Briefcase, label: 'Growth Partners', permission: 'growth_partners' },
+    { path: '/admin/edupreneur-crm', icon: Sparkles, label: 'Edupreneur CRM', permission: 'edupreneur_crm' },
+    { path: '/admin/edupreneur-portal', icon: Sparkles, label: 'Edupreneur Portal', permission: 'edupreneur_partner' },
     { path: '/admin/franchise-crm', icon: Building, label: 'Franchise CRM', permission: 'franchise_crm' },
     { path: '/admin/team-applications', icon: FileText, label: 'Team Applications', permission: 'team_applications' },
     { path: '/admin/support', icon: MessageSquare, label: 'Support Center', permission: 'support' },
@@ -64,7 +66,9 @@ const AdminLayout = ({ children, title }) => {
   ];
 
   // Filter nav items based on user role and permissions
-  const navItems = user?.role === 'fs_center_owner'
+  const navItems = user?.role === 'edupreneur_partner'
+    ? allNavItems.filter(item => item.permission === 'edupreneur_partner')
+    : user?.role === 'fs_center_owner'
     // Future Skills centre-owner: Future Skills CRM as their home + Support
     // Center so they can see queries admins route to them, plus the always-
     // visible utilities (My Space / AI Chat / Success Stories) that carry
@@ -294,6 +298,8 @@ const ROUTE_PRELOADERS = {
   '/admin/educators': () => import('./AdminEducators'),
   '/admin/competitions': () => import('./AdminCompetitions'),
   '/admin/growth-partners': () => import('./AdminGrowthPartners'),
+  '/admin/edupreneur-crm': () => import('./AdminEdupreneurCRM'),
+  '/admin/edupreneur-portal': () => import('./AdminEdupreneurPartnerPortal'),
   '/admin/franchise-crm': () => import('./AdminFranchiseCRM'),
   '/admin/users': () => import('./AdminUsers'),
   '/admin/reports': () => import('./AdminReports'),

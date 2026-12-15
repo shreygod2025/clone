@@ -41,6 +41,8 @@ const ALL_SECTIONS = [
   { value: 'educators', label: 'Educators', description: 'Manage educator applications and assignments' },
   { value: 'competitions', label: 'Competitions', description: 'Manage Techfest & other competition registrations' },
   { value: 'growth_partners', label: 'Growth Partners', description: 'Manage growth partner applications' },
+  { value: 'edupreneur_crm', label: 'Edupreneur CRM', description: 'Manage OLL Edupreneur 6-stage recruitment, workshop, LMS onboarding & leaderboard' },
+  { value: 'edupreneur_partner', label: 'Edupreneur Partner Portal', description: 'Restricted Future Skills partner dashboard (own school leads & reports only)' },
   { value: 'franchise_crm', label: 'Franchise CRM', description: 'Manage franchise leads, demos, follow-ups, conversions, calendar & onboarding' },
   { value: 'franchise_crm.full_access', label: '↳ Franchise CRM — Full Access', description: 'View and manage all franchise leads & stats across all team members', parent: 'franchise_crm' },
   { value: 'b2b_crm', label: 'B2B CRM', description: 'Access B2B school/enterprise pipeline' },

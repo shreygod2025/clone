@@ -1050,6 +1050,7 @@ async def list_contacts(
     search:      Optional[str] = None,
     batch_id:    Optional[str] = None,
     call_type:   Optional[str] = None,   # 'all' | 'b2b' | 'b2c' | 'franchise'
+    city:        Optional[str] = None,
     limit:       int = 2000,
     user: dict = Depends(get_current_user),
 ):
@@ -1092,10 +1093,23 @@ async def list_contacts(
         else:
             conditions.append({"call_type": ct})
 
+    if city and city.strip() and city.strip().lower() != "all":
+        conditions.append({"city": {"$regex": f"^{re.escape(city.strip())}$", "$options": "i"}})
+
     q = {"$and": conditions} if conditions else {}
     rows = await db.telecalling_contacts.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
 
     scope_q = {"$and": base_scope} if base_scope else {}
+    raw_cities = await db.telecalling_contacts.distinct("city", scope_q)
+    seen_city_lc = set()
+    cities: List[str] = []
+    for c_val in raw_cities:
+        c_str = str(c_val or "").strip()
+        if c_str and c_str.lower() not in seen_city_lc:
+            seen_city_lc.add(c_str.lower())
+            cities.append(c_str)
+    cities.sort(key=lambda x: x.lower())
+
     total_count = await db.telecalling_contacts.count_documents(scope_q)
     b2c_count = await db.telecalling_contacts.count_documents({"$and": [*base_scope, {"call_type": "b2c"}]} if base_scope else {"call_type": "b2c"})
     franchise_count = await db.telecalling_contacts.count_documents({"$and": [*base_scope, {"call_type": "franchise"}]} if base_scope else {"call_type": "franchise"})
@@ -1103,6 +1117,7 @@ async def list_contacts(
 
     return {
         "contacts": rows,
+        "cities": cities,
         "type_counts": {
             "all": total_count,
             "b2b": b2b_count,

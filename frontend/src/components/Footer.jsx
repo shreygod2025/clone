@@ -301,6 +301,7 @@ const Footer = ({ variant = 'full' }) => {
               <li><Link to="/about" className="hover:text-white transition-colors">About Us</Link></li>
               <li><Link to="/join-team" className="hover:text-white transition-colors">Careers</Link></li>
               <li><Link to="/educator" className="hover:text-white transition-colors">Become Educator</Link></li>
+              <li><Link to="/edupreneur" className="hover:text-white transition-colors text-red-300 font-medium">Become Edupreneur</Link></li>
               <li><Link to="/growth-partner" className="hover:text-white transition-colors">Partner With Us</Link></li>
               <li><Link to="/blogs" className="hover:text-white transition-colors">Blog</Link></li>
             </ul>
