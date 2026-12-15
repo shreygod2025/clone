@@ -903,7 +903,7 @@ export const DuplicatesModal = ({ entity, onClose, onCleaned, getAuthHeaders }) 
     }
   };
 
-  const titleLabel = entity === 'leads' ? 'Leads' : entity === 'trials' ? 'Free Trials' : 'Active Customers';
+  const titleLabel = entity === 'leads' ? 'Leads' : entity === 'trials' ? 'Free Trials' : entity === 'renewals' ? 'Renewals & Overdues' : 'Active Customers';
 
   return (
     <OpModal title={`Duplicate Entries — ${titleLabel}`} onClose={onClose} maxWidth="max-w-3xl" testid="duplicates-modal">

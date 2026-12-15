@@ -598,7 +598,7 @@ const AdminFutureSkills = () => {
               )}
 
               <div className="ml-auto flex flex-wrap items-center gap-2">
-                {['leads', 'trials', 'customers'].includes(tab) && (stats?.duplicates || 0) > 0 && (
+                {['leads', 'trials', 'customers', 'renewals'].includes(tab) && (stats?.duplicates || 0) > 0 && (
                   <>
                     <button
                       type="button"

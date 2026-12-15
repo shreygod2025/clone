@@ -1466,6 +1466,16 @@ def _compute_hourly_travel_cost(hours: float, hourly_rate: float, travel_expense
     return teaching, round(teaching + t, 2)
 
 
+def _student_match_key(name: str) -> str:
+    """Canonical key for student names: matches 'Diara Shah' and 'Diara Rishit Shah'."""
+    tokens = re.findall(r"[a-z0-9]+", (name or "").lower())
+    if not tokens:
+        return ""
+    if len(tokens) == 1:
+        return tokens[0]
+    return f"{tokens[0]}_{tokens[-1]}"
+
+
 def _duplicate_key(row: dict, entity: str) -> Optional[str]:
     if entity == "leads":
         k = _tail10(row.get("phone") or "")
@@ -1473,8 +1483,8 @@ def _duplicate_key(row: dict, entity: str) -> Optional[str]:
     phone_k = _tail10(row.get("parent_phone") or row.get("phone") or "")
     if not phone_k:
         return None
-    sname = " ".join((row.get("student_name") or "").strip().lower().split())
-    return f"{phone_k}::{sname}" if sname else phone_k
+    skey = _student_match_key(row.get("student_name") or "")
+    return f"{phone_k}::{skey}" if skey else phone_k
 
 
 def _annotate_duplicates(rows: list, entity: str) -> int:
@@ -1517,12 +1527,15 @@ async def _find_existing_duplicate(
         return None
     if student_name is None:
         return candidates[0]
-    target = " ".join((student_name or "").strip().lower().split())
-    if not target:
+    target_exact = " ".join((student_name or "").strip().lower().split())
+    target_short = _student_match_key(student_name or "")
+    if not target_exact:
         return candidates[0]
     for c in candidates:
-        cand_name = " ".join((c.get("student_name") or "").strip().lower().split())
-        if cand_name == target:
+        cand_raw = c.get("student_name") or ""
+        cand_exact = " ".join(cand_raw.strip().lower().split())
+        cand_short = _student_match_key(cand_raw)
+        if cand_exact == target_exact or (target_short and cand_short == target_short):
             return c
     return None
 
@@ -3013,12 +3026,18 @@ async def admin_list_renewals(
     upcoming.sort(key=lambda x: x.get("renewal_date", ""))
     overdue.sort(key=lambda x: x.get("renewal_date", ""))
 
+    # Annotate duplicates across ALL renewal rows (overdue + upcoming) so even a customer
+    # renewed on a new row (appearing in Upcoming while old row sits in Overdue) is flagged.
+    all_renewal_rows = overdue + upcoming
+    dup_total = _annotate_duplicates(all_renewal_rows, "renewals")
+
     if bucket == "upcoming":
         rows = upcoming
     elif bucket == "overdue":
         rows = overdue
     else:
-        rows = overdue + upcoming
+        rows = all_renewal_rows
+    dup_in_bucket = sum(1 for r in rows if r.get("is_duplicate"))
 
     return {
         "renewals": rows,
@@ -3027,6 +3046,7 @@ async def admin_list_renewals(
             "overdue": len(overdue),
             "total": len(upcoming) + len(overdue),
             "window_days": RENEWAL_WINDOW_DAYS,
+            "duplicates": dup_in_bucket if bucket != "all" else dup_total,
         },
     }
 
@@ -4467,12 +4487,13 @@ _DUP_ENTITY_CONF = {
     "leads":     ("future_skills_leads",         "phone",        False, "lead_ref"),
     "trials":    ("future_skills_trials",        "parent_phone", True,  "trial_ref"),
     "customers": ("future_skills_subscriptions", "parent_phone", True,  "subscription_ref"),
+    "renewals":  ("future_skills_subscriptions", "parent_phone", True,  "subscription_ref"),
 }
 
 
 @router.get("/admin/future-skills/duplicates")
 async def admin_list_duplicates(
-    entity: str = Query("leads", pattern=r"^(leads|trials|customers)$"),
+    entity: str = Query("leads", pattern=r"^(leads|trials|customers|renewals)$"),
     center_id: Optional[str] = Query(None),
     user: dict = Depends(get_current_user),
 ):
@@ -4485,7 +4506,10 @@ async def admin_list_duplicates(
     if entity == "leads":
         q.setdefault("status", {"$ne": "lost"})
     elif entity in ("trials", "customers"):
-        q.setdefault("crm_status", {"$ne": "lost"})
+        q.setdefault("crm_status", {"$nin": ["lost", "renewed_archived"]})
+    elif entity == "renewals":
+        q["crm_status"] = "active"
+        q["renewal_date"] = {"$nin": [None, ""]}
     docs = await db[coll_name].find(q, {"_id": 0}).sort("created_at", 1).to_list(5000)
 
     buckets: dict = {}
@@ -4500,18 +4524,24 @@ async def admin_list_duplicates(
     for k, items in buckets.items():
         if len(items) < 2:
             continue
-        # Primary record preference: active/converted first, then most complete fields, then earliest
+        # Primary record preference: active/converted first, has payment_date, latest renewal_date, then completeness
         def _score(item):
             s = 0
             if item.get("crm_status") == "active" or item.get("status") == "converted":
                 s += 100
-            if item.get("amount_paid"):
-                s += 20
+            if item.get("payment_date"):
+                s += 40
             if item.get("batch_id"):
                 s += 10
-            if item.get("notes"):
+            if item.get("parent_name"):
                 s += 5
-            return (s, -(len(item.get("created_at") or "")), item.get("created_at") or "")
+            if item.get("amount_paid"):
+                s += 5
+            if item.get("notes"):
+                s += 2
+            ren_key = (item.get("renewal_date") or "")[:10]
+            pay_key = (item.get("payment_date") or "")[:10]
+            return (s, ren_key, pay_key, item.get("created_at") or "")
         ordered = sorted(items, key=_score, reverse=True)
         primary, extras = ordered[0], ordered[1:]
         extra_total += len(extras)
@@ -4528,7 +4558,7 @@ async def admin_list_duplicates(
 
 
 class DuplicateCleanupBody(BaseModel):
-    entity: str = Field(..., pattern=r"^(leads|trials|customers)$")
+    entity: str = Field(..., pattern=r"^(leads|trials|customers|renewals)$")
     delete_ids: list[str] = Field(default_factory=list)
 
 
@@ -4542,10 +4572,35 @@ async def admin_cleanup_duplicates(body: DuplicateCleanupBody, user: dict = Depe
     ids = [str(i).strip() for i in (body.delete_ids or []) if str(i).strip()]
     if not ids:
         return {"deleted": 0}
-    q: dict = {"id": {"$in": ids}}
     scope_cid = _fs_scope_center_id(user)
+    q: dict = {"id": {"$in": ids}}
     if scope_cid:
         q["center_id"] = scope_cid
+
+    # Preserve missing batch_id / parent_name / email / source_ref onto surviving sibling before deleting
+    to_remove = await db[coll_name].find(q, {"_id": 0}).to_list(500)
+    for dup in to_remove:
+        dkey = _duplicate_key(dup, body.entity)
+        if not dkey:
+            continue
+        phone_f = _DUP_ENTITY_CONF[body.entity][1]
+        t10 = _tail10(dup.get(phone_f) or "")
+        if not t10:
+            continue
+        survivors = await db[coll_name].find(
+            {"id": {"$nin": ids}, phone_f: {"$regex": f"{re.escape(t10)}$"}},
+            {"_id": 0},
+        ).limit(20).to_list(20)
+        keeper = next((s for s in survivors if _duplicate_key(s, body.entity) == dkey), None)
+        if keeper:
+            patch = {}
+            for fld in ("batch_id", "batch_label", "parent_name", "parent_email", "source_ref", "notes"):
+                if not keeper.get(fld) and dup.get(fld):
+                    patch[fld] = dup[fld]
+            if patch:
+                patch["updated_at"] = _now_iso()
+                await db[coll_name].update_one({"id": keeper["id"]}, {"$set": patch})
+
     res = await db[coll_name].delete_many(q)
     return {"deleted": int(res.deleted_count)}
 
