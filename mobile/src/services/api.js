@@ -1870,6 +1870,35 @@ class ApiService {
     return `${this.baseUrl}/api/file-management/items/${itemId}/download?inline=${inline ? 'true' : 'false'}`;
   }
 
+  resolveHubRedirectUrl(rawUrl) {
+    if (!rawUrl) return '';
+    const url = String(rawUrl).trim();
+    const normalizeVendorUrl = (u) => {
+      const oldRe = /https?:\/\/(?:[^/]*\.(?:stage-)?preview\.emergentagent\.com|vendorplus-4\.emergent\.host)/g;
+      return String(u)
+        .replace(new RegExp(`${oldRe.source}(?=/api/)`, 'g'), 'https://vendor-panel-6kjc.onrender.com')
+        .replace(oldRe, 'https://vendorplus.oll.co');
+    };
+    const jwt = this.token || '';
+    if (/res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url)) {
+      const normalized = normalizeVendorUrl(url);
+      return `${this.baseUrl}/api/proxy/file?url=${encodeURIComponent(normalized)}${jwt ? `&token=${encodeURIComponent(jwt)}` : ''}`;
+    }
+    if (url.startsWith('/api/')) {
+      const full = `${this.baseUrl}${url}`;
+      if (url.startsWith('/api/file-management/hub/') && jwt) {
+        const sep = full.includes('?') ? '&' : '?';
+        return `${full}${sep}token=${encodeURIComponent(jwt)}`;
+      }
+      return full;
+    }
+    if (url.startsWith('/')) {
+      const webOrigin = (process.env.EXPO_PUBLIC_FRONTEND_URL || 'https://oll.co').replace(/\/+$/, '');
+      return `${webOrigin}${url}`;
+    }
+    return url;
+  }
+
   async previewOfficeFile(itemId) {
     try {
       const response = await this.fetchWithTimeout(`${this.baseUrl}/api/file-management/items/${itemId}/preview-doc`, {

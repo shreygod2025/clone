@@ -90,10 +90,16 @@ function detectPreviewKind(item) {
 }
 
 function getItemIconMeta(item) {
+  if (item.is_virtual_hub && item.type === 'folder') {
+    return { name: 'folder', color: '#4338CA', bg: '#EEF2FF' };
+  }
   if (item.type === 'folder') {
     return { name: 'folder', color: '#D97706', bg: '#FEF3C7' };
   }
   if (item.type === 'link') {
+    if (item.is_virtual_hub) {
+      return { name: 'external-link', color: '#4338CA', bg: '#EEF2FF' };
+    }
     return { name: 'link-2', color: '#2563EB', bg: '#DBEAFE' };
   }
   const kind = detectPreviewKind(item);
@@ -200,8 +206,9 @@ function FileManagementScreen({ user, onBackToChat }) {
 
       if (!silent) setLoading(true);
       setErrorMsg('');
+      const isHubFolder = Boolean(folderId && String(folderId).startsWith('__hub__'));
       const res = await api.listFileItems({
-        parentId: trimmedSearch ? null : folderId,
+        parentId: trimmedSearch && !isHubFolder ? null : folderId,
         search: q,
         scope: activeScope,
       });
@@ -473,13 +480,21 @@ function FileManagementScreen({ user, onBackToChat }) {
     }
 
     if (item.type === 'link') {
-      // Trigger read log on backend, then open URL
-      api.getFileItem(item.id).catch(() => {});
-      if (item.external_url) {
-        Linking.openURL(item.external_url).catch(() =>
-          Alert.alert('Cannot Open Link', item.external_url)
+      const openResolvedUrl = (rawUrl) => {
+        const resolved = api.resolveHubRedirectUrl(rawUrl);
+        if (!resolved) return;
+        Linking.openURL(resolved).catch(() =>
+          Alert.alert('Cannot Open Link', resolved)
         );
+      };
+      if (item.is_virtual_hub && item.external_url) {
+        openResolvedUrl(item.external_url);
+        return;
       }
+      // Trigger read log on backend, then open resolved URL
+      api.getFileItem(item.id)
+        .then((detail) => openResolvedUrl(detail?.item?.external_url || item.external_url))
+        .catch(() => openResolvedUrl(item.external_url));
       return;
     }
 
@@ -786,6 +801,7 @@ function FileManagementScreen({ user, onBackToChat }) {
   }, [teamUsers, actionItem, shareSearch]);
 
   const activeKind = useMemo(() => detectPreviewKind(activeFile), [activeFile]);
+  const isInVirtualHub = Boolean(currentFolderId && String(currentFolderId).startsWith('__hub__'));
 
   return (
     <View style={styles.container}>
@@ -811,7 +827,7 @@ function FileManagementScreen({ user, onBackToChat }) {
           >
             <Feather name="refresh-cw" size={14} color="#E2E8F0" />
           </TouchableOpacity>
-          {scope !== 'logs' && (
+          {scope !== 'logs' && !isInVirtualHub && (
             <TouchableOpacity
               style={styles.headerAddBtn}
               onPress={() => setCreateMenuVisible(true)}
@@ -905,6 +921,14 @@ function FileManagementScreen({ user, onBackToChat }) {
                 </View>
               ))}
             </ScrollView>
+          )}
+          {isInVirtualHub && (
+            <View style={styles.hubNoticeBanner}>
+              <Feather name="external-link" size={12} color="#4338CA" />
+              <Text style={styles.hubNoticeText}>
+                Admin Redirect Hub (Cloudinary / EC2 · Not stored in R2)
+              </Text>
+            </View>
           )}
         </View>
       ) : (
@@ -1008,7 +1032,9 @@ function FileManagementScreen({ user, onBackToChat }) {
               {searchQuery ? 'No matching files' : 'This folder is empty'}
             </Text>
             <Text style={styles.emptySubText}>
-              Tap "+ New" to create a folder, document, link, or upload a file.
+              {isInVirtualHub
+                ? 'No redirected documents found in this Central Hub section.'
+                : 'Tap "+ New" to create a folder, document, link, or upload a file.'}
             </Text>
           </View>
         ) : (
@@ -1034,7 +1060,7 @@ function FileManagementScreen({ user, onBackToChat }) {
                       {item.type === 'folder'
                         ? 'Folder'
                         : item.type === 'link'
-                        ? 'External Link'
+                        ? (item.is_virtual_hub ? 'Redirect' : 'External Link')
                         : formatBytes(item.size_bytes)}
                       {' • '}
                       {item.owner_name || 'Team'}
@@ -1043,21 +1069,30 @@ function FileManagementScreen({ user, onBackToChat }) {
                     </Text>
                   </View>
                   <View style={styles.itemBadgeRow}>
-                    <View
-                      style={[
-                        styles.accessPill,
-                        item.can_edit ? styles.accessPillWrite : styles.accessPillRead,
-                      ]}
-                    >
-                      <Text
+                    {item.is_virtual_hub ? (
+                      <View style={styles.hubPill}>
+                        <Feather name="external-link" size={9} color="#4338CA" />
+                        <Text style={styles.hubPillText}>
+                          {item.source_label || 'Admin Hub Redirect'}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View
                         style={[
-                          styles.accessPillText,
-                          { color: item.can_edit ? '#1E40AF' : '#475569' },
+                          styles.accessPill,
+                          item.can_edit ? styles.accessPillWrite : styles.accessPillRead,
                         ]}
                       >
-                        {item.can_edit ? 'Read & Write' : 'Read Only'}
-                      </Text>
-                    </View>
+                        <Text
+                          style={[
+                            styles.accessPillText,
+                            { color: item.can_edit ? '#1E40AF' : '#475569' },
+                          ]}
+                        >
+                          {item.can_edit ? 'Read & Write' : 'Read Only'}
+                        </Text>
+                      </View>
+                    )}
                     {Array.isArray(item.permissions) && item.permissions.length > 0 && (
                       <View style={styles.sharedPill}>
                         <Feather name="users" size={9} color="#2563EB" />
@@ -1984,6 +2019,40 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '700',
     color: '#2563EB',
+  },
+  hubNoticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 8,
+    gap: 6,
+  },
+  hubNoticeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#3730A3',
+    flex: 1,
+  },
+  hubPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    gap: 4,
+  },
+  hubPillText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#4338CA',
   },
   moreBtn: {
     padding: 6,
