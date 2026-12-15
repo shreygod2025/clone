@@ -384,8 +384,9 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
             update_fields["meeting_mode"] = "online" if demo_t in ("online", "online_meet") else "offline"
             if lead_doc.get("demo_link"):
                 update_fields["meeting_link"] = lead_doc.get("demo_link")
-        if lead_doc.get("next_followup_at"):
-            update_fields["followup_at"] = lead_doc.get("next_followup_at")
+        else:
+            update_fields["meeting_at"] = None
+        update_fields["followup_at"] = lead_doc.get("next_followup_at") or None
         if lead_doc.get("call_status") in ("completed", "done", "interested"):
             update_fields["call_picked"] = "yes"
         elif lead_doc.get("call_status") == "no_answer":
@@ -1586,6 +1587,17 @@ async def update_franchise_lead(
     # clear stale scheduled_demo_at so the lead no longer remains counted in Demo Scheduled.
     if updates.get("status") and updates["status"] not in ("demo_scheduled", "call_scheduled") and not updates.get("scheduled_demo_at"):
         updates["scheduled_demo_at"] = None
+        updates["demo_status"] = "none"
+
+    # When scheduling a demo or transitioning out of follow_up without scheduling a follow-up,
+    # clear stale next_followup_at / followup_status so Calendar & Telecalling don't show phantom follow-ups.
+    if not updates.get("next_followup_at") and not updates.get("followup_scheduled"):
+        if updates.get("scheduled_demo_at") or (
+            updates.get("status") and updates["status"] not in ("follow_up", "followup", "demo_completed", "meeting_done")
+        ):
+            updates["next_followup_at"] = None
+            updates["followup_status"] = "none"
+            updates["followup_scheduled"] = False
 
     prev_assigned = lead.get("assigned_to")
     new_assigned = updates.get("assigned_to")
@@ -1960,6 +1972,9 @@ async def schedule_franchise_demo(
         "demo_link": payload.demo_link or "",
         "demo_notes": payload.demo_notes or "",
         "status": "demo_scheduled",
+        "followup_status": "none",
+        "next_followup_at": None,
+        "followup_scheduled": False,
         "updated_at": now_iso,
     }
 
@@ -2670,7 +2685,7 @@ async def get_franchise_calendar(
                 "completed": lead.get("demo_status") == "completed",
             })
 
-        if followup_at:
+        if followup_at and lead.get("followup_status") != "none" and base_meta["status"] != "demo_scheduled":
             events.append({
                 **base_meta,
                 "id": f"followup-{lead.get('id')}",
