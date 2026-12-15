@@ -28,11 +28,59 @@ const normalizeVendorUrl = (url) => {
     .replace(OLD, 'https://vendorplus.oll.co');
 };
 
+const PROXY_URL_RE = /res\.cloudinary\.com|[^.]+\.emergent\.host|vendor-panel-6kjc\.onrender\.com/i;
+const HUB_BLOB_PATH_RE = /^\/api\/file-management\/hub\/(?:custom-invoice|brochure)\//;
+
+const isHubBlobHandled = (url) => {
+  const s = String(url || '').trim();
+  return HUB_BLOB_PATH_RE.test(s) || PROXY_URL_RE.test(s);
+};
+
+const detectBlobMime = async (blobData, headerContentType, urlHint = '') => {
+  const rawCt = String(headerContentType || '').split(';')[0].trim().toLowerCase();
+  if (rawCt && !['application/octet-stream', 'binary/octet-stream', 'application/x-download'].includes(rawCt)) {
+    return rawCt;
+  }
+  try {
+    const slice = blobData instanceof Blob ? blobData.slice(0, 16) : new Blob([blobData]).slice(0, 16);
+    const bytes = new Uint8Array(await slice.arrayBuffer());
+    if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return 'application/pdf';
+    if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg';
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return 'image/png';
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  } catch {
+    // ignore header sniff error
+  }
+  const cleanPath = String(urlHint || '').split('?')[0].toLowerCase();
+  if (cleanPath.endsWith('.jpg') || cleanPath.endsWith('.jpeg')) return 'image/jpeg';
+  if (cleanPath.endsWith('.png')) return 'image/png';
+  if (cleanPath.endsWith('.webp')) return 'image/webp';
+  if (cleanPath.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (cleanPath.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  return 'application/pdf';
+};
+
+const extractBlobError = async (err) => {
+  const data = err?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await data.text());
+      if (parsed?.detail) return parsed.detail;
+    } catch {
+      // ignore non-json blob
+    }
+  } else if (data?.detail) {
+    return data.detail;
+  }
+  return err?.message || 'Could not open document';
+};
+
 const resolveHubRedirectUrl = (rawUrl) => {
   if (!rawUrl) return '';
   const url = String(rawUrl).trim();
   const jwt = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
-  if (/res\.cloudinary\.com|[^.]+\.emergent\.host|vendor-panel-6kjc\.onrender\.com/i.test(url)) {
+  if (PROXY_URL_RE.test(url)) {
     const normalized = normalizeVendorUrl(url);
     return `${API}/proxy/file?url=${encodeURIComponent(normalized)}${jwt ? `&token=${encodeURIComponent(jwt)}` : ''}`;
   }
@@ -174,6 +222,7 @@ export default function AdminFileManagement() {
   const [previewError, setPreviewError] = useState('');
   const [imageZoom, setImageZoom] = useState(100);
   const previewUrlRef = useRef(null);
+  const brochureSchoolIdRef = useRef('');
 
   const clearPreviewState = useCallback(() => {
     if (previewUrlRef.current) {
@@ -474,59 +523,121 @@ export default function AdminFileManagement() {
       setCurrentFolderId(item.id);
       return;
     }
-    if (item.type === 'link') {
-      if (item.is_virtual_hub && item.external_url) {
-        const rawUrl = String(item.external_url).trim();
-        const customInvMatch = rawUrl.match(/^\/api\/file-management\/hub\/custom-invoice\/([^/?#]+)/);
-        if (customInvMatch) {
-          const invoiceId = customInvMatch[1];
-          const win = window.open('', '_blank');
+    const openHubUrlWithFallback = async (rawUrl, title) => {
+      const win = window.open('', '_blank');
+      if (win) {
+        try {
+          win.opener = null;
+          win.document.title = title || 'Loading Document';
+          win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;color:#334155;">Loading document…</p>';
+        } catch {
+          // ignore cross-context doc access issues
+        }
+      }
+      const presentBlob = (blobData, mime, fallbackName) => {
+        const isInline = mime === 'application/pdf' || mime.startsWith('image/') || mime.startsWith('text/');
+        const typedBlob = new Blob([blobData], { type: mime });
+        const blobUrl = URL.createObjectURL(typedBlob);
+        if (isInline) {
           if (win) {
-            try {
-              win.opener = null;
-              win.document.title = item.name || 'Loading Invoice PDF';
-              win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;color:#334155;">Loading invoice PDF…</p>';
-            } catch {
-              // ignore cross-context doc access issues
-            }
-          }
-          try {
-            let pdfRes;
-            try {
-              pdfRes = await fetchClient.get(`${API}/file-management/hub/custom-invoice/${invoiceId}`, {
-                headers: getAuthHeaders(),
-                responseType: 'blob',
-                skipCache: true,
-                timeout: 60000,
-              });
-            } catch (hubErr) {
-              if (hubErr?.response?.status === 404) {
-                pdfRes = await fetchClient.get(`${API}/admin/custom-invoices/${invoiceId}/pdf`, {
-                  headers: getAuthHeaders(),
-                  responseType: 'blob',
-                  skipCache: true,
-                  timeout: 60000,
-                });
-              } else {
-                throw hubErr;
-              }
-            }
-            const pdfBlob = new Blob([pdfRes.data], { type: 'application/pdf' });
-            const blobUrl = URL.createObjectURL(pdfBlob);
-            if (win) {
-              win.location.replace(blobUrl);
-            } else {
-              window.open(blobUrl, '_blank', 'noopener,noreferrer');
-            }
-          } catch (err) {
-            if (win) {
-              try { win.close(); } catch {}
-            }
-            toast.error(err?.response?.data?.detail || 'Could not load invoice PDF');
+            win.location.replace(blobUrl);
+          } else {
+            window.open(blobUrl, '_blank', 'noopener,noreferrer');
           }
           return;
         }
+        if (win) {
+          try { win.close(); } catch {}
+        }
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fallbackName || 'document';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      };
+
+      try {
+        const reqOpts = { headers: getAuthHeaders(), responseType: 'blob', skipCache: true, timeout: 60000 };
+        const customInvMatch = rawUrl.match(/^\/api\/file-management\/hub\/custom-invoice\/([^/?#]+)/);
+        if (customInvMatch) {
+          const invoiceId = customInvMatch[1];
+          let pdfRes;
+          try {
+            pdfRes = await fetchClient.get(`${API}/file-management/hub/custom-invoice/${invoiceId}`, reqOpts);
+          } catch (hubErr) {
+            if (hubErr?.response?.status === 404) {
+              pdfRes = await fetchClient.get(`${API}/admin/custom-invoices/${invoiceId}/pdf`, reqOpts);
+            } else {
+              throw hubErr;
+            }
+          }
+          presentBlob(pdfRes.data, 'application/pdf');
+          return;
+        }
+
+        const brochureMatch = rawUrl.match(/^\/api\/file-management\/hub\/brochure\/([^/?#]+)/);
+        if (brochureMatch) {
+          const brochureId = brochureMatch[1];
+          let pdfRes;
+          try {
+            pdfRes = await fetchClient.get(`${API}/file-management/hub/brochure/${brochureId}`, reqOpts);
+          } catch (hubErr) {
+            if (hubErr?.response?.status === 404) {
+              let sid = brochureSchoolIdRef.current;
+              if (!sid) {
+                const namesRes = await fetchClient.get(`${API}/schools/names`, { headers: getAuthHeaders() });
+                const list = Array.isArray(namesRes.data) ? namesRes.data : (namesRes.data?.schools || []);
+                sid = list[0]?.id || '';
+                if (sid) brochureSchoolIdRef.current = sid;
+              }
+              if (!sid) {
+                throw new Error('No school record available for brochure preview');
+              }
+              pdfRes = await fetchClient.get(
+                `${API}/schools/${sid}/brochures/${brochureId}/preview?school_name_override=OLL`,
+                reqOpts,
+              );
+            } else {
+              throw hubErr;
+            }
+          }
+          presentBlob(pdfRes.data, 'application/pdf');
+          return;
+        }
+
+        if (PROXY_URL_RE.test(rawUrl)) {
+          const normalized = normalizeVendorUrl(rawUrl);
+          const proxyRes = await fetchClient.get(`${API}/proxy/file`, {
+            ...reqOpts,
+            params: { url: normalized },
+          });
+          const mime = await detectBlobMime(proxyRes.data, proxyRes.headers?.['content-type'], normalized);
+          const rawTail = normalized.split('?')[0].split('/').pop() || '';
+          presentBlob(proxyRes.data, mime, title || rawTail || 'document');
+          return;
+        }
+
+        if (win) {
+          try { win.close(); } catch {}
+        }
         window.open(resolveHubRedirectUrl(rawUrl), '_blank', 'noopener,noreferrer');
+      } catch (err) {
+        if (win) {
+          try { win.close(); } catch {}
+        }
+        toast.error(await extractBlobError(err));
+      }
+    };
+
+    if (item.type === 'link') {
+      if (item.is_virtual_hub && item.external_url) {
+        const rawUrl = String(item.external_url).trim();
+        if (isHubBlobHandled(rawUrl)) {
+          await openHubUrlWithFallback(rawUrl, item.name);
+        } else {
+          window.open(resolveHubRedirectUrl(rawUrl), '_blank', 'noopener,noreferrer');
+        }
         return;
       }
       try {
@@ -534,9 +645,13 @@ export default function AdminFileManagement() {
           headers: getAuthHeaders(),
           skipCache: true,
         });
-        const targetUrl = res.data?.external_url || item.external_url;
+        const targetUrl = String(res.data?.external_url || item.external_url || '').trim();
         if (targetUrl) {
-          window.open(resolveHubRedirectUrl(targetUrl), '_blank', 'noopener,noreferrer');
+          if (isHubBlobHandled(targetUrl)) {
+            await openHubUrlWithFallback(targetUrl, item.name);
+          } else {
+            window.open(resolveHubRedirectUrl(targetUrl), '_blank', 'noopener,noreferrer');
+          }
         }
       } catch (err) {
         toast.error(err?.response?.data?.detail || 'Failed to open link');

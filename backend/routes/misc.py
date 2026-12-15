@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Q
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
-from .shared import db, get_current_user, get_next_ticket_number, is_school_admin_or_manager
+from .shared import UPLOAD_DIR, db, get_current_user, get_next_ticket_number, is_school_admin_or_manager
 import jwt
 from .notifications import send_whatsapp_notification
 

@@ -29,7 +29,7 @@ from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
-from .shared import db, get_current_user
+from .shared import UPLOAD_DIR, db, get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/file-management", tags=["File Management"])
@@ -886,17 +886,44 @@ async def _gather_hub_expenses() -> List[dict]:
     return items
 
 
+async def _resolve_legacy_local_urls(urls: List[Any]) -> Dict[str, Optional[str]]:
+    """Resolve legacy `/api/files/` & `/api/uploads/` URLs to valid targets or None if dead/0-byte."""
+    local_map: Dict[str, str] = {}
+    for u in urls:
+        if not isinstance(u, str):
+            continue
+        clean = u.strip()
+        m = re.match(r"^/api/(?:files|uploads)/([^/?#]+)", clean)
+        if m:
+            local_map[clean] = m.group(1)
+    if not local_map:
+        return {}
+
+    filenames = list(set(local_map.values()))
+    docs = await db.uploaded_files.find(
+        {"filename": {"$in": filenames}},
+        {"_id": 0, "filename": 1, "cloudinary_url": 1, "data": 1, "size": 1},
+    ).to_list(len(filenames) + 10)
+    by_name = {d["filename"]: d for d in docs if d.get("filename")}
+
+    resolved: Dict[str, Optional[str]] = {}
+    for raw_url, fname in local_map.items():
+        doc = by_name.get(fname)
+        cloud = (doc or {}).get("cloudinary_url") or ""
+        if isinstance(cloud, str) and cloud.startswith(("http://", "https://")):
+            resolved[raw_url] = cloud
+        elif (doc and (doc.get("data") or (doc.get("size") or 0) > 0)) or (UPLOAD_DIR / fname).exists():
+            resolved[raw_url] = f"/api/files/{fname}"
+        else:
+            resolved[raw_url] = None
+    return resolved
+
+
 async def _gather_hub_proposals() -> List[dict]:
     from routes.proposal_pdf import _sig_for
 
     items: List[dict] = []
     seen_urls = set()
-
-    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any):
-        if not _is_valid_redirect_url(url) or url.strip() in seen_urls:
-            return
-        seen_urls.add(url.strip())
-        items.append(_make_hub_link(lid, name, url, HUB_PROPOSALS_ID, owner_label, ts))
 
     schools = await db.school_inquiries.find(
         {"$or": [
@@ -911,6 +938,25 @@ async def _gather_hub_proposals() -> List[dict]:
             "updated_at": 1, "created_at": 1,
         },
     ).sort("updated_at", -1).to_list(1000)
+
+    candidate_urls: List[Any] = []
+    for sc in schools:
+        for d in sc.get("documents") or []:
+            if isinstance(d, dict):
+                candidate_urls.append(d.get("path") or d.get("url") or "")
+        candidate_urls.append((sc.get("onboarding_data") or {}).get("mou_url") or "")
+    legacy_resolved = await _resolve_legacy_local_urls(candidate_urls)
+
+    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any):
+        if not isinstance(url, str):
+            return
+        clean = url.strip()
+        if clean in legacy_resolved:
+            clean = legacy_resolved[clean] or ""
+        if not _is_valid_redirect_url(clean) or clean in seen_urls:
+            return
+        seen_urls.add(clean)
+        items.append(_make_hub_link(lid, name, clean, HUB_PROPOSALS_ID, owner_label, ts))
 
     for sc in schools:
         sid = sc["id"]
