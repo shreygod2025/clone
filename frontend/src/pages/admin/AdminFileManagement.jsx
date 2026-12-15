@@ -158,6 +158,10 @@ export default function AdminFileManagement() {
   const [selectedShareAccess, setSelectedShareAccess] = useState('read');
   const [savingShare, setSavingShare] = useState(false);
 
+  // Per-item delete lock so double-clicks cannot fire duplicate DELETE requests
+  const [deletingIds, setDeletingIds] = useState({});
+  const deletingIdsRef = useRef(new Set());
+
   // Load active users for sharing (uses in-memory cache across page switches)
   useEffect(() => {
     const headers = getAuthHeaders();
@@ -551,6 +555,7 @@ export default function AdminFileManagement() {
 
   // Delete Item
   const handleDeleteItem = async (item) => {
+    if (!item?.id || deletingIdsRef.current.has(item.id)) return;
     const msg =
       item.type === 'folder'
         ? `Delete folder "${item.name}" and everything inside it?`
@@ -558,15 +563,26 @@ export default function AdminFileManagement() {
         ? `Remove drive link "${item.name}"?`
         : `Permanently delete file "${item.name}"?`;
     if (!window.confirm(msg)) return;
+    if (deletingIdsRef.current.has(item.id)) return;
+    deletingIdsRef.current.add(item.id);
+    setDeletingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
       await fetchClient.delete(`${API}/file-management/items/${item.id}`, {
         headers: getAuthHeaders(),
       });
       toast.success(`Deleted "${item.name}"`);
+      setItems((prev) => prev.filter((x) => x.id !== item.id));
       if (activeFile?.id === item.id) setActiveFile(null);
-      fetchItems();
+      fetchItems({ force: true });
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Delete failed');
+    } finally {
+      deletingIdsRef.current.delete(item.id);
+      setDeletingIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   };
 
@@ -1049,8 +1065,9 @@ export default function AdminFileManagement() {
                           <button
                             type="button"
                             onClick={() => handleDeleteItem(item)}
-                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
-                            title="Delete"
+                            disabled={Boolean(deletingIds[item.id])}
+                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={deletingIds[item.id] ? 'Deleting...' : 'Delete'}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1157,8 +1174,9 @@ export default function AdminFileManagement() {
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteItem(item)}
-                                  className="p-1.5 rounded text-rose-500 hover:bg-rose-50"
-                                  title="Delete"
+                                  disabled={Boolean(deletingIds[item.id])}
+                                  className="p-1.5 rounded text-rose-500 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                                  title={deletingIds[item.id] ? 'Deleting...' : 'Delete'}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>

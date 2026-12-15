@@ -403,6 +403,41 @@ async def _log_file_event(
     details: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Persist every read/write operation into MongoDB (`db.file_management_logs`)."""
+    uid = _uid(user)
+    clean_details = details or {}
+    now = datetime.now(timezone.utc)
+
+    try:
+        if operation == "delete":
+            existing_delete = await db.file_management_logs.find_one(
+                {"item_id": item_id, "operation": "delete"},
+                {"_id": 1},
+            )
+            if existing_delete:
+                return
+        else:
+            recent = await db.file_management_logs.find_one(
+                {
+                    "item_id": item_id,
+                    "user_id": uid,
+                    "action": action,
+                    "operation": operation,
+                },
+                {"_id": 0, "timestamp": 1, "details": 1},
+                sort=[("timestamp", -1)],
+            )
+            if recent and (recent.get("details") or {}) == clean_details:
+                try:
+                    prev_dt = datetime.fromisoformat(recent.get("timestamp", ""))
+                    if prev_dt.tzinfo is None:
+                        prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                    if abs((now - prev_dt).total_seconds()) <= 2.0:
+                        return
+                except Exception:
+                    pass
+    except Exception as exc:
+        logger.debug("Log dedup check skipped: %s", exc)
+
     log_doc = {
         "id": str(uuid.uuid4()),
         "item_id": item_id,
@@ -410,13 +445,13 @@ async def _log_file_event(
         "item_type": item_type,
         "action": action,
         "operation": operation,
-        "user_id": _uid(user),
+        "user_id": uid,
         "user_name": user.get("name") or user.get("username") or user.get("email") or "User",
         "user_email": user.get("email") or "",
         "user_role": user.get("role") or "",
         "storage_backend": storage_backend or ("cloudflare_r2" if _is_r2_configured() else "local"),
-        "details": details or {},
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "details": clean_details,
+        "timestamp": now.isoformat(),
     }
     try:
         await db.file_management_logs.insert_one(log_doc)
@@ -1215,12 +1250,20 @@ async def delete_item(item_id: str, user: dict = Depends(get_current_user)):
                 if child.get("type") == "folder":
                     queue.append(child["id"])
 
+    # Atomically claim the root item so concurrent/double delete requests cannot both execute or log twice
+    claim_res = await db.file_management_items.delete_one({"id": item["id"]})
+    if claim_res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    child_ids = [target["id"] for target in to_delete if target["id"] != item["id"]]
+    if child_ids:
+        await db.file_management_items.delete_many({"id": {"$in": child_ids}})
+
     for target in to_delete:
         if target.get("type") in ("file", "folder") and target.get("r2_key"):
             await asyncio.to_thread(
                 _delete_object, target.get("r2_key"), target.get("storage_backend")
             )
-        await db.file_management_items.delete_one({"id": target["id"]})
 
     await _log_file_event(
         item_id=item["id"],

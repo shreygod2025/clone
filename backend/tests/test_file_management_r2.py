@@ -242,3 +242,55 @@ def test_r2_write_access_denied_returns_actionable_502(monkeypatch):
         )
         assert up_res.status_code == 502
         assert "Object Read & Write" in up_res.json()["detail"]
+
+
+def test_duplicate_delete_logs_only_once_after_completion(monkeypatch):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    mock_client = AsyncMongoMockClient()
+    mock_db = mock_client["test_olladmin_dedup"]
+    fake_r2 = FakeR2Client()
+    admin_user = {"id": "admin-1", "name": "Yash Limbachiya", "email": "yash@oll.co", "role": "admin"}
+
+    monkeypatch.setenv("STORAGE_ENDPOINT", "https://71a75d5b0e4cb39ee3147f234ee42905.r2.cloudflarestorage.com")
+    monkeypatch.setenv("STORAGE_ACCESS_KEY_ID", "ak")
+    monkeypatch.setenv("STORAGE_SECRET_ACCESS_KEY", "sk")
+    monkeypatch.setenv("STORAGE_BUCKET", "oll-admin")
+
+    app = _build_test_app(mock_db, admin_user)
+    with patch.object(fm, "db", mock_db), patch.object(fm, "_get_r2_client", return_value=fake_r2):
+        client = TestClient(app)
+
+        up = client.post(
+            "/api/file-management/files/upload",
+            files={"file": ("Cat", b"cat-bytes", "image/jpeg")},
+        )
+        assert up.status_code == 200
+        item_id = up.json()["id"]
+
+        # Concurrent/duplicate deletes on the same item_id must only succeed once & log once
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(client.delete, f"/api/file-management/items/{item_id}")
+            f2 = pool.submit(client.delete, f"/api/file-management/items/{item_id}")
+            statuses = sorted([f1.result().status_code, f2.result().status_code])
+        assert statuses == [200, 404]
+
+        # Even if _log_file_event is invoked directly a second time for delete, it deduplicates
+        asyncio.run(
+            fm._log_file_event(
+                item_id=item_id,
+                item_name="Cat",
+                item_type="file",
+                action="write",
+                operation="delete",
+                user=admin_user,
+                storage_backend="cloudflare_r2",
+                details={"deleted_count": 1},
+            )
+        )
+
+        logs = client.get("/api/file-management/logs").json()["logs"]
+        delete_logs = [entry for entry in logs if entry["operation"] == "delete" and entry["item_id"] == item_id]
+        assert len(delete_logs) == 1
+        assert delete_logs[0]["user_name"] == "Yash Limbachiya"
