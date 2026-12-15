@@ -763,16 +763,23 @@ async def _gather_hub_invoices() -> List[dict]:
     # 2. Custom Invoices (stored in MongoDB; streamed inline via EC2 endpoint)
     custom_invs = await db.custom_invoices.find(
         {"pdf_base64": {"$exists": True, "$ne": ""}},
-        {"_id": 0, "id": 1, "invoice_no": 1, "billed_to_name": 1, "invoice_date": 1, "updated_at": 1, "created_at": 1},
+        {
+            "_id": 0, "id": 1, "invoice_no": 1, "customer_name": 1, "billed_to_name": 1,
+            "total_amount": 1, "created_by": 1, "invoice_date": 1, "updated_at": 1, "created_at": 1,
+        },
     ).sort("created_at", -1).to_list(1000)
     for ci in custom_invs:
         inv_no = ci.get("invoice_no") or ci["id"][:8]
-        client_name = ci.get("billed_to_name") or "Client"
+        client_name = (ci.get("customer_name") or ci.get("billed_to_name") or "Client").strip()
+        amt_val = ci.get("total_amount")
+        amt_str = f"₹{int(round(float(amt_val))):,}" if amt_val not in (None, "", 0) else ""
+        date_str = str(ci.get("invoice_date") or ci.get("created_at") or "")[:10]
+        owner_label = " · ".join([p for p in ("Custom Invoice", amt_str, date_str) if p])
         _add(
             f"__hub__inv_c_{ci['id']}",
             f"Custom Invoice {inv_no} · {client_name}",
             f"/api/file-management/hub/custom-invoice/{ci['id']}",
-            "Custom Invoice",
+            owner_label,
             ci.get("updated_at") or ci.get("invoice_date") or ci.get("created_at"),
         )
 
@@ -816,31 +823,65 @@ async def _gather_hub_expenses() -> List[dict]:
         ]},
         {
             "_id": 0, "id": 1, "school_name": 1, "vendor_name": 1, "category_name": 1,
-            "po_number": 1, "expense_date": 1, "updated_at": 1, "created_at": 1,
+            "po_number": 1, "invoice_number": 1, "project_name": 1, "description": 1,
+            "amount": 1, "total_amount": 1, "created_by_name": 1,
+            "expense_date": 1, "updated_at": 1, "created_at": 1,
             "invoice_file_url": 1, "po_pdf_url": 1, "logistics_bill_url": 1,
             "delivery_proof_url": 1, "attachments": 1,
         },
     ).sort("expense_date", -1).to_list(1500)
 
     for idx_e, e in enumerate(rows):
-        party = (e.get("school_name") or e.get("vendor_name") or "General").strip()
+        raw_school = (e.get("school_name") or "").strip()
+        school_real = "" if raw_school.lower() in ("general", "none", "null") else raw_school
+        vendor = (e.get("vendor_name") or "").strip()
+        proj = (e.get("project_name") or "").strip()
         cat = (e.get("category_name") or "").strip()
-        po_ref = f" · PO {e['po_number']}" if e.get("po_number") else ""
-        ts = e.get("updated_at") or e.get("expense_date") or e.get("created_at")
-        meta = f"{cat or 'Expense'}{po_ref}"
+        desc_clean = " ".join(str(e.get("description") or "").split())
+        desc_short = (desc_clean[:40] + "…") if len(desc_clean) > 40 else desc_clean
+        inv_no = (e.get("invoice_number") or "").strip()
+        po_no = (e.get("po_number") or "").strip()
+        exp_date = str(e.get("expense_date") or e.get("created_at") or "")[:10]
+        amt_val = e.get("total_amount") if e.get("total_amount") not in (None, "", 0) else e.get("amount")
+        amt_str = f"₹{int(round(float(amt_val))):,}" if amt_val not in (None, "", 0) else ""
+        creator = (e.get("created_by_name") or "").strip()
 
-        _add(f"__hub__exp_po_{idx_e}", f"PO · {party}{po_ref}", e.get("po_pdf_url"), meta, ts)
-        _add(f"__hub__exp_inv_{idx_e}", f"Expense Invoice · {party}{po_ref}", e.get("invoice_file_url"), meta, ts)
-        _add(f"__hub__exp_lb_{idx_e}", f"Logistics Bill · {party}{po_ref}", e.get("logistics_bill_url"), meta, ts)
-        _add(f"__hub__exp_dp_{idx_e}", f"Delivery Proof · {party}{po_ref}", e.get("delivery_proof_url"), meta, ts)
+        party = vendor or school_real or proj or desc_short or cat or "Expense"
+        ref_tag = ""
+        if inv_no:
+            ref_tag = f" ({inv_no})"
+        elif po_no:
+            ref_tag = f" (PO {po_no})"
+        elif desc_short and desc_short != party:
+            ref_tag = f" · {desc_short}"
+        elif exp_date:
+            ref_tag = f" · {exp_date}"
+
+        po_ref = f" · PO {po_no}" if po_no else ""
+        inv_ref = f" · {inv_no}" if inv_no else ""
+        ts = e.get("updated_at") or e.get("expense_date") or e.get("created_at")
+        meta = " · ".join([
+            p for p in (
+                cat or "Expense",
+                proj if (proj and proj != party) else "",
+                amt_str,
+                exp_date,
+                creator,
+            ) if p
+        ])
+
+        _add(f"__hub__exp_po_{idx_e}", f"PO · {party}{po_ref or ref_tag}", e.get("po_pdf_url"), meta, ts)
+        _add(f"__hub__exp_inv_{idx_e}", f"Expense Invoice · {party}{ref_tag}", e.get("invoice_file_url"), meta, ts)
+        _add(f"__hub__exp_lb_{idx_e}", f"Logistics Bill · {party}{inv_ref or po_ref or ref_tag}", e.get("logistics_bill_url"), meta, ts)
+        _add(f"__hub__exp_dp_{idx_e}", f"Delivery Proof · {party}{inv_ref or po_ref or ref_tag}", e.get("delivery_proof_url"), meta, ts)
 
         for idx_a, att in enumerate(e.get("attachments") or []):
             if isinstance(att, str):
-                _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"Attachment · {party}{po_ref}", att, meta, ts)
+                _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"Attachment · {party}{ref_tag}", att, meta, ts)
             elif isinstance(att, dict):
                 u = att.get("url") or att.get("file_url") or att.get("path") or ""
                 lbl = att.get("name") or att.get("original_name") or att.get("type") or "Attachment"
-                _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"{lbl} · {party}{po_ref}", u, meta, ts)
+                _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"{lbl} · {party}{ref_tag}", u, meta, ts)
 
     return items
 
@@ -1056,6 +1097,7 @@ async def list_items(
     parent_id: Optional[str] = None,
     search: Optional[str] = None,
     scope: str = Query("all", pattern="^(all|my_drive|shared)$"),
+    owner_id: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
     """List folders and files accessible to the current user.
@@ -1144,6 +1186,10 @@ async def list_items(
                     ))
             if shared_hub_folders:
                 visible = shared_hub_folders + visible
+
+    if owner_id and owner_id.strip():
+        target_owner = owner_id.strip()
+        visible = [it for it in visible if (it.get("owner_id") or "") == target_owner]
 
     # Build breadcrumb trail if inside a folder
     breadcrumbs: List[dict] = []
@@ -1916,6 +1962,7 @@ async def delete_item(item_id: str, user: dict = Depends(get_current_user)):
 async def list_file_management_logs(
     item_id: Optional[str] = None,
     action: Optional[str] = Query(None, pattern="^(read|write)$"),
+    user_id: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500),
     user: dict = Depends(get_current_user),
 ):
@@ -1943,6 +1990,13 @@ async def list_file_management_logs(
             {"user_id": uid},
             {"item_id": {"$in": owned_ids}},
         ]
+
+    if user_id and user_id.strip():
+        uid_filter = user_id.strip()
+        if "$or" in query:
+            query["$and"] = [{"$or": query.pop("$or")}, {"user_id": uid_filter}]
+        else:
+            query["user_id"] = uid_filter
 
     logs = await db.file_management_logs.find(query, {"_id": 0}).sort("timestamp", -1).to_list(limit)
     logs = [l for l in logs if not _is_dummy_actor(l)]

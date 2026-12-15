@@ -121,6 +121,7 @@ export default function AdminFileManagement() {
   const [breadcrumbs, setBreadcrumbs] = useState(() => initialFilesCache?.breadcrumbs || []);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [search, setSearch] = useState('');
+  const [userFilter, setUserFilter] = useState('');
 
   // Data state (hydrated immediately from cache when returning from another tab)
   const [items, setItems] = useState(() => initialFilesCache?.items || []);
@@ -229,6 +230,7 @@ export default function AdminFileManagement() {
       parent_id: currentFolderId || undefined,
       search: search.trim() || undefined,
       scope: activeTab,
+      owner_id: userFilter || undefined,
     };
     const cached = !force ? getCachedData('/file-management/items', reqParams) : undefined;
     if (cached) {
@@ -251,12 +253,13 @@ export default function AdminFileManagement() {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, currentFolderId, search, getAuthHeaders]);
+  }, [activeTab, currentFolderId, search, userFilter, getAuthHeaders]);
 
   // Fetch Audit Logs
   const fetchLogs = useCallback(async ({ force = false } = {}) => {
     const reqParams = {
       action: logActionFilter === 'all' ? undefined : logActionFilter,
+      user_id: userFilter || undefined,
       limit: 200,
     };
     const cached = !force ? getCachedData('/file-management/logs', reqParams) : undefined;
@@ -278,7 +281,31 @@ export default function AdminFileManagement() {
     } finally {
       setLogsLoading(false);
     }
-  }, [logActionFilter, getAuthHeaders]);
+  }, [logActionFilter, userFilter, getAuthHeaders]);
+
+  const userFilterOptions = React.useMemo(() => {
+    const map = new Map();
+    (allUsers || []).forEach((u) => {
+      if (!u?.id) return;
+      const email = (u.email || '').toLowerCase();
+      const name = (u.name || '').toLowerCase();
+      if (email === 'dummy@oll.co' || email.includes('dummy') || name.includes('dummy')) return;
+      map.set(u.id, { id: u.id, name: u.name || u.email || 'User', email: u.email || '' });
+    });
+    (items || []).forEach((it) => {
+      if (!it?.owner_id || it.owner_id === 'system_hub' || it.is_virtual_hub) return;
+      if (!map.has(it.owner_id)) {
+        map.set(it.owner_id, { id: it.owner_id, name: it.owner_name || it.owner_email || 'User', email: it.owner_email || '' });
+      }
+    });
+    (logs || []).forEach((l) => {
+      if (!l?.user_id) return;
+      if (!map.has(l.user_id)) {
+        map.set(l.user_id, { id: l.user_id, name: l.user_name || l.user_email || 'User', email: l.user_email || '' });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [allUsers, items, logs]);
 
   useEffect(() => {
     if (activeTab === 'logs') {
@@ -808,7 +835,21 @@ export default function AdminFileManagement() {
                 <h2 className="text-sm font-bold text-slate-800">File Management Audit Logs (MongoDB)</h2>
                 <p className="text-xs text-slate-500">Every file &amp; folder read/write operation is recorded with user &amp; timestamp.</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={userFilter}
+                  onChange={(e) => setUserFilter(e.target.value)}
+                  className="h-8 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold text-slate-700 max-w-[200px]"
+                  title="Filter logs by user"
+                  data-testid="fm-logs-user-filter"
+                >
+                  <option value="">All Users</option>
+                  {userFilterOptions.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
                 {['all', 'read', 'write'].map((act) => (
                   <button
                     key={act}
@@ -935,6 +976,23 @@ export default function AdminFileManagement() {
                     className="h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 w-48"
                   />
                 </div>
+
+                {!currentFolderId?.startsWith('__hub__') && (
+                  <select
+                    value={userFilter}
+                    onChange={(e) => setUserFilter(e.target.value)}
+                    className="h-8 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold text-slate-700 max-w-[190px]"
+                    title="Filter by user who added folder/file"
+                    data-testid="fm-items-user-filter"
+                  >
+                    <option value="">All Users (Added By)</option>
+                    {userFilterOptions.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 {currentFolderCanEdit ? (
                   <>
