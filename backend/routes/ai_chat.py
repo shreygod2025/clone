@@ -38,9 +38,8 @@ class WhatsAppChatIn(BaseModel):
 
 
 async def _resolve_wa_user(phone: str) -> dict | None:
-    """Return the team_user / admin doc whose phone matches the last-10 digits
-    of the WhatsApp sender. Checks both `whatsapp_phone` (linked via pairing or direct)
-    and `phone` (stored profile phone). Returns ``None`` if no admin match (callers can
+    """Return the team_user / admin doc whose profile phone matches the last-10 digits
+    of the WhatsApp sender. Returns ``None`` if no admin match (callers can
     then fall back to the public FAQ brain)."""
     digits = re.sub(r"\D", "", phone or "")[-10:]
     if len(digits) != 10:
@@ -49,8 +48,6 @@ async def _resolve_wa_user(phone: str) -> dict | None:
     for col, uid_field in (("team_users", "id"), ("admins", "id")):
         doc = await db[col].find_one(
             {"$or": [
-                {"whatsapp_phone": digits},
-                {"whatsapp_phone": tail},
                 {"phone": digits},
                 {"phone": tail},
             ]},
@@ -63,7 +60,7 @@ async def _resolve_wa_user(phone: str) -> dict | None:
                 "email": doc.get("email", ""),
                 "name": doc.get("name", ""),
                 "role": doc.get("role", "team_member"),
-                "phone": doc.get("whatsapp_phone") or doc.get("phone", ""),
+                "phone": doc.get("phone", ""),
             }
     return None
 
@@ -162,30 +159,6 @@ async def whatsapp_bridge(
 
     # Session is stable per WhatsApp contact so history + follow-ups work.
     session_id = session_id or f"wa-{re.sub(r'[^0-9]', '', phone)[-10:]}"
-
-    # ── Pairing code? Short-circuit to link the admin account and reply ──
-    # The `## Connect WhatsApp` modal issued a 6-char code like `A3F-K9P`.
-    # If this inbound message is just that code (dash/space/case-insensitive),
-    # consume it to attach `whatsapp_phone` to the owning admin so future
-    # messages route to the admin brain instead of the FAQ fallback.
-    try:
-        from routes.whatsapp_link import _consume_link_code, _canonical
-        canon = _canonical(message)
-        if 6 <= len(canon) <= 8 and canon.isalnum():
-            linked = await _consume_link_code(message, phone)
-            if linked:
-                return {
-                    "reply": (
-                        f"✅ WhatsApp linked to your OLL admin account "
-                        f"({linked.get('name') or linked.get('email')}). "
-                        "From now on, every message here will run through the "
-                        "admin AI brain — try `how many leads do I have?`"
-                    ),
-                    "session_id": session_id,
-                    "mode": "linked",
-                }
-    except Exception as e:
-        logging.warning("[whatsapp-bridge] pairing-code check failed: %s", e)
 
     user = await _resolve_wa_user(phone)
     if user:

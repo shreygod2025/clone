@@ -97,7 +97,6 @@ _ROUTE_MODULES = [
     'summer_camp',
     
     # Communications & Integrations
-    'whatsapp_link',
     'whatsapp_twilio',
     'gmail_bot',
     'social_media',
