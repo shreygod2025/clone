@@ -12,6 +12,7 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import mimetypes
 import os
@@ -23,8 +24,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
 from .shared import db, get_current_user
@@ -519,6 +521,422 @@ async def get_file_management_status(
     }
 
 
+HUB_ROOT_ID = "__hub__root"
+HUB_INV_EXP_ID = "__hub__invoices_expenses"
+HUB_INVOICES_ID = "__hub__invoices"
+HUB_EXPENSES_ID = "__hub__expenses"
+HUB_PROPOSALS_ID = "__hub__proposals"
+HUB_BROCHURES_ID = "__hub__brochures"
+
+_HUB_BREADCRUMBS = {
+    HUB_ROOT_ID: [{"id": HUB_ROOT_ID, "name": "Central Documents Hub"}],
+    HUB_INV_EXP_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_INV_EXP_ID, "name": "Invoices & Expenses"},
+    ],
+    HUB_INVOICES_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_INV_EXP_ID, "name": "Invoices & Expenses"},
+        {"id": HUB_INVOICES_ID, "name": "Invoices & Orders"},
+    ],
+    HUB_EXPENSES_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_INV_EXP_ID, "name": "Invoices & Expenses"},
+        {"id": HUB_EXPENSES_ID, "name": "Expenses & PO Bills"},
+    ],
+    HUB_PROPOSALS_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_PROPOSALS_ID, "name": "Proposals & MOUs"},
+    ],
+    HUB_BROCHURES_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_BROCHURES_ID, "name": "Brochures"},
+    ],
+}
+
+
+def _is_valid_redirect_url(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
+    u = url.strip()
+    if not u or u.lower() in ("null", "undefined", "none") or u.startswith("data:"):
+        return False
+    return u.startswith("http://") or u.startswith("https://") or u.startswith("/")
+
+
+def _origin_source_label(url: str) -> str:
+    low = (url or "").lower()
+    if "res.cloudinary.com" in low:
+        return "Cloudinary"
+    if "/api/file-management/hub/brochure/" in low or "/api/public/proposals/" in low:
+        return "EC2 Server"
+    if "/api/file-management/hub/custom-invoice/" in low:
+        return "EC2 / MongoDB PDF"
+    if "/api/files/" in low or "emergent.host" in low or "onrender.com" in low:
+        return "EC2 / Server"
+    if ".r2.dev" in low or "cloudflarestorage" in low:
+        return "Cloudflare R2"
+    if low.startswith("/"):
+        return "Web Server"
+    return "External Link"
+
+
+def _make_hub_folder(fid: str, name: str, parent_id: Optional[str], subtitle: str = "") -> dict:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    return {
+        "id": fid,
+        "name": name,
+        "type": "folder",
+        "parent_id": parent_id,
+        "owner_id": "system_hub",
+        "owner_name": subtitle or "Admin Central Hub",
+        "permissions": [],
+        "storage_backend": "redirect_hub",
+        "is_virtual_hub": True,
+        "can_edit": False,
+        "can_manage_access": False,
+        "effective_access": "read",
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+
+def _make_hub_link(
+    lid: str,
+    name: str,
+    url: str,
+    parent_id: str,
+    owner_label: str,
+    updated_at: Any = None,
+) -> dict:
+    ts = updated_at.isoformat() if hasattr(updated_at, "isoformat") else (str(updated_at) if updated_at else datetime.now(timezone.utc).isoformat())
+    return {
+        "id": lid,
+        "name": name,
+        "type": "link",
+        "external_url": url.strip(),
+        "parent_id": parent_id,
+        "owner_id": "system_hub",
+        "owner_name": owner_label,
+        "permissions": [],
+        "storage_backend": "external_link",
+        "source_label": _origin_source_label(url),
+        "is_virtual_hub": True,
+        "can_edit": False,
+        "can_manage_access": False,
+        "effective_access": "read",
+        "created_at": ts,
+        "updated_at": ts,
+    }
+
+
+async def _gather_hub_invoices() -> List[dict]:
+    items: List[dict] = []
+    seen_urls = set()
+
+    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any):
+        if not _is_valid_redirect_url(url) or url.strip() in seen_urls:
+            return
+        seen_urls.add(url.strip())
+        items.append(_make_hub_link(lid, name, url, HUB_INVOICES_ID, owner_label, ts))
+
+    # 1. School inquiry tranche & student payment invoices
+    schools = await db.school_inquiries.find(
+        {"$or": [
+            {"onboarding_data.payments": {"$exists": True, "$ne": []}},
+            {"onboarding_data.student_payments": {"$exists": True, "$ne": []}},
+        ]},
+        {"_id": 0, "id": 1, "school_name": 1, "updated_at": 1, "created_at": 1, "onboarding_data.payments": 1, "onboarding_data.student_payments": 1},
+    ).to_list(1000)
+    for sc in schools:
+        sname = (sc.get("school_name") or "School").strip()
+        ob = sc.get("onboarding_data") or {}
+        for idx, p in enumerate(ob.get("payments") or []):
+            url = (p or {}).get("invoice_url") or ""
+            if _is_valid_redirect_url(url):
+                label = p.get("invoice_number") or p.get("label") or f"Tranche {idx + 1}"
+                _add(f"__hub__inv_p_{sc['id']}_{idx}", f"Invoice · {sname} ({label})", url, f"School Payment · {sname}", p.get("paid_date") or sc.get("updated_at"))
+        for idx, sp in enumerate(ob.get("student_payments") or []):
+            url = (sp or {}).get("invoice_url") or ""
+            if _is_valid_redirect_url(url):
+                label = sp.get("invoice_number") or sp.get("student_name") or f"Student {idx + 1}"
+                _add(f"__hub__inv_sp_{sc['id']}_{idx}", f"Student Invoice · {sname} ({label})", url, f"Student Payment · {sname}", sp.get("date") or sc.get("updated_at"))
+
+    # 2. Custom Invoices (stored in MongoDB; streamed inline via EC2 endpoint)
+    custom_invs = await db.custom_invoices.find(
+        {"pdf_base64": {"$exists": True, "$ne": ""}},
+        {"_id": 0, "id": 1, "invoice_no": 1, "billed_to_name": 1, "invoice_date": 1, "updated_at": 1, "created_at": 1},
+    ).sort("created_at", -1).to_list(1000)
+    for ci in custom_invs:
+        inv_no = ci.get("invoice_no") or ci["id"][:8]
+        client_name = ci.get("billed_to_name") or "Client"
+        _add(
+            f"__hub__inv_c_{ci['id']}",
+            f"Custom Invoice {inv_no} · {client_name}",
+            f"/api/file-management/hub/custom-invoice/{ci['id']}",
+            "Custom Invoice",
+            ci.get("updated_at") or ci.get("invoice_date") or ci.get("created_at"),
+        )
+
+    # 3. Project Earnings invoices
+    earnings = await db.project_earnings.find(
+        {"invoice_url": {"$exists": True, "$nin": ["", None]}},
+        {"_id": 0, "id": 1, "source": 1, "invoice_number": 1, "invoice_url": 1, "earning_date": 1, "updated_at": 1},
+    ).to_list(1000)
+    for er in earnings:
+        url = er.get("invoice_url") or ""
+        if _is_valid_redirect_url(url):
+            src = er.get("source") or "Project"
+            inv_no = er.get("invoice_number") or ""
+            title = f"Project Invoice · {src}" + (f" ({inv_no})" if inv_no else "")
+            _add(f"__hub__inv_e_{er['id']}", title, url, "Project Earning", er.get("updated_at") or er.get("earning_date"))
+
+    items.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+    return items
+
+
+async def _gather_hub_expenses() -> List[dict]:
+    items: List[dict] = []
+    seen_urls = set()
+
+    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any):
+        if not _is_valid_redirect_url(url):
+            return
+        clean = url.strip()
+        if len(clean) > 600 or clean in seen_urls:
+            return
+        seen_urls.add(clean)
+        items.append(_make_hub_link(lid, name, clean, HUB_EXPENSES_ID, owner_label, ts))
+
+    rows = await db.school_expenses.find(
+        {"$or": [
+            {"invoice_file_url": {"$exists": True, "$nin": ["", None, "null"]}},
+            {"po_pdf_url": {"$exists": True, "$nin": ["", None, "null"]}},
+            {"logistics_bill_url": {"$exists": True, "$nin": ["", None, "null"]}},
+            {"delivery_proof_url": {"$exists": True, "$nin": ["", None, "null"]}},
+            {"attachments.0": {"$exists": True}},
+        ]},
+        {
+            "_id": 0, "id": 1, "school_name": 1, "vendor_name": 1, "category_name": 1,
+            "po_number": 1, "expense_date": 1, "updated_at": 1, "created_at": 1,
+            "invoice_file_url": 1, "po_pdf_url": 1, "logistics_bill_url": 1,
+            "delivery_proof_url": 1, "attachments": 1,
+        },
+    ).sort("expense_date", -1).to_list(1500)
+
+    for idx_e, e in enumerate(rows):
+        party = (e.get("school_name") or e.get("vendor_name") or "General").strip()
+        cat = (e.get("category_name") or "").strip()
+        po_ref = f" · PO {e['po_number']}" if e.get("po_number") else ""
+        ts = e.get("updated_at") or e.get("expense_date") or e.get("created_at")
+        meta = f"{cat or 'Expense'}{po_ref}"
+
+        _add(f"__hub__exp_po_{idx_e}", f"PO · {party}{po_ref}", e.get("po_pdf_url"), meta, ts)
+        _add(f"__hub__exp_inv_{idx_e}", f"Expense Invoice · {party}{po_ref}", e.get("invoice_file_url"), meta, ts)
+        _add(f"__hub__exp_lb_{idx_e}", f"Logistics Bill · {party}{po_ref}", e.get("logistics_bill_url"), meta, ts)
+        _add(f"__hub__exp_dp_{idx_e}", f"Delivery Proof · {party}{po_ref}", e.get("delivery_proof_url"), meta, ts)
+
+        for idx_a, att in enumerate(e.get("attachments") or []):
+            if isinstance(att, str):
+                _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"Attachment · {party}{po_ref}", att, meta, ts)
+            elif isinstance(att, dict):
+                u = att.get("url") or att.get("file_url") or att.get("path") or ""
+                lbl = att.get("name") or att.get("original_name") or att.get("type") or "Attachment"
+                _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"{lbl} · {party}{po_ref}", u, meta, ts)
+
+    return items
+
+
+async def _gather_hub_proposals() -> List[dict]:
+    from routes.proposal_pdf import _sig_for
+
+    items: List[dict] = []
+    seen_urls = set()
+
+    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any):
+        if not _is_valid_redirect_url(url) or url.strip() in seen_urls:
+            return
+        seen_urls.add(url.strip())
+        items.append(_make_hub_link(lid, name, url, HUB_PROPOSALS_ID, owner_label, ts))
+
+    schools = await db.school_inquiries.find(
+        {"$or": [
+            {"documents.0": {"$exists": True}},
+            {"onboarding_data.mou_url": {"$exists": True, "$nin": ["", None]}},
+            {"proposal_data": {"$exists": True, "$ne": None}},
+            {"quoted_price": {"$exists": True, "$nin": ["", None, 0]}},
+        ]},
+        {
+            "_id": 0, "id": 1, "school_name": 1, "documents": 1,
+            "onboarding_data.mou_url": 1, "proposal_data": 1, "quoted_price": 1,
+            "updated_at": 1, "created_at": 1,
+        },
+    ).sort("updated_at", -1).to_list(1000)
+
+    for sc in schools:
+        sid = sc["id"]
+        sname = (sc.get("school_name") or "School").strip()
+        ts = sc.get("updated_at") or sc.get("created_at")
+
+        for idx_d, d in enumerate(sc.get("documents") or []):
+            if not isinstance(d, dict):
+                continue
+            url = d.get("path") or d.get("url") or ""
+            dtype = (d.get("title") or d.get("type") or "Document").replace("_", " ").title()
+            _add(f"__hub__prop_doc_{sid}_{idx_d}", f"{dtype} · {sname}", url, f"School CRM · {dtype}", d.get("uploaded_at") or ts)
+
+        mou_url = (sc.get("onboarding_data") or {}).get("mou_url") or ""
+        if mou_url:
+            _add(f"__hub__prop_mou_{sid}", f"MOU · {sname}", mou_url, "School CRM · MOU", ts)
+
+        if sc.get("proposal_data") or sc.get("quoted_price"):
+            sig = _sig_for(sid)
+            _add(
+                f"__hub__prop_pdf_{sid}",
+                f"Proposal PDF · {sname}",
+                f"/api/public/proposals/{sid}.pdf?sig={sig}",
+                "Generated Proposal",
+                ts,
+            )
+
+    return items
+
+
+async def _gather_hub_brochures() -> List[dict]:
+    from routes.school_brochures import _catalog_summary
+
+    items: List[dict] = []
+    seen_urls = set()
+
+    for b in _catalog_summary():
+        if not b.get("available"):
+            continue
+        url = f"/api/file-management/hub/brochure/{b['id']}"
+        seen_urls.add(url)
+        entry = _make_hub_link(
+            f"__hub__br_{b['id']}",
+            b["label"],
+            url,
+            HUB_BROCHURES_ID,
+            f"Offering Brochure · {b['filename']}",
+        )
+        if b.get("size_mb"):
+            entry["size_bytes"] = int(float(b["size_mb"]) * 1024 * 1024)
+        items.append(entry)
+
+    static_brochures = [
+        ("OLL Future Skills Brochure (CBSE & ICSE)", "/brochure-future-skills-cbse-icse.pdf", "Public Brochure"),
+        ("OLL Franchise Brochure", "/franchise/oll-franchise-brochure.pdf", "Franchise Brochure"),
+        ("Techfest IIT Bombay Problem Statement", "/techfest/problem-statement.pdf", "Techfest Brochure"),
+    ]
+    for idx_s, (title, url, label) in enumerate(static_brochures):
+        if url not in seen_urls:
+            seen_urls.add(url)
+            items.append(_make_hub_link(f"__hub__br_static_{idx_s}", title, url, HUB_BROCHURES_ID, label))
+
+    ed_settings = await db.edupreneur_settings.find_one({"id": "default"}, {"_id": 0, "future_skills_brochure_url": 1})
+    ed_url = (ed_settings or {}).get("future_skills_brochure_url") or ""
+    if _is_valid_redirect_url(ed_url) and ed_url.strip() not in seen_urls:
+        items.append(_make_hub_link("__hub__br_edupreneur", "Edupreneur Future Skills Brochure", ed_url, HUB_BROCHURES_ID, "Edupreneur CRM"))
+
+    return items
+
+
+async def _list_hub_items(folder_id: str, search: Optional[str] = None) -> List[dict]:
+    if folder_id == HUB_ROOT_ID:
+        items = [
+            _make_hub_folder(HUB_INV_EXP_ID, "Invoices & Expenses", HUB_ROOT_ID, "Invoices, Orders & PO Bills"),
+            _make_hub_folder(HUB_PROPOSALS_ID, "Proposals & MOUs", HUB_ROOT_ID, "School Proposals & MOUs"),
+            _make_hub_folder(HUB_BROCHURES_ID, "Brochures", HUB_ROOT_ID, "EC2 & Public Brochures"),
+        ]
+    elif folder_id == HUB_INV_EXP_ID:
+        items = [
+            _make_hub_folder(HUB_INVOICES_ID, "Invoices & Orders", HUB_INV_EXP_ID, "School, Custom & Project Invoices"),
+            _make_hub_folder(HUB_EXPENSES_ID, "Expenses & PO Bills", HUB_INV_EXP_ID, "Cloudinary & Server Bills"),
+        ]
+    elif folder_id == HUB_INVOICES_ID:
+        items = await _gather_hub_invoices()
+    elif folder_id == HUB_EXPENSES_ID:
+        items = await _gather_hub_expenses()
+    elif folder_id == HUB_PROPOSALS_ID:
+        items = await _gather_hub_proposals()
+    elif folder_id == HUB_BROCHURES_ID:
+        items = await _gather_hub_brochures()
+    else:
+        raise HTTPException(status_code=404, detail="Hub folder not found")
+
+    if search and search.strip():
+        q = search.strip().lower()
+        items = [
+            it for it in items
+            if q in (it.get("name") or "").lower() or q in (it.get("owner_name") or "").lower()
+        ]
+    return items
+
+
+async def _require_admin_from_header_or_query(
+    token: Optional[str] = None,
+    authorization: Optional[str] = None,
+) -> dict:
+    raw = None
+    if authorization and authorization.lower().startswith("bearer "):
+        raw = authorization.split(" ", 1)[1].strip()
+    elif token:
+        raw = token.strip()
+    if not raw:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    user = await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=raw))
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+@router.get("/hub/brochure/{brochure_id}")
+async def open_hub_brochure(
+    brochure_id: str,
+    token: Optional[str] = Query(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Admin-only redirect/stream for EC2 offering brochures (no R2 duplication)."""
+    await _require_admin_from_header_or_query(token, authorization)
+    from routes.school_brochures import BROCHURE_BY_ID, _resolve_brochure_path
+
+    spec = BROCHURE_BY_ID.get(brochure_id)
+    if not spec:
+        raise HTTPException(status_code=404, detail="Brochure not found")
+    fpath = _resolve_brochure_path(spec)
+    if not fpath or not fpath.exists():
+        raise HTTPException(status_code=404, detail="Brochure file not found on server")
+    return Response(
+        content=fpath.read_bytes(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{fpath.name}"'},
+    )
+
+
+@router.get("/hub/custom-invoice/{invoice_id}")
+async def open_hub_custom_invoice(
+    invoice_id: str,
+    token: Optional[str] = Query(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Admin-only inline PDF stream for Custom Invoices."""
+    await _require_admin_from_header_or_query(token, authorization)
+    doc = await db.custom_invoices.find_one({"id": invoice_id}, {"_id": 0, "invoice_no": 1, "pdf_base64": 1})
+    if not doc or not doc.get("pdf_base64"):
+        raise HTTPException(status_code=404, detail="Custom invoice PDF not found")
+    try:
+        pdf_bytes = base64.b64decode(doc["pdf_base64"])
+    except Exception:
+        raise HTTPException(status_code=500, detail="Custom invoice PDF corrupted")
+    safe_name = (doc.get("invoice_no") or "custom_invoice").replace("/", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{safe_name}.pdf"'},
+    )
+
+
 @router.get("/items")
 async def list_items(
     parent_id: Optional[str] = None,
@@ -527,14 +945,27 @@ async def list_items(
     user: dict = Depends(get_current_user),
 ):
     """List folders and files accessible to the current user.
-    Admins see all files & folders (read-only for non-owned items, full read/write for their own).
+    Admins see all files & folders (read-only for non-owned items, full read/write for their own)
+    plus the virtual Admin-only Central Documents Hub for Cloudinary / EC2 / CRM links.
     """
     uid = _uid(user)
     admin = _is_admin(user)
 
+    if parent_id and parent_id.startswith("__hub__"):
+        if not admin:
+            raise HTTPException(status_code=403, detail="Admin access required for Central Documents Hub")
+        hub_items = await _list_hub_items(parent_id, search)
+        return {
+            "items": hub_items,
+            "breadcrumbs": _HUB_BREADCRUMBS.get(parent_id, _HUB_BREADCRUMBS[HUB_ROOT_ID]),
+            "is_admin": admin,
+            "r2_configured": _is_r2_configured(),
+            "is_virtual_hub": True,
+        }
+
     query: Dict[str, Any] = {}
     if search and search.strip():
-        query["name"] = {"$regex": search.strip(), "$options": "i"}
+        query["name"] = {"$regex": re.escape(search.strip()), "$options": "i"}
     else:
         if scope == "shared" and not parent_id:
             # Show all items shared directly with this user at top-level of "Shared With Me"
@@ -563,6 +994,16 @@ async def list_items(
         item["can_manage_access"] = item.get("owner_id") == uid
         visible.append(item)
 
+    if admin and scope == "all" and not parent_id:
+        if search and search.strip():
+            q = search.strip()
+            hub_matches = []
+            for fid in (HUB_INVOICES_ID, HUB_EXPENSES_ID, HUB_PROPOSALS_ID, HUB_BROCHURES_ID):
+                hub_matches.extend(await _list_hub_items(fid, q))
+            visible = hub_matches + visible
+        else:
+            visible.insert(0, _make_hub_folder(HUB_ROOT_ID, "Central Documents Hub", None, "Admin Only · Invoices, Proposals & Brochures"))
+
     # Build breadcrumb trail if inside a folder
     breadcrumbs: List[dict] = []
     if parent_id:
@@ -583,6 +1024,7 @@ async def list_items(
         "breadcrumbs": breadcrumbs,
         "is_admin": admin,
         "r2_configured": _is_r2_configured(),
+        "is_virtual_hub": False,
     }
 
 

@@ -18,6 +18,34 @@ import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+const BACKEND_ORIGIN = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/+$/, '');
+
+const normalizeVendorUrl = (url) => {
+  if (!url) return url;
+  const OLD = /https?:\/\/(?:[^/]*\.(?:stage-)?preview\.emergentagent\.com|vendorplus-4\.emergent\.host)/g;
+  return String(url)
+    .replace(new RegExp(`${OLD.source}(?=/api/)`, 'g'), 'https://vendor-panel-6kjc.onrender.com')
+    .replace(OLD, 'https://vendorplus.oll.co');
+};
+
+const resolveHubRedirectUrl = (rawUrl) => {
+  if (!rawUrl) return '';
+  const url = String(rawUrl).trim();
+  const jwt = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
+  if (/res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url)) {
+    const normalized = normalizeVendorUrl(url);
+    return `${API}/proxy/file?url=${encodeURIComponent(normalized)}${jwt ? `&token=${encodeURIComponent(jwt)}` : ''}`;
+  }
+  if (url.startsWith('/api/')) {
+    const full = `${BACKEND_ORIGIN}${url}`;
+    if (url.startsWith('/api/file-management/hub/') && jwt) {
+      const sep = full.includes('?') ? '&' : '?';
+      return `${full}${sep}token=${encodeURIComponent(jwt)}`;
+    }
+    return full;
+  }
+  return url;
+};
 
 const formatBytes = (bytes) => {
   if (!bytes && bytes !== 0) return '—';
@@ -78,7 +106,7 @@ export default function AdminFileManagement() {
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my_drive' | 'shared' | 'logs'
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [folderCanEditMap, setFolderCanEditMap] = useState({});
-  const currentFolderCanEdit = !currentFolderId || folderCanEditMap[currentFolderId] !== false;
+  const currentFolderCanEdit = !currentFolderId || (!currentFolderId.startsWith('__hub__') && folderCanEditMap[currentFolderId] !== false);
   const initialFilesCache = getCachedData('/file-management/items', { scope: 'all' });
   const [breadcrumbs, setBreadcrumbs] = useState(() => initialFilesCache?.breadcrumbs || []);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
@@ -397,6 +425,10 @@ export default function AdminFileManagement() {
       return;
     }
     if (item.type === 'link') {
+      if (item.is_virtual_hub && item.external_url) {
+        window.open(resolveHubRedirectUrl(item.external_url), '_blank', 'noopener,noreferrer');
+        return;
+      }
       try {
         const res = await fetchClient.get(`${API}/file-management/items/${item.id}`, {
           headers: getAuthHeaders(),
@@ -404,7 +436,7 @@ export default function AdminFileManagement() {
         });
         const targetUrl = res.data?.external_url || item.external_url;
         if (targetUrl) {
-          window.open(targetUrl, '_blank', 'noopener,noreferrer');
+          window.open(resolveHubRedirectUrl(targetUrl), '_blank', 'noopener,noreferrer');
         }
       } catch (err) {
         toast.error(err?.response?.data?.detail || 'Failed to open link');
@@ -636,6 +668,13 @@ export default function AdminFileManagement() {
   };
 
   const renderAccessBadge = (item) => {
+    if (item.is_virtual_hub) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+          <ExternalLink className="w-2.5 h-2.5" /> {item.source_label || 'Admin Hub Redirect'}
+        </span>
+      );
+    }
     if (isAdmin && !item.can_edit) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
@@ -903,6 +942,10 @@ export default function AdminFileManagement() {
                       <Upload className="w-3.5 h-3.5" /> {uploading ? (uploadProgressText || 'Uploading...') : 'Upload File'}
                     </button>
                   </>
+                ) : currentFolderId?.startsWith('__hub__') ? (
+                  <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-800">
+                    <ExternalLink className="w-3.5 h-3.5" /> Admin Redirect Hub (Cloudinary / EC2 · Not in R2)
+                  </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
                     <Lock className="w-3.5 h-3.5" /> Read-only folder
@@ -1001,7 +1044,7 @@ export default function AdminFileManagement() {
                           {item.type === 'file'
                             ? formatBytes(item.size_bytes)
                             : item.type === 'link'
-                            ? 'Drive Link'
+                            ? (item.is_virtual_hub ? 'Redirect' : 'Drive Link')
                             : 'Folder'}
                         </span>
                       </div>
@@ -1122,7 +1165,7 @@ export default function AdminFileManagement() {
                             {item.type === 'file'
                               ? formatBytes(item.size_bytes)
                               : item.type === 'link'
-                              ? 'Drive Link'
+                              ? (item.is_virtual_hub ? 'Redirect' : 'Drive Link')
                               : '—'}
                           </td>
                           <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
