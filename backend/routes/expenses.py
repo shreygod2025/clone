@@ -932,6 +932,20 @@ async def create_school_expense(data: dict, user: dict = Depends(get_current_use
             raise HTTPException(status_code=404, detail="Project not found")
         project_name = project.get("name") or ""
 
+    base_amt = float(data.get("subtotal") if data.get("subtotal") not in (None, "") else data.get("amount", 0))
+    gst_mode = (data.get("gst_input_mode") or "").strip().lower()
+    gst_rate = float(data.get("gst_rate") or 0)
+    gst_amt = float(data.get("gst_amount") or 0)
+    if gst_mode == "none":
+        gst_rate = 0.0
+        gst_amt = 0.0
+    elif gst_mode == "percentage" or (gst_rate > 0 and gst_amt == 0):
+        gst_amt = round(base_amt * gst_rate / 100.0, 2)
+    elif gst_amt > 0 and gst_rate == 0 and base_amt > 0:
+        gst_rate = round((gst_amt / base_amt) * 100.0, 2)
+    grand_total = float(data.get("grand_total") or 0) or round(base_amt + gst_amt, 2)
+    gst_type = (data.get("gst_type") or "").strip() or ("GST" if gst_amt > 0 else "None")
+
     expense = {
         "id": str(uuid.uuid4()),
         "school_id": data.get("school_id", ""),
@@ -940,7 +954,12 @@ async def create_school_expense(data: dict, user: dict = Depends(get_current_use
         "project_name": project_name,
         "category": data.get("category"),
         "category_name": next((c["name"] for c in EXPENSE_CATEGORIES if c["id"] == data.get("category")), data.get("category")),
-        "amount": float(data.get("amount", 0)),
+        "amount": float(data.get("amount", base_amt)),
+        "subtotal": round(base_amt, 2),
+        "gst_amount": round(gst_amt, 2),
+        "gst_rate": round(gst_rate, 2),
+        "gst_type": gst_type,
+        "grand_total": round(grand_total, 2),
         "description": data.get("description", ""),
         "expense_date": data.get("expense_date", datetime.now(timezone.utc).strftime("%Y-%m-%d")),
         "invoice_number": data.get("invoice_number", ""),
@@ -1045,15 +1064,20 @@ async def update_school_expense(expense_id: str, data: dict, user: dict = Depend
     """
     update_data = {"updated_at": datetime.now(timezone.utc).isoformat()}
 
-    allowed_fields = ["amount", "description", "expense_date", "invoice_number",
+    allowed_fields = ["amount", "subtotal", "gst_amount", "gst_rate", "gst_type", "grand_total",
+                      "description", "expense_date", "invoice_number",
                       "vendor_name", "payment_status", "payment_mode", "notes", "attachments", "category",
                       "expense_breakup_type", "expense_breakup_value", "expected_payment_date",
                       "payment_date", "payment_month",
                       "partial_amount_paid", "partial_payment_date", "invoice_file_url"]
 
+    numeric_fields = {"amount", "subtotal", "gst_amount", "gst_rate", "grand_total"}
     for field in allowed_fields:
         if field in data:
-            update_data[field] = data[field]
+            if field in numeric_fields:
+                update_data[field] = float(data[field] or 0)
+            else:
+                update_data[field] = data[field]
             if field == "category":
                 update_data["category_name"] = next((c["name"] for c in EXPENSE_CATEGORIES if c["id"] == data[field]), data[field])
 

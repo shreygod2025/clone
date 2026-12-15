@@ -100,6 +100,10 @@ const AdminExpenses = () => {
     project_id: '',
     category: '',
     amount: '',
+    gst_input_mode: 'none',
+    gst_rate: '',
+    gst_amount: '',
+    gst_type: 'GST',
     description: '',
     expense_date: format(new Date(), 'yyyy-MM-dd'),
     invoice_number: '',
@@ -250,6 +254,22 @@ const AdminExpenses = () => {
     if (activeTab === 'pnl' && !pnlData) fetchPnl();
   }, [activeTab, pnlData, fetchPnl]);
 
+  const computeExpenseGst = (formObj = expenseForm) => {
+    const base = parseFloat(formObj.amount) || 0;
+    const mode = formObj.gst_input_mode || 'none';
+    let gstVal = 0;
+    let rateVal = 0;
+    if (mode === 'percentage') {
+      rateVal = parseFloat(formObj.gst_rate) || 0;
+      gstVal = Math.round(base * rateVal) / 100;
+    } else if (mode === 'amount') {
+      gstVal = parseFloat(formObj.gst_amount) || 0;
+      rateVal = base > 0 ? Math.round((gstVal / base) * 10000) / 100 : 0;
+    }
+    const grandTotal = Math.round((base + gstVal) * 100) / 100;
+    return { base, gstVal, rateVal, grandTotal };
+  };
+
   const handleSubmit = async () => {
     if (!expenseForm.category || !expenseForm.amount) {
       toast.error('Please fill in required fields');
@@ -258,12 +278,22 @@ const AdminExpenses = () => {
     
     try {
       const headers = getAuthHeaders();
+      const { base, gstVal, rateVal, grandTotal } = computeExpenseGst();
+      const payload = {
+        ...expenseForm,
+        amount: base,
+        subtotal: base,
+        gst_amount: gstVal,
+        gst_rate: rateVal,
+        gst_type: gstVal > 0 ? (expenseForm.gst_type || 'GST') : 'None',
+        grand_total: grandTotal,
+      };
       
       if (editingExpense) {
-        await fetchClient.patch(`${API}/school-expenses/${editingExpense.id}`, expenseForm, { headers });
+        await fetchClient.patch(`${API}/school-expenses/${editingExpense.id}`, payload, { headers });
         toast.success('Expense updated successfully');
       } else {
-        await fetchClient.post(`${API}/school-expenses`, expenseForm, { headers });
+        await fetchClient.post(`${API}/school-expenses`, payload, { headers });
         toast.success('Expense added successfully');
       }
       
@@ -346,6 +376,10 @@ const AdminExpenses = () => {
       project_id: '',
       category: '',
       amount: '',
+      gst_input_mode: 'none',
+      gst_rate: '',
+      gst_amount: '',
+      gst_type: 'GST',
       description: '',
       expense_date: format(new Date(), 'yyyy-MM-dd'),
       invoice_number: '',
@@ -367,11 +401,25 @@ const AdminExpenses = () => {
 
   const openEditModal = (expense) => {
     setEditingExpense(expense);
+    const existingGst = Number(expense.gst_amount || 0);
+    const existingRate = Number(expense.gst_rate || 0);
+    const existingGrand = Number(expense.grand_total || expense.total_amount || 0);
+    const existingSub = Number(expense.subtotal || 0);
+    const baseAmt = existingSub > 0
+      ? existingSub
+      : (existingGrand > 0 && existingGst > 0 && existingGrand >= existingGst
+        ? Math.max(0, existingGrand - existingGst)
+        : expense.amount);
+    const gstMode = existingRate > 0 ? 'percentage' : existingGst > 0 ? 'amount' : 'none';
     setExpenseForm({
       school_id: expense.school_id,
       project_id: expense.project_id || '',
       category: expense.category,
-      amount: expense.amount,
+      amount: baseAmt,
+      gst_input_mode: gstMode,
+      gst_rate: existingRate > 0 ? String(existingRate) : '',
+      gst_amount: existingGst > 0 ? String(existingGst) : '',
+      gst_type: expense.gst_type && expense.gst_type !== 'None' ? expense.gst_type : 'GST',
       description: expense.description || '',
       expense_date: expense.expense_date || '',
       invoice_number: expense.invoice_number || '',
@@ -463,9 +511,9 @@ const AdminExpenses = () => {
       exp.category_name || '',
       exp.description || '',
       exp.vendor_name || '',
-      exp.subtotal || 0,
+      exp.subtotal ?? exp.amount ?? 0,
       exp.gst_amount || 0,
-      exp.total_amount || exp.total || 0,
+      exp.grand_total || exp.total_amount || exp.total || exp.amount || 0,
       exp.status || '',
     ]);
     const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -1140,7 +1188,7 @@ const AdminExpenses = () => {
             {/* Amount and Date */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Amount (₹) *</label>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Base Amount (₹) *</label>
                 <Input
                   type="number"
                   value={expenseForm.amount}
@@ -1157,6 +1205,128 @@ const AdminExpenses = () => {
                   onChange={(e) => setExpenseForm({...expenseForm, expense_date: e.target.value})}
                 />
               </div>
+            </div>
+
+            {/* GST Option (% or Amount) */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5" data-testid="expense-gst-section">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-sm font-medium text-slate-700">GST (Optional)</label>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
+                  {[
+                    { key: 'none', label: 'No GST' },
+                    { key: 'percentage', label: 'GST %' },
+                    { key: 'amount', label: 'GST Amount (₹)' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setExpenseForm({
+                        ...expenseForm,
+                        gst_input_mode: opt.key,
+                        ...(opt.key === 'none' ? { gst_rate: '', gst_amount: '' } : {}),
+                      })}
+                      data-testid={`expense-gst-mode-${opt.key}`}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                        expenseForm.gst_input_mode === opt.key
+                          ? 'bg-[#1E3A5F] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {expenseForm.gst_input_mode === 'percentage' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">GST Percentage (%)</label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={expenseForm.gst_rate}
+                        onChange={(e) => setExpenseForm({ ...expenseForm, gst_rate: e.target.value })}
+                        placeholder="e.g. 18"
+                        data-testid="expense-gst-rate-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">GST Type</label>
+                      <select
+                        value={expenseForm.gst_type || 'GST'}
+                        onChange={(e) => setExpenseForm({ ...expenseForm, gst_type: e.target.value })}
+                        className="w-full h-10 px-3 border border-slate-200 rounded-lg bg-white text-sm"
+                        data-testid="expense-gst-type-select"
+                      >
+                        <option value="GST">GST</option>
+                        <option value="IGST">IGST</option>
+                        <option value="CGST+SGST">CGST + SGST</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] text-slate-500">Quick %:</span>
+                    {['5', '12', '18', '28'].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setExpenseForm({ ...expenseForm, gst_rate: pct })}
+                        className={`text-[11px] px-2 py-0.5 rounded border ${
+                          String(expenseForm.gst_rate) === pct
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {expenseForm.gst_input_mode === 'amount' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">GST Amount (₹)</label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={expenseForm.gst_amount}
+                      onChange={(e) => setExpenseForm({ ...expenseForm, gst_amount: e.target.value })}
+                      placeholder="0"
+                      data-testid="expense-gst-amount-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">GST Type</label>
+                    <select
+                      value={expenseForm.gst_type || 'GST'}
+                      onChange={(e) => setExpenseForm({ ...expenseForm, gst_type: e.target.value })}
+                      className="w-full h-10 px-3 border border-slate-200 rounded-lg bg-white text-sm"
+                      data-testid="expense-gst-type-select"
+                    >
+                      <option value="GST">GST</option>
+                      <option value="IGST">IGST</option>
+                      <option value="CGST+SGST">CGST + SGST</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {expenseForm.gst_input_mode !== 'none' && (() => {
+                const { base, gstVal, rateVal, grandTotal } = computeExpenseGst();
+                return (
+                  <div className="flex items-center justify-between text-xs bg-white border border-slate-200 rounded-md px-3 py-2 text-slate-600" data-testid="expense-gst-preview">
+                    <span>Base: <strong>{formatCurrency(base)}</strong></span>
+                    <span>GST{rateVal > 0 ? ` (${rateVal}%)` : ''}: <strong>{formatCurrency(gstVal)}</strong></span>
+                    <span className="text-[#1E3A5F]">Total: <strong>{formatCurrency(grandTotal)}</strong></span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Expected Payment Date */}
