@@ -10,6 +10,12 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 export const fmtINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const today = () => new Date().toISOString().slice(0, 10);
 const EMPTY = { amount: '', gst_percent: '0', earning_date: today(), source: '', description: '', invoice_number: '', invoice_url: '' };
+const resolveFileHref = (url) => {
+  if (!url) return '';
+  if (!/res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url)) return url;
+  const jwt = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
+  return `${API}/proxy/file?url=${encodeURIComponent(url)}${jwt ? `&token=${encodeURIComponent(jwt)}` : ''}`;
+};
 
 const EarningForm = ({ open, initial, onClose, onSave, getAuthHeaders }) => {
   const [f, setF] = useState(EMPTY);
@@ -61,7 +67,7 @@ const EarningForm = ({ open, initial, onClose, onSave, getAuthHeaders }) => {
             <div className="mb-1">Invoice file</div>
             {f.invoice_url ? (
               <div className="flex items-center gap-2 text-xs">
-                <a href={f.invoice_url} target="_blank" rel="noreferrer" className="text-blue-600 underline truncate" data-testid="earning-invoice-link">View uploaded invoice</a>
+                <a href={resolveFileHref(f.invoice_url)} target="_blank" rel="noreferrer" className="text-blue-600 underline truncate" data-testid="earning-invoice-link">View uploaded invoice</a>
                 <button type="button" onClick={() => setF((p) => ({ ...p, invoice_url: '' }))} data-testid="earning-invoice-remove"><X className="w-3.5 h-3.5 text-slate-500" /></button>
               </div>
             ) : (
@@ -131,7 +137,7 @@ export default function ProjectEarnings({ projectId, getAuthHeaders }) {
                   <td className="pr-3"><div className="font-medium">{e.source || '—'}</div>{e.description && <div className="text-xs text-slate-500">{e.description}</div>}</td>
                   <td className="pr-3 text-xs">
                     {e.invoice_number || ''}
-                    {e.invoice_url && <a href={e.invoice_url} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center text-blue-600" data-testid={`earning-invoice-${e.id}`}><Paperclip className="w-3 h-3" />File</a>}
+                    {e.invoice_url && <a href={resolveFileHref(e.invoice_url)} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center text-blue-600" data-testid={`earning-invoice-${e.id}`}><Paperclip className="w-3 h-3" />File</a>}
                   </td>
                   <td className="pr-3 text-right">{fmtINR(e.amount)}</td>
                   <td className="pr-3 text-right text-slate-500">{e.gst_percent ? `${fmtINR(e.gst_amount)} (${e.gst_percent}%)` : '—'}</td>

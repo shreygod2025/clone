@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
@@ -13,10 +13,86 @@ import ProjectEarnings from '../../components/projects/ProjectEarnings';
 import {
   ArrowLeft, Plus, Trash2, Users as UsersIcon, Calendar, CheckCircle2,
   Circle, Clock, Pin, ExternalLink, Edit2, StickyNote, Link2, X, ListChecks,
-  Wallet, Paperclip, FileText, IndianRupee,
+  Wallet, Paperclip, FileText, IndianRupee, BookOpen, LayoutGrid, Target,
 } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+const VENDOR_API_HOST = 'https://vendor-panel-6kjc.onrender.com';
+const VENDOR_HOST = 'https://vendorplus.oll.co';
+
+const normalizeVendorUrl = (url) => {
+  if (!url) return url;
+  const OLD = /https?:\/\/(?:[^/]*\.(?:stage-)?preview\.emergentagent\.com|vendorplus-4\.emergent\.host)/g;
+  return String(url)
+    .replace(new RegExp(`${OLD.source}(?=/api/)`, 'g'), VENDOR_API_HOST)
+    .replace(OLD, VENDOR_HOST);
+};
+
+const needsFileProxy = (url) => /res\.cloudinary\.com|[^.]+\.emergent\.host/i.test(url || '');
+
+const resolveExpenseFileUrl = (url, filename = '') => {
+  if (!url) return '';
+  const raw = String(url).trim();
+  if (!raw || raw === 'null' || raw === 'undefined') return '';
+  if (!/^https?:\/\//i.test(raw) && !raw.startsWith('/')) return '';
+  const normalized = normalizeVendorUrl(raw);
+  if (!needsFileProxy(normalized)) return normalized;
+  const jwtToken = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
+  const tokenParam = jwtToken ? `&token=${encodeURIComponent(jwtToken)}` : '';
+  return `${API}/proxy/file?url=${encodeURIComponent(normalized)}&filename=${encodeURIComponent(filename)}${tokenParam}`;
+};
+
+const collectExpenseAttachments = (e) => {
+  const out = [];
+  const seen = new Set();
+  const pushItem = (rawUrl, label, filename = '') => {
+    const clean = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!clean || clean === 'null' || clean === 'undefined') return;
+    if (!/^https?:\/\//i.test(clean) && !clean.startsWith('/')) return;
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    out.push({
+      url: resolveExpenseFileUrl(clean, filename || label || ''),
+      label: label || 'File',
+    });
+  };
+
+  if (Array.isArray(e?.attachments)) {
+    e.attachments.forEach((att, idx) => {
+      if (typeof att === 'string') {
+        pushItem(att, `File ${idx + 1}`);
+      } else if (att && typeof att === 'object') {
+        const u = att.url || att.file_url || att.path || '';
+        const name = att.name || att.original_name || att.filename || '';
+        const shortLabel = att.type === 'po_file' ? 'PO' : att.type === 'invoice' ? 'INV' : (name || `File ${idx + 1}`);
+        pushItem(u, shortLabel, name);
+      }
+    });
+  }
+
+  pushItem(e?.po_pdf_url, 'PO', `PO-${e?.po_number || e?.id || 'file'}.pdf`);
+  pushItem(e?.invoice_file_url, 'INV', `Invoice-${e?.po_number || e?.id || 'file'}.pdf`);
+  pushItem(e?.logistics_bill_url, 'LB', `Logistics-${e?.po_number || e?.id || 'file'}.pdf`);
+  pushItem(e?.delivery_proof_url, 'DP', `DeliveryProof-${e?.po_number || e?.id || 'file'}.pdf`);
+  return out;
+};
+
+const PROJECT_TABS = [
+  { key: 'overview', label: 'Overview', icon: LayoutGrid },
+  { key: 'tasks', label: 'Tasks', icon: ListChecks },
+  { key: 'milestones', label: 'Milestones', icon: Target },
+  { key: 'kb', label: 'Knowledge Base', icon: BookOpen },
+  { key: 'earnings', label: 'Earnings', icon: IndianRupee },
+  { key: 'expenses', label: 'Expenses', icon: Wallet },
+];
+
+const TASK_FILTER_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'in_progress', label: 'In Progress' },
+  { key: 'pending_approval', label: 'Pending Approval' },
+  { key: 'completed', label: 'Completed' },
+];
 
 const STATUS_META = {
   active:    { label: 'Active',    color: 'bg-blue-100 text-blue-700' },
@@ -34,9 +110,14 @@ const MS_STATUS = {
 const AdminProjectDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, getAuthHeaders } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
   const currentUserId = user?.id;
+
+  const initialTab = PROJECT_TABS.some(t => t.key === searchParams.get('tab')) ? searchParams.get('tab') : 'overview';
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [taskStatusFilter, setTaskStatusFilter] = useState('all');
 
   const [project, setProject] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -48,8 +129,15 @@ const AdminProjectDetail = () => {
   const [tasks, setTasks] = useState([]);
   const [milestones, setMilestones] = useState([]);
   const [kb, setKb] = useState([]);
-  const [expenses, setExpenses] = useState({ count: 0, total: 0, expenses: [] });
+  const [expenses, setExpenses] = useState({ count: 0, total: 0, base_total: 0, gst_total: 0, grand_total: 0, expenses: [] });
   const [showEditProject, setShowEditProject] = useState(false);
+
+  const switchTab = (tabKey) => {
+    setActiveTab(tabKey);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tabKey);
+    setSearchParams(next, { replace: true });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -145,59 +233,129 @@ const AdminProjectDetail = () => {
           </div>
         </div>
 
-        {/* All sections stacked (no tabs) */}
-        <section data-testid="project-section-overview">
-          <SectionHeader title="Overview" />
-          <OverviewTab project={project} milestones={milestones} tasks={tasks} kb={kb} />
-        </section>
+        {/* Top Section Tabs (Overview | Tasks | Milestones | Knowledge Base | Earnings | Expenses) */}
+        <div
+          className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border shadow-sm overflow-x-auto"
+          data-testid="project-detail-tabs"
+        >
+          {PROJECT_TABS.map(({ key, label, icon: Icon }) => {
+            const count =
+              key === 'tasks' ? tasks.length :
+              key === 'milestones' ? milestones.length :
+              key === 'kb' ? kb.length :
+              key === 'expenses' ? expenses.count :
+              null;
+            const isActive = activeTab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => switchTab(key)}
+                data-testid={`project-tab-${key}`}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-all ${
+                  isActive
+                    ? 'bg-[#1E3A5F] text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{label}</span>
+                {count !== null && (
+                  <span
+                    className={`text-[11px] font-bold px-1.5 py-0.5 rounded-full ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-        <section data-testid="project-section-tasks">
-          <div className="flex items-center justify-between mb-2 px-1">
-            <div className="flex items-baseline gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Tasks</h2>
-              <span className="text-xs text-slate-400 font-medium">{tasks.length}</span>
+        {/* Active Section */}
+        {activeTab === 'overview' && (
+          <section data-testid="project-section-overview">
+            <OverviewTab project={project} milestones={milestones} tasks={tasks} kb={kb} />
+          </section>
+        )}
+
+        {activeTab === 'tasks' && (
+          <section data-testid="project-section-tasks" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="project-task-filter-tabs">
+                {TASK_FILTER_TABS.map(({ key, label }) => {
+                  const count = key === 'all' ? tasks.length : tasks.filter(t => t.status === key).length;
+                  const active = taskStatusFilter === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTaskStatusFilter(key)}
+                      data-testid={`project-tasks-filter-${key}`}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                        active
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className={`px-1.5 py-0.2 rounded-full text-[11px] ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                onClick={() => { setSubTaskParent(null); setShowTaskModal(true); }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm font-medium shadow-sm shadow-blue-500/20"
+                data-testid="project-add-task-btn"
+              >
+                <Plus className="w-4 h-4" /> Add Task
+              </button>
             </div>
-            <button
-              onClick={() => { setSubTaskParent(null); setShowTaskModal(true); }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm font-medium shadow-sm shadow-blue-500/20"
-              data-testid="project-add-task-btn"
-            >
-              <Plus className="w-4 h-4" /> Add Task
-            </button>
-          </div>
-          <ProjectTasksList
-            tasks={tasks}
-            expandedIds={expandedIds}
-            toggleExpand={toggleExpand}
-            onDelete={deleteTaskFn}
-            onReload={load}
-            onAddSubtask={openAddSubtask}
-            onEdit={setEditingTask}
-            getAuthHeaders={getAuthHeaders}
-            currentUserId={currentUserId}
-            isAdmin={isAdmin}
-          />
-        </section>
+            <ProjectTasksList
+              tasks={taskStatusFilter === 'all' ? tasks : tasks.filter(t => t.status === taskStatusFilter)}
+              totalTaskCount={tasks.length}
+              activeFilterLabel={TASK_FILTER_TABS.find(f => f.key === taskStatusFilter)?.label || 'All'}
+              expandedIds={expandedIds}
+              toggleExpand={toggleExpand}
+              onDelete={deleteTaskFn}
+              onReload={load}
+              onAddSubtask={openAddSubtask}
+              onEdit={setEditingTask}
+              getAuthHeaders={getAuthHeaders}
+              currentUserId={currentUserId}
+              isAdmin={isAdmin}
+            />
+          </section>
+        )}
 
-        <section data-testid="project-section-milestones">
-          <SectionHeader title="Milestones" count={milestones.length} />
-          <MilestonesTab milestones={milestones} projectId={id} onRefresh={load} getAuthHeaders={getAuthHeaders} />
-        </section>
+        {activeTab === 'milestones' && (
+          <section data-testid="project-section-milestones">
+            <MilestonesTab milestones={milestones} projectId={id} onRefresh={load} getAuthHeaders={getAuthHeaders} />
+          </section>
+        )}
 
-        <section data-testid="project-section-kb">
-          <SectionHeader title="Knowledge Base" count={kb.length} />
-          <KbTab entries={kb} projectId={id} onRefresh={load} getAuthHeaders={getAuthHeaders} />
-        </section>
+        {activeTab === 'kb' && (
+          <section data-testid="project-section-kb">
+            <KbTab entries={kb} projectId={id} onRefresh={load} getAuthHeaders={getAuthHeaders} />
+          </section>
+        )}
 
-        <section data-testid="project-section-earnings">
-          <SectionHeader title="Earnings" />
-          <ProjectEarnings projectId={id} getAuthHeaders={getAuthHeaders} />
-        </section>
+        {activeTab === 'earnings' && (
+          <section data-testid="project-section-earnings">
+            <ProjectEarnings projectId={id} getAuthHeaders={getAuthHeaders} />
+          </section>
+        )}
 
-        <section data-testid="project-section-expenses">
-          <SectionHeader title="Expenses" count={expenses.count} />
-          <ProjectExpensesTab expenses={expenses} projectId={id} />
-        </section>
+        {activeTab === 'expenses' && (
+          <section data-testid="project-section-expenses">
+            <ProjectExpensesTab expenses={expenses} projectId={id} />
+          </section>
+        )}
 
         {/* Inline task-create modal (no redirect) */}
         <TaskCreateModal
@@ -234,14 +392,16 @@ const AdminProjectDetail = () => {
 };
 
 // ── Project tasks list (uses shared TaskCard) ────────────────────────────────
-const ProjectTasksList = ({ tasks, expandedIds, toggleExpand, onDelete, onReload, onAddSubtask, onEdit, getAuthHeaders, currentUserId, isAdmin }) => {
+const ProjectTasksList = ({ tasks, totalTaskCount, activeFilterLabel, expandedIds, toggleExpand, onDelete, onReload, onAddSubtask, onEdit, getAuthHeaders, currentUserId, isAdmin }) => {
   if (tasks.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl py-12 text-center">
         <div className="w-10 h-10 rounded-full bg-slate-100 mx-auto flex items-center justify-center mb-2">
           <ListChecks className="w-5 h-5 text-slate-400" />
         </div>
-        <p className="text-sm text-slate-500">No tasks yet.</p>
+        <p className="text-sm text-slate-500">
+          {totalTaskCount === 0 ? 'No tasks yet.' : `No ${activeFilterLabel.toLowerCase()} tasks.`}
+        </p>
       </div>
     );
   }
@@ -267,15 +427,16 @@ const ProjectTasksList = ({ tasks, expandedIds, toggleExpand, onDelete, onReload
   );
 };
 
-// ── Section header (used between stacked sections) ───────────────────────────
-const SectionHeader = ({ title, count }) => (
-  <div className="flex items-baseline gap-2 mb-2 px-1">
-    <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-    {count !== undefined && <span className="text-xs text-slate-400 font-medium">{count}</span>}
-  </div>
-);
-
 // ── Project expenses ─────────────────────────────────────────────────────────
+const _splitExpenseAmounts = (e) => {
+  const rawAmt = Number(e?.amount || 0);
+  const sub = Number(e?.subtotal || 0);
+  const gst = Number(e?.gst_amount || 0);
+  const grand = Number(e?.grand_total || e?.total_amount || 0);
+  const amount = sub || (grand > 0 && gst > 0 && grand >= gst ? Math.max(0, grand - gst) : rawAmt);
+  const total = grand > 0 ? grand : amount + gst;
+  return { amount, gstAmount: gst, total };
+};
 const _formatINR = (n) => {
   const v = Number(n) || 0;
   try {
@@ -308,18 +469,29 @@ const _statusPill = (status) => {
 
 const ProjectExpensesTab = ({ expenses, projectId }) => {
   const items = expenses?.expenses || [];
-  const total = expenses?.total || 0;
   const count = expenses?.count || 0;
+  const sums = items.reduce(
+    (acc, e) => {
+      const s = _splitExpenseAmounts(e);
+      acc.amount += s.amount;
+      acc.gstAmount += s.gstAmount;
+      acc.total += s.total;
+      return acc;
+    },
+    { amount: 0, gstAmount: 0, total: 0 }
+  );
 
   return (
     <Card className="p-4" data-testid="project-expenses-card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <div className="text-xs text-slate-500 uppercase tracking-wide">Total Project Expenses</div>
           <div className="text-2xl font-bold text-slate-900 flex items-center gap-1" data-testid="project-expenses-total">
-            <IndianRupee className="w-5 h-5 text-slate-400" />{_formatINR(total)}
+            <IndianRupee className="w-5 h-5 text-slate-400" />{_formatINR(sums.total)}
           </div>
-          <div className="text-xs text-slate-500 mt-0.5">{count} entr{count === 1 ? 'y' : 'ies'} linked</div>
+          <div className="text-xs text-slate-500 mt-0.5">
+            Amount ₹{_formatINR(sums.amount)} · GST ₹{_formatINR(sums.gstAmount)} · {count} entr{count === 1 ? 'y' : 'ies'} linked
+          </div>
         </div>
         <a
           href={`/admin/expenses?project_id=${projectId}`}
@@ -346,16 +518,16 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
                 <th className="px-3 py-2">Description</th>
                 <th className="px-3 py-2">Vendor</th>
                 <th className="px-3 py-2 text-right">Amount</th>
+                <th className="px-3 py-2 text-right">GST Amount</th>
+                <th className="px-3 py-2 text-right">Total</th>
                 <th className="px-3 py-2 text-center">Status</th>
                 <th className="px-3 py-2 text-center">Attachments</th>
               </tr>
             </thead>
             <tbody>
               {items.map((e) => {
-                const attachments = [
-                  ...(Array.isArray(e.attachments) ? e.attachments : []),
-                  ...(e.invoice_file_url ? [e.invoice_file_url] : []),
-                ].filter(Boolean);
+                const attachments = collectExpenseAttachments(e);
+                const { amount, gstAmount, total } = _splitExpenseAmounts(e);
                 return (
                   <tr
                     key={e.id}
@@ -370,8 +542,25 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
                       <div className="line-clamp-2">{e.description || '—'}</div>
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap text-slate-700">{e.vendor_name || '—'}</td>
-                    <td className="px-3 py-2 whitespace-nowrap text-right font-medium text-slate-900">
-                      ₹{_formatINR(e.amount)}
+                    <td className="px-3 py-2 whitespace-nowrap text-right font-medium text-slate-800">
+                      ₹{_formatINR(amount)}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-right text-slate-600">
+                      {gstAmount > 0 ? (
+                        <div>
+                          <div className="font-medium text-slate-700">₹{_formatINR(gstAmount)}</div>
+                          {(e.gst_type || e.gst_rate > 0) && (
+                            <div className="text-[10px] text-slate-400">
+                              {[e.gst_type, e.gst_rate > 0 ? `${e.gst_rate}%` : ''].filter(Boolean).join(' @ ')}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">₹0</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-right font-semibold text-slate-900">
+                      ₹{_formatINR(total)}
                     </td>
                     <td className="px-3 py-2 text-center">{_statusPill(e.payment_status)}</td>
                     <td className="px-3 py-2 text-center">
@@ -379,21 +568,22 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
                         <span className="text-xs text-slate-300">—</span>
                       ) : (
                         <div className="inline-flex items-center gap-1 justify-center flex-wrap">
-                          {attachments.slice(0, 3).map((url, i) => (
+                          {attachments.slice(0, 4).map((att, i) => (
                             <a
                               key={i}
-                              href={url}
+                              href={att.url}
                               target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center text-indigo-600 hover:text-indigo-800"
-                              title="Open attachment"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-medium"
+                              title={`Open ${att.label}`}
                               data-testid={`project-expense-attach-${e.id}-${i}`}
                             >
-                              <Paperclip className="w-3.5 h-3.5" />
+                              <Paperclip className="w-3 h-3" />
+                              <span className="max-w-[70px] truncate">{att.label}</span>
                             </a>
                           ))}
-                          {attachments.length > 3 && (
-                            <span className="text-[10px] text-slate-500">+{attachments.length - 3}</span>
+                          {attachments.length > 4 && (
+                            <span className="text-[10px] text-slate-500">+{attachments.length - 4}</span>
                           )}
                         </div>
                       )}
@@ -405,7 +595,9 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
             <tfoot className="bg-slate-50 border-t border-slate-200">
               <tr>
                 <td colSpan={4} className="px-3 py-2 text-right text-xs font-semibold text-slate-600">Total</td>
-                <td className="px-3 py-2 text-right font-bold text-slate-900">₹{_formatINR(total)}</td>
+                <td className="px-3 py-2 text-right font-bold text-slate-800">₹{_formatINR(sums.amount)}</td>
+                <td className="px-3 py-2 text-right font-bold text-slate-700">₹{_formatINR(sums.gstAmount)}</td>
+                <td className="px-3 py-2 text-right font-bold text-slate-900">₹{_formatINR(sums.total)}</td>
                 <td colSpan={2}></td>
               </tr>
             </tfoot>

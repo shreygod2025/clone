@@ -1083,7 +1083,7 @@ async def update_school_expense(expense_id: str, data: dict, user: dict = Depend
 
 @router.get("/school-expenses/project/{project_id}")
 async def get_project_expenses(project_id: str, user: dict = Depends(get_current_user)):
-    """List all expenses linked to a project + summary total.
+    """List all expenses linked to a project + summary totals (amount, gst, total).
 
     Used by the Project Details → Expenses tab.
     """
@@ -1094,16 +1094,35 @@ async def get_project_expenses(project_id: str, user: dict = Depends(get_current
 
     expenses = (
         await db.school_expenses
-        .find({"project_id": project_id}, {"_id": 0})
-        .sort("expense_date", -1)
+        .aggregate([
+            {"$match": {"project_id": project_id}},
+            {"$sort": {"expense_date": -1}},
+            *_clean_expense_list_stages(),
+        ])
         .to_list(length=None)
     )
-    total = sum(float(e.get("amount") or 0) for e in expenses)
+    total = round(sum(float(e.get("amount") or 0) for e in expenses), 2)
+    base_total = 0.0
+    gst_total = 0.0
+    grand_total = 0.0
+    for e in expenses:
+        raw_amt = float(e.get("amount") or 0)
+        sub = float(e.get("subtotal") or 0)
+        gst = float(e.get("gst_amount") or 0)
+        grand = float(e.get("grand_total") or e.get("total_amount") or 0)
+        base = sub if sub else (max(0.0, grand - gst) if (grand > 0 and gst > 0 and grand >= gst) else raw_amt)
+        row_total = grand if grand > 0 else (base + gst)
+        base_total += base
+        gst_total += gst
+        grand_total += row_total
     return {
         "project_id": project_id,
         "project_name": project.get("name") or "",
         "count": len(expenses),
         "total": total,
+        "base_total": round(base_total, 2),
+        "gst_total": round(gst_total, 2),
+        "grand_total": round(grand_total, 2),
         "expenses": expenses,
     }
 

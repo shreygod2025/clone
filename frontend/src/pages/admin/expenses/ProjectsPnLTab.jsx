@@ -232,10 +232,19 @@ export default function ProjectsPnLTab() {
                                 <th className="px-3 py-2 text-left">Category</th>
                                 <th className="px-3 py-2 text-left">Description</th>
                                 <th className="px-3 py-2 text-right">Amount</th>
+                                <th className="px-3 py-2 text-right">GST Amount</th>
+                                <th className="px-3 py-2 text-right">Total</th>
                               </tr>
                             </thead>
                             <tbody>
-                              {t.expenses.map((e) => (
+                              {t.expenses.map((e) => {
+                                const rawAmt = Number(e.amount || 0);
+                                const sub = Number(e.subtotal || 0);
+                                const gst = Number(e.gst_amount || 0);
+                                const grand = Number(e.grand_total || e.total_amount || 0);
+                                const base = sub || (grand > 0 && gst > 0 && grand >= gst ? Math.max(0, grand - gst) : rawAmt);
+                                const rowTotal = grand > 0 ? grand : base + gst;
+                                return (
                                 <tr key={e.id} className="border-t border-slate-100">
                                   <td className="px-3 py-2 text-xs text-slate-700">{fmtDate(e.expense_date)}</td>
                                   <td className="px-3 py-2 text-xs font-semibold text-slate-800">
@@ -249,11 +258,18 @@ export default function ProjectsPnLTab() {
                                   <td className="px-3 py-2 text-xs text-slate-600 max-w-[300px] truncate">
                                     {e.description || '—'}
                                   </td>
+                                  <td className="px-3 py-2 text-right font-medium text-slate-800">
+                                    {fmtINR(base)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-slate-600">
+                                    {fmtINR(gst)}
+                                  </td>
                                   <td className="px-3 py-2 text-right font-bold text-[#0F1E33]">
-                                    {fmtINR(e.amount)}
+                                    {fmtINR(rowTotal)}
                                   </td>
                                 </tr>
-                              ))}
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
