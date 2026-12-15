@@ -58,10 +58,10 @@ def test_full_edupreneur_lifecycle_dedup_strict_activation_and_partner_isolation
         assert m2.json()["duplicate"] is True
         assert m2.json()["lead_id"] == lead_id
 
-        # 2. Recording ₹99 seminar payment stops lead follow-ups & sets stage=seminar_paid
+        # 2. Recording ₹9 seminar payment stops lead follow-ups & sets stage=seminar_paid
         pay_sem = client.post(
             f"/api/edupreneur-crm/leads/{lead_id}/record-payment",
-            json={"kind": "seminar", "transaction_id": "TXN_SEM_001", "amount": 99},
+            json={"kind": "seminar", "transaction_id": "TXN_SEM_001", "amount": 9},
         )
         assert pay_sem.status_code == 200
         assert pay_sem.json()["lead"]["stage"] == "seminar_paid"
@@ -163,7 +163,7 @@ def test_full_edupreneur_lifecycle_dedup_strict_activation_and_partner_isolation
         assert rep.status_code == 200
         kpis = rep.json()["management_kpis"]
         assert kpis["total_edupreneurs_registered"] == 1
-        assert kpis["seminar_payments_collected"] == 99.0
+        assert kpis["seminar_payments_collected"] == 9.0
         assert kpis["onboarding_collections_5000"] == 5000.0
         assert kpis["active_edupreneurs"] == 1
         assert len(rep.json()["leaderboard"]) == 1
@@ -211,14 +211,14 @@ def test_edupreneur_cashfree_webhook_opt_out_and_automations(monkeypatch):
         order_id = "OLL-EDU-TEST-1"
         async def _seed_payment():
             await mock_db.edupreneur_payments.insert_one({
-                "id": "pay-1", "order_id": order_id, "lead_id": lead1_id, "kind": "seminar", "amount": 99, "status": "pending",
+                "id": "pay-1", "order_id": order_id, "lead_id": lead1_id, "kind": "seminar", "amount": 9, "status": "pending",
             })
 
         asyncio.run(_seed_payment())
 
         payload_str = json.dumps({
             "type": "PAYMENT_SUCCESS_WEBHOOK",
-            "data": {"order": {"order_id": order_id, "order_amount": 99}, "payment": {"payment_status": "SUCCESS", "cf_payment_id": "CF999"}},
+            "data": {"order": {"order_id": order_id, "order_amount": 9}, "payment": {"payment_status": "SUCCESS", "cf_payment_id": "CF999"}},
         })
         assert client.post("/api/edupreneur-crm/payments/webhook", content=payload_str).status_code == 401
 

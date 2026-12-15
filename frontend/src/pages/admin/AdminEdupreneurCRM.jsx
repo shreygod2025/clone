@@ -135,7 +135,7 @@ export default function AdminEdupreneurCRM() {
         },
         { headers: getAuthHeaders() }
       );
-      toast.success(`${kind === 'seminar' ? '₹99 Seminar' : '₹5,000 Onboarding'} payment recorded!`);
+      toast.success(`${kind === 'seminar' ? '₹9 Seminar' : '₹5,000 Onboarding'} payment recorded!`);
       setManualTxn({ kind, transaction_id: '', amount: '' });
       openDetail(selectedLead);
       loadLeads();
@@ -571,14 +571,14 @@ export default function AdminEdupreneurCRM() {
 
               {/* Stage 2: Seminar Payment & Attendance */}
               <div className="border border-slate-200 rounded-xl p-4 space-y-3">
-                <h3 className="font-bold text-sm text-[#1E3A5F]">02 &amp; 03 · Seminar Payment (₹{selectedLead.seminar_amount || 99}) &amp; Attendance</h3>
+                <h3 className="font-bold text-sm text-[#1E3A5F]">02 &amp; 03 · Seminar Payment (₹{selectedLead.seminar_amount || 9}) &amp; Attendance</h3>
                 <div className="flex flex-wrap gap-2 items-center">
                   {selectedLead.seminar_paid_at ? (
                     <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">Paid (Txn: {selectedLead.seminar_transaction_id})</span>
                   ) : (
                     <>
-                      <Input className="w-48 h-8 text-xs" placeholder="Txn ID for ₹99 Seminar" value={manualTxn.transaction_id} onChange={(e) => setManualTxn({ kind: 'seminar', transaction_id: e.target.value, amount: '99' })} />
-                      <Button size="sm" onClick={() => handleRecordPayment('seminar')}>Mark ₹99 Paid</Button>
+                      <Input className="w-48 h-8 text-xs" placeholder="Txn ID for ₹9 Seminar" value={manualTxn.transaction_id} onChange={(e) => setManualTxn({ kind: 'seminar', transaction_id: e.target.value, amount: '9' })} />
+                      <Button size="sm" onClick={() => handleRecordPayment('seminar')}>Mark ₹9 Paid</Button>
                     </>
                   )}
                   <Button size="sm" variant="outline" onClick={() => handleAttendance('attended')}>Mark Attended</Button>

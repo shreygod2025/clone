@@ -37,7 +37,7 @@ const WORKSHOP_AGENDA = [
 const JOURNEY_STEPS = [
   { step: '01', title: 'Attract', desc: 'Explore the Playbook & apply online' },
   { step: '02', title: 'Qualify', desc: 'Screening on school access & readiness' },
-  { step: '03', title: 'Orient (₹99)', desc: '60-min practical Edupreneur Launch Workshop' },
+  { step: '03', title: 'Orient (₹9)', desc: '60-min practical Edupreneur Launch Workshop' },
   { step: '04', title: 'Select', desc: 'Post-webinar assessment & personal discussion' },
   { step: '05', title: 'Convert', desc: 'Agreement & ₹5,000 onboarding fee' },
   { step: '06', title: 'Activate', desc: '12-module Academy + certification -> Partner CRM access' },
@@ -91,11 +91,11 @@ export default function EdupreneurLandingPage() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState(null);
-  const [config, setConfig] = useState({ seminar_fee: 99, onboarding_fee: 5000 });
+  const [config, setConfig] = useState({ seminar_fee: 9, onboarding_fee: 5000 });
 
   useSeo({
     title: 'Become an OLL Edupreneur | Build Your Own Education Business',
-    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Join our ₹99 Edupreneur Launch Workshop.',
+    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Join our ₹9 Edupreneur Launch Workshop.',
     canonical: 'https://oll.co/edupreneur',
   });
 
@@ -130,7 +130,7 @@ export default function EdupreneurLandingPage() {
       };
       const res = await fetchClient.post(`${API}/edupreneur-crm/public/apply`, payload);
       setSubmittedResult(res.data);
-      toast.success(res.data?.duplicate ? 'Application found — ready for ₹99 workshop booking!' : 'Application submitted! Check WhatsApp & proceed to workshop booking.');
+      toast.success(res.data?.duplicate ? 'Application found — ready for ₹9 workshop booking!' : 'Application submitted! Check WhatsApp & proceed to workshop booking.');
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to submit application');
     } finally {
@@ -165,7 +165,7 @@ export default function EdupreneurLandingPage() {
             </div>
             <div className="flex flex-wrap gap-3 pt-2">
               <Button onClick={scrollToApply} size="lg" className="bg-[#D63031] hover:bg-[#b52828] text-white font-bold px-7 rounded-full shadow-lg" data-testid="edupreneur-hero-apply-btn">
-                Apply &amp; Book ₹{config.seminar_fee || 99} Workshop <ArrowRight className="w-4 h-4 ml-2" />
+                Apply &amp; Book ₹{config.seminar_fee || 9} Workshop <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
               <a href="#commercial-model" className="inline-flex items-center px-6 py-3 rounded-full border border-white/30 text-white font-semibold hover:bg-white/10 transition text-sm">
                 View Commercial Model
@@ -178,7 +178,7 @@ export default function EdupreneurLandingPage() {
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-[#D63031]">Next Step</p>
-                  <h3 className="text-lg font-bold text-[#0A1F44]">₹{config.seminar_fee || 99} Edupreneur Launch Workshop</h3>
+                  <h3 className="text-lg font-bold text-[#0A1F44]">₹{config.seminar_fee || 9} Edupreneur Launch Workshop</h3>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">60 Mins Live</span>
               </div>
@@ -349,14 +349,14 @@ export default function EdupreneurLandingPage() {
         </div>
       </section>
 
-      {/* ₹99 Workshop Agenda & 12 Academy Modules */}
+      {/* ₹9 Workshop Agenda & 12 Academy Modules */}
       <section className="py-14 px-4 bg-slate-50 border-y border-slate-200">
         <div className="max-w-6xl mx-auto grid lg:grid-cols-2 gap-8">
           <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
             <div className="flex items-center gap-2 text-[#D63031] font-bold text-xs uppercase tracking-widest">
               <Clock className="w-4 h-4" /> 60-Minute Practical Session
             </div>
-            <h3 className="text-xl font-bold text-[#0A1F44] mt-1 mb-4">What You&apos;ll Cover in the ₹{config.seminar_fee || 99} Launch Workshop</h3>
+            <h3 className="text-xl font-bold text-[#0A1F44] mt-1 mb-4">What You&apos;ll Cover in the ₹{config.seminar_fee || 9} Launch Workshop</h3>
             <div className="space-y-2.5">
               {WORKSHOP_AGENDA.map(([time, title, desc]) => (
                 <div key={time} className="flex gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-100">
@@ -396,7 +396,7 @@ export default function EdupreneurLandingPage() {
           <div className="text-center mb-8">
             <span className="text-xs font-bold uppercase tracking-widest text-[#D63031]">Step 1 — Application &amp; Screening</span>
             <h2 className="text-2xl md:text-3xl font-bold text-[#0A1F44] mt-1">Apply to Become an OLL Edupreneur</h2>
-            <p className="text-sm text-slate-600 mt-1">Share your school network &amp; background. Shortlisted candidates are invited directly to the ₹{config.seminar_fee || 99} Launch Workshop.</p>
+            <p className="text-sm text-slate-600 mt-1">Share your school network &amp; background. Shortlisted candidates are invited directly to the ₹{config.seminar_fee || 9} Launch Workshop.</p>
           </div>
 
           {submittedResult ? (
@@ -406,7 +406,7 @@ export default function EdupreneurLandingPage() {
                 {submittedResult.duplicate ? 'Your Application is Already Recorded!' : 'Application Received Successfully!'}
               </h3>
               <p className="text-sm text-emerald-800 max-w-lg mx-auto">
-                Thank you for applying! We&apos;ve sent a welcome message on WhatsApp with details. You can reserve your spot in the next <strong>₹{submittedResult.seminar_fee || 99} OLL Edupreneur Launch Workshop</strong> right now.
+                Thank you for applying! We&apos;ve sent a welcome message on WhatsApp with details. You can reserve your spot in the next <strong>₹{submittedResult.seminar_fee || 9} OLL Edupreneur Launch Workshop</strong> right now.
               </p>
               <div className="flex flex-wrap justify-center gap-3 pt-2">
                 <Button
@@ -414,7 +414,7 @@ export default function EdupreneurLandingPage() {
                   className="bg-[#D63031] hover:bg-[#b52828] text-white font-bold px-6"
                   data-testid="proceed-seminar-pay-btn"
                 >
-                  Book ₹{submittedResult.seminar_fee || 99} Workshop Seat Now <ArrowRight className="w-4 h-4 ml-2" />
+                  Book ₹{submittedResult.seminar_fee || 9} Workshop Seat Now <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
                 <Button variant="outline" onClick={() => setSubmittedResult(null)}>Submit Another</Button>
               </div>
@@ -505,7 +505,7 @@ export default function EdupreneurLandingPage() {
               </label>
 
               <Button type="submit" disabled={submitting} size="lg" className="w-full bg-[#D63031] hover:bg-[#b52828] text-white font-bold text-base" data-testid="edupreneur-submit-btn">
-                {submitting ? 'Submitting...' : `Apply Now & Proceed to ₹${config.seminar_fee || 99} Launch Workshop`}
+                {submitting ? 'Submitting...' : `Apply Now & Proceed to ₹${config.seminar_fee || 9} Launch Workshop`}
               </Button>
             </form>
           )}
