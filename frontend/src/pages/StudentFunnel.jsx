@@ -289,7 +289,7 @@ const StudentFunnel = () => {
   const handleSendOTP = async () => {
     if (!formData.phone || formData.phone.length < 10) {
       toast.error('Please enter a valid 10-digit phone number');
-      return;
+      return false;
     }
     
     setOtpLoading(true);
@@ -304,12 +304,15 @@ const StudentFunnel = () => {
       setOtpSentViaWhatsApp(response.data.sent === true);
       // Show appropriate message based on whether OTP was actually sent
       if (response.data.sent) {
-        toast.success('OTP sent to your WhatsApp! Valid for 10 minutes.');
-      } else {
-        toast.error('Failed to send OTP. Please try again.');
+        const via = response.data.channel === 'email' ? 'email' : 'WhatsApp';
+        toast.success(`OTP sent to your ${via}! Valid for 10 minutes.`);
+        return true;
       }
+      toast.error(response.data?.message || 'Failed to send OTP. Please try again.');
+      return false;
     } catch (error) {
-      toast.error('Failed to send OTP');
+      toast.error(error.response?.data?.detail || 'Failed to send OTP');
+      return false;
     } finally {
       setOtpLoading(false);
     }
@@ -364,8 +367,10 @@ const StudentFunnel = () => {
             : 'offline_home',
         learning_goal: formData.learning_goal || 'general',
         name: userName,
-        email: `${formData.phone}@student.oll`, // Auto-generate email from phone
+        email: `${(formData.phone || '').replace(/\D/g, '') || 'student'}@student.oll`, // Auto-generate email from phone
         phone: fullPhone,
+        selected_center: formData.selected_center,
+        selected_center_name: formData.selected_center_name,
         demo_date: formData.demo_date ? format(formData.demo_date, 'yyyy-MM-dd') : null,
         demo_time: formData.demo_time,
         address: fullAddress,
@@ -440,8 +445,10 @@ const StudentFunnel = () => {
             : 'offline_home',
         learning_goal: formData.learning_goal || 'general',
         name: userName,
-        email: `${formData.phone}@student.oll`,
+        email: `${(formData.phone || '').replace(/\D/g, '') || 'student'}@student.oll`,
         phone: fullPhone,
+        selected_center: formData.selected_center,
+        selected_center_name: formData.selected_center_name,
         demo_date: formData.demo_date ? format(formData.demo_date, 'yyyy-MM-dd') : null,
         demo_time: formData.demo_time,
         address: fullAddress,
@@ -527,22 +534,24 @@ const StudentFunnel = () => {
     const stepId = currentStepData?.id;
     if (!stepId) return;
     
-    // If logged in and on schedule step (no home visit), submit directly
-    if (isLoggedIn && stepId === 'schedule' && !(formData.learning_mode === 'offline' && formData.offline_type === 'home')) {
-      await handleSubmitForLoggedInUser();
+    // If logged in before starting funnel and on schedule step (no home visit), submit directly
+    if (isLoggedIn && !startedAsLoggedOut && stepId === 'schedule' && !(formData.learning_mode === 'offline' && formData.offline_type === 'home')) {
+      await handleBookForLoggedInUser();
       return;
     }
     
-    // If logged in and on address step (home visit), submit
-    if (isLoggedIn && stepId === 'address') {
-      await handleSubmitForLoggedInUser();
+    // If logged in before starting funnel and on address step (home visit), submit directly
+    if (isLoggedIn && !startedAsLoggedOut && stepId === 'address') {
+      await handleBookForLoggedInUser();
       return;
     }
     
-    // If on phone step, send OTP and move to OTP step
+    // If on phone step, send OTP and move to OTP step only on success
     if (stepId === 'phone') {
-      handleSendOTP();
-      setCurrentStep(currentStep + 1);
+      const sent = await handleSendOTP();
+      if (sent) {
+        setCurrentStep(currentStep + 1);
+      }
       return;
     }
     
@@ -609,8 +618,10 @@ const StudentFunnel = () => {
             : 'offline_home',
         learning_goal: formData.learning_goal || 'general',
         name: user?.name || formData.name,
-        email: `${user?.phone || formData.phone}@student.oll`,
+        email: `${((user?.phone || formData.phone) || '').replace(/\D/g, '') || 'student'}@student.oll`,
         phone: user?.phone || formData.phone,
+        selected_center: formData.selected_center,
+        selected_center_name: formData.selected_center_name,
         demo_date: formData.demo_date ? format(formData.demo_date, 'yyyy-MM-dd') : null,
         demo_time: formData.demo_time,
         address: fullAddress,
@@ -669,8 +680,10 @@ const StudentFunnel = () => {
             : 'offline_home',
         learning_goal: 'general',
         name: user?.name || formData.name,
-        email: `${user?.phone || formData.phone}@student.oll`,
+        email: `${((user?.phone || formData.phone) || '').replace(/\D/g, '') || 'student'}@student.oll`,
         phone: user?.phone || formData.phone,
+        selected_center: formData.selected_center,
+        selected_center_name: formData.selected_center_name,
         demo_date: formData.demo_date ? format(formData.demo_date, 'yyyy-MM-dd') : null,
         demo_time: formData.demo_time,
         source: 'website'
@@ -1202,10 +1215,12 @@ const StudentFunnel = () => {
             </div>
 
             <Button
-              onClick={() => {
+              onClick={async () => {
                 if (formData.phone.length >= 10) {
-                  handleSendOTP();
-                  setCurrentStep(prev => prev + 1);
+                  const sent = await handleSendOTP();
+                  if (sent) {
+                    setCurrentStep(prev => prev + 1);
+                  }
                 } else {
                   toast.error('Please enter a valid 10-digit phone number');
                 }

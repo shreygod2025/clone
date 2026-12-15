@@ -1082,12 +1082,17 @@ async def send_otp(data: OTPRequest):
         raise HTTPException(status_code=500, detail="WhatsApp OTP service not configured")
     
     try:
-        # Format phone number with country code (91 for India)
-        phone_number = data.phone
-        if not phone_number.startswith("91") and not phone_number.startswith("+91"):
-            phone_number = f"91{phone_number}"
-        # Remove + if present
-        phone_number = phone_number.replace("+", "")
+        # Format phone number for AiSensy (country code without '+', default 91 for 10-digit Indian numbers)
+        raw_phone = str(data.phone or "").strip()
+        digits = "".join(c for c in raw_phone if c.isdigit())
+        if raw_phone.startswith("+"):
+            phone_number = digits
+        elif len(digits) == 10:
+            phone_number = f"91{digits}"
+        elif len(digits) == 11 and digits.startswith("0"):
+            phone_number = f"91{digits[1:]}"
+        else:
+            phone_number = digits
         
         # AiSensy API endpoint
         aisensy_url = "https://backend.aisensy.com/campaign/t1/api/v2"
@@ -1134,7 +1139,16 @@ async def send_otp(data: OTPRequest):
 
         async with httpx.AsyncClient() as client:
             response = await client.post(aisensy_url, json=payload, timeout=30.0)
-            wa_ok = response.status_code == 200
+            resp_body = {}
+            try:
+                resp_body = response.json()
+            except Exception:
+                resp_body = {}
+            # AiSensy can return HTTP 200 even for errors — must check body too.
+            wa_ok = response.status_code == 200 and (
+                str(resp_body.get("success", "")).lower() == "true"
+                or bool(resp_body.get("submitted_message_id"))
+            )
             email_ok = False
             if email_task is not None:
                 try:
@@ -1161,15 +1175,13 @@ async def send_otp(data: OTPRequest):
                     return {"message": "OTP sent to your email", "sent": True, "channel": "email"}
 
             # Surface a helpful error
-            try:
-                err_body = response.json()
-                if "WhatsApp Conversation Credits" in str(err_body) or err_body.get("errorCode") == 402:
-                    raise HTTPException(status_code=503, detail="WhatsApp OTP service is temporarily unavailable (credits exhausted). Please contact us at info@oll.co or try again later.")
-            except HTTPException:
-                raise
-            except Exception:
-                pass
-            raise HTTPException(status_code=500, detail="Failed to send OTP. Please try again.")
+            if "WhatsApp Conversation Credits" in str(resp_body) or resp_body.get("errorCode") == 402:
+                raise HTTPException(status_code=503, detail="WhatsApp OTP service is temporarily unavailable (credits exhausted). Please contact us at info@oll.co or try again later.")
+            err_msg = resp_body.get("message") or resp_body.get("errorMessage") or resp_body.get("error")
+            raise HTTPException(
+                status_code=502 if response.status_code >= 400 else 500,
+                detail=f"Failed to send OTP: {err_msg}" if err_msg else "Failed to send OTP. Please try again."
+            )
 
     except HTTPException:
         raise
@@ -1257,11 +1269,17 @@ async def verify_otp(data: OTPVerify):
     }
     collection = collection_map.get(data.user_type, "student_inquiries")
     
-    # Find user's bookings/applications
-    user_data = await db[collection].find_one({"phone": data.phone}, {"_id": 0})
+    # Find user's bookings/applications (match exact phone or last-10-digit variant)
+    p10 = _normalize_phone(data.phone)
+    phone_filter = (
+        {"$or": [{"phone": data.phone}, {"phone": {"$regex": f"{p10}$"}}]}
+        if len(p10) == 10 and p10.isdigit()
+        else {"phone": data.phone}
+    )
+    user_data = await db[collection].find_one(phone_filter, {"_id": 0})
     
     # Get all bookings for this phone
-    bookings = await db[collection].find({"phone": data.phone}, {"_id": 0}).sort("created_at", -1).to_list(10)
+    bookings = await db[collection].find(phone_filter, {"_id": 0}).sort("created_at", -1).to_list(10)
     
     # For school_student, include payment details
     if data.user_type == "school_student":

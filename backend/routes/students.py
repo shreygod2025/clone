@@ -34,6 +34,9 @@ class StudentInquiry(BaseModel):
     name: str
     email: EmailStr
     phone: str
+    address: str = ""
+    selected_center: str = ""
+    selected_center_name: str = ""
     status: str = "new"  # new, demo_completed, converted, archived
     notes: str = ""
     comments: List[dict] = []
@@ -62,6 +65,9 @@ class StudentInquiryCreate(BaseModel):
     name: str
     email: EmailStr
     phone: str
+    address: str = ""
+    selected_center: str = ""
+    selected_center_name: str = ""
     demo_date: Optional[str] = None
     demo_time: Optional[str] = None
     source: str = "website"
@@ -262,7 +268,7 @@ async def create_student_inquiry(data: StudentInquiryCreate, background_tasks: B
     # Skip if already assigned (e.g., from team user link) or if assignment_option is 'admin'
     if not data.assigned_to and getattr(data, 'assignment_option', '') != 'admin':
         # For offline at center, assign to center user
-        if data.learning_mode == 'offline' and getattr(data, 'selected_center', ''):
+        if data.learning_mode in ('offline', 'offline_center') and getattr(data, 'selected_center', ''):
             assigned = await auto_assign_lead('student', data.city, 'offline', data.selected_center)
         else:
             # For online/at_home, auto-assign to B2C Sales
