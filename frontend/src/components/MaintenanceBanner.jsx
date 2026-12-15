@@ -62,9 +62,14 @@ const buildMaintenanceMessage = (mStart, mEnd) => {
 };
 
 const isBannerCurrentlyActive = (b, nowMs = Date.now()) => {
-  if (!b || !b.enabled || !b.is_active) return false;
+  if (!b || !b.enabled) return false;
+  const startMs = parseTimeMs(b.start_time);
   const endMs = parseTimeMs(b.end_time);
+  if (b.start_time && startMs === null) return false;
+  if (b.end_time && endMs === null) return false;
+  if (startMs !== null && nowMs < startMs) return false;
   if (endMs !== null && nowMs >= endMs) return false;
+  if (startMs === null && endMs === null) return Boolean(b.is_active);
   return true;
 };
 
@@ -247,8 +252,10 @@ export function MaintenanceBannerControl() {
 
   const applyServerState = useCallback((d) => {
     const data = d || {};
-    const st = splitDateTime(data.start_time);
-    const et = splitDateTime(data.end_time);
+    const endTimeMs = parseTimeMs(data.end_time);
+    const isStaleDisabled = !data.enabled && endTimeMs !== null && endTimeMs <= Date.now();
+    const st = isStaleDisabled ? { date: '', time: '' } : splitDateTime(data.start_time);
+    const et = isStaleDisabled ? { date: '', time: '' } : splitDateTime(data.end_time);
     const parsedFromMsg = extractWindowTimesFromMessage(data.message);
     setEnabled(Boolean(data.enabled));
     setActiveNow(isBannerCurrentlyActive(data));
@@ -322,6 +329,7 @@ export function MaintenanceBannerControl() {
       ? 'End date and time must be after the start.'
       : endMs <= Date.now() && 'Choose a future end date and time or clear the schedule.'
   );
+  const isScheduledForFuture = enabled && !scheduleError && startMs !== null && startMs > Date.now();
 
   const saveBanner = async (nextEnabled = enabled) => {
     setSaving(true);
@@ -418,7 +426,7 @@ export function MaintenanceBannerControl() {
                     <input
                       type="time"
                       value={maintStart}
-                      onChange={(e) => setMaintStart(e.target.value)}
+                      onChange={(e) => { setMaintStart(e.target.value); setEnabled(true); }}
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-[#DC3545]"
                       data-testid="admin-maintenance-window-start"
                     />
@@ -428,7 +436,7 @@ export function MaintenanceBannerControl() {
                     <input
                       type="time"
                       value={maintEnd}
-                      onChange={(e) => setMaintEnd(e.target.value)}
+                      onChange={(e) => { setMaintEnd(e.target.value); setEnabled(true); }}
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-[#DC3545]"
                       data-testid="admin-maintenance-window-end"
                     />
@@ -485,24 +493,54 @@ export function MaintenanceBannerControl() {
                     label="Banner Go-Live Date & Time (IST)"
                     dateStr={startDate}
                     timeStr={startTime}
-                    onDateChange={(d) => { setStartDate(d); if (!startTime) setStartTime('00:00'); }}
-                    onTimeChange={(t) => setStartTime(t)}
+                    onDateChange={(d) => { setStartDate(d); if (!startTime) setStartTime('00:00'); setEnabled(true); }}
+                    onTimeChange={(t) => { setStartTime(t); setEnabled(true); }}
                     testidPrefix="admin-maintenance-start"
                   />
                   <DateTimePickerField
                     label="Banner Hide Date & Time (IST)"
                     dateStr={endDate}
                     timeStr={endTime}
-                    onDateChange={(d) => { setEndDate(d); if (!endTime) setEndTime('23:59'); }}
-                    onTimeChange={(t) => setEndTime(t)}
+                    onDateChange={(d) => { setEndDate(d); if (!endTime) setEndTime('23:59'); setEnabled(true); }}
+                    onTimeChange={(t) => { setEndTime(t); setEnabled(true); }}
                     testidPrefix="admin-maintenance-end"
                   />
                 </div>
               </div>
 
+              {!enabled && (
+                <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  Banner is currently OFF. Turn on <strong>Enable Warning Banner</strong> above or edit a time field to make it live when you save.
+                </div>
+              )}
+
+              {isScheduledForFuture && (
+                <div className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                  <span>
+                    Scheduled to go live at <strong>{formatTime12h(startTime || '00:00')} IST</strong> ({startDate}), not immediately.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setStartDate(''); setStartTime(''); }}
+                    className="text-[11px] font-semibold underline shrink-0"
+                  >
+                    Go live now
+                  </button>
+                </div>
+              )}
+
               {scheduleError && (
-                <div className="text-xs text-[#842029] bg-[#F8D7DA] border border-[#F5C2C7] rounded-lg px-3 py-2">
-                  {scheduleError}
+                <div className="text-xs text-[#842029] bg-[#F8D7DA] border border-[#F5C2C7] rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                  <span>{scheduleError}</span>
+                  {(startDate || endDate) && (
+                    <button
+                      type="button"
+                      onClick={clearTimes}
+                      className="text-[11px] font-semibold underline shrink-0"
+                    >
+                      Clear old schedule
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -531,7 +569,7 @@ export function MaintenanceBannerControl() {
                     data-testid="admin-maintenance-save"
                   >
                     {saving ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : null}
-                    Save Banner
+                    {enabled ? (isScheduledForFuture ? 'Save Schedule' : 'Save & Go Live') : 'Save (Off)'}
                   </Button>
                 </div>
               </div>
