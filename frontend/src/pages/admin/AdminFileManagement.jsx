@@ -595,7 +595,7 @@ export default function AdminFileManagement() {
                 throw new Error('No school record available for brochure preview');
               }
               pdfRes = await fetchClient.get(
-                `${API}/schools/${sid}/brochures/${brochureId}/preview?school_name_override=OLL`,
+                `${API}/schools/${sid}/brochures/${brochureId}/preview?raw=true`,
                 reqOpts,
               );
             } else {

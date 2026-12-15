@@ -175,8 +175,19 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     cur.move(10 * mm)
 
     # ── Grade-range intro ────────────────────────────────────
-    grades_from = data.get("grades_from") or "1st"
-    grades_to = data.get("grades_to") or "10th"
+    grade_pricing = data.get("grade_pricing") or []
+    valid_grade_nums = []
+    for _gp in grade_pricing:
+        try:
+            _gtxt = str((_gp or {}).get("grade", "")).strip()
+            if _gtxt.isdigit():
+                valid_grade_nums.append(int(_gtxt))
+        except Exception:
+            pass
+    default_from = f"{min(valid_grade_nums)}" if valid_grade_nums else "1st"
+    default_to = f"{max(valid_grade_nums)}" if valid_grade_nums else "8th"
+    grades_from = data.get("grades_from") or default_from
+    grades_to = data.get("grades_to") or default_to
     grade_range = f"{grades_from} to {grades_to}"
     intro = (
         f"We are delighted to share OLL's Robotics & AI Lab Setup for the "
@@ -199,10 +210,16 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
         "oll_teacher_training": "OLL Teacher Training",
     }.get(training, "Teacher Training")
     program = (data.get("program_type") or "lab_setup").lower()
-    program_display = {
-        "lab_setup": "Robotics & AI Lab Setup",
-        "per_student": "Per-Student Individual Kits",
-    }.get(program, "Robotics & AI Lab Setup")
+    course_type = (data.get("course_type") or "").lower()
+    if course_type == "robotics_coding_ai":
+        program_display = "Robotics, Coding & AI"
+    elif data.get("offering"):
+        program_display = str(data.get("offering")).replace("-", " ").title()
+    else:
+        program_display = {
+            "lab_setup": "Robotics & AI Lab Setup",
+            "per_student": "Per-Student Individual Kits",
+        }.get(program, "Robotics & AI Lab Setup")
 
     box_h = 28 * mm
     cur.ensure(box_h + 4 * mm)
@@ -247,10 +264,15 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
         deliverables.append("One hard-copy Robotics manual per grade.")
     elif training == "student_training":
         deliverables.append("Direct student training sessions conducted by OLL trainers.")
-    else:
+    elif training == "both":
         deliverables.append("Year-long teacher training for the school's teachers.")
         deliverables.append("Direct student training sessions by OLL trainers.")
         deliverables.append("One hard-copy Robotics manual per grade.")
+    else:
+        deliverables.append("Year-long teacher training conducted by OLL trainers.")
+        deliverables.append("One hard-copy Robotics manual per grade.")
+    if str(data.get("book_type") or "").lower() == "individual":
+        deliverables.append("Hard-copy Robotics Take-Home Book provided to every student.")
     deliverables.append(
         "LMS access for every child — progress tracking, assessments and a soft-copy STEM certificate."
     )
@@ -267,33 +289,61 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     c.drawString(M, cur.y, "Fees Structure")
     cur.move(6 * mm)
 
+    def _num(v) -> float:
+        if v is None or v == "":
+            return 0.0
+        try:
+            return float(str(v).replace(",", "").strip())
+        except Exception:
+            return 0.0
+
     pricing_type = (data.get("pricing_type") or "per_student").lower()
-    grade_pricing = data.get("grade_pricing") or []
-    fixed_price = data.get("fixed_price") or 0
+    fixed_price = _num(data.get("fixed_price"))
+    quoted_price = _num(school.get("quoted_price") or data.get("quoted_price"))
 
     def _inr(v) -> str:
         try:
-            return f"Rs. {int(float(v)):,}".replace(",", ",")
+            return f"Rs. {int(round(_num(v))):,}"
         except Exception:
             return f"Rs. {v}"
 
     rows: list[tuple[str, str]] = []
-    if pricing_type == "fixed":
+    if pricing_type == "fixed" and fixed_price > 0:
         rows.append(("Robotics & AI Program (Annual Fee)", _inr(fixed_price)))
     elif pricing_type == "both":
-        rows.append(("Fixed Annual Program Fee", _inr(fixed_price)))
+        if fixed_price > 0:
+            rows.append(("Fixed Annual Program Fee", _inr(fixed_price)))
         for gp in grade_pricing:
-            g = str(gp.get("grade", "")).strip()
-            p = gp.get("price_per_student") or gp.get("price") or 0
-            if g and float(p or 0) > 0:
+            g = str((gp or {}).get("grade", "")).strip()
+            p = _num((gp or {}).get("price_per_student") or (gp or {}).get("price"))
+            if g and p > 0:
                 rows.append((f"Grade {g} (Per Student)", f"{_inr(p)}/student/year"))
     else:
         for gp in grade_pricing:
-            g = str(gp.get("grade", "")).strip()
-            p = gp.get("price_per_student") or gp.get("price") or 0
-            if g and float(p or 0) > 0:
+            g = str((gp or {}).get("grade", "")).strip()
+            p = _num((gp or {}).get("price_per_student") or (gp or {}).get("price"))
+            if g and p > 0:
                 rows.append((f"Grade {g}", f"{_inr(p)}/student/year"))
-        if not rows:
+
+    addons_total = 0.0
+    for svc in (data.get("additional_services") or []):
+        if not isinstance(svc, dict):
+            continue
+        svc_name = str(svc.get("item") or svc.get("name") or "").strip()
+        svc_qty = _num(svc.get("qty") or svc.get("quantity") or 1) or 1.0
+        svc_price = _num(svc.get("price") or svc.get("total"))
+        if svc_name and svc_price > 0:
+            line_amt = svc_price * svc_qty if svc.get("price") not in (None, "") and svc.get("qty") not in (None, "") else svc_price
+            addons_total += line_amt
+            qty_label = f" (Qty: {int(svc_qty) if svc_qty.is_integer() else svc_qty})" if svc_qty != 1 else ""
+            rows.append((f"Add-on: {svc_name}{qty_label}", _inr(line_amt)))
+
+    if not rows:
+        if fixed_price > 0:
+            rows.append(("Robotics & AI Program (Annual Fee)", _inr(fixed_price)))
+        elif quoted_price > 0:
+            rows.append(("Robotics & AI Program (Quoted Fee)", _inr(quoted_price)))
+        else:
             rows.append(("Robotics & AI Program", "Per student pricing (to be discussed)"))
 
     # Draw the table manually — no autoTable dep, keeps it snappy.
@@ -327,13 +377,15 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
 
     # ── Totals line (bonus over the frontend) ────────────────
     total = 0.0
+    if pricing_type in ("fixed", "both") and fixed_price > 0:
+        total += fixed_price
     for gp in grade_pricing:
-        try:
-            total += float(gp.get("students") or 0) * float(
-                gp.get("price_per_student") or gp.get("price") or 0
-            )
-        except Exception:
-            pass
+        total += _num((gp or {}).get("students")) * _num(
+            (gp or {}).get("price_per_student") or (gp or {}).get("price")
+        )
+    total += addons_total
+    if not total and quoted_price > 0:
+        total = quoted_price
     if total:
         c.setFont("Helvetica-Bold", 11)
         c.setFillColor(BRAND_NAVY)

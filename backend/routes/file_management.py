@@ -947,34 +947,70 @@ async def _gather_hub_proposals() -> List[dict]:
         candidate_urls.append((sc.get("onboarding_data") or {}).get("mou_url") or "")
     legacy_resolved = await _resolve_legacy_local_urls(candidate_urls)
 
-    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any):
+    def _has_meaningful_proposal(sc_doc: dict) -> bool:
+        try:
+            if float(str(sc_doc.get("quoted_price") or 0).replace(",", "").strip() or 0) > 0:
+                return True
+        except Exception:
+            pass
+        pd = sc_doc.get("proposal_data") or {}
+        if not isinstance(pd, dict):
+            return False
+        try:
+            if float(str(pd.get("fixed_price") or 0).replace(",", "").strip() or 0) > 0:
+                return True
+        except Exception:
+            pass
+        for gp in pd.get("grade_pricing") or []:
+            if not isinstance(gp, dict):
+                continue
+            try:
+                if str(gp.get("grade") or "").strip() and float(str(gp.get("price_per_student") or gp.get("price") or 0).replace(",", "").strip() or 0) > 0:
+                    return True
+            except Exception:
+                continue
+        for svc in pd.get("additional_services") or []:
+            if not isinstance(svc, dict):
+                continue
+            try:
+                if str(svc.get("item") or svc.get("name") or "").strip() and float(str(svc.get("price") or svc.get("total") or 0).replace(",", "").strip() or 0) > 0:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any) -> bool:
         if not isinstance(url, str):
-            return
+            return False
         clean = url.strip()
         if clean in legacy_resolved:
             clean = legacy_resolved[clean] or ""
         if not _is_valid_redirect_url(clean) or clean in seen_urls:
-            return
+            return False
         seen_urls.add(clean)
         items.append(_make_hub_link(lid, name, clean, HUB_PROPOSALS_ID, owner_label, ts))
+        return True
 
     for sc in schools:
         sid = sc["id"]
         sname = (sc.get("school_name") or "School").strip()
         ts = sc.get("updated_at") or sc.get("created_at")
+        has_uploaded_proposal = False
 
         for idx_d, d in enumerate(sc.get("documents") or []):
             if not isinstance(d, dict):
                 continue
             url = d.get("path") or d.get("url") or ""
             dtype = (d.get("title") or d.get("type") or "Document").replace("_", " ").title()
-            _add(f"__hub__prop_doc_{sid}_{idx_d}", f"{dtype} · {sname}", url, f"School CRM · {dtype}", d.get("uploaded_at") or ts)
+            added = _add(f"__hub__prop_doc_{sid}_{idx_d}", f"{dtype} · {sname}", url, f"School CRM · {dtype}", d.get("uploaded_at") or ts)
+            if added and "proposal" in dtype.lower():
+                has_uploaded_proposal = True
 
         mou_url = (sc.get("onboarding_data") or {}).get("mou_url") or ""
         if mou_url:
             _add(f"__hub__prop_mou_{sid}", f"MOU · {sname}", mou_url, "School CRM · MOU", ts)
 
-        if sc.get("proposal_data") or sc.get("quoted_price"):
+        if not has_uploaded_proposal and _has_meaningful_proposal(sc):
             sig = _sig_for(sid)
             _add(
                 f"__hub__prop_pdf_{sid}",
