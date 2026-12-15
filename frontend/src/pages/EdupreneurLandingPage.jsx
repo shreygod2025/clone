@@ -2,45 +2,179 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight, BookOpen, CheckCircle2, Cpu, ShieldCheck,
-  Users, Clock, Award, Sparkles, AlertCircle, Layers, Check
+  Users, Clock, Award, Sparkles, AlertCircle, Layers, Check,
+  Rocket, Laptop, Boxes, BadgeCheck, TrendingUp
 } from 'lucide-react';
 import Footer from '../components/Footer';
 import { RbAboutOLL, RB_SHARED_CSS } from '../components/school/RbTrustSections';
 import { RbSkillsCarousel } from '../components/school/RbSkillsCarousel';
 import { FRANCHISE_CSS } from './franchise/franchiseStyles';
-import { OLL_LOGO_COLOR, IMG, HERO_VIDEO } from './franchise/franchiseContent';
+import { OLL_LOGO_COLOR, IMG } from './franchise/franchiseContent';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
 import { useSeo } from '../hooks/useSeo';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
+const EDUPRENEUR_EXTRA_CSS = `
+.ed-hero-card {
+  position: relative;
+  border-radius: 26px;
+  padding: 2rem 1.8rem;
+  background: linear-gradient(155deg, rgba(29, 78, 216, 0.28), rgba(7, 19, 69, 0.94) 62%, rgba(225, 29, 46, 0.22));
+  border: 1.5px solid rgba(59, 130, 246, 0.78);
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.14), 0 0 55px rgba(37, 99, 235, 0.36), 0 32px 70px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+.ed-hero-card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(225, 29, 46, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  box-shadow: 0 0 20px rgba(225, 29, 46, 0.45);
+}
+.ed-hero-card-title {
+  font-family: 'Zing Rust', 'Anton', sans-serif;
+  font-weight: 400;
+  text-transform: uppercase;
+  font-size: clamp(1.55rem, 2.5vw, 2.05rem);
+  line-height: 1.05;
+  color: #fff;
+  margin: 0;
+}
+.ed-hero-card-title em {
+  color: #FCA5A5;
+  font-style: normal;
+}
+.ed-promise-list {
+  display: grid;
+  gap: 0.85rem;
+}
+.ed-promise-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  background: rgba(10, 26, 92, 0.65);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+}
+.ed-promise-ico {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 30% 30%, #3B82F6, #1E3A8A);
+  color: #fff;
+  box-shadow: 0 0 14px rgba(59, 130, 246, 0.45);
+}
+.ed-promise-item:nth-child(even) .ed-promise-ico {
+  background: radial-gradient(circle at 30% 30%, #F43F5E, #9F1239);
+  box-shadow: 0 0 14px rgba(225, 29, 46, 0.45);
+}
+.ed-promise-item strong {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.25;
+}
+.ed-promise-item span {
+  display: block;
+  font-size: 0.8rem;
+  color: rgba(219, 234, 254, 0.82);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.ed-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+.ed-card-chips span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: rgba(7, 19, 69, 0.9);
+  border: 1px solid rgba(59, 130, 246, 0.65);
+  color: #E0F2FE;
+}
+.ed-card-chips span:nth-child(odd) {
+  background: rgba(225, 29, 46, 0.88);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #fff;
+}
+.ed-proof-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 1.15rem;
+}
+.ed-proof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.22);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  color: #DBEAFE;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+@media (max-width: 640px) {
+  .ed-hero-card { padding: 1.35rem 1.1rem; border-radius: 20px; }
+  .ed-promise-item { padding: 0.75rem 0.85rem; }
+}
+`;
+
 const AUDIENCE_LIST = [
-  { role: 'Computer / ICT Teachers', motivation: 'Career growth, recognition & independent income', angle: 'Use your understanding of schools to explore an independent education business.' },
-  { role: 'Computer HODs / Coordinators', motivation: 'Professional growth & influence in education', angle: 'Help schools introduce practical Future Skills learning.' },
-  { role: 'School Book Sales Professionals', motivation: 'Expand portfolio & business revenue', angle: 'Add a differentiated 4-in-1 Future Skills programme to your school offering.' },
-  { role: 'Book Distributors / Suppliers', motivation: 'New products & school relationships', angle: 'Extend your existing school distribution network with curriculum + kits + LMS.' },
-  { role: 'Ex-Teachers / School Consultants', motivation: 'Stay connected to education with meaningful work', angle: 'Turn your academic experience and trust into an independent venture.' },
-  { role: 'School-Connected Entrepreneurs', motivation: 'Entrepreneurial ownership with ecosystem support', angle: 'Build a structured education business backed by OLL backend fulfilment.' },
+  { role: 'Computer / ICT Teachers', motivation: 'Turn classroom expertise into an independent venture', angle: 'Use your understanding of schools and NEP 2020 Future Skills to build an independent income stream.' },
+  { role: 'Computer HODs / Coordinators', motivation: 'Lead Future Skills adoption across your network', angle: 'Help nearby K–12 schools upgrade to practical ICT, Coding, AI & Robotics.' },
+  { role: 'School Book Sales Professionals', motivation: 'Multiply school order value with a 4-in-1 offering', angle: 'Stand out from textbook-only vendors with integrated books, kits, virtual labs & LMS.' },
+  { role: 'Book Distributors / Suppliers', motivation: 'Unlock high-demand STEM & AI school lines', angle: 'Plug OLL’s ready Future Skills programme straight into your existing principal network.' },
+  { role: 'Ex-Teachers / School Consultants', motivation: 'Stay rooted in education with full ownership', angle: 'Convert decades of academic credibility into a respected, structured education business.' },
+  { role: 'School-Connected Entrepreneurs', motivation: 'Build fast with OLL’s full backend engine', angle: 'Focus on school conversations while OLL handles curriculum, kits, training & delivery.' },
 ];
 
-const WORKSHOP_AGENDA = [
-  ['0–5 min', 'Welcome & Context', 'Why Future Skills and school technology expectations are changing.'],
-  ['5–12 min', 'The School Opportunity', 'What K–12 schools look for beyond traditional computer lessons.'],
-  ['12–22 min', 'OLL & Future Skills', 'ICT, Coding, AI & Robotics — structured grade-wise approach.'],
-  ['22–32 min', 'Product Demonstration', 'Live walkthrough of books, practical kits, virtual labs & LMS.'],
-  ['32–42 min', 'Edupreneur Model', 'Independent partner roles, school pitching & structured ecosystem support.'],
-  ['42–50 min', 'Building School Relationships', 'Approaching principals/HODs, first meetings & demonstrations.'],
-  ['50–55 min', 'OLL Support & Onboarding', '12-module Academy, starter resources, fulfilment & escalation SLAs.'],
-  ['55–60 min', 'Q&A and Next Step', 'Post-workshop assessment, selection discussion & next steps.'],
+const WEBINAR_AGENDA = [
+  ['0–5 min', 'Welcome & Vision', 'Why Future Skills and school technology expectations are surging across India.'],
+  ['5–12 min', 'The School Demand Gap', 'What K–12 principals actively seek beyond outdated computer textbooks.'],
+  ['12–22 min', 'OLL 4-in-1 Ecosystem', 'ICT, Coding, AI & Robotics — structured grade-wise curriculum & outcomes.'],
+  ['22–32 min', 'Live Product Showcase', 'Interactive walkthrough of books, practical robotics kits, virtual labs & LMS.'],
+  ['32–42 min', 'How Edupreneurs Grow', 'Independent partner framework, school pitching & recurring ecosystem support.'],
+  ['42–50 min', 'Closing Your First Schools', 'Approaching principals/HODs, conducting high-impact demos & proposals.'],
+  ['50–55 min', 'Academy & Fulfilment', '12-module certification, Partner CRM portal, operations & support SLAs.'],
+  ['55–60 min', 'Live Q&A & Selection', 'Post-webinar assessment, 1-on-1 selection call & next steps.'],
 ];
 
 const JOURNEY_STEPS = [
-  { step: '01', title: 'Attract', desc: 'Explore the opportunity & apply online for the launch workshop' },
-  { step: '02', title: 'Qualify', desc: 'OLL screening on school network & readiness' },
-  { step: '03', title: 'Orient (₹9)', desc: '60-min practical Edupreneur Launch Workshop' },
-  { step: '04', title: 'Select', desc: 'Post-webinar assessment & personal discussion' },
-  { step: '05', title: 'Activate', desc: 'Onboarding, 12-module Academy & Partner CRM access' },
+  { step: '01', title: 'Apply Online', desc: 'Share your background & reserve your seat for the Launch Webinar' },
+  { step: '02', title: 'Get Screened', desc: 'OLL reviews your school network, region & partner readiness' },
+  { step: '03', title: 'Live Webinar (₹9)', desc: 'Attend the 60-min practical OLL Edupreneur Launch Webinar' },
+  { step: '04', title: 'Selection Call', desc: 'Complete the post-webinar assessment & 1-on-1 review' },
+  { step: '05', title: 'Launch & Grow', desc: 'Unlock 12-module Academy, certification & Partner CRM access' },
 ];
 
 const ACADEMY_MODULES = [
@@ -56,6 +190,29 @@ const ACADEMY_MODULES = [
   '10. Commercial & Operational Processes',
   '11. Marketing & Business Development',
   '12. Assessment & Certification (>=80% Pass)',
+];
+
+const PROMISE_PILLARS = [
+  {
+    icon: Boxes,
+    title: 'Zero Stocking or Lab Capex',
+    desc: 'OLL handles textbooks, robotics kits, virtual labs & fulfilment straight to schools.',
+  },
+  {
+    icon: Sparkles,
+    title: 'Complete 4-in-1 Future Skills Suite',
+    desc: 'Offer schools ICT, Coding, AI & Robotics tailored for CBSE, ICSE & State boards.',
+  },
+  {
+    icon: Laptop,
+    title: 'Your Own Partner CRM Portal',
+    desc: 'Manage school leads, send official proposals, track orders & collections in one place.',
+  },
+  {
+    icon: BadgeCheck,
+    title: '12-Module Certification & Mentoring',
+    desc: 'Step-by-step principal demo training, pitch decks & ongoing OLL team guidance.',
+  },
 ];
 
 const INITIAL_FORM = {
@@ -92,14 +249,14 @@ const Pixels = () => (
   </div>
 );
 
-const EdNav = ({ onApply }) => (
+const EdNav = ({ fee, onApply }) => (
   <div className="fr-nav-wrap">
     <nav className="fr-nav" data-testid="edupreneur-nav">
       <Link to="/" aria-label="OLL home"><img src={OLL_LOGO_COLOR} alt="OLL" style={{ height: 34 }} /></Link>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <span className="fr-nav-invest">Launch Workshop: <b>₹9 Only</b></span>
+        <span className="fr-nav-invest">Launch Webinar: <b>₹{fee} Only</b></span>
         <button type="button" className="fr-cta sm" onClick={onApply} data-testid="edupreneur-nav-apply-btn">
-          Apply Now for Workshop <ArrowRight size={16} />
+          Apply Now for Webinar <ArrowRight size={16} />
         </button>
       </div>
     </nav>
@@ -114,12 +271,14 @@ export default function EdupreneurLandingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState(null);
   const [config, setConfig] = useState({ seminar_fee: 9, onboarding_fee: 5000 });
-  const [activeTab, setActiveTab] = useState('workshop');
+  const [activeTab, setActiveTab] = useState('webinar');
   const [showSticky, setShowSticky] = useState(false);
 
+  const webinarFee = config.seminar_fee || 9;
+
   useSeo({
-    title: 'Become an OLL Edupreneur | Build Your Own Education Business',
-    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Apply now for our ₹9 Edupreneur Launch Workshop.',
+    title: 'Become an OLL Edupreneur | Launch Your Own Education Venture',
+    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Apply now for our ₹9 Live Launch Webinar.',
     canonical: 'https://oll.co/edupreneur',
   });
 
@@ -163,7 +322,7 @@ export default function EdupreneurLandingPage() {
       };
       const res = await fetchClient.post(`${API}/edupreneur-crm/public/apply`, payload);
       setSubmittedResult(res.data);
-      toast.success(res.data?.duplicate ? `Application found — ready for ₹${config.seminar_fee || 9} workshop booking!` : 'Application submitted! Check WhatsApp & proceed to workshop booking.');
+      toast.success(res.data?.duplicate ? `Application found — ready for ₹${webinarFee} webinar booking!` : 'Application submitted! Check WhatsApp & proceed to webinar booking.');
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to submit application');
     } finally {
@@ -171,59 +330,69 @@ export default function EdupreneurLandingPage() {
     }
   };
 
-  const workshopFee = config.seminar_fee || 9;
-
   return (
     <div className="fr-page">
-      <style>{RB_SHARED_CSS + FRANCHISE_CSS}</style>
-      <EdNav onApply={scrollToApply} />
+      <style>{RB_SHARED_CSS + FRANCHISE_CSS + EDUPRENEUR_EXTRA_CSS}</style>
+      <EdNav fee={webinarFee} onApply={scrollToApply} />
 
       {/* HERO */}
       <section className="fr-hero" data-testid="edupreneur-hero">
         <Pixels />
         <div className="fr-hero-grid">
           <div>
-            <div className="fr-pill"><span className="fr-dot" /> OLL Edupreneur</div>
+            <div className="fr-pill"><span className="fr-dot" /> OLL Edupreneur · Partner Program</div>
             <h1 className="fr-hero-h1" data-testid="edupreneur-hero-title">
-              Build Your Own <em>Education</em> Business
+              Launch Your Own <em>Education</em> Venture
             </h1>
             <p className="fr-hero-tag">with OLL Future Skills</p>
             <div className="fr-need">
-              <div className="fr-need-k">The Promise</div>
+              <div className="fr-need-k">Built for Educators &amp; School Connectors</div>
               <p className="fr-need-copy">
-                You bring the ambition and school relationships. OLL brings the Future Skills programme, books, robotics kits, virtual labs, LMS, training &amp; operational support.
+                Schools across India are actively upgrading to AI, Coding &amp; Robotics. Turn your existing school trust into an independent venture while OLL powers the curriculum, kits, Partner CRM, teacher training &amp; delivery.
               </p>
+            </div>
+            <div className="ed-proof-row">
+              <span className="ed-proof-pill"><TrendingUp size={14} /> High-Demand School Category</span>
+              <span className="ed-proof-pill"><Boxes size={14} /> Zero Inventory Stocking</span>
+              <span className="ed-proof-pill"><Rocket size={14} /> Full Backend Execution</span>
             </div>
           </div>
 
           <div className="fr-hero-actions">
             <button type="button" className="fr-cta" onClick={scrollToApply} data-testid="edupreneur-hero-apply-btn">
-              Apply Now for Workshop <ArrowRight size={18} />
+              Apply Now for Webinar <ArrowRight size={18} />
             </button>
             <div className="fr-invest">
-              <span>Launch Workshop</span>
-              <b>₹{workshopFee} Only</b>
+              <span>Live 60-Min Webinar</span>
+              <b>₹{webinarFee} Only</b>
             </div>
           </div>
 
-          <div className="fr-hero-art">
-            <div className="fr-hero-photo">
-              <video
-                src={HERO_VIDEO}
-                poster={IMG.buildKid}
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="metadata"
-                aria-label="Students learning Future Skills with OLL"
-              />
-            </div>
-            <div className="fr-hero-chips">
-              <span><Cpu size={16} /> ICT &amp; Digital Literacy</span>
-              <span><BookOpen size={16} /> Coding &amp; Logic</span>
-              <span><Sparkles size={16} /> Artificial Intelligence</span>
-              <span><Layers size={16} /> Hands-On Robotics</span>
+          <div className="fr-hero-art" data-testid="edupreneur-hero-showcase">
+            <div className="ed-hero-card">
+              <div className="ed-hero-card-badge">
+                <Sparkles size={14} /> Live Launch Webinar · Limited Seats
+              </div>
+              <h2 className="ed-hero-card-title">
+                Everything You Need to <em>Succeed With Schools</em>
+              </h2>
+              <div className="ed-promise-list">
+                {PROMISE_PILLARS.map(({ icon: Icon, title, desc }) => (
+                  <div key={title} className="ed-promise-item">
+                    <div className="ed-promise-ico"><Icon size={18} /></div>
+                    <div>
+                      <strong>{title}</strong>
+                      <span>{desc}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="ed-card-chips">
+                <span><Cpu size={14} /> ICT</span>
+                <span><BookOpen size={14} /> Coding</span>
+                <span><Sparkles size={14} /> Artificial Intelligence</span>
+                <span><Layers size={14} /> Hands-On Robotics</span>
+              </div>
             </div>
           </div>
         </div>
@@ -281,8 +450,8 @@ export default function EdupreneurLandingPage() {
         <div className="fr-wrap">
           <div className="fr-head center">
             <span className="fr-tickbar" />
-            <h2 className="fr-h2">Your Journey from <em>Workshop to Partner</em></h2>
-            <p className="fr-sub">A clear, merit-based 5-stage process from application and the ₹{workshopFee} orientation workshop to Partner CRM activation.</p>
+            <h2 className="fr-h2">Your Journey from <em>Webinar to Partner</em></h2>
+            <p className="fr-sub">A clear, merit-based 5-stage pathway from your ₹{webinarFee} live orientation webinar to Partner CRM activation.</p>
           </div>
           <ol className="fr-steps">
             {JOURNEY_STEPS.map((j, i) => (
@@ -296,33 +465,33 @@ export default function EdupreneurLandingPage() {
         </div>
       </section>
 
-      {/* WORKSHOP AGENDA & 12-MODULE ACADEMY TABS */}
-      <section className="fr-sec" data-testid="edupreneur-workshop-academy">
+      {/* WEBINAR AGENDA & 12-MODULE ACADEMY TABS */}
+      <section className="fr-sec" data-testid="edupreneur-webinar-academy">
         <Pixels />
         <div className="fr-wrap">
           <div className="fr-head">
             <span className="fr-tickbar" />
-            <h2 className="fr-h2">Workshop &amp; <em>Edupreneur Academy</em></h2>
-            <p className="fr-sub">Explore the 60-minute practical Launch Workshop and the 12 self-paced modules awaiting selected Edupreneurs.</p>
+            <h2 className="fr-h2">Webinar &amp; <em>Edupreneur Academy</em></h2>
+            <p className="fr-sub">Explore what happens inside the 60-minute Live Launch Webinar and the 12 self-paced modules awaiting selected Edupreneurs.</p>
           </div>
 
           <div className="fr-tabs">
-            <button type="button" className={`fr-tab ${activeTab === 'workshop' ? 'on' : ''}`} onClick={() => setActiveTab('workshop')}>
-              <span className="fr-tab-n">01</span> ₹{workshopFee} Launch Workshop Agenda
+            <button type="button" className={`fr-tab ${activeTab === 'webinar' ? 'on' : ''}`} onClick={() => setActiveTab('webinar')}>
+              <span className="fr-tab-n">01</span> ₹{webinarFee} Live Webinar Agenda
             </button>
             <button type="button" className={`fr-tab ${activeTab === 'academy' ? 'on' : ''}`} onClick={() => setActiveTab('academy')}>
               <span className="fr-tab-n">02</span> 12-Module Self-Paced Academy
             </button>
           </div>
 
-          {activeTab === 'workshop' ? (
+          {activeTab === 'webinar' ? (
             <div className="fr-tabpanel">
               <div className="fr-icon big"><Clock size={30} /></div>
               <div style={{ flex: 1 }}>
-                <div className="fr-panel-t">60-Minute Launch Workshop</div>
-                <p className="fr-panel-s">Practical peer-to-peer session on starting an education business with Future Skills — even if you apply independently.</p>
+                <div className="fr-panel-t">60-Minute Live Launch Webinar</div>
+                <p className="fr-panel-s">Practical live session showing you exactly how to build a Future Skills school venture with OLL — clear answers, live product demo &amp; roadmap.</p>
                 <div className="fr-items">
-                  {WORKSHOP_AGENDA.map(([time, title, desc]) => (
+                  {WEBINAR_AGENDA.map(([time, title, desc]) => (
                     <span key={time}>
                       <Check size={16} strokeWidth={3} />
                       <span><strong style={{ color: '#fff' }}>{time} · {title}:</strong> {desc}</span>
@@ -361,13 +530,13 @@ export default function EdupreneurLandingPage() {
           <div>
             <div className="fr-head">
               <span className="fr-tickbar" />
-              <h2 className="fr-h2">Apply Now for the <em>₹{workshopFee} Workshop</em></h2>
+              <h2 className="fr-h2">Apply Now for the <em>₹{webinarFee} Webinar</em></h2>
               <p className="fr-sub">
-                Ready to explore building your own education venture with OLL? Share your background and school connections below to reserve your seat in the ₹{workshopFee} OLL Edupreneur Launch Workshop.
+                Ready to turn your school connections into a promising education venture with OLL? Share your profile below to reserve your seat in our next live ₹{webinarFee} OLL Edupreneur Launch Webinar.
               </p>
             </div>
             <ul className="fr-ticks">
-              <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>60-minute practical workshop walkthrough with product &amp; LMS demo</li>
+              <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>60-minute live webinar walkthrough with Future Skills, kits &amp; LMS demo</li>
               <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>12-module self-paced Academy &amp; dedicated Partner CRM on activation</li>
               <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>Complete OLL backend fulfilment: books, kits, labs &amp; training support</li>
             </ul>
@@ -382,7 +551,7 @@ export default function EdupreneurLandingPage() {
                   {submittedResult.duplicate ? 'Your Application is Already Recorded!' : 'Application Received!'}
                 </h3>
                 <p className="text-sm text-slate-600">
-                  We&apos;ve sent a welcome message on WhatsApp. Complete your <strong>₹{submittedResult.seminar_fee || workshopFee} Launch Workshop</strong> seat booking right now:
+                  We&apos;ve sent a welcome message on WhatsApp. Complete your <strong>₹{submittedResult.seminar_fee || webinarFee} Launch Webinar</strong> seat booking right now:
                 </p>
                 <div className="flex flex-wrap justify-center gap-3 pt-2">
                   <button
@@ -391,7 +560,7 @@ export default function EdupreneurLandingPage() {
                     className="fr-cta"
                     data-testid="proceed-seminar-pay-btn"
                   >
-                    Pay ₹{submittedResult.seminar_fee || workshopFee} &amp; Book Seat <ArrowRight size={16} />
+                    Pay ₹{submittedResult.seminar_fee || webinarFee} &amp; Book Seat <ArrowRight size={16} />
                   </button>
                   <button type="button" onClick={() => setSubmittedResult(null)} className="fr-ghost dark sm">
                     Submit Another
@@ -401,8 +570,8 @@ export default function EdupreneurLandingPage() {
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4" data-testid="edupreneur-apply-form">
                 <div>
-                  <span className="text-xs font-extrabold uppercase tracking-widest text-[#E11D2E]">Step 1 · Workshop Application</span>
-                  <h3 className="text-xl font-extrabold text-[#0A1A5C] mt-0.5">Apply for ₹{workshopFee} Launch Workshop</h3>
+                  <span className="text-xs font-extrabold uppercase tracking-widest text-[#E11D2E]">Step 1 · Webinar Application</span>
+                  <h3 className="text-xl font-extrabold text-[#0A1A5C] mt-0.5">Reserve Your ₹{webinarFee} Webinar Seat</h3>
                 </div>
                 <div className="fr-form-grid">
                   <label className="fr-field">
@@ -456,7 +625,7 @@ export default function EdupreneurLandingPage() {
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={form.consent_whatsapp} onChange={(e) => setForm({ ...form, consent_whatsapp: e.target.checked })} />
-                    Consent to receive workshop &amp; onboarding updates on WhatsApp
+                    Consent to receive webinar &amp; onboarding updates on WhatsApp
                   </label>
                 </div>
 
@@ -468,7 +637,7 @@ export default function EdupreneurLandingPage() {
                 </label>
 
                 <button type="submit" disabled={submitting} className="fr-cta w-full justify-center" data-testid="edupreneur-submit-btn">
-                  {submitting ? 'Submitting...' : `Apply Now for ₹${workshopFee} Workshop`} <ArrowRight size={18} />
+                  {submitting ? 'Submitting...' : `Apply Now for ₹${webinarFee} Webinar`} <ArrowRight size={18} />
                 </button>
               </form>
             )}
@@ -480,7 +649,7 @@ export default function EdupreneurLandingPage() {
 
       {/* Sticky mobile CTA matching oll.co/franchise */}
       <div className={`fr-sticky ${showSticky ? 'on' : ''}`} data-testid="edupreneur-sticky-cta">
-        <div><small>OLL Edupreneur</small><b>₹{workshopFee} Launch Workshop</b></div>
+        <div><small>OLL Edupreneur</small><b>₹{webinarFee} Launch Webinar</b></div>
         <button type="button" className="fr-cta sm" onClick={scrollToApply}>Apply Now <ArrowRight size={14} /></button>
       </div>
     </div>

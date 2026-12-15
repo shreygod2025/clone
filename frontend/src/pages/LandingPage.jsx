@@ -281,10 +281,10 @@ const LandingPage = () => {
           >
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold uppercase tracking-wider">
-                New Partner Opportunity · ₹9 Launch Workshop
+                New Partner Opportunity · ₹9 Launch Webinar
               </span>
               <h3 className="text-xl md:text-2xl font-bold" style={{ fontFamily: 'Manrope, sans-serif' }}>
-                Become an OLL Edupreneur — Build Your Own Education Business
+                Become an OLL Edupreneur — Launch Your Own Education Venture
               </h3>
               <p className="text-xs md:text-sm text-blue-100/85 max-w-2xl">
                 For ICT teachers, HODs &amp; school-connected professionals. Bring Future Skills (ICT, Coding, AI &amp; Robotics) to schools with OLL&apos;s ready ecosystem, 12-module Academy &amp; Partner CRM.

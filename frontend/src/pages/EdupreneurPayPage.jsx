@@ -74,7 +74,7 @@ export function EdupreneurPayPage() {
           <div className="bg-white rounded-2xl p-8 border border-emerald-200 shadow-sm text-center space-y-4">
             <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
             <h1 className="text-2xl font-bold text-[#0A1F44]">
-              {kind === 'seminar' ? 'Workshop Registration Confirmed!' : 'Onboarding Payment Confirmed!'}
+              {kind === 'seminar' ? 'Webinar Registration Confirmed!' : 'Onboarding Payment Confirmed!'}
             </h1>
             <p className="text-sm text-slate-600">
               Hi <strong>{info.name}</strong>, your ₹{info.amount} payment (Txn: <code>{info.transaction_id}</code>) is verified.
@@ -98,10 +98,10 @@ export function EdupreneurPayPage() {
           <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-lg space-y-5">
             <div>
               <span className="text-xs font-bold uppercase tracking-widest text-[#D63031]">
-                {kind === 'seminar' ? 'Step 02 · Launch Workshop' : 'Step 04 · Selected Partner Onboarding'}
+                {kind === 'seminar' ? 'Step 02 · Launch Webinar' : 'Step 04 · Selected Partner Onboarding'}
               </span>
               <h1 className="text-2xl font-bold text-[#0A1F44] mt-1">
-                {kind === 'seminar' ? info.webinar_title || 'OLL Edupreneur Launch Workshop' : 'OLL Edupreneur Onboarding Fee'}
+                {kind === 'seminar' ? info.webinar_title || 'OLL Edupreneur Launch Webinar' : 'OLL Edupreneur Onboarding Fee'}
               </h1>
             </div>
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-1.5">
@@ -111,7 +111,7 @@ export function EdupreneurPayPage() {
             </div>
             {kind === 'onboarding' && info.selection_status !== 'selected' ? (
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900">
-                Only candidates selected after the workshop &amp; assessment can complete the onboarding payment.
+                Only candidates selected after the webinar &amp; assessment can complete the onboarding payment.
               </div>
             ) : (
               <>
@@ -153,7 +153,7 @@ export function EdupreneurAssessmentPage() {
     try {
       await fetchClient.post(`${API}/edupreneur-crm/public/assessment/${token}`, { answers });
       setSubmitted(true);
-      toast.success('Post-workshop assessment submitted!');
+      toast.success('Post-webinar assessment submitted!');
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Submission failed');
     } finally {

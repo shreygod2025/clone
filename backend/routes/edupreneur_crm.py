@@ -119,7 +119,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "seminar_fee": 9,
     "onboarding_fee": 5000,
     "passing_score_pct": 80,
-    "webinar_title": "OLL Edupreneur Launch Workshop — How to Start Your Own Education Business",
+    "webinar_title": "OLL Edupreneur Launch Webinar — How to Start Your Own Education Business",
     "webinar_join_link": "https://meet.google.com/oll-edupreneur-workshop",
     "webinar_scheduled_at": "",
     "support_contact_name": "OLL Partner Support",
@@ -249,14 +249,14 @@ def _render_whatsapp_copy(event_key: str, lead: dict, settings: dict, extra: Opt
             f"Meanwhile, discover the opportunity here: {lp_url}\n\n"
             "– Team OLL"
         ),
-        "followup_1d": f"Hi {fn}, checking in from Team OLL! Have you explored our Edupreneur playbook and ₹9 launch workshop details yet? Book your seat here: {lp_url}",
-        "followup_3d": f"Hi {fn}, schools across India are adopting Future Skills (ICT, Coding, AI & Robotics). Join our upcoming OLL Edupreneur Launch Workshop (₹9) to see how the partner model works: {lp_url}",
-        "followup_5d": f"Hi {fn}, final reminder from Team OLL: reserve your spot for the practical OLL Edupreneur Launch Workshop here: {lp_url}. Reply STOP if you'd prefer not to receive updates.",
-        "seminar_confirmed": f"Hi {fn}! Your ₹{lead.get('seminar_amount', 9)} registration for the OLL Edupreneur Launch Workshop is confirmed (Txn: {lead.get('seminar_transaction_id', 'verified')}). Join link: {join_link}",
-        "seminar_reminder_24h": f"Hi {fn}, reminder: your OLL Edupreneur Launch Workshop is in 24 hours. Webinar joining link: {join_link}",
-        "seminar_reminder_1h": f"Hi {fn}, your OLL Edupreneur Launch Workshop starts in 1 hour! Joining link: {join_link}",
-        "seminar_reminder_10m": f"Hi {fn}, we start in 10 minutes! Please join the OLL Edupreneur Launch Workshop here: {join_link}",
-        "post_seminar_assessment": f"Thank you for attending the OLL Edupreneur Launch Workshop, {fn}! Please complete the short post-workshop assessment here: {assess_link}",
+        "followup_1d": f"Hi {fn}, checking in from Team OLL! Have you explored our Edupreneur playbook and ₹9 launch webinar details yet? Book your seat here: {lp_url}",
+        "followup_3d": f"Hi {fn}, schools across India are adopting Future Skills (ICT, Coding, AI & Robotics). Join our upcoming OLL Edupreneur Launch Webinar (₹9) to see how the partner model works: {lp_url}",
+        "followup_5d": f"Hi {fn}, final reminder from Team OLL: reserve your spot for the practical OLL Edupreneur Launch Webinar here: {lp_url}. Reply STOP if you'd prefer not to receive updates.",
+        "seminar_confirmed": f"Hi {fn}! Your ₹{lead.get('seminar_amount', 9)} registration for the OLL Edupreneur Launch Webinar is confirmed (Txn: {lead.get('seminar_transaction_id', 'verified')}). Join link: {join_link}",
+        "seminar_reminder_24h": f"Hi {fn}, reminder: your OLL Edupreneur Launch Webinar is in 24 hours. Webinar joining link: {join_link}",
+        "seminar_reminder_1h": f"Hi {fn}, your OLL Edupreneur Launch Webinar starts in 1 hour! Joining link: {join_link}",
+        "seminar_reminder_10m": f"Hi {fn}, we start in 10 minutes! Please join the OLL Edupreneur Launch Webinar here: {join_link}",
+        "post_seminar_assessment": f"Thank you for attending the OLL Edupreneur Launch Webinar, {fn}! Please complete the short post-webinar assessment here: {assess_link}",
         "onboarding_selected": f"Congratulations {fn}! Your application has been selected to proceed to OLL Edupreneur onboarding. Please review terms & complete your ₹{extra.get('amount', 5000)} onboarding payment here: {pay_link}",
         "onboarding_reminder": f"Hi {fn}, friendly reminder to complete your OLL Edupreneur ₹{extra.get('amount', 5000)} onboarding step here: {pay_link}",
         "onboarding_welcome": f"Welcome to the OLL Edupreneur Network, {fn}! Your ₹{lead.get('onboarding_amount', 5000)} payment is confirmed. Your Edupreneur Academy & training onboarding is now underway.",
@@ -546,7 +546,7 @@ async def _ingest_edupreneur_lead(payload: Dict[str, Any], *, actor: str = "publ
             f"<p>Hi {_first_name(lead_doc['name'])},</p>"
             "<p>Thank you for your interest in becoming an <strong>OLL Edupreneur</strong>.</p>"
             f"<p><a href='{settings.get('landing_page_url')}'>Explore the Edupreneur Playbook</a> &nbsp;|&nbsp; "
-            f"<a href='{seminar_url}'>Register for ₹{lead_doc['seminar_amount']} Launch Workshop</a></p>"
+            f"<a href='{seminar_url}'>Register for ₹{lead_doc['seminar_amount']} Launch Webinar</a></p>"
             "<p>– Team OLL</p>",
         )
     refreshed = await db.edupreneur_leads.find_one({"id": lead_id}, {"_id": 0})
@@ -589,9 +589,9 @@ async def _mark_seminar_paid(
     if updated.get("email"):
         await _send_email(
             updated["email"],
-            "Confirmed: OLL Edupreneur Launch Workshop",
+            "Confirmed: OLL Edupreneur Launch Webinar",
             f"<p>Hi {_first_name(updated['name'])},</p>"
-            f"<p>Your ₹{int(amount)} workshop payment (Txn: <code>{transaction_id}</code>) is confirmed.</p>"
+            f"<p>Your ₹{int(amount)} webinar payment (Txn: <code>{transaction_id}</code>) is confirmed.</p>"
             f"<p><strong>Joining Link:</strong> <a href='{join_link}'>{join_link}</a></p>",
         )
     return updated

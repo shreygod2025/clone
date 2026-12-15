@@ -473,7 +473,7 @@ export default function AdminEdupreneurCRM() {
               </div>
               <div className="grid md:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <label className="font-semibold block mb-1">Workshop Fee (₹)</label>
+                  <label className="font-semibold block mb-1">Webinar Fee (₹)</label>
                   <Input type="number" value={settings.seminar_fee} onChange={(e) => setSettings({ ...settings, seminar_fee: Number(e.target.value) })} />
                 </div>
                 <div>
