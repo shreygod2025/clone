@@ -10,6 +10,7 @@
  *   • Calendar     → month calendar of team visits (dot-per-visit)
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
@@ -510,7 +511,11 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
           payload, { headers: getAuthHeaders() });
         saved = res.data;
       }
-      toast.success(editMode ? 'Visit updated' : 'School visit saved');
+      toast.success(
+        saved?.school_inquiry_id
+          ? (editMode ? 'Visit updated & synced to School CRM' : 'School visit saved & added as New Lead in School CRM')
+          : (editMode ? 'Visit updated' : 'School visit saved')
+      );
 
       // ── Post-save side effects (executed only when data is filled) ─────
       const jobs = [];
@@ -882,6 +887,16 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
     <div className="flex items-center justify-between">
       <div className="font-semibold text-slate-800 flex items-center gap-2"><Building2 className="w-4 h-4 text-emerald-600" /> {v.school_name}</div>
       <div className="flex items-center gap-2">
+        {v.school_inquiry_id && (
+          <Link
+            to={`/admin/schools?school_id=${v.school_inquiry_id}`}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-semibold"
+            title="Open New Lead in School CRM"
+            data-testid={`visit-crm-link-${v.id}`}
+          >
+            CRM →
+          </Link>
+        )}
         <span className="text-[11px] text-slate-500">{fmtDateTime(v.at)}</span>
         {onView && (
           <button onClick={() => onView(v)} className="text-slate-400 hover:text-indigo-600" title="View details" data-testid={`visit-view-${v.id}`}>
@@ -1307,6 +1322,16 @@ export default function AdminFieldReports() {
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-slate-800">{v.school_name}</span>
                           <div className="flex items-center gap-2">
+                            {v.school_inquiry_id && (
+                              <Link
+                                to={`/admin/schools?school_id=${v.school_inquiry_id}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-semibold"
+                                title="Open New Lead in School CRM"
+                                data-testid={`today-crm-link-${v.id}`}
+                              >
+                                CRM →
+                              </Link>
+                            )}
                             <span className="text-[11px] text-slate-500">{fmtDateTime(v.at)}</span>
                             <button onClick={() => setViewVisit({ reportId: current.id, visit: v })}
                               className="text-slate-400 hover:text-indigo-600" title="View details" data-testid={`today-view-${v.id}`}>

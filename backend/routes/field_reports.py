@@ -25,6 +25,8 @@ Scope
 Non-admin users see only their own reports. Admin or role-permission
 `field_reports_admin` sees the entire team's reports.
 """
+import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, List
@@ -34,7 +36,7 @@ from pydantic import BaseModel, Field, EmailStr
 
 from .shared import db, get_current_user, has_field_visit_permission, get_managed_user_ids
 
-
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["field-reports"])
 
 
@@ -207,6 +209,128 @@ async def check_out(report_id: str, payload: CheckOutIn, user: dict = Depends(ge
     return fresh
 
 
+def _build_school_inquiry_fields(visit: dict, report: dict, user: dict, report_id: str, visit_id: str) -> dict:
+    contacts = [c for c in (visit.get("contacts") or []) if isinstance(c, dict) and (c.get("name") or "").strip()]
+    first_contact = contacts[0] if contacts else {}
+    met_with = (visit.get("met_with") or "").strip()
+    if not contacts and met_with:
+        contacts = [{"name": met_with, "role": "", "phone": "", "email": ""}]
+
+    offerings = [o for o in (visit.get("products_interested") or []) if o]
+    city = (visit.get("city") or "").strip()
+    loc_label = (visit.get("location_label") or "").strip()
+    student_bucket = (visit.get("student_count") or "").strip()
+    owner_id = report.get("user_id") or user.get("id") or user.get("user_id") or ""
+    owner_name = report.get("user_name") or user.get("name") or user.get("email") or ""
+    owner_email = report.get("user_email") or user.get("email") or owner_id
+
+    return {
+        "school_name": (visit.get("school_name") or "").strip(),
+        "contact_name": (first_contact.get("name") or met_with or "").strip(),
+        "contact_role": (first_contact.get("role") or "").strip(),
+        "phone": (first_contact.get("phone") or "").strip(),
+        "email": (first_contact.get("email") or "").strip(),
+        "location": city or loc_label,
+        "address": loc_label or city,
+        "latitude": visit.get("latitude"),
+        "longitude": visit.get("longitude"),
+        "board": (visit.get("board") or "").strip(),
+        "student_count": student_bucket,
+        "school_size": student_bucket,
+        "fee_range": (visit.get("fees_range") or "").strip(),
+        "has_robotics": (visit.get("has_robotics") or "").strip(),
+        "robotics_provider": (visit.get("robotics_provider") or "").strip(),
+        "met_with": met_with,
+        "meeting_type": visit.get("followup_mode") or "offline",
+        "school_contacts": contacts,
+        "selected_offerings": offerings,
+        "programs_interested": offerings,
+        "book_samples_given": (visit.get("book_samples_given") or "").strip(),
+        "book_samples_qty": visit.get("book_samples_qty"),
+        "notes": (visit.get("notes") or "").strip(),
+        "field_report_id": report_id,
+        "field_visit_id": visit_id,
+        "owner_id": owner_id,
+        "owner_name": owner_name,
+        "owner_email": owner_email,
+    }
+
+
+async def _sync_visit_to_school_crm(
+    visit: dict,
+    report: dict,
+    user: dict,
+    report_id: str,
+    visit_id: str,
+    existing_inquiry_id: Optional[str] = None,
+) -> Optional[str]:
+    """Create or link a School CRM New Lead (`school_inquiries`) when a Field Visit marks Lead Interested = Yes."""
+    if (visit.get("lead_interested") or "").lower() != "yes":
+        return existing_inquiry_id
+
+    now_iso = _now_iso()
+    mapped = _build_school_inquiry_fields(visit, report, user, report_id, visit_id)
+    owner_id = mapped.pop("owner_id")
+    owner_name = mapped.pop("owner_name")
+    owner_email = mapped.pop("owner_email")
+
+    try:
+        # 1. If already linked to a School CRM record, sync updated details while it's still a New Lead
+        if existing_inquiry_id:
+            linked_doc = await db.school_inquiries.find_one({"id": existing_inquiry_id}, {"_id": 0, "id": 1, "status": 1})
+            if linked_doc:
+                if linked_doc.get("status") == "new":
+                    patch = {k: v for k, v in mapped.items() if v not in ("", None, [])}
+                    patch["updated_at"] = now_iso
+                    await db.school_inquiries.update_one({"id": existing_inquiry_id}, {"$set": patch})
+                return existing_inquiry_id
+
+        # 2. Check for an existing matching school inquiry by exact name (regex-escaped) + city/location
+        school_name = mapped["school_name"]
+        if school_name:
+            name_rx = {"$regex": f"^{re.escape(school_name)}$", "$options": "i"}
+            loc_candidates = [v for v in {(visit.get("city") or "").strip(), (visit.get("location_label") or "").strip()} if v]
+            dup_query = {"school_name": name_rx}
+            if loc_candidates:
+                loc_rxs = [{"location": {"$regex": f"^{re.escape(loc)}$", "$options": "i"}} for loc in loc_candidates]
+                addr_rxs = [{"address": {"$regex": f"^{re.escape(loc)}$", "$options": "i"}} for loc in loc_candidates]
+                dup_query["$or"] = loc_rxs + addr_rxs
+            else:
+                dup_query["location"] = ""
+
+            existing = await db.school_inquiries.find_one(dup_query, {"_id": 0, "id": 1})
+            if existing:
+                return existing["id"]
+
+        # 3. Create brand-new lead in School CRM under "new" (New Leads)
+        new_id = str(uuid.uuid4())
+        new_inquiry = {
+            "id": new_id,
+            **mapped,
+            "status": "new",
+            "source": "field_visit",
+            "assigned_to": owner_id,
+            "assigned_to_name": owner_name,
+            "added_by": owner_id,
+            "added_by_name": owner_name,
+            "created_by": owner_email,
+            "activity_log": [{
+                "action": "created",
+                "source": "field_visit",
+                "by": owner_name,
+                "at": now_iso,
+                "details": "Auto-added as New Lead from Field Visit (Lead Interested: Yes)",
+            }],
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        await db.school_inquiries.insert_one(new_inquiry)
+        return new_id
+    except Exception as exc:
+        logger.warning("[field-reports] Failed to sync interested visit '%s' to School CRM: %s", visit.get("school_name"), exc)
+        return existing_inquiry_id
+
+
 @router.post("/field-reports/{report_id}/school-visits")
 async def add_school_visit(report_id: str, payload: SchoolVisitIn, user: dict = Depends(get_current_user)):
     if not has_field_visit_permission(user):
@@ -224,52 +348,9 @@ async def add_school_visit(report_id: str, payload: SchoolVisitIn, user: dict = 
         **payload.model_dump(),
         "meeting": None,
     }
-    # Only seed a matching school_inquiry when the visitor marked the
-    # lead as INTERESTED. Otherwise the visit stays in the field-report
-    # history but doesn't clutter the sales pipeline with dead leads.
-    inquiry_id = None
-    if (visit.get("lead_interested") or "").lower() == "yes":
-        try:
-            existing = await db.school_inquiries.find_one(
-                {"school_name": {"$regex": f"^{visit['school_name']}$", "$options": "i"},
-                 "location":    visit.get("city") or ""},
-                {"id": 1, "_id": 0},
-            )
-            if existing:
-                inquiry_id = existing["id"]
-            else:
-                first_contact = (visit.get("contacts") or [{}])[0]
-                new_inquiry = {
-                    "id": str(uuid.uuid4()),
-                    "school_name":  visit["school_name"],
-                    "contact_name": first_contact.get("name") or "",
-                    "phone":        first_contact.get("phone") or "",
-                    "email":        first_contact.get("email") or "",
-                    "location":     visit.get("location_label") or visit.get("city") or "",
-                    "address":      visit.get("location_label") or "",
-                    "board":        visit.get("board") or "",
-                    "status":       "new",
-                    "meeting_type": visit.get("followup_mode") or "offline",
-                    "school_contacts": [c for c in (visit.get("contacts") or []) if c.get("name")],
-                    "selected_offerings": list(visit.get("products_interested") or []),
-                    "programs_interested": list(visit.get("products_interested") or []),
-                    "book_samples_given": visit.get("book_samples_given") or "",
-                    "book_samples_qty": visit.get("book_samples_qty"),
-                    "source":       "field_visit",
-                    "field_report_id": report_id,
-                    "field_visit_id": visit["id"],
-                    "assigned_to":  r.get("user_id"),
-                    "assigned_to_name": r.get("user_name"),
-                    "added_by":     r.get("user_id"),
-                    "created_at":   _now_iso(),
-                    "updated_at":   _now_iso(),
-                }
-                await db.school_inquiries.insert_one(new_inquiry)
-                inquiry_id = new_inquiry["id"]
-        except Exception:
-            # Never let a CRM sync failure block the field log.
-            inquiry_id = None
-    visit["school_inquiry_id"] = inquiry_id
+    visit["school_inquiry_id"] = await _sync_visit_to_school_crm(
+        visit, r, user, report_id, visit["id"], existing_inquiry_id=None
+    )
 
     await db.field_reports.update_one(
         {"id": report_id},
@@ -305,40 +386,14 @@ async def edit_visit(report_id: str, visit_id: str, payload: SchoolVisitIn, user
     updated_fields["id"]                = existing.get("id")
     updated_fields["at"]                = existing.get("at")
     updated_fields["meeting"]           = existing.get("meeting")
-    updated_fields["school_inquiry_id"] = existing.get("school_inquiry_id")
-
-    if (updated_fields.get("lead_interested") or "").lower() == "yes" and not existing.get("school_inquiry_id"):
-        try:
-            first_contact = (updated_fields.get("contacts") or [{}])[0]
-            new_inquiry = {
-                "id":            str(uuid.uuid4()),
-                "school_name":   updated_fields["school_name"],
-                "contact_name":  first_contact.get("name") or "",
-                "phone":         first_contact.get("phone") or "",
-                "email":         first_contact.get("email") or "",
-                "location":      updated_fields.get("location_label") or updated_fields.get("city") or "",
-                "address":       updated_fields.get("location_label") or "",
-                "board":         updated_fields.get("board") or "",
-                "status":        "new",
-                "meeting_type":  updated_fields.get("followup_mode") or "offline",
-                "school_contacts": [c for c in (updated_fields.get("contacts") or []) if c.get("name")],
-                "selected_offerings": list(updated_fields.get("products_interested") or []),
-                "programs_interested": list(updated_fields.get("products_interested") or []),
-                "book_samples_given": updated_fields.get("book_samples_given") or "",
-                "book_samples_qty": updated_fields.get("book_samples_qty"),
-                "source":        "field_visit",
-                "field_report_id": report_id,
-                "field_visit_id": visit_id,
-                "assigned_to":   r.get("user_id"),
-                "assigned_to_name": r.get("user_name"),
-                "added_by":      r.get("user_id"),
-                "created_at":    _now_iso(),
-                "updated_at":    _now_iso(),
-            }
-            await db.school_inquiries.insert_one(new_inquiry)
-            updated_fields["school_inquiry_id"] = new_inquiry["id"]
-        except Exception:
-            pass
+    updated_fields["school_inquiry_id"] = await _sync_visit_to_school_crm(
+        updated_fields,
+        r,
+        user,
+        report_id,
+        visit_id,
+        existing_inquiry_id=existing.get("school_inquiry_id"),
+    )
 
     visits[idx] = updated_fields
     await db.field_reports.update_one(
