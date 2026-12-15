@@ -287,7 +287,7 @@ const LandingPage = () => {
                 Become an OLL Edupreneur — Build Your Own Education Business
               </h3>
               <p className="text-xs md:text-sm text-blue-100/85 max-w-2xl">
-                For ICT teachers, HODs &amp; school-connected professionals. Bring Future Skills (ICT, Coding, AI &amp; Robotics) to schools with OLL&apos;s ready ecosystem — transparent ₹275/₹690 &amp; ₹300/₹790 model, 12-module Academy &amp; Partner CRM.
+                For ICT teachers, HODs &amp; school-connected professionals. Bring Future Skills (ICT, Coding, AI &amp; Robotics) to schools with OLL&apos;s ready ecosystem, 12-module Academy &amp; Partner CRM.
               </p>
             </div>
             <button

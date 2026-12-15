@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import { AlertTriangle, Calendar as CalendarIcon, Clock, X, Loader2 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
@@ -85,6 +86,8 @@ const getBanner = (signal) => fetchClient.get(`${API}/site-banner`, {
 });
 
 export default function MaintenanceBanner() {
+  const { pathname } = useLocation();
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
   const [banner, setBanner] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [dismissedAt, setDismissedAt] = useState(() => {
@@ -92,6 +95,7 @@ export default function MaintenanceBanner() {
   });
 
   useEffect(() => {
+    if (!isAdminRoute) return undefined;
     let request;
     const refresh = async () => {
       request?.abort();
@@ -130,8 +134,9 @@ export default function MaintenanceBanner() {
       document.removeEventListener('visibilitychange', onFocus);
       window.removeEventListener('site-banner-updated', onUpdated);
     };
-  }, []);
+  }, [isAdminRoute]);
 
+  if (!isAdminRoute) return null;
   if (!isBannerCurrentlyActive(banner, nowMs)) return null;
   if (banner.updated_at && dismissedAt === banner.updated_at) return null;
 

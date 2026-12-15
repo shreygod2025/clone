@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowRight, BookOpen, CheckCircle2, Cpu, GraduationCap, ShieldCheck,
-  Users, Briefcase, Clock, Calendar, Award, Sparkles, AlertCircle, Layers
+  ArrowRight, BookOpen, CheckCircle2, Cpu, ShieldCheck,
+  Users, Clock, Award, Sparkles, AlertCircle, Layers, Check
 } from 'lucide-react';
-import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
+import { RbAboutOLL, RB_SHARED_CSS } from '../components/school/RbTrustSections';
+import { RbSkillsCarousel } from '../components/school/RbSkillsCarousel';
+import { FRANCHISE_CSS } from './franchise/franchiseStyles';
+import { OLL_LOGO_COLOR, IMG, HERO_VIDEO } from './franchise/franchiseContent';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
 import { useSeo } from '../hooks/useSeo';
@@ -28,19 +29,18 @@ const WORKSHOP_AGENDA = [
   ['5–12 min', 'The School Opportunity', 'What K–12 schools look for beyond traditional computer lessons.'],
   ['12–22 min', 'OLL & Future Skills', 'ICT, Coding, AI & Robotics — structured grade-wise approach.'],
   ['22–32 min', 'Product Demonstration', 'Live walkthrough of books, practical kits, virtual labs & LMS.'],
-  ['32–42 min', 'Edupreneur Model', 'Transparent procurement vs school pricing & gross difference math.'],
+  ['32–42 min', 'Edupreneur Model', 'Independent partner roles, school pitching & structured ecosystem support.'],
   ['42–50 min', 'Building School Relationships', 'Approaching principals/HODs, first meetings & demonstrations.'],
   ['50–55 min', 'OLL Support & Onboarding', '12-module Academy, starter resources, fulfilment & escalation SLAs.'],
-  ['55–60 min', 'Q&A and Next Step', 'Post-workshop assessment, selection discussion & transparent offer terms.'],
+  ['55–60 min', 'Q&A and Next Step', 'Post-workshop assessment, selection discussion & next steps.'],
 ];
 
 const JOURNEY_STEPS = [
-  { step: '01', title: 'Attract', desc: 'Explore the Playbook & apply online' },
-  { step: '02', title: 'Qualify', desc: 'Screening on school access & readiness' },
+  { step: '01', title: 'Attract', desc: 'Explore the opportunity & apply online for the launch workshop' },
+  { step: '02', title: 'Qualify', desc: 'OLL screening on school network & readiness' },
   { step: '03', title: 'Orient (₹9)', desc: '60-min practical Edupreneur Launch Workshop' },
   { step: '04', title: 'Select', desc: 'Post-webinar assessment & personal discussion' },
-  { step: '05', title: 'Convert', desc: 'Agreement & ₹5,000 onboarding fee' },
-  { step: '06', title: 'Activate', desc: '12-module Academy + certification -> Partner CRM access' },
+  { step: '05', title: 'Activate', desc: 'Onboarding, 12-module Academy & Partner CRM access' },
 ];
 
 const ACADEMY_MODULES = [
@@ -84,6 +84,28 @@ const INITIAL_FORM = {
   consent_terms: true,
 };
 
+const Pixels = () => (
+  <div className="fr-pixels" aria-hidden>
+    {[[2, 8, 28], [6, 3, 18], [10, 12, 14], [88, 6, 26], [93, 14, 16], [84, 20, 12], [4, 86, 22], [95, 80, 20], [90, 90, 14]].map(([x, y, s], i) => (
+      <span key={i} style={{ left: `${x}%`, top: `${y}%`, width: s, height: s, background: i % 3 === 1 ? '#1D4ED8' : '#E11D2E' }} />
+    ))}
+  </div>
+);
+
+const EdNav = ({ onApply }) => (
+  <div className="fr-nav-wrap">
+    <nav className="fr-nav" data-testid="edupreneur-nav">
+      <Link to="/" aria-label="OLL home"><img src={OLL_LOGO_COLOR} alt="OLL" style={{ height: 34 }} /></Link>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <span className="fr-nav-invest">Launch Workshop: <b>₹9 Only</b></span>
+        <button type="button" className="fr-cta sm" onClick={onApply} data-testid="edupreneur-nav-apply-btn">
+          Apply Now for Workshop <ArrowRight size={16} />
+        </button>
+      </div>
+    </nav>
+  </div>
+);
+
 export default function EdupreneurLandingPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -92,10 +114,12 @@ export default function EdupreneurLandingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState(null);
   const [config, setConfig] = useState({ seminar_fee: 9, onboarding_fee: 5000 });
+  const [activeTab, setActiveTab] = useState('workshop');
+  const [showSticky, setShowSticky] = useState(false);
 
   useSeo({
     title: 'Become an OLL Edupreneur | Build Your Own Education Business',
-    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Join our ₹9 Edupreneur Launch Workshop.',
+    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Apply now for our ₹9 Edupreneur Launch Workshop.',
     canonical: 'https://oll.co/edupreneur',
   });
 
@@ -105,7 +129,16 @@ export default function EdupreneurLandingPage() {
     }).catch(() => {});
   }, []);
 
-  const scrollToApply = () => applyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  useEffect(() => {
+    let formVisible = false;
+    const update = () => setShowSticky(window.scrollY > 500 && !formVisible);
+    const io = new IntersectionObserver(([e]) => { formVisible = e.isIntersecting; update(); }, { threshold: 0.05 });
+    if (applyRef.current) io.observe(applyRef.current);
+    window.addEventListener('scroll', update, { passive: true });
+    return () => { io.disconnect(); window.removeEventListener('scroll', update); };
+  }, []);
+
+  const scrollToApply = () => applyRef.current?.querySelector('.fr-form-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -130,7 +163,7 @@ export default function EdupreneurLandingPage() {
       };
       const res = await fetchClient.post(`${API}/edupreneur-crm/public/apply`, payload);
       setSubmittedResult(res.data);
-      toast.success(res.data?.duplicate ? 'Application found — ready for ₹9 workshop booking!' : 'Application submitted! Check WhatsApp & proceed to workshop booking.');
+      toast.success(res.data?.duplicate ? `Application found — ready for ₹${config.seminar_fee || 9} workshop booking!` : 'Application submitted! Check WhatsApp & proceed to workshop booking.');
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to submit application');
     } finally {
@@ -138,381 +171,318 @@ export default function EdupreneurLandingPage() {
     }
   };
 
+  const workshopFee = config.seminar_fee || 9;
+
   return (
-    <div className="min-h-screen bg-white text-slate-900 flex flex-col">
-      <Navbar variant="pill" />
+    <div className="fr-page">
+      <style>{RB_SHARED_CSS + FRANCHISE_CSS}</style>
+      <EdNav onApply={scrollToApply} />
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-[#0A1F44] via-[#132E5E] to-[#1E3A5F] text-white py-16 md:py-24 px-4">
-        <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-[#D63031]/20 blur-3xl pointer-events-none" />
-        <div className="max-w-6xl mx-auto grid md:grid-cols-12 gap-10 items-center relative z-10">
-          <div className="md:col-span-7 space-y-5">
-            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/20 text-xs font-bold tracking-widest uppercase text-amber-300">
-              <Sparkles className="w-3.5 h-3.5" /> OLL Edupreneur Network
-            </span>
-            <h1 className="text-3xl sm:text-5xl font-extrabold leading-tight tracking-tight" style={{ fontFamily: 'Manrope, sans-serif' }}>
-              Become an Edupreneur. <br />
-              <span className="text-red-400">Build Your Own Education Business</span> with OLL.
-            </h1>
-            <p className="text-base sm:text-lg text-blue-100/90 leading-relaxed max-w-2xl">
-              Turn your passion for education, professional experience, and school connections into an independent business opportunity. <strong>You bring the ambition and school relationships.</strong> OLL brings the Future Skills programme, curriculum, books, kits, technology, training, and operational support.
-            </p>
-            <div className="bg-white/10 border border-white/15 rounded-xl p-4 text-xs sm:text-sm text-blue-100/90 flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
-              <span>
-                <strong>Transparent Independent Business Model:</strong> Not a salaried vacancy. There are no guaranteed earnings, no guaranteed school orders, and non-exclusive territory by default. Full terms are governed by a written Edupreneur Agreement.
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Button onClick={scrollToApply} size="lg" className="bg-[#D63031] hover:bg-[#b52828] text-white font-bold px-7 rounded-full shadow-lg" data-testid="edupreneur-hero-apply-btn">
-                Apply &amp; Book ₹{config.seminar_fee || 9} Workshop <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-              <a href="#commercial-model" className="inline-flex items-center px-6 py-3 rounded-full border border-white/30 text-white font-semibold hover:bg-white/10 transition text-sm">
-                View Commercial Model
-              </a>
-            </div>
-          </div>
-
-          <div className="md:col-span-5">
-            <div className="bg-white text-slate-900 rounded-2xl p-6 shadow-2xl border border-slate-100 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#D63031]">Next Step</p>
-                  <h3 className="text-lg font-bold text-[#0A1F44]">₹{config.seminar_fee || 9} Edupreneur Launch Workshop</h3>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">60 Mins Live</span>
-              </div>
-              <p className="text-sm text-slate-600">
-                A practical workshop on <em>How to Start Your Own Education Business</em> — covering school Future Skills demand, live books + robotics kits demo, pricing math, and the 12-module Academy.
-              </p>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="font-bold text-[#1E3A5F]">Grades 1–5 Gross Diff.</div>
-                  <div className="text-lg font-extrabold text-emerald-600 mt-0.5">₹415 / student</div>
-                  <div className="text-slate-500">₹275 OLL → ₹690 suggested</div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="font-bold text-[#1E3A5F]">Grades 6–8 Gross Diff.</div>
-                  <div className="text-lg font-extrabold text-emerald-600 mt-0.5">₹490 / student</div>
-                  <div className="text-slate-500">₹300 OLL → ₹790 suggested</div>
-                </div>
-              </div>
-              <Button onClick={scrollToApply} className="w-full bg-[#1E3A5F] hover:bg-[#152942] text-white font-semibold" data-testid="edupreneur-card-apply-btn">
-                Submit Application for Shortlisting <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 6-Stage Journey */}
-      <section className="py-14 px-4 bg-slate-50 border-b border-slate-200">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-10">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#D63031]">Your Journey at a Glance</p>
-            <h2 className="text-2xl md:text-3xl font-bold text-[#0A1F44] mt-1">From Application to School-Ready Partner</h2>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-            {JOURNEY_STEPS.map((j) => (
-              <div key={j.step} className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                <div className="text-xs font-extrabold text-[#D63031] tracking-wider">{j.step}</div>
-                <div className="font-bold text-[#0A1F44] mt-1">{j.title}</div>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{j.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Who Should Apply + School Employee Disclosure */}
-      <section className="py-16 px-4 max-w-6xl mx-auto">
-        <div className="text-center mb-10">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#D63031]">Who We Want to Attract</p>
-          <h2 className="text-2xl md:text-3xl font-bold text-[#0A1F44] mt-1">Built for Educators &amp; School-Connected Professionals</h2>
-        </div>
-        <div className="grid md:grid-cols-3 gap-5">
-          {AUDIENCE_LIST.map((item) => (
-            <div key={item.role} className="rounded-2xl border border-slate-200 p-5 bg-white hover:shadow-md transition">
-              <div className="flex items-center gap-2 text-[#1E3A5F] font-bold text-base">
-                <Users className="w-5 h-5 text-[#D63031] shrink-0" />
-                {item.role}
-              </div>
-              <p className="text-xs font-semibold text-indigo-700 mt-2">Motivation: {item.motivation}</p>
-              <p className="text-sm text-slate-600 mt-2">{item.angle}</p>
-            </div>
-          ))}
-        </div>
-        <div className="mt-6 rounded-xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-3 text-sm text-amber-900">
-          <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+      {/* HERO */}
+      <section className="fr-hero" data-testid="edupreneur-hero">
+        <Pixels />
+        <div className="fr-hero-grid">
           <div>
-            <strong>Important for Current School Employees:</strong> Applicants currently employed by schools must verify their employment terms and obtain any required permission before engaging in outside commercial activity. Confidential school information must never be misused.
+            <div className="fr-pill"><span className="fr-dot" /> OLL Edupreneur</div>
+            <h1 className="fr-hero-h1" data-testid="edupreneur-hero-title">
+              Build Your Own <em>Education</em> Business
+            </h1>
+            <p className="fr-hero-tag">with OLL Future Skills</p>
+            <div className="fr-need">
+              <div className="fr-need-k">The Promise</div>
+              <p className="fr-need-copy">
+                You bring the ambition and school relationships. OLL brings the Future Skills programme, books, robotics kits, virtual labs, LMS, training &amp; operational support.
+              </p>
+            </div>
           </div>
+
+          <div className="fr-hero-actions">
+            <button type="button" className="fr-cta" onClick={scrollToApply} data-testid="edupreneur-hero-apply-btn">
+              Apply Now for Workshop <ArrowRight size={18} />
+            </button>
+            <div className="fr-invest">
+              <span>Launch Workshop</span>
+              <b>₹{workshopFee} Only</b>
+            </div>
+          </div>
+
+          <div className="fr-hero-art">
+            <div className="fr-hero-photo">
+              <video
+                src={HERO_VIDEO}
+                poster={IMG.buildKid}
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="metadata"
+                aria-label="Students learning Future Skills with OLL"
+              />
+            </div>
+            <div className="fr-hero-chips">
+              <span><Cpu size={16} /> ICT &amp; Digital Literacy</span>
+              <span><BookOpen size={16} /> Coding &amp; Logic</span>
+              <span><Sparkles size={16} /> Artificial Intelligence</span>
+              <span><Layers size={16} /> Hands-On Robotics</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="fr-hero-copy">
+          <ShieldCheck size={16} style={{ display: 'inline', verticalAlign: '-3px', marginRight: 8, color: '#93C5FD' }} />
+          <strong>Transparent Independent Business Partner Model:</strong> Not a salaried vacancy. There are no guaranteed earnings, no guaranteed school orders, and non-exclusive territory by default. Full terms are governed by a written Edupreneur Agreement.
         </div>
       </section>
 
-      {/* Future Skills 4-in-1 Programme */}
-      <section className="py-14 px-4 bg-[#0A1F44] text-white">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-10">
-            <p className="text-xs font-bold uppercase tracking-widest text-red-400">The Ready-Made Ecosystem</p>
-            <h2 className="text-2xl md:text-3xl font-bold mt-1">OLL Future Skills: 4-in-1 School Programme</h2>
-            <p className="text-sm text-blue-100/80 mt-2 max-w-2xl mx-auto">
-              Every partner gets complete product backing: Curriculum, Printed Books, Practical Robotics Kits, Virtual Labs, LMS Access &amp; Fulfilment.
-            </p>
+      {/* FUTURE SKILLS CAROUSEL */}
+      <div className="fr-themed">
+        <RbSkillsCarousel
+          testid="franchise-skills"
+          bg="#071345"
+          eyebrowBelow
+          eyebrow="what your schools will teach"
+          title={<>4-in-1 <span style={{ color: '#FCA5A5' }}>Future Skills</span> Ecosystem.</>}
+          subtitle="Curriculum, printed books, robotics practical kits, virtual labs, and LMS — ready for K–12 CBSE, ICSE & State schools."
+        />
+      </div>
+
+      {/* WHO WE WANT TO ATTRACT */}
+      <section className="fr-sec" data-testid="edupreneur-audience">
+        <Pixels />
+        <div className="fr-wrap">
+          <div className="fr-head">
+            <span className="fr-tickbar" />
+            <h2 className="fr-h2">Who Can Become an <em>Edupreneur?</em></h2>
+            <p className="fr-sub">Designed for educators, coordinators, academic consultants, and school book professionals who understand schools and want to build an independent education business.</p>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {[
-              { icon: Cpu, title: 'ICT & Digital Literacy', desc: 'Grade-wise practical computing foundations mapped to NEP 2020 & CBSE/ICSE needs.' },
-              { icon: BookOpen, title: 'Coding & Logic', desc: 'Hands-on programming projects integrated with textbooks & virtual sandboxes.' },
-              { icon: Sparkles, title: 'Artificial Intelligence', desc: 'Practical AI concepts, age-appropriate activities & CBSE Skill alignment.' },
-              { icon: Layers, title: 'Hands-On Robotics', desc: 'Classroom kits, sensors, demo hardware & LMS teacher delivery resources.' },
-            ].map((pillar) => (
-              <div key={pillar.title} className="bg-white/10 border border-white/15 rounded-2xl p-5">
-                <pillar.icon className="w-7 h-7 text-red-400 mb-3" />
-                <h3 className="font-bold text-lg">{pillar.title}</h3>
-                <p className="text-sm text-blue-100/85 mt-1">{pillar.desc}</p>
+          <div className="fr-grid">
+            {AUDIENCE_LIST.map((item, i) => (
+              <div key={item.role} className={`fr-card ${i % 2 === 1 ? 'red' : ''}`}>
+                <span className="fr-num">{String(i + 1).padStart(2, '0')}</span>
+                <div className="fr-icon"><Users size={22} /></div>
+                <h3 className="fr-card-t">{item.role}</h3>
+                <p className="fr-card-s" style={{ color: '#93C5FD', fontWeight: 700 }}>{item.motivation}</p>
+                <p className="fr-card-s">{item.angle}</p>
               </div>
             ))}
           </div>
+          <div className="fr-strip">
+            <AlertCircle size={20} style={{ color: '#F87171', flexShrink: 0 }} />
+            <span>
+              Current school employees must verify employment terms &amp; obtain required permissions. <em>Never use confidential school information improperly.</em>
+            </span>
+          </div>
         </div>
       </section>
 
-      {/* Commercial Model Table */}
-      <section id="commercial-model" className="py-16 px-4 max-w-6xl mx-auto">
-        <div className="text-center mb-10">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#D63031]">Transparent Pricing</p>
-          <h2 className="text-2xl md:text-3xl font-bold text-[#0A1F44] mt-1">Commercial Model &amp; Illustrative School Examples</h2>
-        </div>
-
-        <div className="grid md:grid-cols-2 gap-6">
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-            <div className="bg-[#0A1F44] text-white px-5 py-3 font-bold text-sm">Current Working Price Model (Per Student)</div>
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="p-3 text-left">Segment</th>
-                  <th className="p-3 text-left">OLL Price</th>
-                  <th className="p-3 text-left">Suggested School</th>
-                  <th className="p-3 text-left">Gross Diff.</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                <tr>
-                  <td className="p-3 font-semibold text-[#0A1F44]">Primary (Grades 1–5)</td>
-                  <td className="p-3">₹275</td>
-                  <td className="p-3">₹690</td>
-                  <td className="p-3 font-bold text-emerald-700">₹415</td>
-                </tr>
-                <tr>
-                  <td className="p-3 font-semibold text-[#0A1F44]">Secondary (Grades 6–8)</td>
-                  <td className="p-3">₹300</td>
-                  <td className="p-3">₹790</td>
-                  <td className="p-3 font-bold text-emerald-700">₹490</td>
-                </tr>
-              </tbody>
-            </table>
+      {/* 5-STAGE JOURNEY */}
+      <section className="fr-sec alt" data-testid="edupreneur-journey">
+        <Pixels />
+        <div className="fr-wrap">
+          <div className="fr-head center">
+            <span className="fr-tickbar" />
+            <h2 className="fr-h2">Your Journey from <em>Workshop to Partner</em></h2>
+            <p className="fr-sub">A clear, merit-based 5-stage process from application and the ₹{workshopFee} orientation workshop to Partner CRM activation.</p>
           </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-            <div className="bg-[#1E3A5F] text-white px-5 py-3 font-bold text-sm">Illustrative School Examples</div>
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="p-3 text-left">School Size</th>
-                  <th className="p-3 text-left">Calculation</th>
-                  <th className="p-3 text-left">Gross Difference</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                <tr>
-                  <td className="p-3 font-semibold">400 Primary students</td>
-                  <td className="p-3 text-slate-600">400 × ₹415</td>
-                  <td className="p-3 font-bold text-emerald-700">₹1,66,000</td>
-                </tr>
-                <tr>
-                  <td className="p-3 font-semibold">400 Secondary students</td>
-                  <td className="p-3 text-slate-600">400 × ₹490</td>
-                  <td className="p-3 font-bold text-emerald-700">₹1,96,000</td>
-                </tr>
-                <tr>
-                  <td className="p-3 font-semibold">200 Primary + 200 Sec.</td>
-                  <td className="p-3 text-slate-600">(200×415) + (200×490)</td>
-                  <td className="p-3 font-bold text-emerald-700">₹1,81,000</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="mt-5 bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs sm:text-sm text-slate-700">
-          <strong>Mandatory Commercial Explanation:</strong> These figures show the gross difference between the suggested school selling price and OLL&apos;s Edupreneur procurement price. They are <strong>not guaranteed profit or take-home income</strong>. Actual earnings depend on final agreed school pricing, confirmed and collected student quantities, GST/taxes, shipping/delivery, travel, discounts, returns, local expenses, and your signed Edupreneur Agreement.
+          <ol className="fr-steps">
+            {JOURNEY_STEPS.map((j, i) => (
+              <li key={j.step} className={i % 2 === 1 ? 'red' : ''}>
+                <div className="fr-step-n">{j.step}</div>
+                <h3>{j.title}</h3>
+                <p>{j.desc}</p>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 
-      {/* ₹9 Workshop Agenda & 12 Academy Modules */}
-      <section className="py-14 px-4 bg-slate-50 border-y border-slate-200">
-        <div className="max-w-6xl mx-auto grid lg:grid-cols-2 gap-8">
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex items-center gap-2 text-[#D63031] font-bold text-xs uppercase tracking-widest">
-              <Clock className="w-4 h-4" /> 60-Minute Practical Session
-            </div>
-            <h3 className="text-xl font-bold text-[#0A1F44] mt-1 mb-4">What You&apos;ll Cover in the ₹{config.seminar_fee || 9} Launch Workshop</h3>
-            <div className="space-y-2.5">
-              {WORKSHOP_AGENDA.map(([time, title, desc]) => (
-                <div key={time} className="flex gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <span className="text-xs font-bold text-[#1E3A5F] w-20 shrink-0">{time}</span>
-                  <div>
-                    <div className="text-sm font-semibold text-slate-900">{title}</div>
-                    <div className="text-xs text-slate-600">{desc}</div>
-                  </div>
+      {/* WORKSHOP AGENDA & 12-MODULE ACADEMY TABS */}
+      <section className="fr-sec" data-testid="edupreneur-workshop-academy">
+        <Pixels />
+        <div className="fr-wrap">
+          <div className="fr-head">
+            <span className="fr-tickbar" />
+            <h2 className="fr-h2">Workshop &amp; <em>Edupreneur Academy</em></h2>
+            <p className="fr-sub">Explore the 60-minute practical Launch Workshop and the 12 self-paced modules awaiting selected Edupreneurs.</p>
+          </div>
+
+          <div className="fr-tabs">
+            <button type="button" className={`fr-tab ${activeTab === 'workshop' ? 'on' : ''}`} onClick={() => setActiveTab('workshop')}>
+              <span className="fr-tab-n">01</span> ₹{workshopFee} Launch Workshop Agenda
+            </button>
+            <button type="button" className={`fr-tab ${activeTab === 'academy' ? 'on' : ''}`} onClick={() => setActiveTab('academy')}>
+              <span className="fr-tab-n">02</span> 12-Module Self-Paced Academy
+            </button>
+          </div>
+
+          {activeTab === 'workshop' ? (
+            <div className="fr-tabpanel">
+              <div className="fr-icon big"><Clock size={30} /></div>
+              <div style={{ flex: 1 }}>
+                <div className="fr-panel-t">60-Minute Launch Workshop</div>
+                <p className="fr-panel-s">Practical peer-to-peer session on starting an education business with Future Skills — even if you apply independently.</p>
+                <div className="fr-items">
+                  {WORKSHOP_AGENDA.map(([time, title, desc]) => (
+                    <span key={time}>
+                      <Check size={16} strokeWidth={3} />
+                      <span><strong style={{ color: '#fff' }}>{time} · {title}:</strong> {desc}</span>
+                    </span>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex items-center gap-2 text-[#1E3A5F] font-bold text-xs uppercase tracking-widest">
-              <Award className="w-4 h-4" /> OLL Edupreneur Academy
-            </div>
-            <h3 className="text-xl font-bold text-[#0A1F44] mt-1 mb-2">12 Self-Paced Onboarding &amp; Sales Modules</h3>
-            <p className="text-xs text-slate-600 mb-4">
-              Selected partners completing onboarding (₹{config.onboarding_fee || 5000}) get immediate Academy login + Partner CRM activation upon finishing modules &amp; certification (&gt;=80% score).
-            </p>
-            <div className="grid sm:grid-cols-2 gap-2">
-              {ACADEMY_MODULES.map((m) => (
-                <div key={m} className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-50/50 border border-indigo-100 text-xs font-medium text-slate-800">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>{m}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Application Form */}
-      <section ref={applyRef} id="apply" className="py-16 px-4 max-w-4xl mx-auto w-full">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xl p-6 md:p-10">
-          <div className="text-center mb-8">
-            <span className="text-xs font-bold uppercase tracking-widest text-[#D63031]">Step 1 — Application &amp; Screening</span>
-            <h2 className="text-2xl md:text-3xl font-bold text-[#0A1F44] mt-1">Apply to Become an OLL Edupreneur</h2>
-            <p className="text-sm text-slate-600 mt-1">Share your school network &amp; background. Shortlisted candidates are invited directly to the ₹{config.seminar_fee || 9} Launch Workshop.</p>
-          </div>
-
-          {submittedResult ? (
-            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center space-y-4" data-testid="edupreneur-apply-success">
-              <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-              <h3 className="text-xl font-bold text-emerald-900">
-                {submittedResult.duplicate ? 'Your Application is Already Recorded!' : 'Application Received Successfully!'}
-              </h3>
-              <p className="text-sm text-emerald-800 max-w-lg mx-auto">
-                Thank you for applying! We&apos;ve sent a welcome message on WhatsApp with details. You can reserve your spot in the next <strong>₹{submittedResult.seminar_fee || 9} OLL Edupreneur Launch Workshop</strong> right now.
-              </p>
-              <div className="flex flex-wrap justify-center gap-3 pt-2">
-                <Button
-                  onClick={() => navigate(`/edupreneur/pay/seminar/${submittedResult.seminar_payment_token}`)}
-                  className="bg-[#D63031] hover:bg-[#b52828] text-white font-bold px-6"
-                  data-testid="proceed-seminar-pay-btn"
-                >
-                  Book ₹{submittedResult.seminar_fee || 9} Workshop Seat Now <ArrowRight className="w-4 h-4 ml-2" />
-                </Button>
-                <Button variant="outline" onClick={() => setSubmittedResult(null)}>Submit Another</Button>
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-5" data-testid="edupreneur-apply-form">
-              <div className="grid md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name *</label>
-                  <Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Rajesh Sharma" data-testid="edu-input-name" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile Number (10 digits) *</label>
-                  <Input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="e.g. 9876543210" data-testid="edu-input-phone" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Number (if different)</label>
-                  <Input value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="Same as mobile if blank" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
-                  <Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" data-testid="edu-input-email" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">City / Territory *</label>
-                  <Input required value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="e.g. Pune" data-testid="edu-input-city" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">State</label>
-                  <Input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} placeholder="e.g. Maharashtra" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Profile Category</label>
-                  <select
-                    value={form.applicant_category}
-                    onChange={(e) => setForm({ ...form, applicant_category: e.target.value, profession: e.target.value })}
-                    className="w-full h-10 rounded-md border border-slate-200 px-3 text-sm bg-white"
-                  >
-                    {AUDIENCE_LIST.map((a) => <option key={a.role} value={a.role}>{a.role}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Current Role &amp; Organisation</label>
-                  <Input value={form.organisation} onChange={(e) => setForm({ ...form, organisation: e.target.value })} placeholder="School / Distributor / Company name" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Approx. Schools Connected</label>
-                  <Input value={form.schools_connected} onChange={(e) => setForm({ ...form, schools_connected: e.target.value })} placeholder="e.g. 15 schools in Pune East" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Decision-Makers Accessible</label>
-                  <Input value={form.decision_makers_accessible} onChange={(e) => setForm({ ...form, decision_makers_accessible: e.target.value })} placeholder="Principals, Trustees, HODs, Purchase..." />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Boards / Portfolio</label>
-                  <Input value={form.school_boards} onChange={(e) => setForm({ ...form, school_boards: e.target.value })} placeholder="CBSE, ICSE, State" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Weekly Availability</label>
-                  <Input value={form.weekly_availability} onChange={(e) => setForm({ ...form, weekly_availability: e.target.value })} placeholder="e.g. 10-15 hours/week" />
+            <div className="fr-tabpanel red">
+              <div className="fr-icon big"><Award size={30} /></div>
+              <div style={{ flex: 1 }}>
+                <div className="fr-panel-t">12 Self-Paced Training Modules</div>
+                <p className="fr-panel-s">Selected partners complete video lessons, product demo walkthroughs, and certification (&gt;=80%) before school-facing Partner CRM activation.</p>
+                <div className="fr-items">
+                  {ACADEMY_MODULES.map((m) => (
+                    <span key={m}>
+                      <Check size={16} strokeWidth={3} />
+                      <span>{m}</span>
+                    </span>
+                  ))}
                 </div>
               </div>
-
-              <div className="grid sm:grid-cols-2 gap-3 pt-2 text-xs text-slate-700 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.willing_to_visit_schools} onChange={(e) => setForm({ ...form, willing_to_visit_schools: e.target.checked })} />
-                  Willing to conduct in-person school visits &amp; product demos
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.investment_readiness} onChange={(e) => setForm({ ...form, investment_readiness: e.target.checked })} />
-                  Ready for ₹{config.onboarding_fee || 5000} onboarding step if selected
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.currently_school_employed} onChange={(e) => setForm({ ...form, currently_school_employed: e.target.checked })} />
-                  Currently employed by a school (will verify permission if required)
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.consent_whatsapp} onChange={(e) => setForm({ ...form, consent_whatsapp: e.target.checked })} />
-                  Consent to receive workshop &amp; onboarding updates on WhatsApp
-                </label>
-              </div>
-
-              <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
-                <input type="checkbox" checked={form.consent_terms} onChange={(e) => setForm({ ...form, consent_terms: e.target.checked })} className="mt-0.5" />
-                <span>
-                  I understand that the OLL Edupreneur opportunity is an independent, commission/margin-based business partnership (not employment) with no guaranteed earnings or school orders, governed by a written agreement.
-                </span>
-              </label>
-
-              <Button type="submit" disabled={submitting} size="lg" className="w-full bg-[#D63031] hover:bg-[#b52828] text-white font-bold text-base" data-testid="edupreneur-submit-btn">
-                {submitting ? 'Submitting...' : `Apply Now & Proceed to ₹${config.seminar_fee || 9} Launch Workshop`}
-              </Button>
-            </form>
+            </div>
           )}
         </div>
       </section>
 
+      {/* ABOUT OLL (RE-SKINNED TO FRANCHISE THEME) */}
+      <div className="fr-themed"><RbAboutOLL /></div>
+
+      {/* FINAL APPLICATION FORM SECTION */}
+      <section className="fr-sec alt" ref={applyRef} id="apply" data-testid="edupreneur-apply">
+        <Pixels />
+        <div className="fr-wrap fr-final">
+          <div>
+            <div className="fr-head">
+              <span className="fr-tickbar" />
+              <h2 className="fr-h2">Apply Now for the <em>₹{workshopFee} Workshop</em></h2>
+              <p className="fr-sub">
+                Ready to explore building your own education venture with OLL? Share your background and school connections below to reserve your seat in the ₹{workshopFee} OLL Edupreneur Launch Workshop.
+              </p>
+            </div>
+            <ul className="fr-ticks">
+              <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>60-minute practical workshop walkthrough with product &amp; LMS demo</li>
+              <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>12-module self-paced Academy &amp; dedicated Partner CRM on activation</li>
+              <li><span className="fr-tick"><Check size={12} strokeWidth={3.5} /></span>Complete OLL backend fulfilment: books, kits, labs &amp; training support</li>
+            </ul>
+            <div className="fr-photo-frame fr-final-kid"><img src={IMG.thanksKid} alt="Future skills student" loading="lazy" /></div>
+          </div>
+
+          <div className="fr-form-card">
+            {submittedResult ? (
+              <div className="text-center space-y-4 py-6" data-testid="edupreneur-apply-success">
+                <CheckCircle2 className="w-14 h-14 text-emerald-600 mx-auto" />
+                <h3 className="text-2xl font-bold text-[#0A1A5C]">
+                  {submittedResult.duplicate ? 'Your Application is Already Recorded!' : 'Application Received!'}
+                </h3>
+                <p className="text-sm text-slate-600">
+                  We&apos;ve sent a welcome message on WhatsApp. Complete your <strong>₹{submittedResult.seminar_fee || workshopFee} Launch Workshop</strong> seat booking right now:
+                </p>
+                <div className="flex flex-wrap justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/edupreneur/pay/seminar/${submittedResult.seminar_payment_token}`)}
+                    className="fr-cta"
+                    data-testid="proceed-seminar-pay-btn"
+                  >
+                    Pay ₹{submittedResult.seminar_fee || workshopFee} &amp; Book Seat <ArrowRight size={16} />
+                  </button>
+                  <button type="button" onClick={() => setSubmittedResult(null)} className="fr-ghost dark sm">
+                    Submit Another
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-4" data-testid="edupreneur-apply-form">
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-widest text-[#E11D2E]">Step 1 · Workshop Application</span>
+                  <h3 className="text-xl font-extrabold text-[#0A1A5C] mt-0.5">Apply for ₹{workshopFee} Launch Workshop</h3>
+                </div>
+                <div className="fr-form-grid">
+                  <label className="fr-field">
+                    Full Name *
+                    <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Rajesh Sharma" data-testid="edu-input-name" />
+                  </label>
+                  <label className="fr-field">
+                    Mobile Number (10 digits) *
+                    <input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="9876543210" data-testid="edu-input-phone" />
+                  </label>
+                  <label className="fr-field">
+                    Email Address
+                    <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" data-testid="edu-input-email" />
+                  </label>
+                  <label className="fr-field">
+                    City / Territory *
+                    <input required value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="e.g. Pune" data-testid="edu-input-city" />
+                  </label>
+                  <label className="fr-field">
+                    Profile Category
+                    <select
+                      value={form.applicant_category}
+                      onChange={(e) => setForm({ ...form, applicant_category: e.target.value, profession: e.target.value })}
+                      className="fr-select"
+                    >
+                      {AUDIENCE_LIST.map((a) => <option key={a.role} value={a.role}>{a.role}</option>)}
+                    </select>
+                  </label>
+                  <label className="fr-field">
+                    Current Role / Organisation
+                    <input value={form.organisation} onChange={(e) => setForm({ ...form, organisation: e.target.value })} placeholder="School / Distributor / Company" />
+                  </label>
+                  <label className="fr-field">
+                    Schools Connected (Approx.)
+                    <input value={form.schools_connected} onChange={(e) => setForm({ ...form, schools_connected: e.target.value })} placeholder="e.g. 15 schools" />
+                  </label>
+                  <label className="fr-field">
+                    Decision-Makers Accessible
+                    <input value={form.decision_makers_accessible} onChange={(e) => setForm({ ...form, decision_makers_accessible: e.target.value })} placeholder="Principals, Trustees, HODs" />
+                  </label>
+                </div>
+
+                <div className="space-y-2 text-xs text-slate-700 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.willing_to_visit_schools} onChange={(e) => setForm({ ...form, willing_to_visit_schools: e.target.checked })} />
+                    Willing to conduct in-person school visits &amp; demonstrations
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.currently_school_employed} onChange={(e) => setForm({ ...form, currently_school_employed: e.target.checked })} />
+                    Currently employed by a school (will verify permission if required)
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.consent_whatsapp} onChange={(e) => setForm({ ...form, consent_whatsapp: e.target.checked })} />
+                    Consent to receive workshop &amp; onboarding updates on WhatsApp
+                  </label>
+                </div>
+
+                <label className="flex items-start gap-2 text-xs text-slate-600 cursor-pointer">
+                  <input type="checkbox" checked={form.consent_terms} onChange={(e) => setForm({ ...form, consent_terms: e.target.checked })} className="mt-0.5" />
+                  <span>
+                    I understand this is an independent business partnership opportunity (not salaried employment) with no guaranteed earnings or school orders.
+                  </span>
+                </label>
+
+                <button type="submit" disabled={submitting} className="fr-cta w-full justify-center" data-testid="edupreneur-submit-btn">
+                  {submitting ? 'Submitting...' : `Apply Now for ₹${workshopFee} Workshop`} <ArrowRight size={18} />
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
+
       <Footer />
+
+      {/* Sticky mobile CTA matching oll.co/franchise */}
+      <div className={`fr-sticky ${showSticky ? 'on' : ''}`} data-testid="edupreneur-sticky-cta">
+        <div><small>OLL Edupreneur</small><b>₹{workshopFee} Launch Workshop</b></div>
+        <button type="button" className="fr-cta sm" onClick={scrollToApply}>Apply Now <ArrowRight size={14} /></button>
+      </div>
     </div>
   );
 }
