@@ -126,37 +126,69 @@ async def _support_block() -> Dict[str, Any]:
       • /api/support/tickets              → support_tickets (legacy)
       • /api/support/tracking-tickets     → support_tickets where source=tracking_page
 
-    Predicates (identical to the frontend so the two numbers can never diverge):
-      new     = status ∈ (open, in_progress) AND !overdue
-      overdue = status ∉ (resolved, closed, on_hold) AND (elapsed - paused) > 24h
-      on_hold = status = on_hold
-      resolved_today = (resolved | closed) AND resolved_at within today IST
+    Predicates (matching AdminSupportUnified tabs so numbers stay aligned):
+      new (active non-overdue) = status ∈ (new, open, in_progress) AND !overdue
+      overdue                  = status ∉ (resolved, closed, on_hold) AND (elapsed - paused) > 24h
+      on_hold                  = status = on_hold
+      open_total               = new + overdue == sum(priority.values())
+      resolved_today           = (resolved | closed) AND resolved_at within today IST
     """
     RESOLVED = ("resolved", "closed")
-    ON_HOLD  = ("on_hold",)
-    NEW_STATUSES = ("open", "in_progress")   # 'new' status is NOT counted as new here
+    ON_HOLD = ("on_hold",)
     now_utc = datetime.now(timezone.utc)
     start_dt, end_dt = _today_utc_bounds()
 
     proj = {"_id": 0, "status": 1, "priority": 1, "created_at": 1,
             "resolved_at": 1, "paused_seconds": 1}
 
-    async def _rows(collection: str, filt: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        # Same 500-row cap as the frontend endpoints — keeps parity.
+    async def _open_and_hold(collection: str, filt: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        q = {"status": {"$nin": list(RESOLVED)}, **(filt or {})}
         try:
-            return await db[collection].find(filt or {}, proj).sort("created_at", -1).to_list(500)
+            return await db[collection].find(q, proj).sort("created_at", -1).to_list(2000)
         except Exception as e:
-            logger.warning("[live-dashboard] load %s failed: %s", collection, e)
+            logger.warning("[live-dashboard] load open %s failed: %s", collection, e)
             return []
 
-    inquiry, support, legacy, tracking = await asyncio.gather(
-        _rows("inquiry_queries"),
-        _rows("support_queries"),
-        _rows("support_tickets", {"$or": [{"source": {"$exists": False}},
-                                           {"source": {"$ne": "tracking_page"}}]}),
-        _rows("support_tickets", {"source": "tracking_page"}),
+    async def _recent_resolved(collection: str, filt: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        q = {"status": {"$in": list(RESOLVED)}, **(filt or {})}
+        try:
+            recent_created, resolved_tod = await asyncio.gather(
+                db[collection].find(q, proj).sort("created_at", -1).to_list(500),
+                db[collection].find(
+                    {**q, "resolved_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()}},
+                    proj,
+                ).to_list(500),
+            )
+            seen_ids = set()
+            merged: List[Dict[str, Any]] = []
+            for doc in recent_created + resolved_tod:
+                key = str(doc.get("created_at") or "") + "|" + str(doc.get("resolved_at") or "")
+                if key not in seen_ids:
+                    seen_ids.add(key)
+                    merged.append(doc)
+            return merged
+        except Exception as e:
+            logger.warning("[live-dashboard] load resolved %s failed: %s", collection, e)
+            return []
+
+    tracking_filt = {"source": "tracking_page"}
+    non_tracking_filt = {"$or": [{"source": {"$exists": False}}, {"source": {"$ne": "tracking_page"}}]}
+
+    (
+        inq_open, sup_open, leg_open, trk_open,
+        inq_res, sup_res, leg_res, trk_res,
+    ) = await asyncio.gather(
+        _open_and_hold("inquiry_queries"),
+        _open_and_hold("support_queries"),
+        _open_and_hold("support_tickets", non_tracking_filt),
+        _open_and_hold("support_tickets", tracking_filt),
+        _recent_resolved("inquiry_queries"),
+        _recent_resolved("support_queries"),
+        _recent_resolved("support_tickets", non_tracking_filt),
+        _recent_resolved("support_tickets", tracking_filt),
     )
-    all_rows: List[Dict[str, Any]] = inquiry + support + legacy + tracking
+    open_rows: List[Dict[str, Any]] = inq_open + sup_open + leg_open + trk_open
+    resolved_rows: List[Dict[str, Any]] = inq_res + sup_res + leg_res + trk_res
 
     def _to_dt(v) -> Optional[datetime]:
         if isinstance(v, datetime):
@@ -180,46 +212,44 @@ async def _support_block() -> Dict[str, Any]:
         paused_hrs = float(row.get("paused_seconds") or 0) / 3600
         return (elapsed_hrs - paused_hrs) > 24
 
-    new_count = overdue_count = on_hold_count = resolved_today = 0
+    new_active = created_today = overdue_count = on_hold_count = resolved_today = 0
     priority = {"urgent": 0, "high": 0, "normal": 0, "low": 0}
-    # Rolling avg resolution time — over ALL resolved rows we can compute, not
-    # just today's. Using a wider window makes the metric stable when only a
-    # handful of tickets are resolved on a given day.
     resolution_durations_hours: List[float] = []
 
-    for r in all_rows:
+    for r in open_rows:
         st = (r.get("status") or "").lower()
         cdt = _to_dt(r.get("created_at"))
-        created_today = bool(cdt and start_dt <= cdt < end_dt)
-        # ── "New today" = any query created in today's IST window,
-        # regardless of status. Matches the Support Center visible count.
-        if created_today:
-            new_count += 1
-
+        if cdt and start_dt <= cdt < end_dt:
+            created_today += 1
         if st in ON_HOLD:
             on_hold_count += 1
             continue
-        if st in RESOLVED:
-            rdt = _to_dt(r.get("resolved_at"))
-            if rdt and cdt and rdt >= cdt:
-                paused_hrs = float(r.get("paused_seconds") or 0) / 3600
-                dur = (rdt - cdt).total_seconds() / 3600 - paused_hrs
-                if dur >= 0:
-                    resolution_durations_hours.append(dur)
-            if rdt and start_dt <= rdt < end_dt:
-                resolved_today += 1
-            continue
-        overdue = _is_overdue(r)
-        if overdue:
+        if _is_overdue(r):
             overdue_count += 1
-        # Priority — for anything still open (not resolved/on_hold)
+        else:
+            new_active += 1
         key = (r.get("priority") or "normal").lower()
-        if key in ("medium", "med"):
+        if key in ("medium", "med", ""):
             key = "normal"
         if key == "critical":
             key = "urgent"
         if key in priority:
             priority[key] += 1
+        else:
+            priority["normal"] += 1
+
+    for r in resolved_rows:
+        cdt = _to_dt(r.get("created_at"))
+        rdt = _to_dt(r.get("resolved_at"))
+        if cdt and start_dt <= cdt < end_dt:
+            created_today += 1
+        if rdt and cdt and rdt >= cdt:
+            paused_hrs = float(r.get("paused_seconds") or 0) / 3600
+            dur = (rdt - cdt).total_seconds() / 3600 - paused_hrs
+            if dur >= 0:
+                resolution_durations_hours.append(dur)
+        if rdt and start_dt <= rdt < end_dt:
+            resolved_today += 1
 
     avg_resolution_hours: Optional[float] = None
     if resolution_durations_hours:
@@ -236,11 +266,12 @@ async def _support_block() -> Dict[str, Any]:
         return f"{h / 24:.1f}d"
 
     return {
-        "new_today":      new_count,
+        "new_today":      new_active,
+        "created_today":  created_today,
         "overdue":        overdue_count,
         "on_hold":        on_hold_count,
         "resolved_today": resolved_today,
-        "open_total":     new_count + overdue_count,
+        "open_total":     new_active + overdue_count,
         "priority":       priority,
         "avg_resolution_hours":  avg_resolution_hours,
         "avg_resolution_display": _fmt(avg_resolution_hours),
@@ -255,25 +286,48 @@ async def _school_crm_block() -> Dict[str, Any]:
 
     new_today = await _count_by_date_field("school_inquiries", "created_at")
 
-    # Meeting done today: rows whose meeting_date == today (string date field)
-    meeting_done_today = await db.school_inquiries.count_documents({
-        "meeting_date": today
+    # Meeting done today: status is meeting_done AND (meeting_date == today OR updated/logged today)
+    meeting_done_today = await _count_by_date_field(
+        "school_inquiries", "updated_at", {"status": "meeting_done"}
+    )
+    meeting_by_date = await db.school_inquiries.count_documents({
+        "status": "meeting_done",
+        "meeting_date": today,
     })
-
-    # Converted today: status now converted AND updated_at in today's window,
-    # falling back to activity_log entries.
-    converted_today = await db.school_inquiries.count_documents({
-        "status": "converted",
-        "updated_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
-    })
-    if converted_today == 0:
-        # Fallback: count via activity_log status_change → converted today
+    meeting_done_today = max(meeting_done_today, meeting_by_date)
+    if meeting_done_today == 0:
         try:
             pipeline = [
                 {"$unwind": "$activity_log"},
                 {"$match": {
                     "activity_log.type": "status_change",
-                    "activity_log.new_status": "converted",
+                    "activity_log.new_status": "meeting_done",
+                    "activity_log.at": {
+                        "$gte": start_dt.isoformat(),
+                        "$lt": end_dt.isoformat(),
+                    },
+                }},
+                {"$count": "n"},
+            ]
+            docs = await db.school_inquiries.aggregate(pipeline).to_list(1)
+            meeting_done_today = docs[0]["n"] if docs else 0
+        except Exception:
+            pass
+
+    # Converted today: status in converted/active/renewed AND updated_at in today's window,
+    # falling back to activity_log entries.
+    converted_today = await _count_by_date_field(
+        "school_inquiries",
+        "updated_at",
+        {"status": {"$in": ["converted", "active", "renewed"]}},
+    )
+    if converted_today == 0:
+        try:
+            pipeline = [
+                {"$unwind": "$activity_log"},
+                {"$match": {
+                    "activity_log.type": "status_change",
+                    "activity_log.new_status": {"$in": ["converted", "active", "renewed"]},
                     "activity_log.at": {
                         "$gte": start_dt.isoformat(),
                         "$lt": end_dt.isoformat(),
@@ -301,37 +355,33 @@ async def _school_crm_block() -> Dict[str, Any]:
 
 # ─── Student CRM + Future Skills combined ───────────────────────────────
 async def _student_fs_block() -> Dict[str, Any]:
-    start_dt, end_dt = _today_utc_bounds()
-
     # Student inquiries
     student_new = await _count_by_date_field("student_inquiries", "created_at")
-    student_demo = await db.student_inquiries.count_documents({
-        "status": "demo_completed",
-        "updated_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
-    })
-    student_converted = await db.student_inquiries.count_documents({
-        "status": "converted",
-        "updated_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
-    })
+    student_demo = await _count_by_date_field(
+        "student_inquiries", "updated_at", {"status": {"$in": ["demo_completed", "demo_done"]}}
+    )
+    student_converted = await _count_by_date_field(
+        "student_inquiries", "updated_at", {"status": "converted"}
+    )
 
     # Future Skills leads / trials
     fs_new = await _count_by_date_field("future_skills_leads", "created_at")
 
-    fs_demo = await db.future_skills_trials.count_documents({
-        "trial_status": "attended",
-        "updated_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
-    })
+    fs_demo = await _count_by_date_field(
+        "future_skills_trials", "updated_at", {"trial_status": "attended"}
+    )
     if fs_demo == 0:
-        # Fallback: use attended_at if it exists
-        fs_demo = await db.future_skills_trials.count_documents({
-            "trial_status": "attended",
-            "attended_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
-        })
+        fs_demo = await _count_by_date_field(
+            "future_skills_trials", "attended_at", {"trial_status": "attended"}
+        )
 
-    fs_converted = await db.future_skills_leads.count_documents({
-        "status": "converted",
-        "converted_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
-    })
+    fs_converted = await _count_by_date_field(
+        "future_skills_leads", "converted_at", {"status": "converted"}
+    )
+    if fs_converted == 0:
+        fs_converted = await _count_by_date_field(
+            "future_skills_leads", "updated_at", {"status": "converted"}
+        )
 
     return {
         "new_today": student_new + fs_new,
@@ -439,30 +489,25 @@ async def _sessions_block() -> Dict[str, Any]:
 # ─── Today's Tasks & active Projects ────────────────────────────────────
 async def _tasks_projects_block() -> Dict[str, Any]:
     today = _today_iso_date()
-    start_dt, end_dt = _today_utc_bounds()
 
     # New tasks created today (UTC ISO or datetime)
     new_today = await _count_by_date_field("tasks", "created_at")
 
-    # Completed today — completed_at in today's IST window
-    completed_today = await db.tasks.count_documents({
-        "status": "completed",
-        "completed_at": {
-            "$gte": start_dt.isoformat(),
-            "$lt": end_dt.isoformat(),
-        },
-    })
+    # Completed today — completed_at (or updated_at fallback) in today's IST window
+    completed_today = await _count_by_date_field(
+        "tasks", "completed_at", {"status": {"$in": ["completed", "done"]}}
+    )
 
-    # Overdue — due_date < today AND status not completed/rejected
+    # Overdue — real non-empty due_date strictly before today AND still active
     overdue = await db.tasks.count_documents({
-        "status": {"$nin": ["completed", "rejected"]},
-        "due_date": {"$lt": today, "$ne": None, "$exists": True},
+        "status": {"$nin": ["completed", "done", "rejected", None]},
+        "due_date": {"$lt": today, "$gt": ""},
     })
 
     # Active projects
     active_projects = await db.projects.count_documents({"status": "active"})
 
-    # Bonus: tasks currently in-progress (nice small stat)
+    # Tasks currently in-progress
     in_progress = await db.tasks.count_documents({"status": "in_progress"})
 
     return {
@@ -502,6 +547,7 @@ async def _outreach_block() -> Dict[str, Any]:
     try:
         ig_new, ig_prev = await _latest_pair("instagram")
         if ig_new:
+            ig_fresh = ig_new.get("date") in (today, yesterday)
             followers = int(ig_new.get("followers") or 0)
             engagement = int((ig_new.get("latest_total_likes") or 0)
                              + (ig_new.get("latest_total_comments") or 0))
@@ -510,9 +556,9 @@ async def _outreach_block() -> Dict[str, Any]:
                          + ((ig_prev or {}).get("latest_total_comments") or 0))
             result["instagram"] = {
                 "followers": followers,
-                "followers_gained": max(0, followers - prev_f) if ig_prev else 0,
+                "followers_gained": max(0, followers - prev_f) if (ig_prev and ig_fresh) else 0,
                 "engagement": engagement,
-                "engagement_gained": max(0, engagement - prev_e) if ig_prev else 0,
+                "engagement_gained": max(0, engagement - prev_e) if (ig_prev and ig_fresh) else 0,
                 "as_of": ig_new.get("date"),
             }
     except Exception as e:
@@ -522,6 +568,7 @@ async def _outreach_block() -> Dict[str, Any]:
     try:
         yt_new, yt_prev = await _latest_pair("youtube")
         if yt_new:
+            yt_fresh = yt_new.get("date") in (today, yesterday)
             subs = int(yt_new.get("followers") or 0)
             engagement = int((yt_new.get("latest_total_likes") or 0)
                              + (yt_new.get("latest_total_comments") or 0)
@@ -532,9 +579,9 @@ async def _outreach_block() -> Dict[str, Any]:
                          + ((yt_prev or {}).get("latest_total_views") or 0))
             result["youtube"] = {
                 "subscribers": subs,
-                "subscribers_gained": max(0, subs - prev_s) if yt_prev else 0,
+                "subscribers_gained": max(0, subs - prev_s) if (yt_prev and yt_fresh) else 0,
                 "engagement": engagement,
-                "engagement_gained": max(0, engagement - prev_e) if yt_prev else 0,
+                "engagement_gained": max(0, engagement - prev_e) if (yt_prev and yt_fresh) else 0,
                 "as_of": yt_new.get("date"),
             }
     except Exception as e:
@@ -582,44 +629,60 @@ async def _outreach_block() -> Dict[str, Any]:
     # ── School Field Visits today (from field_reports.school_visits) ───
     try:
         start_dt, end_dt = _today_utc_bounds()
-        # Field visits are stored as sub-docs inside `field_reports.school_visits`
-        # Each visit has an `at` timestamp. We roll them up using aggregation.
-        pipe = [
-            {"$match": {"$or": [
+        start_iso, end_iso = start_dt.isoformat(), end_dt.isoformat()
+        start_naive, end_naive = start_dt.replace(tzinfo=None).isoformat(), end_dt.replace(tzinfo=None).isoformat()
+
+        def _in_today_ist(val: Any) -> bool:
+            if isinstance(val, datetime):
+                d = val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+                return start_dt <= d < end_dt
+            if isinstance(val, str) and val:
+                s = val[:-1] + "+00:00" if val.endswith("Z") else val
+                try:
+                    d = datetime.fromisoformat(s)
+                    d = d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+                    return start_dt <= d < end_dt
+                except Exception:
+                    return val[:10] == today
+            return False
+
+        fr_docs = await db.field_reports.find(
+            {"$or": [
+                {"report_date": today},
                 {"created_at": {"$gte": start_dt, "$lt": end_dt}},
-                {"created_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()}},
-                {"created_at": {
-                    "$gte": start_dt.replace(tzinfo=None).isoformat(),
-                    "$lt": end_dt.replace(tzinfo=None).isoformat(),
-                }},
-            ]}},
-            {"$project": {
-                "user_id": 1,
-                "visits": {"$size": {"$ifNull": ["$school_visits", []]}},
-                "entries": {"$size": {"$filter": {
-                    "input": {"$ifNull": ["$school_visits", []]},
-                    "cond": {"$eq": ["$$this.got_entry", "yes"]},
-                }}},
-                "leads": {"$size": {"$filter": {
-                    "input": {"$ifNull": ["$school_visits", []]},
-                    "cond": {"$eq": ["$$this.lead_interested", "yes"]},
-                }}},
-            }},
-            {"$group": {
-                "_id": None,
-                "visits":   {"$sum": "$visits"},
-                "entries":  {"$sum": "$entries"},
-                "leads":    {"$sum": "$leads"},
-                "reps":     {"$addToSet": "$user_id"},
-            }},
-        ]
-        agg = await db.field_reports.aggregate(pipe).to_list(1)
-        row = agg[0] if agg else {}
+                {"created_at": {"$gte": start_iso, "$lt": end_iso}},
+                {"created_at": {"$gte": start_naive, "$lt": end_naive}},
+                {"updated_at": {"$gte": start_iso, "$lt": end_iso}},
+            ]},
+            {"_id": 0, "user_id": 1, "report_date": 1, "created_at": 1, "school_visits": 1},
+        ).to_list(200)
+
+        fv_visits = fv_entries = fv_leads = 0
+        fv_reps = set()
+        for doc in fr_docs:
+            doc_is_today = (doc.get("report_date") == today) or _in_today_ist(doc.get("created_at"))
+            if doc_is_today and doc.get("user_id"):
+                fv_reps.add(doc["user_id"])
+            for v in (doc.get("school_visits") or []):
+                if not isinstance(v, dict):
+                    continue
+                v_at = v.get("at") or v.get("created_at")
+                v_today = _in_today_ist(v_at) if v_at else doc_is_today
+                if not v_today:
+                    continue
+                if doc.get("user_id"):
+                    fv_reps.add(doc["user_id"])
+                fv_visits += 1
+                if str(v.get("got_entry") or "").lower() == "yes":
+                    fv_entries += 1
+                if str(v.get("lead_interested") or "").lower() == "yes":
+                    fv_leads += 1
+
         result["field_visits"] = {
-            "visits":  int(row.get("visits") or 0),
-            "entries": int(row.get("entries") or 0),
-            "leads":   int(row.get("leads") or 0),
-            "reps":    len(row.get("reps") or []),
+            "visits":  fv_visits,
+            "entries": fv_entries,
+            "leads":   fv_leads,
+            "reps":    len(fv_reps),
         }
     except Exception as e:
         logger.warning("[live-dashboard] field visits outreach failed: %s", e)
@@ -630,48 +693,33 @@ async def _outreach_block() -> Dict[str, Any]:
 
 # ─── Hiring pipeline (Educators / Growth Partners / Team) ───────────────
 async def _hiring_block() -> Dict[str, Any]:
-    """Roll up TODAY's applicant counts for the three hiring pipelines."""
-    start_dt, end_dt = _today_utc_bounds()
-    # Build the created-today filter across all three date-storage shapes
-    # used in this codebase (native datetime, tz-suffixed ISO, tz-naïve ISO).
-    def _today_or(field: str) -> Dict[str, Any]:
-        return {"$or": [
-            {field: {"$gte": start_dt, "$lt": end_dt}},
-            {field: {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()}},
-            {field: {
-                "$gte": start_dt.replace(tzinfo=None).isoformat(),
-                "$lt": end_dt.replace(tzinfo=None).isoformat(),
-            }},
-        ]}
+    """Roll up live applicant pipeline counts for the three hiring pipelines."""
 
     async def _counts(collection: str, buckets: Dict[str, List[str]]) -> Dict[str, int]:
-        today_filter = _today_or("created_at")
         out = {"new": 0, "interview": 0, "onboarded": 0, "inactive": 0}
         for key, statuses in buckets.items():
-            out[key] = await db[collection].count_documents({
-                "status": {"$in": statuses},
-                **today_filter,
-            })
-        out["total"] = await db[collection].count_documents(today_filter)
+            out[key] = await db[collection].count_documents({"status": {"$in": statuses}})
+        out["total"] = await db[collection].count_documents({})
+        out["today"] = await _count_by_date_field(collection, "created_at")
         return out
 
     educators = await _counts("educator_applications", {
         "new":        ["new"],
-        "interview":  ["demo_scheduled", "hr_done", "tech_scheduled", "interview_scheduled"],
+        "interview":  ["demo_scheduled", "hr_done", "tech_scheduled", "interview_scheduled", "interview_passed", "onboarding"],
         "onboarded":  ["onboarded", "active"],
         "inactive":   ["archived", "interview_failed", "auto_failed_anti_cheat", "rejected", "inactive"],
     })
 
     team = await _counts("team_applications", {
-        "new":        ["new"],
-        "interview":  ["interviewed", "interview_scheduled"],
+        "new":        ["new", "applicant"],
+        "interview":  ["contacted", "candidate", "interviewed", "interview_scheduled", "shortlisted"],
         "onboarded":  ["hired", "onboarding", "active"],
         "inactive":   ["archived", "rejected", "inactive"],
     })
 
     growth = await _counts("growth_partners", {
         "new":        ["new"],
-        "interview":  ["onboarding", "interview"],
+        "interview":  ["in_discussion", "onboarding", "interview"],
         "onboarded":  ["active", "converted"],
         "inactive":   ["archived", "rejected", "inactive"],
     })
@@ -763,31 +811,31 @@ async def _activity_feed(limit: int = 25) -> List[Dict[str, Any]]:
     )
     await _grab(
         "student_inquiries",
-        {"_id": 0, "student_name": 1, "parent_name": 1, "city": 1, "created_at": 1},
+        {"_id": 0, "name": 1, "student_name": 1, "parent_name": 1, "city": 1, "created_at": 1},
         lambda d: {
             "type": "student_lead",
-            "text": f"New student inquiry — {d.get('student_name') or d.get('parent_name') or 'Unknown parent'}"
+            "text": f"New student inquiry — {d.get('name') or d.get('student_name') or d.get('parent_name') or 'Unknown student'}"
             + (f" · {d.get('city')}" if d.get('city') else ""),
             "at": d.get("created_at"),
         },
     )
     await _grab(
         "future_skills_leads",
-        {"_id": 0, "parent_name": 1, "child_name": 1, "city": 1, "created_at": 1},
+        {"_id": 0, "parent_name": 1, "child_name": 1, "name": 1, "city": 1, "created_at": 1},
         lambda d: {
             "type": "fs_lead",
-            "text": f"Future Skills lead — {d.get('child_name') or d.get('parent_name') or 'Unknown'}"
+            "text": f"Future Skills lead — {d.get('child_name') or d.get('name') or d.get('parent_name') or 'Unknown'}"
             + (f" · {d.get('city')}" if d.get('city') else ""),
             "at": d.get("created_at"),
         },
     )
     await _grab(
         "support_queries",
-        {"_id": 0, "subject": 1, "school_name": 1, "created_at": 1, "ticket_number": 1},
+        {"_id": 0, "subject": 1, "subject_summary": 1, "query_type": 1, "name": 1, "school_name": 1, "created_at": 1, "ticket_number": 1},
         lambda d: {
             "type": "ticket",
-            "text": f"Ticket #{d.get('ticket_number') or '—'} — {d.get('subject') or 'New support query'}"
-            + (f" · {d.get('school_name')}" if d.get('school_name') else ""),
+            "text": f"Ticket #{d.get('ticket_number') or '—'} — {d.get('subject_summary') or d.get('subject') or (str(d.get('query_type') or '').replace('_', ' ').title() if d.get('query_type') else 'New support query')}"
+            + (f" · {d.get('school_name') or d.get('name')}" if (d.get('school_name') or d.get('name')) else ""),
             "at": d.get("created_at"),
         },
     )
@@ -819,20 +867,23 @@ async def _activity_feed(limit: int = 25) -> List[Dict[str, Any]]:
 
 # ─── Public endpoint ────────────────────────────────────────────────────
 @router.get("/snapshot")
-async def live_snapshot():
+async def live_snapshot(include_map: bool = False):
     """One-shot payload for the office TV / public live dashboard.
 
     PUBLIC — no auth required. The dashboard is intentionally public so it
     can be shown on a lobby TV or shared externally. All metrics returned
     here are aggregate counts and vanity numbers (never PII).
     """
+    async def _empty_map() -> Dict[str, Any]:
+        return {"cities": [], "totals": {}, "grand_total": 0}
+
     stories, support, school_crm, student_fs, sessions, map_data, ticker, tasks_projects, outreach, hiring = await asyncio.gather(
         _success_stories_block(),
         _support_block(),
         _school_crm_block(),
         _student_fs_block(),
         _sessions_block(),
-        _map_block(),
+        _map_block() if include_map else _empty_map(),
         _activity_feed(),
         _tasks_projects_block(),
         _outreach_block(),
