@@ -138,57 +138,42 @@ async def _support_block() -> Dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
     start_dt, end_dt = _today_utc_bounds()
 
-    proj = {"_id": 0, "status": 1, "priority": 1, "created_at": 1,
+    proj = {"_id": 0, "id": 1, "status": 1, "priority": 1, "created_at": 1,
             "resolved_at": 1, "paused_seconds": 1}
 
-    async def _open_and_hold(collection: str, filt: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        q = {"status": {"$nin": list(RESOLVED)}, **(filt or {})}
-        try:
-            return await db[collection].find(q, proj).sort("created_at", -1).to_list(2000)
-        except Exception as e:
-            logger.warning("[live-dashboard] load open %s failed: %s", collection, e)
-            return []
+    # Note: db.support_queries, db.inquiry_queries, and db.support_tickets all
+    # map to the canonical `support_tickets` collection (see database.py).
+    # Querying db.support_tickets once avoids double-counting tickets across aliases.
+    open_q = {"status": {"$nin": list(RESOLVED)}}
+    resolved_q = {"status": {"$in": list(RESOLVED)}}
+    resolved_today_q = {
+        **resolved_q,
+        "resolved_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()},
+    }
 
-    async def _recent_resolved(collection: str, filt: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        q = {"status": {"$in": list(RESOLVED)}, **(filt or {})}
-        try:
-            recent_created, resolved_tod = await asyncio.gather(
-                db[collection].find(q, proj).sort("created_at", -1).to_list(500),
-                db[collection].find(
-                    {**q, "resolved_at": {"$gte": start_dt.isoformat(), "$lt": end_dt.isoformat()}},
-                    proj,
-                ).to_list(500),
-            )
-            seen_ids = set()
-            merged: List[Dict[str, Any]] = []
-            for doc in recent_created + resolved_tod:
-                key = str(doc.get("created_at") or "") + "|" + str(doc.get("resolved_at") or "")
-                if key not in seen_ids:
-                    seen_ids.add(key)
-                    merged.append(doc)
-            return merged
-        except Exception as e:
-            logger.warning("[live-dashboard] load resolved %s failed: %s", collection, e)
-            return []
+    try:
+        open_raw, resolved_recent, resolved_tod = await asyncio.gather(
+            db.support_tickets.find(open_q, proj).sort("created_at", -1).to_list(2000),
+            db.support_tickets.find(resolved_q, proj).sort("created_at", -1).to_list(1000),
+            db.support_tickets.find(resolved_today_q, proj).to_list(500),
+        )
+    except Exception as e:
+        logger.warning("[live-dashboard] load support_tickets failed: %s", e)
+        open_raw, resolved_recent, resolved_tod = [], [], []
 
-    tracking_filt = {"source": "tracking_page"}
-    non_tracking_filt = {"$or": [{"source": {"$exists": False}}, {"source": {"$ne": "tracking_page"}}]}
+    def _dedup_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        seen = set()
+        out: List[Dict[str, Any]] = []
+        for doc in rows:
+            did = doc.get("id") or (str(doc.get("created_at") or "") + "|" + str(doc.get("status") or ""))
+            if did in seen:
+                continue
+            seen.add(did)
+            out.append(doc)
+        return out
 
-    (
-        inq_open, sup_open, leg_open, trk_open,
-        inq_res, sup_res, leg_res, trk_res,
-    ) = await asyncio.gather(
-        _open_and_hold("inquiry_queries"),
-        _open_and_hold("support_queries"),
-        _open_and_hold("support_tickets", non_tracking_filt),
-        _open_and_hold("support_tickets", tracking_filt),
-        _recent_resolved("inquiry_queries"),
-        _recent_resolved("support_queries"),
-        _recent_resolved("support_tickets", non_tracking_filt),
-        _recent_resolved("support_tickets", tracking_filt),
-    )
-    open_rows: List[Dict[str, Any]] = inq_open + sup_open + leg_open + trk_open
-    resolved_rows: List[Dict[str, Any]] = inq_res + sup_res + leg_res + trk_res
+    open_rows: List[Dict[str, Any]] = _dedup_rows(open_raw)
+    resolved_rows: List[Dict[str, Any]] = _dedup_rows(resolved_recent + resolved_tod)
 
     def _to_dt(v) -> Optional[datetime]:
         if isinstance(v, datetime):
@@ -489,17 +474,20 @@ async def _sessions_block() -> Dict[str, Any]:
 # ─── Today's Tasks & active Projects ────────────────────────────────────
 async def _tasks_projects_block() -> Dict[str, Any]:
     today = _today_iso_date()
+    # db.tasks also holds task_comments and milestones (COLLECTION_MAPPING).
+    task_scope = {"_source_collection": {"$nin": ["task_comments", "milestones"]}}
 
     # New tasks created today (UTC ISO or datetime)
-    new_today = await _count_by_date_field("tasks", "created_at")
+    new_today = await _count_by_date_field("tasks", "created_at", task_scope)
 
-    # Completed today — completed_at (or updated_at fallback) in today's IST window
+    # Completed today — completed_at in today's IST window
     completed_today = await _count_by_date_field(
-        "tasks", "completed_at", {"status": {"$in": ["completed", "done"]}}
+        "tasks", "completed_at", {**task_scope, "status": {"$in": ["completed", "done"]}}
     )
 
     # Overdue — real non-empty due_date strictly before today AND still active
     overdue = await db.tasks.count_documents({
+        **task_scope,
         "status": {"$nin": ["completed", "done", "rejected", None]},
         "due_date": {"$lt": today, "$gt": ""},
     })
@@ -508,7 +496,7 @@ async def _tasks_projects_block() -> Dict[str, Any]:
     active_projects = await db.projects.count_documents({"status": "active"})
 
     # Tasks currently in-progress
-    in_progress = await db.tasks.count_documents({"status": "in_progress"})
+    in_progress = await db.tasks.count_documents({**task_scope, "status": "in_progress"})
 
     return {
         "new_today": new_today,
@@ -830,7 +818,7 @@ async def _activity_feed(limit: int = 25) -> List[Dict[str, Any]]:
         },
     )
     await _grab(
-        "support_queries",
+        "support_tickets",
         {"_id": 0, "subject": 1, "subject_summary": 1, "query_type": 1, "name": 1, "school_name": 1, "created_at": 1, "ticket_number": 1},
         lambda d: {
             "type": "ticket",
