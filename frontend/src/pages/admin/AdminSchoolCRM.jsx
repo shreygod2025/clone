@@ -907,6 +907,139 @@ const SCHOOL_CRM_OFFERINGS = [
   { id: 'Composite', title: 'Composite' },
 ];
 
+const LEGACY_OFFERING_ALIASES = {
+  'cbse ct & ai (grades 3–8)': 'Computational Thinking & AI',
+  'cbse ct & ai (grades 3-8)': 'Computational Thinking & AI',
+  'robotics-lab-setup': 'Robotics Foundations - Package Lab + Book',
+  'robotics lab setup': 'Robotics Foundations - Package Lab + Book',
+  'atal tinkering lab': 'Atal',
+  'atal tinkering lab (atl)': 'Atal',
+};
+
+const normalizeOfferingsList = (...sources) => {
+  const seen = new Set();
+  const out = [];
+  const pushItem = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return;
+    const mapped = LEGACY_OFFERING_ALIASES[val.toLowerCase()] || val;
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      out.push(mapped);
+    }
+  };
+  for (const src of sources) {
+    if (Array.isArray(src)) src.forEach(pushItem);
+    else if (typeof src === 'string') src.split(',').forEach(pushItem);
+  }
+  return out;
+};
+
+const ALL_OFFERING_IDS = new Set(
+  SCHOOL_CRM_OFFERINGS.flatMap((o) => [o.id, ...(o.subOptions || []).map((s) => s.id)])
+);
+
+const OfferingsMultiSelector = ({ selected = [], onChange, maxHeightClass = 'max-h-[280px]' }) => {
+  const customOfferings = (selected || []).filter((id) => !ALL_OFFERING_IDS.has(id));
+  return (
+    <div className={`space-y-2.5 ${maxHeightClass} overflow-y-auto pr-1`}>
+      {customOfferings.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200">
+          {customOfferings.map((c) => (
+            <label
+              key={c}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-amber-300 text-xs font-medium text-amber-900 cursor-pointer"
+            >
+              <input
+                type="checkbox"
+                checked
+                onChange={() => onChange(selected.filter((x) => x !== c))}
+                className="w-3.5 h-3.5 rounded border-slate-300"
+              />
+              <span>{c}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      {SCHOOL_CRM_OFFERINGS.map((offering) => {
+        const isSelected = selected.includes(offering.id);
+        const subIds = (offering.subOptions || []).map((s) => s.id);
+        const hasSelectedSub = subIds.some((sid) => selected.includes(sid));
+        const parentActive = isSelected || hasSelectedSub;
+
+        return (
+          <div
+            key={offering.id}
+            className={`rounded-lg border transition-all ${
+              parentActive
+                ? 'border-[#1E3A5F] bg-blue-50/70'
+                : 'border-slate-200 hover:border-slate-300 bg-white'
+            }`}
+          >
+            <label className="flex items-start gap-3 p-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={parentActive}
+                onChange={() => {
+                  if (parentActive) {
+                    onChange(selected.filter((id) => id !== offering.id && !subIds.includes(id)));
+                  } else {
+                    onChange([...selected, offering.id]);
+                  }
+                }}
+                className="mt-0.5 w-4 h-4 rounded border-slate-300"
+              />
+              <div className="flex-1">
+                <p className="text-sm font-medium text-slate-800">{offering.title}</p>
+                {offering.subOptions && (
+                  <span className="text-[11px] text-slate-500">
+                    Select to choose from {offering.subOptions.length} sub-options
+                  </span>
+                )}
+              </div>
+            </label>
+
+            {offering.subOptions && parentActive && (
+              <div className="pl-9 pr-3 pb-2.5 pt-1 space-y-1.5 border-t border-blue-100/80">
+                {offering.subOptions.map((sub) => {
+                  const subChecked = selected.includes(sub.id);
+                  return (
+                    <label
+                      key={sub.id}
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition ${
+                        subChecked
+                          ? 'border-[#1E3A5F] bg-white font-semibold text-[#1E3A5F]'
+                          : 'border-slate-200 bg-white/70 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={subChecked}
+                        onChange={() => {
+                          if (subChecked) {
+                            onChange(selected.filter((id) => id !== sub.id));
+                          } else {
+                            const next = selected.includes(offering.id)
+                              ? [...selected, sub.id]
+                              : [...selected, offering.id, sub.id];
+                            onChange(next);
+                          }
+                        }}
+                        className="w-3.5 h-3.5 rounded border-slate-300"
+                      />
+                      <span>{sub.title}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 const renderOfferingSelectOptions = () =>
   SCHOOL_CRM_OFFERINGS.map((offering) =>
     offering.subOptions ? (
@@ -1061,11 +1194,13 @@ const AdminSchoolCRM = () => {
   const [editingFollowupDate, setEditingFollowupDate] = useState(null); // { schoolId, taskId }
   const [editLeadData, setEditLeadData] = useState({
     offering: '',
+    selected_offerings: [],
     training_type: '', // teacher_training, student_training
     grades_from: '',
     grades_to: '',
     program_type: 'lab_setup', // lab_setup or per_student
     student_count: '',
+    student_count_label: '',
     lab_kit_count: 30,
     kit_ratio: '1:2', // 1 kit per 2 students
     min_students: 800,
@@ -1079,6 +1214,7 @@ const AdminSchoolCRM = () => {
     pricing_type: 'per_student', // per_student, fixed, both
     fixed_price: '',
     notes: '',
+    school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '' }],
   });
   const [showRenewalMeetingModal, setShowRenewalMeetingModal] = useState(null);
   const [renewalMeetingData, setRenewalMeetingData] = useState({ date: null, time: '', type: 'offline', notes: '', link: '', address: '' });
@@ -1798,28 +1934,105 @@ const AdminSchoolCRM = () => {
     setShowOnboardModal(inquiry);
   };
 
-  // Helper to open Edit Lead modal with pre-populated data
+  const resolveNumericStudentCount = (rawCount, tier) => {
+    const rawStr = String(rawCount || '').trim();
+    if (/^\d+$/.test(rawStr)) return { numeric: rawStr, label: '' };
+    const tierKey = rawStr || String(tier || '').trim();
+    if (!tierKey) return { numeric: '', label: '' };
+    const preset = STUDENT_COUNT_TIERS.find((t) => t.value === tierKey);
+    if (preset && preset.midpoint) return { numeric: String(preset.midpoint), label: tierKey };
+    const rangeMatch = tierKey.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+    if (rangeMatch) {
+      const mid = Math.round((parseInt(rangeMatch[1], 10) + parseInt(rangeMatch[2], 10)) / 2);
+      return { numeric: String(mid), label: tierKey };
+    }
+    const plusMatch = tierKey.match(/^(\d+)\s*\+$/);
+    if (plusMatch) {
+      return { numeric: plusMatch[1], label: tierKey };
+    }
+    return { numeric: '', label: tierKey };
+  };
+
+  // Helper to open Edit Lead / Edit Proposal modal with full pre-populated data from the school record
   const openEditLeadModal = (inquiry) => {
-    // Check both proposal_data and onboarding_data for saved values
-    const existingData = inquiry.proposal_data || inquiry.onboarding_data || {};
-    
-    // Ensure grade_pricing has proper structure
+    const pd = inquiry.proposal_data || {};
+    const ob = inquiry.onboarding_data || {};
+    const existingData = Object.keys(pd).length > 0 ? pd : ob;
+
+    const mergedOfferings = normalizeOfferingsList(
+      pd.selected_offerings,
+      inquiry.selected_offerings,
+      pd.offering,
+      ob.selected_offerings,
+      ob.offering,
+      inquiry.programs_interested
+    );
+    const primaryOffering = mergedOfferings[0] || existingData.offering || '';
+
+    const gradesFrom = existingData.grades_from || inquiry.grades_from || 'Jr. Kg';
+    const gradesTo = existingData.grades_to || inquiry.grades_to || '10th';
+
+    const quotedVal = inquiry.quoted_price !== undefined && inquiry.quoted_price !== null && String(inquiry.quoted_price).trim() !== ''
+      ? String(inquiry.quoted_price).trim()
+      : '';
+    const inferredPricingType = existingData.pricing_type
+      || (quotedVal ? (inquiry.quoted_price_mode === 'per_student' ? 'per_student' : 'fixed') : 'per_student');
+    const initialFixedPrice = existingData.fixed_price !== undefined && existingData.fixed_price !== ''
+      ? String(existingData.fixed_price)
+      : (quotedVal && inferredPricingType !== 'per_student' ? quotedVal : '');
+
+    // Ensure grade_pricing has proper structure and pre-fills quoted per-student price if saved on lead
     let gradePricing = existingData.grade_pricing;
     if (!gradePricing || !Array.isArray(gradePricing) || gradePricing.length === 0) {
-      gradePricing = [{ grade: '', price_per_student: '' }];
+      if (quotedVal && inquiry.quoted_price_mode === 'per_student') {
+        gradePricing = [{ grade: gradeRangeShorthand(gradesFrom, gradesTo) || '1-10', price_per_student: quotedVal }];
+      } else {
+        gradePricing = [{ grade: '', price_per_student: '' }];
+      }
     }
-    
-    const initialStudents = existingData.student_count || inquiry.student_count || inquiry.school_size || '';
+
+    const rawStudentSrc = existingData.student_count || inquiry.student_count || inquiry.total_students || inquiry.school_size || '';
+    const { numeric: initialStudents, label: studentLabel } = resolveNumericStudentCount(rawStudentSrc, inquiry.student_count_tier);
     const initialRatio = existingData.kit_ratio || '1:2';
     const initialKitCount = existingData.lab_kit_count || (initialStudents ? calcKitsFromStudents(initialStudents, initialRatio) : 30);
 
+    const inferredProgramType = existingData.program_type
+      || (existingData.kit_type === 'student_kit' ? 'per_student' : '')
+      || (mergedOfferings.some((o) => /individual kit/i.test(o)) ? 'per_student' : 'lab_setup');
+    const inferredTrainingType = (existingData.training_type && existingData.training_type !== 'both')
+      ? existingData.training_type
+      : (mergedOfferings.some((o) => /with teacher/i.test(o)) ? 'student_training' : 'teacher_training');
+    const inferredCourseType = existingData.course_type
+      || (mergedOfferings.some((o) => /coding|ict|ct\s*&\s*ai|computational/i.test(o)) ? 'robotics_coding_ai' : 'only_robotics');
+    const inferredModel = normalizeEditModel(
+      existingData.model || inquiry.model || (mergedOfferings.some((o) => /after school/i.test(o)) ? 'after_school' : '')
+    );
+
+    const rawContacts = Array.isArray(inquiry.school_contacts) && inquiry.school_contacts.length > 0
+      ? inquiry.school_contacts.map((c, idx) => ({
+          name: c?.name || '',
+          role: c?.role || '',
+          phone_number: c?.phone_number || c?.phone || (idx === 0 ? (inquiry.phone || '') : ''),
+          country_code: c?.country_code || '+91',
+          email: c?.email || (idx === 0 ? (inquiry.email || '') : ''),
+        }))
+      : [{
+          name: inquiry.contact_name || '',
+          role: inquiry.contact_role || '',
+          phone_number: inquiry.phone || '',
+          country_code: '+91',
+          email: inquiry.email || '',
+        }];
+
     setEditLeadData({
-      offering: existingData.offering || inquiry.selected_offerings?.[0] || '',
-      training_type: (existingData.training_type && existingData.training_type !== 'both') ? existingData.training_type : 'teacher_training',
-      grades_from: existingData.grades_from || 'Jr. Kg',
-      grades_to: existingData.grades_to || '10th',
-      program_type: existingData.program_type || 'lab_setup',
+      offering: primaryOffering,
+      selected_offerings: mergedOfferings,
+      training_type: inferredTrainingType,
+      grades_from: gradesFrom,
+      grades_to: gradesTo,
+      program_type: inferredProgramType,
       student_count: initialStudents,
+      student_count_label: studentLabel,
       lab_kit_count: initialKitCount,
       kit_ratio: initialRatio,
       min_students: existingData.min_students ?? 800,
@@ -1830,15 +2043,12 @@ const AdminSchoolCRM = () => {
       book_samples_given: inquiry.book_samples_given || existingData.book_samples_given || '',
       book_samples_qty: inquiry.book_samples_qty ?? existingData.book_samples_qty ?? '',
       book_type: existingData.book_type || 'individual',
-      course_type: existingData.course_type || 'only_robotics',
-      model: normalizeEditModel(existingData.model),
-      pricing_type: existingData.pricing_type || 'per_student',
-      fixed_price: existingData.fixed_price || '',
-      notes: existingData.notes || '',
-      // Read school_contacts from top-level inquiry field (NOT from proposal_data/onboarding_data)
-      school_contacts: inquiry.school_contacts?.length > 0
-        ? inquiry.school_contacts
-        : [{ name: '', role: '', phone_number: '', country_code: '+91', email: '' }],
+      course_type: inferredCourseType,
+      model: inferredModel,
+      pricing_type: inferredPricingType,
+      fixed_price: initialFixedPrice,
+      notes: existingData.notes || inquiry.notes || inquiry.followup_comment || '',
+      school_contacts: rawContacts,
     });
     setShowEditLeadModal(inquiry);
   };
@@ -1857,9 +2067,13 @@ const AdminSchoolCRM = () => {
   const autoSaveProposalData = async (schoolId, data) => {
     if (!schoolId || !data) return;
     try {
-      await fetchClient.patch(`${API}/schools/inquiry/${schoolId}`, {
-        proposal_data: { ...data }
-      }, { headers: getAuthHeaders() });
+      const selOfferings = normalizeOfferingsList(data.selected_offerings, data.offering);
+      const payload = {
+        proposal_data: { ...data, offering: selOfferings[0] || data.offering || '', selected_offerings: selOfferings },
+      };
+      if (selOfferings.length > 0) payload.selected_offerings = selOfferings;
+      if (data.notes !== undefined) payload.notes = data.notes;
+      await fetchClient.patch(`${API}/schools/inquiry/${schoolId}`, payload, { headers: getAuthHeaders() });
     } catch (err) {
       console.warn('Auto-save failed:', err);
     }
@@ -2111,20 +2325,34 @@ ${FOOTER}</div></body></html>`
       const parsedSamplesQty = editLeadData.book_samples_given === 'yes' && editLeadData.book_samples_qty !== ''
         ? parseInt(editLeadData.book_samples_qty, 10) || 0
         : null;
+      const selOfferings = normalizeOfferingsList(editLeadData.selected_offerings, editLeadData.offering);
+      const primaryOffering = selOfferings[0] || '';
+      const cleanProposalData = {
+        ...editLeadData,
+        offering: primaryOffering,
+        selected_offerings: selOfferings,
+      };
       const updateData = {
-        proposal_data: { ...editLeadData },
-        school_contacts: editLeadData.school_contacts?.filter(c => c.name) || [],
+        proposal_data: cleanProposalData,
+        selected_offerings: selOfferings,
+        notes: editLeadData.notes || '',
+        school_contacts: editLeadData.school_contacts?.filter(c => c.name || c.phone_number || c.email) || [],
         book_samples_given: editLeadData.book_samples_given || '',
         book_samples_qty: parsedSamplesQty,
       };
       if (editLeadData.student_count !== '' && editLeadData.student_count !== undefined) {
         updateData.student_count = String(editLeadData.student_count);
       }
+      if (editLeadData.pricing_type === 'fixed' && editLeadData.fixed_price !== '') {
+        updateData.quoted_price = editLeadData.fixed_price;
+        updateData.quoted_price_mode = 'fixed';
+      }
       
       // Also prepare onboarding_data for continuity when moving to Meeting Done
       if (moveToMeetingDone) {
         updateData.onboarding_data = {
-          offering: editLeadData.offering,
+          offering: primaryOffering,
+          selected_offerings: selOfferings,
           training_type: editLeadData.training_type,
           pricing_type: editLeadData.pricing_type,
           fixed_price: editLeadData.fixed_price,
@@ -7722,22 +7950,90 @@ ${FOOTER}</div></body></html>`
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-6">
+            {/* Existing School Lead Snapshot */}
+            {showEditLeadModal && (
+              <div className="rounded-lg bg-blue-50/80 border border-blue-200 p-3 text-xs text-slate-700 grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="edit-proposal-school-summary">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-blue-700 font-semibold block">Location / Board</span>
+                  <span className="font-medium text-slate-900">
+                    {[showEditLeadModal.location || showEditLeadModal.address, showEditLeadModal.board].filter(Boolean).join(' · ') || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-blue-700 font-semibold block">Primary Contact</span>
+                  <span className="font-medium text-slate-900 truncate block">
+                    {showEditLeadModal.contact_name || showEditLeadModal.school_contacts?.[0]?.name || '—'}
+                    {(showEditLeadModal.phone || showEditLeadModal.school_contacts?.[0]?.phone) ? ` · ${showEditLeadModal.phone || showEditLeadModal.school_contacts?.[0]?.phone}` : ''}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-blue-700 font-semibold block">Quoted / Students</span>
+                  <span className="font-medium text-slate-900">
+                    {showEditLeadModal.quoted_price ? `₹${Number(showEditLeadModal.quoted_price).toLocaleString('en-IN')}` : '—'}
+                    {(showEditLeadModal.student_count || showEditLeadModal.school_size) ? ` · ${showEditLeadModal.student_count || showEditLeadModal.school_size} stds` : ''}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-blue-700 font-semibold block">Status / Source</span>
+                  <span className="font-medium text-slate-900 capitalize">
+                    {(showEditLeadModal.status || 'new').replace(/_/g, ' ')}
+                    {showEditLeadModal.source ? ` · ${showEditLeadModal.source.replace(/_/g, ' ')}` : ''}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Program Details Section */}
             <div className="bg-slate-50 rounded-lg p-4">
               <h3 className="text-sm font-semibold text-slate-800 mb-3 flex items-center gap-2">
                 <Layers className="w-4 h-4" /> Program Details
               </h3>
               <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Offering</label>
-                  <select
-                    value={editLeadData.offering}
-                    onChange={(e) => setEditLeadData(prev => ({ ...prev, offering: e.target.value }))}
-                    className="w-full h-9 text-sm border border-slate-200 rounded-lg px-3"
-                  >
-                    <option value="">Select Offering</option>
-                    {renderOfferingSelectOptions()}
-                  </select>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                    Selected Offerings {(editLeadData.selected_offerings || []).length > 0 && (
+                      <span className="text-[#1E3A5F] font-semibold">({editLeadData.selected_offerings.length} selected)</span>
+                    )}
+                  </label>
+                  {(editLeadData.selected_offerings || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {editLeadData.selected_offerings.map((off) => (
+                        <span
+                          key={off}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-100 text-[#1E3A5F] text-xs font-medium"
+                        >
+                          {off}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = (editLeadData.selected_offerings || []).filter((x) => x !== off);
+                              setEditLeadData((prev) => ({
+                                ...prev,
+                                selected_offerings: next,
+                                offering: next[0] || '',
+                              }));
+                            }}
+                            className="hover:text-red-600 ml-0.5"
+                            title="Remove offering"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <OfferingsMultiSelector
+                    selected={editLeadData.selected_offerings || []}
+                    onChange={(nextList) => {
+                      const clean = normalizeOfferingsList(nextList);
+                      setEditLeadData((prev) => ({
+                        ...prev,
+                        selected_offerings: clean,
+                        offering: clean[0] || '',
+                      }));
+                    }}
+                    maxHeightClass="max-h-[210px]"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">Training Type</label>
@@ -7808,7 +8104,14 @@ ${FOOTER}</div></body></html>`
                 {editLeadData.program_type === 'lab_setup' && (
                   <>
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Student Count (for Kit Ratio)</label>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Student Count (for Kit Ratio)
+                        {editLeadData.student_count_label && (
+                          <span className="ml-1.5 text-[10px] text-indigo-600 font-normal">
+                            (tier: {editLeadData.student_count_label})
+                          </span>
+                        )}
+                      </label>
                       <Input
                         type="number"
                         min="0"
@@ -8205,7 +8508,15 @@ ${FOOTER}</div></body></html>`
                   if (showEditLeadModal?.id) {
                     await autoSaveProposalData(showEditLeadModal.id, editLeadData);
                   }
-                  openGenerateProposalModal(showEditLeadModal, { ...editLeadData });
+                  const updatedSchool = showEditLeadModal
+                    ? {
+                        ...showEditLeadModal,
+                        selected_offerings: normalizeOfferingsList(editLeadData.selected_offerings, editLeadData.offering),
+                        notes: editLeadData.notes,
+                        proposal_data: { ...editLeadData },
+                      }
+                    : showEditLeadModal;
+                  openGenerateProposalModal(updatedSchool, { ...editLeadData });
                 }}
                 className="flex-1 bg-amber-500 hover:bg-amber-600 text-white"
                 data-testid="edit-lead-generate-proposal-btn"
@@ -10155,96 +10466,11 @@ ${FOOTER}</div></body></html>`
             {/* Offerings Selection */}
             <div className="border-t pt-4 mt-4">
               <h4 className="font-medium text-slate-900 mb-3">Offerings Interested In</h4>
-              <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
-                {SCHOOL_CRM_OFFERINGS.map((offering) => {
-                  const isSelected = newLead.selected_offerings.includes(offering.id);
-                  const subIds = (offering.subOptions || []).map((s) => s.id);
-                  const hasSelectedSub = subIds.some((sid) => newLead.selected_offerings.includes(sid));
-                  const parentActive = isSelected || hasSelectedSub;
-
-                  return (
-                    <div
-                      key={offering.id}
-                      className={`rounded-lg border transition-all ${
-                        parentActive
-                          ? 'border-[#1E3A5F] bg-blue-50/70'
-                          : 'border-slate-200 hover:border-slate-300 bg-white'
-                      }`}
-                    >
-                      <label className="flex items-start gap-3 p-3 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={parentActive}
-                          onChange={() => {
-                            const current = newLead.selected_offerings;
-                            if (parentActive) {
-                              setNewLead({
-                                ...newLead,
-                                selected_offerings: current.filter(
-                                  (id) => id !== offering.id && !subIds.includes(id)
-                                ),
-                              });
-                            } else {
-                              setNewLead({
-                                ...newLead,
-                                selected_offerings: [...current, offering.id],
-                              });
-                            }
-                          }}
-                          className="mt-0.5 w-4 h-4 rounded border-slate-300"
-                        />
-                        <div className="flex-1">
-                          <p className="text-sm font-medium text-slate-800">{offering.title}</p>
-                          {offering.subOptions && (
-                            <span className="text-[11px] text-slate-500">
-                              Select to choose from 5 sub-options
-                            </span>
-                          )}
-                        </div>
-                      </label>
-
-                      {offering.subOptions && parentActive && (
-                        <div className="pl-9 pr-3 pb-3 pt-1 space-y-1.5 border-t border-blue-100/80">
-                          {offering.subOptions.map((sub) => {
-                            const subChecked = newLead.selected_offerings.includes(sub.id);
-                            return (
-                              <label
-                                key={sub.id}
-                                className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition ${
-                                  subChecked
-                                    ? 'border-[#1E3A5F] bg-white font-semibold text-[#1E3A5F]'
-                                    : 'border-slate-200 bg-white/70 text-slate-700 hover:border-slate-300'
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={subChecked}
-                                  onChange={() => {
-                                    const current = newLead.selected_offerings;
-                                    if (subChecked) {
-                                      setNewLead({
-                                        ...newLead,
-                                        selected_offerings: current.filter((id) => id !== sub.id),
-                                      });
-                                    } else {
-                                      const next = current.includes(offering.id)
-                                        ? [...current, sub.id]
-                                        : [...current, offering.id, sub.id];
-                                      setNewLead({ ...newLead, selected_offerings: next });
-                                    }
-                                  }}
-                                  className="w-3.5 h-3.5 rounded border-slate-300"
-                                />
-                                <span>{sub.title}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <OfferingsMultiSelector
+                selected={newLead.selected_offerings || []}
+                onChange={(nextList) => setNewLead({ ...newLead, selected_offerings: nextList })}
+                maxHeightClass="max-h-[280px]"
+              />
             </div>
 
             {/* Quoted Price — Per Student × approx count OR Fixed contract value */}
