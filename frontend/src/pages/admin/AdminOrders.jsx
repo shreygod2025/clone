@@ -44,128 +44,228 @@ const safeDate = (v) => {
   return isNaN(d) ? String(v) : format(d, 'MMM d, yyyy');
 };
 
+const BACKEND_ORIGIN = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/+$/, '');
+const PROXY_TRUSTED_RE = /res\.cloudinary\.com|[^.]+\.emergent\.host|vendor-panel-6kjc\.onrender\.com/i;
+
 const getAbsoluteUrl = (url) => {
   if (!url) return '';
-  // If already absolute, return as is
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
+  const clean = String(url).trim();
+  if (clean.startsWith('http://') || clean.startsWith('https://')) {
+    return clean;
   }
-  // If relative path starting with /api/files or /api/uploads, prepend the API base
-  if (url.startsWith('/api/files') || url.startsWith('/api/uploads')) {
-    const baseUrl = process.env.REACT_APP_BACKEND_URL || '';
-    return `${baseUrl}${url}`;
+  if (clean.startsWith('/')) {
+    return `${BACKEND_ORIGIN}${clean}`;
   }
-  // For other relative paths, also prepend API base
-  if (url.startsWith('/')) {
-    const baseUrl = process.env.REACT_APP_BACKEND_URL || '';
-    return `${baseUrl}${url}`;
-  }
-  return url;
+  return clean;
 };
 
-// Download file utility - forces download with proper filename for cross-origin URLs (Cloudinary, etc.)
-const downloadFile = async (url, filename) => {
+const getAuthToken = () =>
+  (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
+
+const getSchoolMouCandidates = (school) => {
+  if (!school) return [];
+  const docMous = (school.documents || [])
+    .filter((d) => d && String(d.type || d.title || '').toUpperCase().includes('MOU'))
+    .map((d) => d.url || d.path)
+    .filter(Boolean);
+  const rawList = [
+    school.onboarding_workflow?.steps?.mou_signing?.data?.document_link,
+    school.onboarding_data?.mou_url,
+    ...docMous,
+  ]
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter(Boolean);
+  const deduped = [...new Set(rawList)];
+  // Prefer valid http(s) URLs (e.g. Cloudinary) ahead of legacy /api/files or /api/uploads paths
+  const httpUrls = deduped.filter((u) => /^https?:\/\//i.test(u));
+  const otherUrls = deduped.filter((u) => !/^https?:\/\//i.test(u));
+  return [...httpUrls, ...otherUrls];
+};
+
+const sniffMimeAndExt = async (blob, headerContentType, urlPath = '') => {
+  let ct = String(headerContentType || '').split(';')[0].trim().toLowerCase();
+  const isGeneric = !ct || ['application/octet-stream', 'binary/octet-stream', 'application/x-download'].includes(ct);
+  if (isGeneric) {
+    try {
+      const bytes = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+      if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) ct = 'application/pdf';
+      else if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) ct = 'image/jpeg';
+      else if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) ct = 'image/png';
+      else if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+               bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) ct = 'image/webp';
+    } catch {
+      // ignore sniff failure
+    }
+  }
+  const cleanPath = String(urlPath || '').split('?')[0].toLowerCase();
+  let extension = '';
+  const contentTypeToExt = {
+    'application/pdf': '.pdf',
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'application/msword': '.doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+    'application/vnd.ms-excel': '.xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+    'text/csv': '.csv',
+    'text/plain': '.txt',
+  };
+  if (contentTypeToExt[ct]) extension = contentTypeToExt[ct];
+  else if (ct.includes('pdf')) extension = '.pdf';
+  else if (ct.includes('png')) extension = '.png';
+  else if (ct.includes('jpeg') || ct.includes('jpg')) extension = '.jpg';
+  else if (ct.includes('webp')) extension = '.webp';
+  else if (ct.includes('word') || ct.includes('doc')) extension = '.docx';
+  else if (ct.includes('excel') || ct.includes('spreadsheet') || ct.includes('sheet')) extension = '.xlsx';
+  else if (ct.includes('csv')) extension = '.csv';
+  if (!extension) {
+    const extMatch = cleanPath.match(/\.([a-z0-9]{2,5})$/);
+    if (extMatch) extension = `.${extMatch[1]}`;
+    else extension = '.pdf';
+  }
+  const mimeType = Object.keys(contentTypeToExt).find((k) => contentTypeToExt[k] === extension) || ct || 'application/pdf';
+  return { mimeType, extension };
+};
+
+const fetchOrderFileBlob = async (url, { filename = '' } = {}) => {
+  const absoluteUrl = getAbsoluteUrl(url);
+  if (!absoluteUrl) throw new Error('File link is missing');
+  const isTrusted = PROXY_TRUSTED_RE.test(absoluteUrl);
+  const jwt = getAuthToken();
+  const fetchUrl = isTrusted
+    ? `${API}/proxy/file?url=${encodeURIComponent(absoluteUrl)}${filename ? `&filename=${encodeURIComponent(filename)}` : ''}`
+    : absoluteUrl;
+  const headers = jwt && (isTrusted || absoluteUrl.startsWith(BACKEND_ORIGIN))
+    ? { Authorization: `Bearer ${jwt}` }
+    : {};
+
+  const response = await fetch(fetchUrl, { headers });
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errJson = await response.json();
+      detail = errJson?.detail || '';
+    } catch {
+      // ignore non-json error body
+    }
+    if (response.status === 404) {
+      throw new Error(detail || 'Document not found on server (it may have been deleted or not uploaded)');
+    }
+    throw new Error(detail || `Failed to load document (HTTP ${response.status})`);
+  }
+  const rawBlob = await response.blob();
+  const { mimeType, extension } = await sniffMimeAndExt(rawBlob, response.headers.get('content-type'), absoluteUrl);
+  return {
+    blob: new Blob([rawBlob], { type: mimeType }),
+    mimeType,
+    extension,
+  };
+};
+
+const loadFirstAvailableFile = async (urlOrList, { filename = '' } = {}) => {
+  const candidates = Array.isArray(urlOrList) ? urlOrList.filter(Boolean) : [urlOrList].filter(Boolean);
+  if (!candidates.length) throw new Error('Document link not found');
+
+  let lastErr = null;
+  for (const candidate of candidates) {
+    const abs = getAbsoluteUrl(candidate);
+    const isManaged = PROXY_TRUSTED_RE.test(abs) || (BACKEND_ORIGIN && abs.startsWith(BACKEND_ORIGIN));
+    if (!isManaged && /^https?:\/\//i.test(abs)) {
+      return { directUrl: abs };
+    }
+    try {
+      return await fetchOrderFileBlob(candidate, { filename });
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Could not open document');
+};
+
+// Open file inline in a new tab using authenticated proxy + Blob URL
+const openFileInline = async (urlOrList, title = 'Document') => {
+  const candidates = Array.isArray(urlOrList) ? urlOrList.filter(Boolean) : [urlOrList].filter(Boolean);
+  if (!candidates.length) {
+    toast.error('Document link not found');
+    return;
+  }
+  const win = window.open('', '_blank');
+  if (win) {
+    try {
+      win.opener = null;
+      win.document.title = title;
+      win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;color:#334155;">Loading document…</p>';
+    } catch {
+      // ignore cross-context doc access issues
+    }
+  }
   try {
-    const absoluteUrl = getAbsoluteUrl(url);
+    const loaded = await loadFirstAvailableFile(candidates);
+    if (loaded.directUrl) {
+      if (win) win.location.replace(loaded.directUrl);
+      else window.open(loaded.directUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
 
-    // Determine extension from URL
-    let extensionFromUrl = '';
-    const urlPath = absoluteUrl.split('?')[0];
-    const cloudinaryMatch = urlPath.match(/\/([^/]+)\.([a-zA-Z0-9]+)$/);
-    if (cloudinaryMatch) {
-      extensionFromUrl = `.${cloudinaryMatch[2].toLowerCase()}`;
+    const { blob, mimeType, extension } = loaded;
+    const isInline = mimeType === 'application/pdf' || mimeType.startsWith('image/') || mimeType.startsWith('text/');
+    const blobUrl = window.URL.createObjectURL(blob);
+    if (isInline) {
+      if (win) {
+        win.location.replace(blobUrl);
+      } else {
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      }
     } else {
-      const urlExtMatch = urlPath.match(/\.([a-zA-Z0-9]+)$/);
-      if (urlExtMatch) extensionFromUrl = `.${urlExtMatch[1].toLowerCase()}`;
+      if (win) {
+        try { win.close(); } catch {}
+      }
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `${title.replace(/[<>:"/\\|?*]/g, '_')}${extension}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  } catch (error) {
+    if (win) {
+      try { win.close(); } catch {}
+    }
+    toast.error(error?.message || 'Failed to open document');
+  }
+};
+
+// Download file utility - authenticated proxy fetch + proper filename extension
+const downloadFile = async (urlOrList, filename = 'Document') => {
+  try {
+    const loaded = await loadFirstAvailableFile(urlOrList, { filename });
+    if (loaded.directUrl) {
+      window.open(loaded.directUrl, '_blank', 'noopener,noreferrer');
+      return;
     }
 
-    // Route Cloudinary and VendorPlus/emergent.host URLs through the backend proxy
-    // to avoid CORS + auth issues in the browser
-    const isTrusted = absoluteUrl.includes('cloudinary.com') || absoluteUrl.includes('emergent.host') || absoluteUrl.includes('vendor-panel-6kjc.onrender.com');
-    const fetchUrl = isTrusted
-      ? `${API}/proxy/file?url=${encodeURIComponent(absoluteUrl)}&filename=${encodeURIComponent(filename || '')}`
-      : absoluteUrl;
-
-    const response = await fetch(fetchUrl, isTrusted ? { credentials: 'include' } : {});
-    if (!response.ok) throw new Error('Download failed');
-    
-    const blob = await response.blob();
-    
-    // Determine file extension from content-type
-    const contentType = response.headers.get('content-type') || '';
-    let extension = '';
-    
-    // Map content-type to extension
-    const contentTypeMap = {
-      'application/pdf': '.pdf',
-      'image/png': '.png',
-      'image/jpeg': '.jpg',
-      'image/jpg': '.jpg',
-      'image/webp': '.webp',
-      'image/gif': '.gif',
-      'application/msword': '.doc',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
-      'application/vnd.ms-excel': '.xls',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
-      'text/csv': '.csv',
-      'text/plain': '.txt',
-    };
-    
-    // Check for exact match first
-    if (contentTypeMap[contentType]) {
-      extension = contentTypeMap[contentType];
-    } else {
-      // Check for partial matches
-      if (contentType.includes('pdf')) extension = '.pdf';
-      else if (contentType.includes('png')) extension = '.png';
-      else if (contentType.includes('jpeg') || contentType.includes('jpg')) extension = '.jpg';
-      else if (contentType.includes('webp')) extension = '.webp';
-      else if (contentType.includes('gif')) extension = '.gif';
-      else if (contentType.includes('word') || contentType.includes('doc')) extension = '.docx';
-      else if (contentType.includes('excel') || contentType.includes('spreadsheet') || contentType.includes('sheet')) extension = '.xlsx';
-      else if (contentType.includes('csv')) extension = '.csv';
-    }
-    
-    // If content-type didn't give us an extension, use the one from URL
-    if (!extension && extensionFromUrl) {
-      extension = extensionFromUrl;
-    }
-    
-    // Default to .pdf if we still don't have an extension
-    if (!extension) {
-      extension = '.pdf';
-    }
-    
-    // Clean filename and ensure it has the right extension
-    // Remove any existing extension from filename
-    let cleanFilename = filename.replace(/\.[^/.]+$/, '');
-    // Remove any special characters that might cause issues
+    const { blob, extension } = loaded;
+    let cleanFilename = String(filename || 'Document').replace(/\.[^/.]+$/, '');
     cleanFilename = cleanFilename.replace(/[<>:"/\\|?*]/g, '_');
     cleanFilename = `${cleanFilename}${extension}`;
-    
-    // Create blob with correct MIME type
-    const mimeType = Object.keys(contentTypeMap).find(key => contentTypeMap[key] === extension) || contentType || 'application/octet-stream';
-    const typedBlob = new Blob([blob], { type: mimeType });
-    
-    const blobUrl = window.URL.createObjectURL(typedBlob);
-    
+
+    const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = blobUrl;
     link.download = cleanFilename;
     link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
-    
-    // Cleanup after a short delay
     setTimeout(() => {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(blobUrl);
     }, 100);
-    
   } catch (error) {
     console.error('Download error:', error);
-    // Fallback: open in new tab if download fails
-    window.open(getAbsoluteUrl(url), '_blank');
+    toast.error(error?.message || 'Failed to download document');
   }
 };
 
@@ -2562,14 +2662,13 @@ const AdminOrders = () => {
                     <span className="text-sm text-green-600 flex items-center gap-1">
                       <CheckCircle2 className="w-4 h-4" /> Invoice uploaded
                     </span>
-                    <a 
-                      href={getAbsoluteUrl(paymentUpdate.invoice_url)} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openFileInline(paymentUpdate.invoice_url, 'Invoice')}
                       className="text-xs text-blue-600 underline"
                     >
                       View
-                    </a>
+                    </button>
                     <button 
                       onClick={() => setPaymentUpdate(prev => ({ ...prev, invoice_url: '', clear_invoice: true }))}
                       className="text-xs text-red-600 underline"
@@ -2601,14 +2700,13 @@ const AdminOrders = () => {
                     <span className="text-sm text-green-600 flex items-center gap-1">
                       <CheckCircle2 className="w-4 h-4" /> Receipt uploaded
                     </span>
-                    <a 
-                      href={getAbsoluteUrl(paymentUpdate.receipt_url)} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openFileInline(paymentUpdate.receipt_url, 'Receipt')}
                       className="text-xs text-blue-600 underline"
                     >
                       View
-                    </a>
+                    </button>
                     <button 
                       onClick={() => setPaymentUpdate(prev => ({ ...prev, receipt_url: '', clear_receipt: true }))}
                       className="text-xs text-red-600 underline"
@@ -2763,40 +2861,42 @@ const AdminOrders = () => {
                   </div>
 
                   {/* MOU Document */}
-                  {(showSchoolDetails.onboarding_workflow?.steps?.mou_signing?.data?.document_link || 
-                    showSchoolDetails.documents?.find(d => d.type === 'MOU')) && (
-                    <div className="bg-amber-50 rounded-lg p-4">
-                      <h4 className="text-sm font-semibold text-amber-700 mb-3 flex items-center gap-2">
-                        <FileText className="w-4 h-4" />
-                        MOU Document
-                      </h4>
-                      <div className="flex items-center gap-3">
-                        {showSchoolDetails.onboarding_workflow?.steps?.mou_signing?.data?.document_link ? (
-                          <button 
-                            onClick={() => downloadFile(showSchoolDetails.onboarding_workflow.steps.mou_signing.data.document_link, `MOU_${showSchoolDetails.school_name?.replace(/\s+/g, '_') || 'School'}`)}
+                  {getSchoolMouCandidates(showSchoolDetails).length > 0 && (() => {
+                    const mouCandidates = getSchoolMouCandidates(showSchoolDetails);
+                    const mouTitle = `MOU_${showSchoolDetails.school_name?.replace(/\s+/g, '_') || 'School'}`;
+                    return (
+                      <div className="bg-amber-50 rounded-lg p-4">
+                        <h4 className="text-sm font-semibold text-amber-700 mb-3 flex items-center gap-2">
+                          <FileText className="w-4 h-4" />
+                          MOU Document
+                        </h4>
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => openFileInline(mouCandidates, mouTitle)}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-white text-amber-800 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors text-sm font-medium"
+                          >
+                            <Eye className="w-4 h-4" />
+                            View MOU
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => downloadFile(mouCandidates, mouTitle)}
                             className="inline-flex items-center gap-2 px-4 py-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition-colors text-sm font-medium"
                           >
                             <Download className="w-4 h-4" />
                             Download MOU
                           </button>
-                        ) : showSchoolDetails.documents?.find(d => d.type === 'MOU') && (
-                          <button 
-                            onClick={() => downloadFile(showSchoolDetails.documents.find(d => d.type === 'MOU').url, `MOU_${showSchoolDetails.school_name?.replace(/\s+/g, '_') || 'School'}`)}
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition-colors text-sm font-medium"
-                          >
-                            <Download className="w-4 h-4" />
-                            Download MOU
-                          </button>
-                        )}
-                        {showSchoolDetails.onboarding_workflow?.steps?.mou_signing?.completed && (
-                          <span className="text-xs text-green-600 flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Signed
-                          </span>
-                        )}
+                          {showSchoolDetails.onboarding_workflow?.steps?.mou_signing?.completed && (
+                            <span className="text-xs text-green-600 flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" />
+                              Signed
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Accounts Coordinator - Highlighted */}
                   {(() => {
@@ -2927,29 +3027,33 @@ const AdminOrders = () => {
                   })()}
 
                   {/* MOU Document */}
-                  {showSchoolDetails.onboarding_data.mou_url && (
-                    <div className="border-t pt-4">
-                      <p className="text-sm font-medium text-slate-700 mb-2">MOU Document</p>
-                      <div className="flex items-center gap-3">
-                        <a 
-                          href={getAbsoluteUrl(showSchoolDetails.onboarding_data.mou_url)} 
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          className="text-blue-600 hover:underline flex items-center gap-1"
-                        >
-                          <FileText className="w-4 h-4" />
-                          View MOU
-                        </a>
-                        <button 
-                          onClick={() => downloadFile(showSchoolDetails.onboarding_data.mou_url, `MOU_${showSchoolDetails.school_name?.replace(/\s+/g, '_') || 'School'}.pdf`)}
-                          className="text-green-600 hover:underline flex items-center gap-1"
-                        >
-                          <Download className="w-4 h-4" />
-                          Download
-                        </button>
+                  {getSchoolMouCandidates(showSchoolDetails).length > 0 && (() => {
+                    const mouCandidates = getSchoolMouCandidates(showSchoolDetails);
+                    const mouTitle = `MOU_${showSchoolDetails.school_name?.replace(/\s+/g, '_') || 'School'}`;
+                    return (
+                      <div className="border-t pt-4">
+                        <p className="text-sm font-medium text-slate-700 mb-2">MOU Document</p>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => openFileInline(mouCandidates, mouTitle)}
+                            className="text-blue-600 hover:underline flex items-center gap-1"
+                          >
+                            <FileText className="w-4 h-4" />
+                            View MOU
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => downloadFile(mouCandidates, `${mouTitle}.pdf`)}
+                            className="text-green-600 hover:underline flex items-center gap-1"
+                          >
+                            <Download className="w-4 h-4" />
+                            Download
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </>
               )}
 
