@@ -1991,7 +1991,7 @@ const AdminSchoolCRM = () => {
       }
     }
 
-    const rawStudentSrc = existingData.student_count || inquiry.student_count || inquiry.total_students || inquiry.school_size || '';
+    const rawStudentSrc = existingData.student_count || existingData.total_students || inquiry.student_count || inquiry.total_students || inquiry.school_size || '';
     const { numeric: initialStudents, label: studentLabel } = resolveNumericStudentCount(rawStudentSrc, inquiry.student_count_tier);
     const initialRatio = existingData.kit_ratio || '1:2';
     const initialKitCount = existingData.lab_kit_count || (initialStudents ? calcKitsFromStudents(initialStudents, initialRatio) : 30);
@@ -2348,8 +2348,9 @@ ${FOOTER}</div></body></html>`
         updateData.quoted_price_mode = 'fixed';
       }
       
-      // Also prepare onboarding_data for continuity when moving to Meeting Done
-      if (moveToMeetingDone) {
+      // Also prepare onboarding_data for continuity when moving pre-conversion lead to Meeting Done
+      const canMoveToMeetingDone = moveToMeetingDone && ['new', 'meeting_done'].includes(showEditLeadModal?.status || 'new');
+      if (canMoveToMeetingDone) {
         updateData.onboarding_data = {
           offering: primaryOffering,
           selected_offerings: selOfferings,
@@ -2376,7 +2377,7 @@ ${FOOTER}</div></body></html>`
         headers: getAuthHeaders()
       });
       
-      toast.success(moveToMeetingDone ? 'Lead updated & moved to Meeting Done!' : 'Lead details saved!');
+      toast.success(canMoveToMeetingDone ? 'Lead updated & moved to Meeting Done!' : 'Proposal & school details saved!');
       setShowEditLeadModal(null);
       fetchInquiries();
     } catch (error) {
@@ -6123,6 +6124,14 @@ ${FOOTER}</div></body></html>`
               Edit
             </button>
             <button
+              onClick={() => openEditLeadModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
+              data-testid={`edit-proposal-${inquiry.id}`}
+            >
+              <FileText className="w-3 h-3" />
+              Edit Proposal
+            </button>
+            <button
               onClick={() => openAddNewOfferingModal(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center gap-1 font-medium"
               title="Add new offerings as a fresh Upsell lead in New Leads"
@@ -6159,6 +6168,14 @@ ${FOOTER}</div></body></html>`
             >
               <Edit className="w-3 h-3" />
               Edit
+            </button>
+            <button
+              onClick={() => openEditLeadModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
+              data-testid={`edit-proposal-${inquiry.id}`}
+            >
+              <FileText className="w-3 h-3" />
+              Edit Proposal
             </button>
             <button
               onClick={() => openAddNewOfferingModal(inquiry)}
@@ -6278,6 +6295,14 @@ ${FOOTER}</div></body></html>`
             >
               <Edit className="w-3 h-3" />
               Edit
+            </button>
+            <button
+              onClick={() => openEditLeadModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
+              data-testid={`edit-proposal-${inquiry.id}`}
+            >
+              <FileText className="w-3 h-3" />
+              Edit Proposal
             </button>
             <button
               onClick={() => openAddNewOfferingModal(inquiry)}
@@ -8543,12 +8568,14 @@ ${FOOTER}</div></body></html>`
                   <span className="ml-1 text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded">+ PDF</span>
                 )}
               </Button>
-              <Button
-                onClick={() => handleSaveEditLead(true)}
-                className="flex-1 bg-purple-500 hover:bg-purple-600 text-white"
-              >
-                <CheckCircle2 className="w-4 h-4 mr-1" /> Save & Move to Meeting Done
-              </Button>
+              {!['converted', 'active', 'renewal_meeting', 'renewed'].includes(showEditLeadModal?.status) && (
+                <Button
+                  onClick={() => handleSaveEditLead(true)}
+                  className="flex-1 bg-purple-500 hover:bg-purple-600 text-white"
+                >
+                  <CheckCircle2 className="w-4 h-4 mr-1" /> Save & Move to Meeting Done
+                </Button>
+              )}
             </div>
           </div>
         </DialogContent>
@@ -13918,13 +13945,27 @@ ${FOOTER}</div></body></html>`
                 </div>
               )}
 
-              <div className="flex gap-3 pt-2">
+              <div className="flex gap-3 pt-2 flex-wrap">
                 <Button 
                   variant="outline" 
                   onClick={() => { setShowEditOnboardingModal(null); setEditOnboardData(null); }} 
                   className="flex-1"
                 >
                   Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const targetSchool = showEditOnboardingModal;
+                    setShowEditOnboardingModal(null);
+                    setEditOnboardData(null);
+                    if (targetSchool) openEditLeadModal(targetSchool);
+                  }}
+                  className="flex-1 bg-amber-500 hover:bg-amber-600 text-white"
+                  data-testid="edit-school-open-proposal-btn"
+                >
+                  <FileText className="w-4 h-4 mr-2" />
+                  Edit Proposal
                 </Button>
                 <Button 
                   onClick={handleSaveEditOnboarding}
