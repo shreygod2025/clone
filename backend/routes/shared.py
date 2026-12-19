@@ -354,16 +354,24 @@ async def can_manage_user(manager: dict, target_user_id: str) -> bool:
 
 
 async def get_assignable_users(user: dict) -> list:
-    """Returns all active team users + admins so anybody can assign tasks to anybody."""
+    """Returns all active team users + admins with their resolved custom role name."""
     uid = user.get("id") or user.get("user_id")
     team_users = await db.team_users.find(
         {"is_active": {"$ne": False}},
-        {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "department": 1}
+        {
+            "_id": 0, "id": 1, "name": 1, "email": 1,
+            "role": 1, "role_id": 1, "designation": 1, "department": 1,
+        }
     ).sort("name", 1).to_list(1000)
     admins = await db.admins.find(
         {},
         {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
     ).sort("name", 1).to_list(100)
+    roles_docs = await db.roles.find(
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "id": 1, "name": 1, "grants_full_access": 1},
+    ).to_list(200)
+    role_map = {r["id"]: r for r in roles_docs if r.get("id")}
 
     seen = set()
     seen_emails = set()
@@ -375,11 +383,32 @@ async def get_assignable_users(user: dict) -> list:
             seen.add(uid_val)
             if em:
                 seen_emails.add(em)
+            role_doc = role_map.get(u.get("role_id") or "")
+            role_name = (role_doc.get("name") or "").strip() if role_doc else ""
+            raw_role = (u.get("role") or "").strip()
+            if raw_role in ("admin", "super_admin"):
+                base_role = "admin"
+            elif role_doc and role_doc.get("grants_full_access"):
+                base_role = "admin"
+            elif raw_role == "past_member":
+                base_role = "team_member"
+            else:
+                base_role = raw_role or "team_member"
+            display_role = (
+                role_name
+                or (u.get("designation") or "").strip()
+                or ("Admin" if base_role == "admin" else "")
+                or (raw_role if raw_role not in ("", "team_member", "past_member") else "")
+                or (u.get("department") or "").strip()
+                or "Team Member"
+            )
             result.append({
                 "id": uid_val,
                 "name": u.get("name") or u.get("email"),
                 "email": u.get("email", ""),
-                "role": u.get("role") or u.get("department") or "Team Member",
+                "role": display_role,
+                "role_name": role_name or display_role,
+                "base_role": base_role,
                 "is_self": uid_val == uid,
             })
     for a in admins:
@@ -389,19 +418,35 @@ async def get_assignable_users(user: dict) -> list:
             seen.add(aid_val)
             if em:
                 seen_emails.add(em)
+            raw_admin_role = (a.get("role") or "").strip()
+            display_admin_role = "Admin" if raw_admin_role.lower() in ("", "admin") else raw_admin_role
             result.append({
                 "id": aid_val,
                 "name": a.get("name") or a.get("email"),
                 "email": a.get("email", ""),
-                "role": a.get("role") or "Admin",
+                "role": display_admin_role,
+                "role_name": display_admin_role,
+                "base_role": raw_admin_role or "admin",
                 "is_self": aid_val == uid,
             })
     if uid and uid not in seen:
+        self_role_name = (user.get("role_name") or "").strip()
+        self_raw_role = (user.get("role") or "").strip()
+        self_display_role = (
+            self_role_name
+            or (user.get("designation") or "").strip()
+            or ("Admin" if self_raw_role.lower() in ("admin", "super_admin") else "")
+            or (self_raw_role if self_raw_role not in ("", "team_member", "past_member") else "")
+            or (user.get("department") or "").strip()
+            or "Team Member"
+        )
         result.insert(0, {
             "id": uid,
             "name": user.get("name") or user.get("email") or "Myself",
             "email": user.get("email", ""),
-            "role": user.get("role") or "Team Member",
+            "role": self_display_role,
+            "role_name": self_role_name or self_display_role,
+            "base_role": self_raw_role or "team_member",
             "is_self": True,
         })
     return result

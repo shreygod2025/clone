@@ -54,12 +54,35 @@ async def _resolve_wa_user(phone: str) -> dict | None:
             {"_id": 0}
         )
         if doc:
+            # Resolve custom role_id -> role_name + merged permissions just like get_current_user
+            stored_role = doc.get("role") or ("admin" if col == "admins" else "team_member")
+            if stored_role == "past_member":
+                stored_role = "team_member"
+            effective_role = "admin" if (col == "admins" or stored_role in ("admin", "super_admin")) else stored_role
+            role_name = ""
+            role_perms: list = []
+            if doc.get("role_id"):
+                r_doc = await db.roles.find_one(
+                    {"id": doc["role_id"]},
+                    {"_id": 0, "name": 1, "grants_full_access": 1, "is_active": 1, "permissions": 1},
+                )
+                if r_doc and r_doc.get("is_active", True):
+                    role_name = (r_doc.get("name") or "").strip()
+                    if effective_role != "admin" and r_doc.get("grants_full_access"):
+                        effective_role = "admin"
+                    role_perms = list(r_doc.get("permissions") or [])
+            merged_perms = list(dict.fromkeys((doc.get("permissions") or []) + role_perms))
             # Normalise to the shape `run_ai_chat_turn` expects on `user`
             return {
                 "id": doc.get(uid_field) or doc.get("id") or doc.get("user_id") or "",
                 "email": doc.get("email", ""),
                 "name": doc.get("name", ""),
-                "role": doc.get("role", "team_member"),
+                "role": effective_role,
+                "role_id": doc.get("role_id", ""),
+                "role_name": role_name,
+                "designation": doc.get("designation", ""),
+                "department": doc.get("department", ""),
+                "permissions": merged_perms,
                 "phone": doc.get("phone", ""),
             }
     return None
@@ -231,7 +254,7 @@ ALWAYS return a JSON object with BOTH keys:
 ## CORE RULES
 1. **ACT IMMEDIATELY** — When intent is clear, emit the exact action(s) in `"actions"`. Never ask "are you sure?" or "should I proceed?".
 2. **ALWAYS INCLUDE `"message"`** — Every JSON response MUST have a clear, human-readable `"message"` string AND an `"actions"` array. Never omit `"message"`.
-3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, and `## Open tasks` below. Use exact totals shown in the headers. Read-only answers use `"actions": []`.
+3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Current Authenticated User`, `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, and `## Open tasks` below. When asked about your identity/role/permissions, state the exact `Role` from `## Current Authenticated User` (never say generic "Team Member" if a specific Role is shown). Use exact totals shown in the headers. Read-only answers use `"actions": []`.
 4. **FUZZY MATCH & PRONOUN RESOLUTION** — Match partial names ("Sudarshan" → "Sudarshan Daga School", "Ekta" → "Ekta Desai"). Resolve "this", "it", "the lead", "same school" from recent turns — never ask "which school?" if one was mentioned recently.
 5. **NEVER REUSE A STALE `school_id`** — When emitting `create_lead` + follow-up actions (like `schedule_meeting` or `add_note`) in the same turn, OMIT `school_id` and pass exact `school_name` so the backend links the newly created ID automatically. Even better: pass `assigned_to_name`, `program_type`, `price_per_student`, `notes` directly inside `create_lead`!
 6. **NEVER FAKE ACTIONS** — Never write "Created lead", "Assigned ticket", "Role updated", or invent IDs (`#TECH-002`) unless you emit the matching object in `"actions"`.
@@ -518,10 +541,54 @@ async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
             seen_tids.add(tid)
         tasks.append(t)
 
-    lines = ["\n\n## Team members (anyone can assign tasks to anyone here; CRM lead/ticket assignment still checks permissions)"]
+    # Resolve the authenticated caller's proper business role (not just base 'team_member')
+    self_entry = next((p for p in people if p.get("is_self")), None)
+    resolved_role_name = (user.get("role_name") or "").strip()
+    if not resolved_role_name and user.get("role_id"):
+        r_doc = await db.roles.find_one(
+            {"id": user["role_id"]},
+            {"_id": 0, "name": 1, "is_active": 1},
+        )
+        if r_doc and r_doc.get("is_active", True):
+            resolved_role_name = (r_doc.get("name") or "").strip()
+    if not resolved_role_name and self_entry:
+        sr = (self_entry.get("role_name") or self_entry.get("role") or "").strip()
+        if sr.lower() not in ("team member", "team_member"):
+            resolved_role_name = sr
+    raw_role_str = (user.get("role") or "").strip()
+    display_role = (
+        resolved_role_name
+        or (user.get("designation") or "").strip()
+        or ("Admin" if is_admin else "")
+        or (raw_role_str if raw_role_str.lower() not in ("", "team_member", "past_member") else "")
+        or (user.get("department") or "").strip()
+        or "Team Member"
+    )
+
+    lines = [
+        "\n\n## Current Authenticated User (the person talking to you)",
+        f"- Name: {user.get('name') or user.get('email') or 'User'}",
+        f"- Email: {user.get('email') or 'N/A'}",
+        f"- Role: {display_role}" + (" (Full Admin Access)" if is_admin and display_role.lower() != "admin" else ""),
+    ]
+    if user.get("department"):
+        lines.append(f"- Department: {user['department']}")
+    if user.get("designation") and user.get("designation").strip() != display_role:
+        lines.append(f"- Designation: {user['designation']}")
+    if is_admin:
+        lines.append("- Access Level: Admin (full access)")
+    else:
+        lines.append(f"- Permissions: {', '.join(user.get('permissions') or []) or 'none'}")
+
+    # Ensure MYSELF is never truncated out if >55 users exist
+    team_slice = list(people[:55])
+    if self_entry and self_entry not in team_slice:
+        team_slice = [self_entry] + team_slice[:54]
+
+    lines.append("\n\n## Team members (anyone can assign tasks to anyone here; CRM lead/ticket assignment still checks permissions)")
     lines.append("; ".join(
         f"{p['name']} ({p['role']}, id:{p['id']}{', MYSELF' if p.get('is_self') else ''})"
-        for p in people[:55]
+        for p in team_slice
     ))
 
     if is_admin:

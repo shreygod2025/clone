@@ -41,6 +41,7 @@ from .shared import (
     db, get_current_user, get_user_identifiers,
     has_permission, has_school_permission, is_relationship_manager,
 )
+from utils.india_states import resolve_indian_state
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["telecalling"])
@@ -186,22 +187,26 @@ class ContactPatch(BaseModel):
     alt_phone:          Optional[str] = None
     email:              Optional[str] = None
     role:               Optional[str] = None
-    school_name:        Optional[str] = None
-    city:               Optional[str] = None
-    board:              Optional[str] = None
-    call_type:          Optional[str] = None   # 'b2b' | 'b2c' | 'franchise'
-    notes:              Optional[str] = None
-    status:             Optional[str] = None   # 'new' | 'follow_up' | 'no_answer' | 'interested'
-    call_picked:        Optional[str] = None   # 'yes' | 'no'
-    lead_interested:    Optional[str] = None   # 'yes' | 'no'
+    school_name:         Optional[str] = None
+    city:                Optional[str] = None
+    address:             Optional[str] = None
+    board:               Optional[str] = None
+    call_type:           Optional[str] = None   # 'b2b' | 'b2c' | 'franchise'
+    source:              Optional[str] = None
+    notes:               Optional[str] = None
+    status:              Optional[str] = None   # 'new' | 'follow_up' | 'no_answer' | 'interested'
+    call_picked:         Optional[str] = None   # 'yes' | 'no'
+    lead_interested:     Optional[str] = None   # 'yes' | 'no'
     products_interested: Optional[List[str]] = None
-    followup_at:        Optional[str] = None   # ISO datetime
-    meeting_at:         Optional[str] = None   # ISO datetime
-    meeting_mode:       Optional[str] = None   # 'online' | 'offline'
-    meeting_link:       Optional[str] = None
-    meeting_address:    Optional[str] = None
-    contacts:           Optional[List[Contact]] = None  # additional contacts
-    assigned_to:        Optional[str] = None
+    followup_at:         Optional[str] = None   # ISO datetime
+    meeting_at:          Optional[str] = None   # ISO datetime
+    meeting_mode:        Optional[str] = None   # 'online' | 'offline'
+    demo_type:           Optional[str] = None   # 'online' | 'offline'
+    meeting_link:        Optional[str] = None
+    meeting_address:     Optional[str] = None
+    contacts:            Optional[List[Contact]] = None  # additional contacts
+    assigned_to:         Optional[str] = None
+    extra_fields:        Optional[Dict[str, Any]] = None
 
 
 class ContactCreate(BaseModel):
@@ -1043,6 +1048,19 @@ def _build_telecalling_base_scope(
     return base_scope
 
 
+async def _get_city_state_map() -> Dict[str, str]:
+    """Load city -> state mapping from db.cities for India state inference."""
+    try:
+        docs = await db.cities.find({}, {"_id": 0, "name": 1, "state": 1}).to_list(3000)
+        return {
+            str(d["name"]).strip().lower(): str(d["state"]).strip()
+            for d in docs
+            if d.get("name") and d.get("state")
+        }
+    except Exception:
+        return {}
+
+
 @router.get("/telecalling/contacts")
 async def list_contacts(
     assigned_to: Optional[str] = None,
@@ -1051,6 +1069,7 @@ async def list_contacts(
     batch_id:    Optional[str] = None,
     call_type:   Optional[str] = None,   # 'all' | 'b2b' | 'b2c' | 'franchise'
     city:        Optional[str] = None,
+    state:       Optional[str] = None,
     limit:       int = 2000,
     user: dict = Depends(get_current_user),
 ):
@@ -1096,19 +1115,53 @@ async def list_contacts(
     if city and city.strip() and city.strip().lower() != "all":
         conditions.append({"city": {"$regex": f"^{re.escape(city.strip())}$", "$options": "i"}})
 
-    q = {"$and": conditions} if conditions else {}
-    rows = await db.telecalling_contacts.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
-
     scope_q = {"$and": base_scope} if base_scope else {}
     raw_cities = await db.telecalling_contacts.distinct("city", scope_q)
+    city_state_extra = await _get_city_state_map()
+
     seen_city_lc = set()
     cities: List[str] = []
+    city_states: Dict[str, str] = {}
+    state_to_raw_cities: Dict[str, List[str]] = {}
+    has_unmapped_city = False
+
     for c_val in raw_cities:
         c_str = str(c_val or "").strip()
-        if c_str and c_str.lower() not in seen_city_lc:
+        if not c_str:
+            continue
+        inferred = resolve_indian_state(c_str, city_state_extra)
+        if inferred:
+            state_to_raw_cities.setdefault(inferred, []).append(str(c_val))
+        else:
+            has_unmapped_city = True
+            state_to_raw_cities.setdefault("Other", []).append(str(c_val))
+        if c_str.lower() not in seen_city_lc:
             seen_city_lc.add(c_str.lower())
             cities.append(c_str)
+            if inferred:
+                city_states[c_str] = inferred
+
     cities.sort(key=lambda x: x.lower())
+    states = sorted(k for k in state_to_raw_cities.keys() if k != "Other")
+    if has_unmapped_city:
+        states.append("Other")
+
+    if state and state.strip() and state.strip().lower() != "all":
+        target_state = state.strip()
+        matched_cities = state_to_raw_cities.get(target_state)
+        if matched_cities is None:
+            # Case-insensitive fallback
+            for st_name, c_list in state_to_raw_cities.items():
+                if st_name.lower() == target_state.lower():
+                    matched_cities = c_list
+                    break
+        if matched_cities:
+            conditions.append({"city": {"$in": matched_cities}})
+        else:
+            conditions.append({"city": "__no_matching_state__"})
+
+    q = {"$and": conditions} if conditions else {}
+    rows = await db.telecalling_contacts.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
 
     total_count = await db.telecalling_contacts.count_documents(scope_q)
     b2c_count = await db.telecalling_contacts.count_documents({"$and": [*base_scope, {"call_type": "b2c"}]} if base_scope else {"call_type": "b2c"})
@@ -1118,6 +1171,8 @@ async def list_contacts(
     return {
         "contacts": rows,
         "cities": cities,
+        "states": states,
+        "city_states": city_states,
         "type_counts": {
             "all": total_count,
             "b2b": b2b_count,
@@ -1148,9 +1203,27 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
         if not (is_owner or is_lead_manager):
             raise HTTPException(status_code=403, detail="Not authorized to edit this contact")
 
-    changes = {k: v for k, v in patch.model_dump(exclude_unset=True).items() if v is not None or k in {"call_picked", "lead_interested", "notes"}}
+    nullable_fields = {
+        "call_picked", "lead_interested", "notes", "assigned_to",
+        "followup_at", "meeting_at", "meeting_mode", "demo_type",
+    }
+    changes = {
+        k: v for k, v in patch.model_dump(exclude_unset=True).items()
+        if v is not None or k in nullable_fields
+    }
     if not changes:
         return row
+
+    # Merge partial extra_fields dict instead of erasing sibling keys
+    if isinstance(changes.get("extra_fields"), dict):
+        merged_extra = dict(row.get("extra_fields") or {})
+        merged_extra.update(changes["extra_fields"])
+        changes["extra_fields"] = merged_extra
+
+    # Clear assignee name when unassigning
+    if "assigned_to" in changes and not changes["assigned_to"]:
+        changes["assigned_to"] = None
+        changes["assigned_to_name"] = ""
 
     # Normalise contacts (Contact -> dict)
     if isinstance(changes.get("contacts"), list):

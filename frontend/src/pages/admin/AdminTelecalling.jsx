@@ -1004,19 +1004,148 @@ const STATUS_OPTIONS = [
   { value: 'interested', label: 'Interested', color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
 ];
 
+// Compact Excel-like inline text input (commits on Enter / blur, reverts on Escape)
+const InlineTextCell = ({ value = '', placeholder = '—', onCommit, testid, className = '' }) => {
+  const [draft, setDraft] = useState(value || '');
+  useEffect(() => { setDraft(value || ''); }, [value]);
+
+  const commitNow = () => {
+    const trimmed = draft.trim();
+    const prev = (value || '').trim();
+    if (trimmed !== prev) {
+      onCommit(trimmed);
+    } else if (draft !== (value || '')) {
+      setDraft(value || '');
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commitNow}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.currentTarget.blur(); }
+        else if (e.key === 'Escape') { setDraft(value || ''); e.currentTarget.blur(); }
+      }}
+      data-testid={testid}
+      className={`w-full text-xs px-1.5 py-1 rounded border border-transparent bg-transparent hover:bg-slate-50 hover:border-slate-200 focus:bg-white focus:border-indigo-400 focus:outline-none transition placeholder:text-slate-400 ${className}`}
+    />
+  );
+};
+
+// Fixed-position popover multi-select for inline Products editing inside overflow-x-auto table
+const ProductsCell = ({ selectedIds = [], onChange, testid }) => {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    if (btnRef.current) {
+      const b = btnRef.current.getBoundingClientRect();
+      const popH = 300;
+      const top = (window.innerHeight - b.bottom < popH && b.top > popH) ? b.top - popH - 4 : b.bottom + 4;
+      setPos({ top: Math.max(8, top), left: Math.min(window.innerWidth - 280, Math.max(8, b.left)) });
+    }
+    const onClick = (e) => {
+      if (popRef.current && !popRef.current.contains(e.target) && !btnRef.current?.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, [open]);
+
+  const current = Array.isArray(selectedIds) ? selectedIds : [];
+  const toggleProduct = (pid) => {
+    const next = current.includes(pid) ? current.filter(x => x !== pid) : [...current, pid];
+    onChange(next);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setOpen(o => !o); }}
+        data-testid={testid}
+        className="w-full text-left rounded px-1 py-1 border border-transparent hover:border-slate-200 hover:bg-slate-50 transition min-h-[28px] flex flex-wrap items-center gap-1"
+        title="Click to edit products"
+      >
+        {current.length > 0 ? (
+          current.map(pid => {
+            const label = OLL_PRODUCTS.find(p => p.id === pid)?.label || LEGACY_PRODUCT_LABELS[pid] || pid;
+            return (
+              <span key={pid} className="inline-block text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                {label}
+              </span>
+            );
+          })
+        ) : (
+          <span className="text-slate-400 italic text-[11px]">+ Select products</span>
+        )}
+      </button>
+      {open && (
+        <div
+          ref={popRef}
+          style={{ position: 'fixed', top: pos.top, left: pos.left, width: 270 }}
+          className="z-[1000] bg-white border border-slate-200 rounded-lg shadow-xl p-2 max-h-[300px] overflow-y-auto space-y-0.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between px-1.5 pb-1.5 mb-1 border-b border-slate-100">
+            <span className="text-[10px] font-bold uppercase text-slate-500">Products Interested</span>
+            {current.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="text-[10px] text-rose-600 hover:underline font-semibold"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {OLL_PRODUCTS.map(p => {
+            const checked = current.includes(p.id);
+            return (
+              <label
+                key={p.id}
+                className={`flex items-start gap-2 px-1.5 py-1 rounded text-[11px] cursor-pointer hover:bg-slate-50 ${checked ? 'bg-emerald-50/60 font-semibold text-emerald-800' : 'text-slate-700'}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleProduct(p.id)}
+                  className="mt-0.5 rounded text-emerald-600"
+                />
+                <span className="leading-tight">{p.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+};
+
 // ─────────────────────────────────────────────────────────────────
 // Row (Excel-like)
 // Excel-like table styles — every cell gets a right + bottom border
 const CELL = 'px-3 py-2 border-r border-slate-200 border-b align-middle text-slate-800 bg-white';
 const HEAD = 'px-3 py-2.5 text-left border-r border-slate-200 border-b bg-slate-100 text-[11px] uppercase font-bold text-slate-600 whitespace-nowrap tracking-wider sticky top-0 z-10 shadow-[0_1px_0_0_#cbd5e1]';
 
-const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatch, onOpenInterested, onDelete, selected = false, onToggleSelected, extraColumns = [] }) => {
+const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatch, onOpenInterested, onDelete, selected = false, onToggleSelected, extraColumns = [], cityStates = {} }) => {
   const noteRef = useRef(null);
   const [note, setNote] = useState(row.notes || '');
   useEffect(() => { setNote(row.notes || ''); }, [row.id, row.notes]);
 
   const commit = (field, value) => { onPatch(row.id, { [field]: value }); };
   const commitNote = () => { if (note !== (row.notes || '')) commit('notes', note); };
+  const commitExtra = (col, value) => { onPatch(row.id, { extra_fields: { [col]: value } }); };
 
   const statusMeta = STATUS_OPTIONS.find(s => s.value === (row.status || 'new')) || STATUS_OPTIONS[0];
   const createdAt = row.created_at
@@ -1024,6 +1153,8 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
     : '—';
 
   const canDelete = isAdmin || row.assigned_to === currentUserId || row.imported_by === currentUserId || row.created_by === currentUserId;
+  const cityVal = row.city || row.address || '';
+  const inferredState = (row.city && cityStates[row.city]) || (cityVal && cityStates[cityVal]) || '';
 
   return (
     <tr className={`hover:bg-slate-50 text-xs transition-colors ${selected ? 'bg-indigo-50/70' : ''}`} data-testid={`tc-row-${row.id}`}>
@@ -1040,15 +1171,40 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
       <td className={`${CELL} text-slate-400 font-mono w-10 min-w-[40px] text-center`}>{idx + 1}</td>
       <td className={`${CELL} min-w-[160px]`}>
         <div className="font-semibold text-slate-800 break-words">{row.name || <span className="text-slate-400 italic">—</span>}</div>
-        <div className="text-[10px] text-slate-500">
-          {row.call_type === 'franchise' && (
-            <span className="inline-block font-bold text-[9px] text-amber-700 bg-amber-50 border border-amber-200 px-1 rounded mr-1">Franchise</span>
-          )}
-          {row.call_type === 'b2c' && (
-            <span className="inline-block font-bold text-[9px] text-purple-700 bg-purple-50 border border-purple-200 px-1 rounded mr-1">B2C</span>
-          )}
-          {row.role ? <span className="font-semibold text-indigo-600 mr-1">{row.role} •</span> : null}
-          {row.source || ''}
+        <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px] text-slate-500">
+          <select
+            value={row.call_type || 'b2b'}
+            onChange={(e) => commit('call_type', e.target.value)}
+            data-testid={`tc-call-type-${row.id}`}
+            className={`text-[9px] font-bold uppercase px-1 py-0.5 rounded border cursor-pointer ${
+              row.call_type === 'franchise'
+                ? 'text-amber-700 bg-amber-50 border-amber-200'
+                : row.call_type === 'b2c'
+                ? 'text-purple-700 bg-purple-50 border-purple-200'
+                : 'text-slate-600 bg-slate-50 border-slate-200'
+            }`}
+          >
+            <option value="b2b">B2B</option>
+            <option value="b2c">B2C</option>
+            <option value="franchise">Franchise</option>
+          </select>
+          <select
+            value={row.role || ''}
+            onChange={(e) => commit('role', e.target.value)}
+            data-testid={`tc-role-${row.id}`}
+            className="text-[10px] font-semibold text-indigo-600 bg-transparent hover:bg-slate-50 border border-transparent hover:border-slate-200 rounded px-1 py-0.5 max-w-[110px]"
+          >
+            <option value="">Role</option>
+            {SCHOOL_CONTACT_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+            {row.role && !SCHOOL_CONTACT_ROLES.includes(row.role) && <option value={row.role}>{row.role}</option>}
+          </select>
+          <InlineTextCell
+            value={row.source || ''}
+            placeholder="Source"
+            onCommit={(v) => commit('source', v)}
+            testid={`tc-source-${row.id}`}
+            className="!text-[10px] text-slate-500 !px-1 !py-0 flex-1 min-w-[70px]"
+          />
         </div>
       </td>
       <td className={`${CELL} font-mono min-w-[130px] whitespace-nowrap`}>
@@ -1068,18 +1224,48 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
         </td>
       )}
       <td className={`${CELL} min-w-[180px]`}>
-        <div className="font-medium text-slate-800 break-words">{row.school_name || <span className="text-slate-400 italic">—</span>}</div>
-        {(row.demo_type || row.meeting_mode) ? (
-          <span className={`inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 mt-0.5 rounded uppercase ${
-            (row.demo_type || row.meeting_mode) === 'online'
-              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-              : 'bg-amber-50 text-amber-700 border border-amber-200'
-          }`}>
-            {(row.demo_type || row.meeting_mode) === 'online' ? 'Online Demo' : 'Offline Demo'}
-          </span>
-        ) : null}
+        <InlineTextCell
+          value={row.school_name || ''}
+          placeholder="Add school..."
+          onCommit={(v) => commit('school_name', v)}
+          testid={`tc-school-${row.id}`}
+          className="font-medium text-slate-800"
+        />
+        <div className="mt-0.5 px-1">
+          <select
+            value={row.meeting_mode || row.demo_type || ''}
+            onChange={(e) => {
+              const mode = e.target.value || null;
+              onPatch(row.id, { meeting_mode: mode, demo_type: mode });
+            }}
+            data-testid={`tc-demo-mode-${row.id}`}
+            className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border cursor-pointer ${
+              (row.demo_type || row.meeting_mode) === 'online'
+                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                : (row.demo_type || row.meeting_mode) === 'offline'
+                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                : 'bg-slate-50 text-slate-400 border-slate-200'
+            }`}
+          >
+            <option value="">No Demo Mode</option>
+            <option value="online">Online Demo</option>
+            <option value="offline">Offline Demo</option>
+          </select>
+        </div>
       </td>
-      <td className={`${CELL} min-w-[120px]`}>{row.address || row.city || <span className="text-slate-400 italic">—</span>}</td>
+      <td className={`${CELL} min-w-[140px]`}>
+        <InlineTextCell
+          value={cityVal}
+          placeholder="Add city..."
+          onCommit={(v) => commit('city', v)}
+          testid={`tc-city-${row.id}`}
+        />
+        {inferredState && (
+          <div className="px-1.5 text-[10px] text-slate-400 truncate" title={`Matched state: ${inferredState}`}>
+            {inferredState}
+          </div>
+        )}
+      </td>
       <td className={`${CELL} text-slate-500 whitespace-nowrap min-w-[100px]`}>{createdAt}</td>
       <td className={`${CELL} min-w-[115px]`}>
         <select
@@ -1104,21 +1290,12 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
           testid={`tc-interested-${row.id}`}
         />
       </td>
-      <td className={`${CELL} min-w-[170px]`} data-testid={`tc-products-${row.id}`}>
-        {row.lead_interested === 'yes' && (row.products_interested || []).length > 0 ? (
-          <div className="flex flex-wrap gap-1">
-            {(row.products_interested || []).map(pid => {
-              const label = OLL_PRODUCTS.find(p => p.id === pid)?.label || LEGACY_PRODUCT_LABELS[pid] || pid;
-              return (
-                <span key={pid} className="inline-block text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded whitespace-nowrap">
-                  {label}
-                </span>
-              );
-            })}
-          </div>
-        ) : (
-          <span className="text-slate-300 italic text-[10px]">—</span>
-        )}
+      <td className={`${CELL} min-w-[180px]`}>
+        <ProductsCell
+          selectedIds={row.products_interested || []}
+          onChange={(next) => commit('products_interested', next)}
+          testid={`tc-products-${row.id}`}
+        />
       </td>
       <td className={`${CELL} min-w-[240px]`}>
         <textarea ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} onBlur={commitNote}
@@ -1144,8 +1321,13 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
         )}
       </td>
       {extraColumns.map(col => (
-        <td key={col} className={`${CELL} whitespace-nowrap min-w-[140px] truncate`} title={row.extra_fields?.[col] || ''} data-testid={`tc-extra-${row.id}-${col}`}>
-          {row.extra_fields?.[col] || <span className="text-slate-300 italic">—</span>}
+        <td key={col} className={`${CELL} min-w-[140px]`} title={row.extra_fields?.[col] || ''}>
+          <InlineTextCell
+            value={row.extra_fields?.[col] || ''}
+            placeholder="—"
+            onCommit={(v) => commitExtra(col, v)}
+            testid={`tc-extra-${row.id}-${col}`}
+          />
         </td>
       ))}
       <td className={`${CELL} w-10 min-w-[40px] text-center`}>
@@ -1599,8 +1781,11 @@ export default function AdminTelecalling() {
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
+  const [states, setStates] = useState([]);
   const [cities, setCities] = useState([]);
+  const [cityStates, setCityStates] = useState({});
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [sortDesc, setSortDesc] = useState(true);   // Date Added sort direction
   const [showImport, setShowImport] = useState(false);
@@ -1631,7 +1816,7 @@ export default function AdminTelecalling() {
   // Reset to first page whenever search or filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, statusFilter, cityFilter, assigneeFilter, activeBatch, pageSize]);
+  }, [debouncedSearch, statusFilter, stateFilter, cityFilter, assigneeFilter, activeBatch, pageSize]);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -1653,6 +1838,7 @@ export default function AdminTelecalling() {
       const params = new URLSearchParams();
       params.set('limit', '2000');
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
       if (cityFilter !== 'all') params.set('city', cityFilter);
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
@@ -1660,6 +1846,8 @@ export default function AdminTelecalling() {
       const r = await fetchClient.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
       const loaded = r.data.contacts || [];
       setContacts(loaded);
+      if (Array.isArray(r.data.states)) setStates(r.data.states);
+      if (r.data.city_states && typeof r.data.city_states === 'object') setCityStates(r.data.city_states);
       if (Array.isArray(r.data.cities)) {
         setCities(r.data.cities);
       } else if (cityFilter === 'all') {
@@ -1668,7 +1856,7 @@ export default function AdminTelecalling() {
       setSelected(new Set());   // clear selection whenever the list changes
     } catch { toast.error('Failed to load contacts'); }
     finally { setLoading(false); }
-  }, [getAuthHeaders, statusFilter, cityFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
+  }, [getAuthHeaders, statusFilter, stateFilter, cityFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -1778,8 +1966,12 @@ export default function AdminTelecalling() {
   };
 
   const patchRow = async (id, patch) => {
-    // Optimistic update
-    setContacts(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
+    // Optimistic update (preserve sibling extra_fields keys)
+    setContacts(cs => cs.map(c => c.id === id ? {
+      ...c,
+      ...patch,
+      ...(patch.extra_fields ? { extra_fields: { ...(c.extra_fields || {}), ...patch.extra_fields } } : {}),
+    } : c));
     try {
       const r = await fetchClient.patch(`${API}/telecalling/contacts/${id}`, patch, { headers: getAuthHeaders() });
       setContacts(cs => cs.map(c => c.id === id ? r.data : c));
@@ -1989,10 +2181,30 @@ export default function AdminTelecalling() {
                 <option value="not_picked">Not picked</option>
                 <option value="unworked">Unworked</option>
               </select>
+              <select
+                value={stateFilter}
+                onChange={(e) => {
+                  const nextState = e.target.value;
+                  setStateFilter(nextState);
+                  if (nextState !== 'all' && cityFilter !== 'all') {
+                    const mapped = cityStates[cityFilter];
+                    const matchesState = nextState === 'Other' ? !mapped : mapped === nextState;
+                    if (!matchesState) setCityFilter('all');
+                  }
+                }}
+                className="h-9 px-2 border border-slate-200 rounded text-xs bg-white max-w-[170px]"
+                data-testid="tc-filter-state"
+              >
+                <option value="all">All states</option>
+                {states.map(st => <option key={st} value={st}>{st}</option>)}
+              </select>
               <select value={cityFilter} onChange={(e) => setCityFilter(e.target.value)}
                 className="h-9 px-2 border border-slate-200 rounded text-xs bg-white max-w-[160px]" data-testid="tc-filter-city">
                 <option value="all">All cities</option>
-                {cities.map(c => <option key={c} value={c}>{c}</option>)}
+                {(stateFilter === 'all'
+                  ? cities
+                  : cities.filter(c => stateFilter === 'Other' ? !cityStates[c] : cityStates[c] === stateFilter)
+                ).map(c => <option key={c} value={c}>{c}</option>)}
               </select>
               {isAdmin && (
                 <select value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}
@@ -2033,7 +2245,9 @@ export default function AdminTelecalling() {
                 <div className="text-center py-8 text-slate-400"><Loader2 className="w-5 h-5 mx-auto animate-spin" /></div>
               ) : contacts.length === 0 ? (
                 <div className="text-center text-slate-500 text-sm p-8">
-                  {isAdmin ? 'No contacts yet — click Import Excel to upload a spreadsheet.' : 'No contacts in your queue yet — click Import Excel to upload calls or wait for an admin to assign.'}
+                  {(stateFilter !== 'all' || cityFilter !== 'all' || statusFilter !== 'all' || debouncedSearch || (isAdmin && assigneeFilter !== 'all'))
+                    ? 'No contacts match the selected filters.'
+                    : (isAdmin ? 'No contacts yet — click Import Excel to upload a spreadsheet.' : 'No contacts in your queue yet — click Import Excel to upload calls or wait for an admin to assign.')}
                 </div>
               ) : (
                 <table className="w-full min-w-[1750px] text-xs border-collapse divide-y divide-slate-200" data-testid="tc-table">
@@ -2054,14 +2268,14 @@ export default function AdminTelecalling() {
                       <th className={`${HEAD} min-w-[130px]`}>Phone</th>
                       {isAdmin && <th className={`${HEAD} min-w-[150px]`}>Assignee</th>}
                       <th className={`${HEAD} min-w-[180px]`}>School</th>
-                      <th className={`${HEAD} min-w-[120px]`}>City</th>
+                      <th className={`${HEAD} min-w-[140px]`}>City</th>
                       <th className={`${HEAD} min-w-[110px] cursor-pointer select-none`} onClick={() => setSortDesc(s => !s)} data-testid="tc-sort-date">
                         Date Added {sortDesc ? '↓' : '↑'}
                       </th>
                       <th className={`${HEAD} min-w-[115px]`}>Status</th>
                       <th className={`${HEAD} min-w-[95px] text-center`}>Picked?</th>
                       <th className={`${HEAD} min-w-[95px] text-center`}>Interested?</th>
-                      <th className={`${HEAD} min-w-[170px]`}>Products</th>
+                      <th className={`${HEAD} min-w-[180px]`}>Products</th>
                       <th className={`${HEAD} min-w-[240px]`}>Note</th>
                       <th className={`${HEAD} min-w-[130px]`}>Follow-up</th>
                       <th className={`${HEAD} min-w-[160px]`}>Email</th>
@@ -2082,7 +2296,8 @@ export default function AdminTelecalling() {
                           onDelete={deleteRow}
                           selected={selected.has(c.id)}
                           onToggleSelected={() => toggleSelected(c.id)}
-                          extraColumns={extraColumns} />
+                          extraColumns={extraColumns}
+                          cityStates={cityStates} />
                       );
                     })}
                   </tbody>
