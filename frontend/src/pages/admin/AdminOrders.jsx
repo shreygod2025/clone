@@ -19,6 +19,7 @@ import fetchClient from '@/utils/fetchClient';
 import { generateInvoicePDF } from '../../utils/invoicePdfGenerator';
 import SortFilterBar, { applySortFilter } from '../../components/SortFilterBar';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import TablePagination, { paginateList } from '../../components/common/TablePagination';
 import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -322,6 +323,8 @@ const AdminOrders = () => {
   const [studentSort, setStudentSort] = useState('');
   const [studentDateFrom, setStudentDateFrom] = useState('');
   const [studentDateTo, setStudentDateTo] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [expandedSchools, setExpandedSchools] = useState({}); // Track expanded schools
   
   // Modal states
@@ -857,6 +860,34 @@ const AdminOrders = () => {
       return 0;
     });
   }, [sortedPayments, activeTab]);
+
+  // Reset pagination to page 1 when switching section, sub-tab, search, filters, or page size
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, studentSubTab, searchQuery, statusFilter, studentSort, studentDateFrom, studentDateTo, pageSize]);
+
+  const schoolStudentList = useMemo(() => {
+    const all = Object.values(schoolStudentStats || {});
+    const q = (searchQuery || '').trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((s) =>
+      (s.school_name || '').toLowerCase().includes(q) ||
+      (s.city || '').toLowerCase().includes(q)
+    );
+  }, [schoolStudentStats, searchQuery]);
+
+  const { pageItems: paginatedSchoolGroups } = useMemo(
+    () => paginateList(groupedSchoolPayments, currentPage, pageSize),
+    [groupedSchoolPayments, currentPage, pageSize],
+  );
+  const { pageItems: paginatedStudentPayments } = useMemo(
+    () => paginateList(sortedPayments, currentPage, pageSize),
+    [sortedPayments, currentPage, pageSize],
+  );
+  const { pageItems: paginatedSchoolStudents } = useMemo(
+    () => paginateList(schoolStudentList, currentPage, pageSize),
+    [schoolStudentList, currentPage, pageSize],
+  );
 
   // Toggle school expansion
   const toggleSchoolExpand = (schoolId) => {
@@ -1653,6 +1684,7 @@ const AdminOrders = () => {
               </p>
             </div>
           ) : (
+            <>
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
@@ -1675,7 +1707,7 @@ const AdminOrders = () => {
                 <tbody className="divide-y divide-slate-100">
                   {activeTab === 'school' ? (
                     /* Grouped School Payments with Expandable Sub-rows */
-                    groupedSchoolPayments.map((group) => (
+                    paginatedSchoolGroups.map((group) => (
                       <React.Fragment key={group.school_id}>
                         {/* School Parent Row */}
                         <tr 
@@ -2032,7 +2064,7 @@ const AdminOrders = () => {
                     ))
                   ) : (
                     /* Student Payments - Redesigned */
-                    sortedPayments.map((payment) => (
+                    paginatedStudentPayments.map((payment) => (
                     <tr key={payment.id} className={`hover:bg-orange-50/50 transition-all duration-200 ${
                       payment.status === 'pending' && payment.due_date && isPast(parseISO(payment.due_date)) 
                         ? 'border-l-4 border-l-red-400' 
@@ -2217,6 +2249,16 @@ const AdminOrders = () => {
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              totalItems={activeTab === 'school' ? groupedSchoolPayments.length : sortedPayments.length}
+              currentPage={currentPage}
+              pageSize={pageSize}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(v) => { setPageSize(v); setCurrentPage(1); }}
+              itemLabel={activeTab === 'school' ? 'schools' : 'payments'}
+              testIdPrefix={activeTab === 'school' ? 'school-payments' : 'student-payments'}
+            />
+            </>
           )}
         </div>
         )}
@@ -2225,7 +2267,7 @@ const AdminOrders = () => {
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden mt-6">
             {loading ? (
               <LoadingSpinner text="Loading school student payments..." />
-            ) : Object.keys(schoolStudentStats).length === 0 ? (
+            ) : schoolStudentList.length === 0 ? (
               <div className="p-20 text-center">
                 <div className="w-24 h-24 bg-gradient-to-br from-green-100 to-green-50 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-inner">
                   <CreditCard className="w-12 h-12 text-green-300" />
@@ -2236,9 +2278,10 @@ const AdminOrders = () => {
                 </p>
               </div>
             ) : (
+              <>
               <div className="p-6 space-y-6">
                 {/* School-wise Summary Cards */}
-                {Object.values(schoolStudentStats).map((schoolStat) => (
+                {paginatedSchoolStudents.map((schoolStat) => (
                   <div key={schoolStat.school_id} className="border border-slate-200 rounded-xl overflow-hidden" data-testid={`school-row-${schoolStat.school_id}`}>
                     {/* School Header */}
                     <div className="bg-gradient-to-r from-green-50 to-emerald-50 p-4 border-b border-green-100">
@@ -2357,6 +2400,16 @@ const AdminOrders = () => {
                   </div>
                 ))}
               </div>
+              <TablePagination
+                totalItems={schoolStudentList.length}
+                currentPage={currentPage}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={(v) => { setPageSize(v); setCurrentPage(1); }}
+                itemLabel="schools"
+                testIdPrefix="school-student-payments"
+              />
+              </>
             )}
           </div>
         )}

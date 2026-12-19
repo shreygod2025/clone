@@ -8,6 +8,7 @@ import {
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
+import TablePagination, { paginateList } from '../../components/common/TablePagination';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const matchesSearch = (o, s) =>
@@ -62,6 +63,8 @@ const OrdersTab = ({ embedded = false }) => {
   const [verifyingId, setVerifyingId] = useState(null);
   const [refundOrder, setRefundOrder] = useState(null);
   const [showOfflineImport, setShowOfflineImport] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [posByOrderId, setPosByOrderId] = useState({});
   const [updatingDelivery, setUpdatingDelivery] = useState({}); // {orderId: true}
 
@@ -252,6 +255,15 @@ const OrdersTab = ({ embedded = false }) => {
     return sorted;
   }, [orders, search, productFilter, sortKey]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, statusFilter, paymentMethodFilter, productFilter, sortKey, pageSize]);
+
+  const { pageItems: paginatedOrders } = useMemo(
+    () => paginateList(filtered, currentPage, pageSize),
+    [filtered, currentPage, pageSize],
+  );
+
   // Stats come from the server aggregate across ALL orders (not just the loaded list).
   const stats = {
     totalOrders: serverStats?.total_orders ?? 0,
@@ -438,7 +450,7 @@ const OrdersTab = ({ embedded = false }) => {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((o) => {
+              {paginatedOrders.map((o) => {
                 const pos = posByOrderId[o.id] || [];
                 const trackable = pos.filter((p) => p.vendor_tracking_url);
                 return (
@@ -604,6 +616,15 @@ const OrdersTab = ({ embedded = false }) => {
               })}
             </tbody>
           </table>
+          <TablePagination
+            totalItems={filtered.length}
+            currentPage={currentPage}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(v) => { setPageSize(v); setCurrentPage(1); }}
+            itemLabel="orders"
+            testIdPrefix="shop-orders"
+          />
         </div>
       )}
 
