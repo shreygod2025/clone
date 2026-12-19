@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Card } from '../../components/ui/card';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
+import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import { TaskCard } from './AdminTasks';
 import UserPicker from '../../components/UserPicker';
 import ProjectEarnings from '../../components/projects/ProjectEarnings';
@@ -124,6 +125,7 @@ const AdminProjectDetail = () => {
   const [loading, setLoading] = useState(true);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
+  const [detailTask, setDetailTask] = useState(null);
   const [subTaskParent, setSubTaskParent] = useState(null);
   const [expandedIds, setExpandedIds] = useState(new Set());
 
@@ -326,6 +328,7 @@ const AdminProjectDetail = () => {
               onDelete={deleteTaskFn}
               onReload={load}
               onAddSubtask={openAddSubtask}
+              onOpen={setDetailTask}
               onEdit={setEditingTask}
               getAuthHeaders={getAuthHeaders}
               currentUserId={currentUserId}
@@ -387,13 +390,26 @@ const AdminProjectDetail = () => {
           currentUser={user}
           existingTask={editingTask}
         />
+
+        {/* Detail modal */}
+        {detailTask && (
+          <TaskDetailModal
+            task={detailTask}
+            currentUserId={currentUserId}
+            isAdmin={isAdmin}
+            onClose={() => { setDetailTask(null); load(); }}
+            onStatus={(s) => { if (s === '__reload__') load(); }}
+            onEdit={(t) => { setDetailTask(null); setEditingTask(t || detailTask); }}
+            getAuthHeaders={getAuthHeaders}
+          />
+        )}
       </div>
     </AdminLayout>
   );
 };
 
 // ── Project tasks list (uses shared TaskCard) ────────────────────────────────
-const ProjectTasksList = ({ tasks, totalTaskCount, activeFilterLabel, expandedIds, toggleExpand, onDelete, onReload, onAddSubtask, onEdit, getAuthHeaders, currentUserId, isAdmin }) => {
+const ProjectTasksList = ({ tasks, totalTaskCount, activeFilterLabel, expandedIds, toggleExpand, onDelete, onReload, onAddSubtask, onOpen, onEdit, getAuthHeaders, currentUserId, isAdmin }) => {
   if (tasks.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl py-12 text-center">
@@ -414,7 +430,7 @@ const ProjectTasksList = ({ tasks, totalTaskCount, activeFilterLabel, expandedId
           task={t}
           expanded={expandedIds.has(t.id)}
           onToggle={() => toggleExpand(t.id)}
-          onOpen={() => onEdit(t)}
+          onOpen={(target) => onOpen(target || t)}
           onDelete={() => onDelete(t)}
           onStatus={(s) => { if (s === '__reload__') onReload(); }}
           onAddSubtask={() => onAddSubtask(t)}

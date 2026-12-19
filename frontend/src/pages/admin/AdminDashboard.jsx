@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
+import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import { TaskCard } from './AdminTasks';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { 
@@ -558,6 +559,7 @@ const TodaysTasksWidget = () => {
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
+  const [detailTask, setDetailTask] = useState(null);
 
   const reload = () => {
     fetchClient.get(`${API}/tasks/today`, { headers: getAuthHeaders() })
@@ -633,7 +635,7 @@ const TodaysTasksWidget = () => {
               task={t}
               expanded={false}
               onToggle={() => {}}
-              onOpen={() => setEditingTask(t)}
+              onOpen={(target) => setDetailTask(target || t)}
               onDelete={() => deleteTask(t)}
               onStatus={(s) => { if (s === '__reload__') reload(); }}
               onAddSubtask={() => setShowCreate(true)}
@@ -658,6 +660,17 @@ const TodaysTasksWidget = () => {
         currentUser={user}
         existingTask={editingTask}
       />
+      {detailTask && (
+        <TaskDetailModal
+          task={detailTask}
+          currentUserId={user?.id}
+          isAdmin={user?.role === 'admin' || user?.role === 'super_admin'}
+          onClose={() => { setDetailTask(null); reload(); }}
+          onStatus={(s) => { if (s === '__reload__') reload(); }}
+          onEdit={(t) => { setDetailTask(null); setEditingTask(t || detailTask); }}
+          getAuthHeaders={getAuthHeaders}
+        />
+      )}
     </div>
   );
 };

@@ -622,7 +622,7 @@ const TaskCreateModal = ({ open, onClose, onCreated, currentUser, parentTask = n
                         type="button"
                         onClick={() => setRows(rs => rs.map(r => r.id === row.id ? { ...r, expanded: !r.expanded } : r))}
                         className={`text-[11px] font-semibold px-2 py-1 rounded shrink-0 whitespace-nowrap ${
-                          row.expanded || rowAssignee || rowPriority || rowDue
+                          row.expanded || row.description?.trim() || rowAssignee || rowPriority || rowDue
                             ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
                             : 'text-slate-500 hover:bg-slate-100'
                         }`}
