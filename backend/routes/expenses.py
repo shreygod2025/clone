@@ -2,15 +2,20 @@
 School Expenses routes.
 Endpoints: /school-expenses/*, /expenses/*
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
-from typing import Optional, List
-from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi.responses import StreamingResponse
+from typing import Optional, List, Any, Dict, Tuple
+from datetime import datetime, date, timezone, timedelta
 import asyncio
+import csv
+import io
 import uuid
 import httpx
 import os
 import re
 import logging
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment
 
 from .shared import db, get_current_user
 
@@ -888,6 +893,461 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
             }}
 
 
+def _clean_header_key(raw: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(raw or "").lower())
+
+
+def _parse_float_val(val: Any) -> float:
+    if val is None or val == "":
+        return 0.0
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = re.sub(r"[₹$,\s%]", "", str(val).strip())
+    s = re.sub(r"^(?:rs\.?|inr)\s*", "", s, flags=re.IGNORECASE)
+    if not s:
+        return 0.0
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
+def _parse_flexible_date(val: Any) -> str:
+    if val is None or val == "":
+        return ""
+    if isinstance(val, datetime):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, date):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, (int, float)) and 20000 <= float(val) <= 80000:
+        dt = datetime(1899, 12, 30) + timedelta(days=float(val))
+        return dt.strftime("%Y-%m-%d")
+    s = str(val).strip()
+    if not s:
+        return ""
+    # Already YYYY-MM-DD (optionally with timestamp)
+    m_iso = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        try:
+            return date(y, mo, d).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    for fmt in (
+        "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y",
+        "%d-%m-%y", "%d/%m/%y",
+        "%d %b %Y", "%d-%b-%Y", "%d %B %Y", "%d-%B-%Y",
+        "%d %b %y", "%d-%b-%y",
+        "%m/%d/%Y", "%m-%d-%Y",
+        "%b %d, %Y", "%B %d, %Y",
+    ):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return ""
+
+
+def _parse_flexible_month(val: Any, fallback_date: str = "") -> str:
+    if val is not None and val != "":
+        if isinstance(val, (datetime, date)):
+            return val.strftime("%Y-%m")
+        s = str(val).strip()
+        if re.match(r"^\d{4}[-/]\d{1,2}$", s):
+            y, mo = re.split(r"[-/]", s)
+            if 1 <= int(mo) <= 12:
+                return f"{y}-{int(mo):02d}"
+        for fmt in ("%b %Y", "%B %Y", "%b-%Y", "%B-%Y", "%m/%Y", "%m-%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(s, fmt).strftime("%Y-%m")
+            except ValueError:
+                continue
+        parsed_d = _parse_flexible_date(val)
+        if parsed_d:
+            return parsed_d[:7]
+    return fallback_date[:7] if fallback_date else ""
+
+
+_CATEGORY_BY_NORM: Dict[str, Tuple[str, str]] = {}
+for _cat in EXPENSE_CATEGORIES:
+    _CATEGORY_BY_NORM[_clean_header_key(_cat["id"])] = (_cat["id"], _cat["name"])
+    _CATEGORY_BY_NORM[_clean_header_key(_cat["name"])] = (_cat["id"], _cat["name"])
+
+_CATEGORY_ALIASES: List[Tuple[Tuple[str, ...], str]] = [
+    (("kit", "kits", "roboticskit"), "kit_cost"),
+    (("educator", "teacher"), "teacher_cost"),
+    (("logistics", "shipping", "delivery", "courier", "freight", "porter"), "logistics_cost"),
+    (("book", "books", "workbook", "manual"), "books_cost"),
+    (("gpshare", "growthpartner"), "gp_share"),
+    (("schoolshare", "revshare", "revenueshare"), "school_share"),
+    (("printing", "certification", "certificate"), "printing_certification"),
+    (("renewalcommissionteam", "teamrenewal"), "renewal_commission_team"),
+    (("renewalcommissionteacher", "teacherrenewal"), "renewal_commission_teachers"),
+    (("marketing", "promo", "ads", "advertisement"), "marketing_cost"),
+    (("software", "saas", "subscription", "license"), "software_subscription"),
+    (("technology", "tech", "hosting", "server", "cloud"), "technology_cost"),
+    (("office", "utility", "utilities", "stationery", "admin"), "office_expense"),
+    (("rent", "lease", "facility"), "rent"),
+    (("welfare", "meal", "meals", "food", "snack", "teamactivity"), "employee_welfare"),
+    (("teamexpense", "teammember", "travel", "conveyance", "reimbursement"), "team_expense"),
+    (("salary", "salaries", "payroll", "stipend", "incentive"), "salary"),
+    (("other", "misc", "miscellaneous"), "other"),
+]
+
+
+def _resolve_expense_category(raw: Any) -> Tuple[str, str]:
+    norm = _clean_header_key(raw)
+    if norm in _CATEGORY_BY_NORM:
+        return _CATEGORY_BY_NORM[norm]
+    if norm:
+        for keywords, cat_id in _CATEGORY_ALIASES:
+            if any(kw in norm for kw in keywords):
+                name = next((c["name"] for c in EXPENSE_CATEGORIES if c["id"] == cat_id), cat_id)
+                return cat_id, name
+    return "other", "Other Expenses"
+
+
+def _build_expense_document(
+    data: dict,
+    user: dict,
+    school: Optional[dict] = None,
+    project_id: str = "",
+    project_name: str = "",
+    fallback_school_name: str = "General",
+) -> dict:
+    base_amt = _parse_float_val(data.get("subtotal") if data.get("subtotal") not in (None, "") else data.get("amount", 0))
+    gst_mode = (data.get("gst_input_mode") or "").strip().lower()
+    gst_rate = _parse_float_val(data.get("gst_rate"))
+    gst_amt = _parse_float_val(data.get("gst_amount"))
+    explicit_grand = _parse_float_val(data.get("grand_total") if data.get("grand_total") not in (None, "") else data.get("total_amount"))
+
+    if base_amt <= 0 and explicit_grand > 0:
+        if gst_amt > 0 and explicit_grand >= gst_amt:
+            base_amt = round(explicit_grand - gst_amt, 2)
+        elif gst_rate > 0:
+            base_amt = round(explicit_grand / (1.0 + gst_rate / 100.0), 2)
+            gst_amt = round(explicit_grand - base_amt, 2)
+        else:
+            base_amt = round(explicit_grand, 2)
+
+    if gst_mode == "none":
+        gst_rate = 0.0
+        gst_amt = 0.0
+    elif gst_mode == "percentage" or (gst_rate > 0 and gst_amt == 0):
+        gst_amt = round(base_amt * gst_rate / 100.0, 2)
+    elif gst_amt > 0 and gst_rate == 0 and base_amt > 0:
+        gst_rate = round((gst_amt / base_amt) * 100.0, 2)
+    elif gst_amt == 0 and gst_rate == 0 and explicit_grand > base_amt > 0:
+        gst_amt = round(explicit_grand - base_amt, 2)
+        gst_rate = round((gst_amt / base_amt) * 100.0, 2)
+
+    grand_total = explicit_grand or round(base_amt + gst_amt, 2)
+    gst_type = (data.get("gst_type") or "").strip() or ("GST" if gst_amt > 0 else "None")
+
+    raw_cat = data.get("category") or data.get("category_name") or ""
+    exact_cat = next((c for c in EXPENSE_CATEGORIES if c["id"] == raw_cat), None)
+    if exact_cat:
+        cat_id, cat_name = exact_cat["id"], exact_cat["name"]
+    else:
+        cat_id, cat_name = _resolve_expense_category(raw_cat)
+
+    exp_date = _parse_flexible_date(data.get("expense_date")) or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    pay_date = _parse_flexible_date(data.get("payment_date"))
+    exp_pay_date = _parse_flexible_date(data.get("expected_payment_date"))
+    pay_month = _parse_flexible_month(data.get("payment_month"), pay_date or exp_date)
+
+    raw_status = str(data.get("payment_status") or "pending").strip().lower()
+    if raw_status not in ("pending", "partial", "paid"):
+        raw_status = "paid" if "paid" in raw_status else ("partial" if "part" in raw_status else "pending")
+
+    raw_mode = str(data.get("payment_mode") or "").strip().lower().replace(" ", "_")
+    mode_aliases = {"bank": "bank_transfer", "neft": "bank_transfer", "rtgs": "bank_transfer", "imps": "bank_transfer", "online": "bank_transfer"}
+    raw_mode = mode_aliases.get(raw_mode, raw_mode)
+
+    alloc_type = str(data.get("allocation_type") or "").strip().lower()
+    if not alloc_type:
+        if school:
+            alloc_type = "b2b"
+        elif project_id:
+            alloc_type = "project"
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    resolved_school_name = school.get("school_name", "Unknown School") if school else (fallback_school_name or "General")
+
+    return {
+        "id": str(uuid.uuid4()),
+        "school_id": (school.get("id") if school else data.get("school_id", "")) or "",
+        "school_name": resolved_school_name,
+        "project_id": project_id,
+        "project_name": project_name,
+        "category": cat_id,
+        "category_name": cat_name,
+        "amount": round(_parse_float_val(data.get("amount", base_amt)) or base_amt, 2),
+        "subtotal": round(base_amt, 2),
+        "gst_amount": round(gst_amt, 2),
+        "gst_rate": round(gst_rate, 2),
+        "gst_type": gst_type,
+        "grand_total": round(grand_total, 2),
+        "description": str(data.get("description") or "").strip(),
+        "expense_date": exp_date,
+        "invoice_number": str(data.get("invoice_number") or "").strip(),
+        "vendor_name": str(data.get("vendor_name") or "").strip(),
+        "po_number": str(data.get("po_number") or "").strip(),
+        "educator_id": data.get("educator_id", ""),
+        "educator_name": data.get("educator_name", ""),
+        "payment_status": raw_status,
+        "payment_mode": raw_mode,
+        "notes": str(data.get("notes") or "").strip(),
+        "attachments": data.get("attachments", []),
+        "expense_breakup_type": data.get("expense_breakup_type", ""),
+        "expense_breakup_value": _parse_float_val(data.get("expense_breakup_value")) if data.get("expense_breakup_value") else None,
+        "expected_payment_date": exp_pay_date,
+        "payment_date": pay_date,
+        "payment_month": pay_month,
+        "partial_amount_paid": _parse_float_val(data.get("partial_amount_paid")) if data.get("partial_amount_paid") else None,
+        "partial_payment_date": _parse_flexible_date(data.get("partial_payment_date")),
+        "invoice_file_url": str(data.get("invoice_file_url") or "").strip(),
+        "allocation_type": alloc_type,
+        "allocation_ref_id": data.get("allocation_ref_id", ""),
+        "allocation_ref_label": data.get("allocation_ref_label", ""),
+        "allocation_program": data.get("allocation_program", ""),
+        "created_by": user.get("email"),
+        "created_by_name": user.get("name"),
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+
+@router.get("/school-expenses/import-template")
+async def download_expense_import_template(user: dict = Depends(get_current_user)):
+    """Download a formatted Excel (.xlsx) template for bulk importing expenses."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Expenses"
+
+    headers = [
+        "Expense Date", "School Name", "Project Name", "Category",
+        "Vendor Name", "Description", "Subtotal", "GST %", "GST Amount",
+        "GST Type", "Total Amount", "Payment Status", "Payment Mode",
+        "Payment Date", "Payment Month", "Expected Payment Date",
+        "Invoice Number", "Allocation Type", "Notes",
+    ]
+    header_fill = PatternFill(start_color="1E3A5F", end_color="1E3A5F", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=10)
+    for col_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=h)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        ws.column_dimensions[cell.column_letter].width = max(16, len(h) + 4)
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    month_str = today_str[:7]
+    sample_rows = [
+        [today_str, "General", "", "Office Expense", "Amazon Business", "Whiteboard markers & stationery", 2500, 18, 450, "GST", 2950, "paid", "upi", today_str, month_str, "", "INV-2026-001", "office", "Bought for Mumbai office"],
+        [today_str, "", "", "Logistics Cost", "Porter Logistics", "Kit delivery to school", 1200, 0, 0, "None", 1200, "pending", "bank_transfer", "", month_str, today_str, "INV-2026-002", "b2b", ""],
+    ]
+    for r_idx, row_vals in enumerate(sample_rows, start=2):
+        for c_idx, val in enumerate(row_vals, start=1):
+            ws.cell(row=r_idx, column=c_idx, value=val)
+
+    ws_ref = wb.create_sheet("Reference Values")
+    ws_ref.append(["Category ID", "Category Name", "Description"])
+    for cat in EXPENSE_CATEGORIES:
+        ws_ref.append([cat["id"], cat["name"], cat["description"]])
+    ws_ref.append([])
+    ws_ref.append(["Field", "Allowed Values"])
+    ws_ref.append(["Payment Status", "pending, partial, paid"])
+    ws_ref.append(["Payment Mode", "cash, bank_transfer, upi, cheque, card"])
+    ws_ref.append(["GST Type", "GST, IGST, CGST+SGST, None"])
+    ws_ref.append(["Allocation Type", "b2b, b2c, project, office"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="expenses_import_template.xlsx"'},
+    )
+
+
+@router.post("/school-expenses/bulk-import")
+async def bulk_import_school_expenses(
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """Bulk import expenses directly from an uploaded Excel (.xlsx/.xlsm) or CSV file."""
+    contents = await file.read()
+    filename = (file.filename or "").lower()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    # Legacy binary .xls magic bytes (D0 CF 11 E0)
+    if contents.startswith(b"\xd0\xcf\x11\xe0"):
+        raise HTTPException(
+            status_code=400,
+            detail="Legacy .xls binary format is not supported directly by the server. Please upload as .xlsx or .csv.",
+        )
+
+    rows: List[Tuple[Any, ...]] = []
+    if contents.startswith(b"PK\x03\x04") or filename.endswith((".xlsx", ".xlsm")):
+        try:
+            wb = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
+            ws = wb.worksheets[0]
+            rows = [
+                tuple(row) for row in ws.iter_rows(values_only=True)
+                if row and any(c is not None and str(c).strip() != "" for c in row)
+            ]
+        except Exception as exc:
+            logger.warning("Failed parsing xlsx during expense import: %s", exc)
+
+    if not rows:
+        for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+            try:
+                text = contents.decode(enc)
+                sample = text[:4096]
+                delim = "\t" if sample.count("\t") > sample.count(",") else (";" if sample.count(";") > sample.count(",") else ",")
+                reader = csv.reader(io.StringIO(text), delimiter=delim)
+                rows = [tuple(r) for r in reader if r and any(str(c).strip() != "" for c in r)]
+                if rows:
+                    break
+            except Exception:
+                continue
+
+    if len(rows) < 2:
+        raise HTTPException(status_code=400, detail="Spreadsheet must contain a header row and at least one expense row")
+
+    header_keywords = {"date", "expensedate", "school", "schoolname", "project", "category", "amount", "subtotal", "total", "totalamount", "grandtotal", "vendor", "description", "status"}
+    header_idx = 0
+    best_score = -1
+    for i in range(min(10, len(rows))):
+        score = sum(1 for c in rows[i] if _clean_header_key(c) in header_keywords)
+        if score > best_score:
+            best_score = score
+            header_idx = i
+
+    raw_headers = [_clean_header_key(h) for h in rows[header_idx]]
+    data_rows = rows[header_idx + 1:]
+
+    col_aliases = {
+        "expense_date": ("expensedate", "date", "billdate", "invoicedate", "txndate"),
+        "school_name": ("schoolname", "school"),
+        "school_id": ("schoolid",),
+        "project_name": ("projectname", "project"),
+        "project_id": ("projectid",),
+        "category": ("category", "categoryname", "expensecategory", "head", "type"),
+        "vendor_name": ("vendorname", "vendor", "supplier", "party", "payee"),
+        "description": ("description", "details", "particulars", "narration", "item"),
+        "amount": ("subtotal", "baseamount", "amount", "base", "price", "cost"),
+        "gst_rate": ("gst", "gstrate", "gstpercentage", "gstpercent", "taxrate"),
+        "gst_amount": ("gstamount", "gstamt", "taxamount", "tax"),
+        "gst_type": ("gsttype", "taxtype"),
+        "grand_total": ("totalamount", "grandtotal", "total", "netamount", "finalamount"),
+        "payment_status": ("paymentstatus", "status"),
+        "payment_mode": ("paymentmode", "mode", "paymode"),
+        "payment_date": ("paymentdate", "dateofpayment", "paiddate"),
+        "payment_month": ("paymentmonth", "whichmonth", "month"),
+        "expected_payment_date": ("expectedpaymentdate", "duedate"),
+        "invoice_number": ("invoicenumber", "invoiceno", "billno", "billnumber"),
+        "po_number": ("ponumber", "pono"),
+        "allocation_type": ("allocationtype", "allocation", "spentagainst"),
+        "notes": ("notes", "remark", "remarks", "comment", "comments"),
+    }
+
+    col_idx_map: Dict[str, int] = {}
+    for idx_h, hkey in enumerate(raw_headers):
+        if not hkey:
+            continue
+        for field, aliases in col_aliases.items():
+            if field not in col_idx_map and hkey in aliases:
+                col_idx_map[field] = idx_h
+                break
+    # Disambiguate "gst" vs "gst_amount": if header was literally "gst" and no gst_amount column yet, map it to gst_amount (Export CSV exports "GST" as ₹ amount)
+    for idx_h, hkey in enumerate(raw_headers):
+        if hkey == "gst" and "gst_amount" not in col_idx_map:
+            col_idx_map["gst_amount"] = idx_h
+            if col_idx_map.get("gst_rate") == idx_h:
+                del col_idx_map["gst_rate"]
+
+    if "amount" not in col_idx_map and "grand_total" not in col_idx_map:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not find an Amount / Subtotal / Total column in the uploaded file",
+        )
+
+    all_schools = await db.school_inquiries.find({}, {"_id": 0, "id": 1, "school_name": 1}).to_list(5000)
+    school_by_id = {s["id"]: s for s in all_schools if s.get("id")}
+    school_by_name = {(s.get("school_name") or "").strip().lower(): s for s in all_schools if s.get("school_name")}
+
+    all_projects = await db.projects.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)
+    proj_by_id = {p["id"]: p for p in all_projects if p.get("id")}
+    proj_by_name = {(p.get("name") or "").strip().lower(): p for p in all_projects if p.get("name")}
+
+    to_insert: List[dict] = []
+    errors: List[dict] = []
+    resync_pairs = set()
+
+    for offset, row in enumerate(data_rows):
+        row_num = header_idx + offset + 2
+        row_dict: Dict[str, Any] = {}
+        for field, c_i in col_idx_map.items():
+            if c_i < len(row):
+                row_dict[field] = row[c_i]
+
+        # Skip summary "Total" footer rows
+        first_txt = str(row_dict.get("expense_date") or row_dict.get("school_name") or row_dict.get("category") or "").strip().lower()
+        if first_txt in ("total", "grand total", "subtotal"):
+            continue
+
+        base_v = _parse_float_val(row_dict.get("amount"))
+        grand_v = _parse_float_val(row_dict.get("grand_total"))
+        if base_v <= 0 and grand_v <= 0:
+            errors.append({"row": row_num, "reason": "Missing or zero amount"})
+            continue
+
+        sid = str(row_dict.get("school_id") or "").strip()
+        sname_raw = str(row_dict.get("school_name") or "").strip()
+        school_doc = school_by_id.get(sid) if sid else None
+        if not school_doc and sname_raw and sname_raw.lower() not in ("general", "na", "n/a", "-"):
+            school_doc = school_by_name.get(sname_raw.lower())
+            if not school_doc:
+                matches = [s for k, s in school_by_name.items() if sname_raw.lower() in k]
+                if len(matches) == 1:
+                    school_doc = matches[0]
+
+        pid = str(row_dict.get("project_id") or "").strip()
+        pname_raw = str(row_dict.get("project_name") or "").strip()
+        proj_doc = proj_by_id.get(pid) if pid else None
+        if not proj_doc and pname_raw:
+            proj_doc = proj_by_name.get(pname_raw.lower())
+
+        fallback_sname = "General" if (not sname_raw or sname_raw.lower() in ("general", "na", "n/a", "-")) else sname_raw
+        exp_doc = _build_expense_document(
+            row_dict,
+            user=user,
+            school=school_doc,
+            project_id=(proj_doc["id"] if proj_doc else pid),
+            project_name=(proj_doc.get("name") or pname_raw) if proj_doc else pname_raw,
+            fallback_school_name=fallback_sname,
+        )
+        to_insert.append(exp_doc)
+        if exp_doc.get("school_id") and exp_doc.get("category") in ("school_share", "gp_share"):
+            resync_pairs.add((exp_doc["school_id"], exp_doc["category"]))
+
+    if to_insert:
+        await db.school_expenses.insert_many([dict(d) for d in to_insert])
+        for sid_r, cat_r in resync_pairs:
+            await _resync_school_share_from_expenses(sid_r, cat_r)
+
+    return {
+        "message": f"Imported {len(to_insert)} expense(s)" + (f", skipped {len(errors)}" if errors else ""),
+        "imported": len(to_insert),
+        "skipped": len(errors),
+        "errors": errors[:50],
+    }
+
+
 @router.post("/school-expenses")
 async def create_school_expense(data: dict, user: dict = Depends(get_current_user)):
     """Create a new expense entry.
@@ -903,10 +1363,6 @@ async def create_school_expense(data: dict, user: dict = Depends(get_current_use
         if not school:
             raise HTTPException(status_code=404, detail="School not found")
     elif data.get("school_name"):
-        # Frontend passed a plain school name (e.g. from a name-search picker) —
-        # resolve to a real inquiry so downstream reverse-sync (GP Share /
-        # School Share) still fires. Case-insensitive exact match first, else
-        # unique substring match. Silent no-op if we can't resolve.
         raw = str(data["school_name"]).strip()
         if raw:
             school = await db.school_inquiries.find_one(
@@ -932,64 +1388,14 @@ async def create_school_expense(data: dict, user: dict = Depends(get_current_use
             raise HTTPException(status_code=404, detail="Project not found")
         project_name = project.get("name") or ""
 
-    base_amt = float(data.get("subtotal") if data.get("subtotal") not in (None, "") else data.get("amount", 0))
-    gst_mode = (data.get("gst_input_mode") or "").strip().lower()
-    gst_rate = float(data.get("gst_rate") or 0)
-    gst_amt = float(data.get("gst_amount") or 0)
-    if gst_mode == "none":
-        gst_rate = 0.0
-        gst_amt = 0.0
-    elif gst_mode == "percentage" or (gst_rate > 0 and gst_amt == 0):
-        gst_amt = round(base_amt * gst_rate / 100.0, 2)
-    elif gst_amt > 0 and gst_rate == 0 and base_amt > 0:
-        gst_rate = round((gst_amt / base_amt) * 100.0, 2)
-    grand_total = float(data.get("grand_total") or 0) or round(base_amt + gst_amt, 2)
-    gst_type = (data.get("gst_type") or "").strip() or ("GST" if gst_amt > 0 else "None")
-
-    expense = {
-        "id": str(uuid.uuid4()),
-        "school_id": data.get("school_id", ""),
-        "school_name": school.get("school_name", "Unknown School") if school else "General",
-        "project_id": project_id,
-        "project_name": project_name,
-        "category": data.get("category"),
-        "category_name": next((c["name"] for c in EXPENSE_CATEGORIES if c["id"] == data.get("category")), data.get("category")),
-        "amount": float(data.get("amount", base_amt)),
-        "subtotal": round(base_amt, 2),
-        "gst_amount": round(gst_amt, 2),
-        "gst_rate": round(gst_rate, 2),
-        "gst_type": gst_type,
-        "grand_total": round(grand_total, 2),
-        "description": data.get("description", ""),
-        "expense_date": data.get("expense_date", datetime.now(timezone.utc).strftime("%Y-%m-%d")),
-        "invoice_number": data.get("invoice_number", ""),
-        "vendor_name": data.get("vendor_name", ""),
-        # Teacher-cost specific fields — set only when the admin logs an
-        # educator payment. Kept on every doc for a uniform shape.
-        "educator_id": data.get("educator_id", ""),
-        "educator_name": data.get("educator_name", ""),
-        "payment_status": data.get("payment_status", "pending"),
-        "payment_mode": data.get("payment_mode", ""),
-        "notes": data.get("notes", ""),
-        "attachments": data.get("attachments", []),
-        "expense_breakup_type": data.get("expense_breakup_type", ""),
-        "expense_breakup_value": float(data.get("expense_breakup_value")) if data.get("expense_breakup_value") else None,
-        "expected_payment_date": data.get("expected_payment_date", ""),
-        "payment_date": (data.get("payment_date") or "").strip(),
-        "payment_month": (data.get("payment_month") or "").strip() or ((data.get("payment_date") or data.get("expense_date") or "")[:7]),
-        "partial_amount_paid": float(data.get("partial_amount_paid")) if data.get("partial_amount_paid") else None,
-        "partial_payment_date": data.get("partial_payment_date", ""),
-        "invoice_file_url": data.get("invoice_file_url", ""),
-        # Allocation (B2B/B2C/Project/Office)
-        "allocation_type": data.get("allocation_type", ""),
-        "allocation_ref_id": data.get("allocation_ref_id", ""),
-        "allocation_ref_label": data.get("allocation_ref_label", ""),
-        "allocation_program": data.get("allocation_program", ""),
-        "created_by": user.get("email"),
-        "created_by_name": user.get("name"),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat()
-    }
+    expense = _build_expense_document(
+        data,
+        user=user,
+        school=school,
+        project_id=project_id,
+        project_name=project_name,
+        fallback_school_name="General",
+    )
 
     await db.school_expenses.insert_one(expense)
     expense.pop('_id', None)  # Remove MongoDB ObjectId before returning
@@ -998,8 +1404,6 @@ async def create_school_expense(data: dict, user: dict = Depends(get_current_use
     # directly from /admin/expenses, also refresh the linked school's
     # onboarding_data.{school_share_amount|gp_share_amount} so the amount
     # shown in the school edit modal + P&L cost column stays consistent.
-    # Direct db.update — no round-trip through /schools endpoints — so the
-    # auto-sync in schools.py doesn't fire back and create a duplicate.
     await _resync_school_share_from_expenses(expense.get("school_id"), expense.get("category"))
 
     return {"message": "Expense created successfully", "expense": expense}

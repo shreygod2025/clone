@@ -16,6 +16,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
 import { format } from 'date-fns';
+import * as XLSX from 'xlsx';
 import MonthlyFixedExpensesTab from './expenses/MonthlyFixedExpensesTab';
 import B2CPnLTab from './expenses/B2CPnLTab';
 import ProjectsPnLTab from './expenses/ProjectsPnLTab';
@@ -45,6 +46,108 @@ const proxyFileUrl = (url, filename = '') => {
   const tokenParam = jwtToken ? `&token=${encodeURIComponent(jwtToken)}` : '';
   return `${API}/proxy/file?url=${encodeURIComponent(normalized)}&filename=${encodeURIComponent(filename)}${tokenParam}`;
 };
+
+const normHeaderKey = (raw) => String(raw ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+const parseImportNum = (val) => {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val).trim().replace(/^(?:rs\.?|inr)\s*/i, '').replace(/[₹$,\s%]/g, '');
+  const num = parseFloat(cleaned);
+  return Number.isFinite(num) ? num : 0;
+};
+
+const MONTHS_MAP = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const parseImportDate = (val) => {
+  if (val === null || val === undefined || val === '') return '';
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+  }
+  if (typeof val === 'number' && val >= 20000 && val <= 80000) {
+    const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
+  }
+  const s = String(val).trim();
+  if (!s) return '';
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (dmy) {
+    const yr = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    return `${yr}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  const dMonY = s.match(/^(\d{1,2})[\s-]+([a-zA-Z]{3,9})[\s-,]+(\d{2,4})$/);
+  if (dMonY) {
+    const mo = MONTHS_MAP[dMonY[2].slice(0, 3).toLowerCase()];
+    if (mo) {
+      const yr = dMonY[3].length === 2 ? `20${dMonY[3]}` : dMonY[3];
+      return `${yr}-${String(mo).padStart(2, '0')}-${dMonY[1].padStart(2, '0')}`;
+    }
+  }
+  return '';
+};
+
+const parseImportMonth = (val, fallbackDate) => {
+  if (val !== null && val !== undefined && val !== '') {
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}`;
+    }
+    const s = String(val).trim();
+    const ym = s.match(/^(\d{4})[-/](\d{1,2})$/);
+    if (ym) return `${ym[1]}-${ym[2].padStart(2, '0')}`;
+    const monY = s.match(/^([a-zA-Z]{3,9})[\s-]+(\d{4})$/);
+    if (monY) {
+      const mo = MONTHS_MAP[monY[1].slice(0, 3).toLowerCase()];
+      if (mo) return `${monY[2]}-${String(mo).padStart(2, '0')}`;
+    }
+    const d = parseImportDate(val);
+    if (d) return d.slice(0, 7);
+  }
+  return fallbackDate ? fallbackDate.slice(0, 7) : '';
+};
+
+const CLIENT_CATEGORY_ALIASES = [
+  [['kit', 'kits', 'roboticskit'], 'kit_cost'],
+  [['educator', 'teacher'], 'teacher_cost'],
+  [['logistics', 'shipping', 'delivery', 'courier', 'freight', 'porter'], 'logistics_cost'],
+  [['book', 'books', 'workbook', 'manual'], 'books_cost'],
+  [['gpshare', 'growthpartner'], 'gp_share'],
+  [['schoolshare', 'revshare', 'revenueshare'], 'school_share'],
+  [['printing', 'certification', 'certificate'], 'printing_certification'],
+  [['renewalcommissionteam', 'teamrenewal'], 'renewal_commission_team'],
+  [['renewalcommissionteacher', 'teacherrenewal'], 'renewal_commission_teachers'],
+  [['marketing', 'promo', 'ads', 'advertisement'], 'marketing_cost'],
+  [['software', 'saas', 'subscription', 'license'], 'software_subscription'],
+  [['technology', 'tech', 'hosting', 'server', 'cloud'], 'technology_cost'],
+  [['office', 'utility', 'utilities', 'stationery', 'admin'], 'office_expense'],
+  [['rent', 'lease', 'facility'], 'rent'],
+  [['welfare', 'meal', 'meals', 'food', 'snack', 'teamactivity'], 'employee_welfare'],
+  [['teamexpense', 'teammember', 'travel', 'conveyance', 'reimbursement'], 'team_expense'],
+  [['salary', 'salaries', 'payroll', 'stipend', 'incentive'], 'salary'],
+  [['other', 'misc', 'miscellaneous'], 'other'],
+];
+
+const resolveCategoryClient = (raw, categoriesList) => {
+  const norm = normHeaderKey(raw);
+  const direct = categoriesList.find((c) => normHeaderKey(c.id) === norm || normHeaderKey(c.name) === norm);
+  if (direct) return direct;
+  if (norm) {
+    for (const [kws, catId] of CLIENT_CATEGORY_ALIASES) {
+      if (kws.some((kw) => norm.includes(kw))) {
+        return categoriesList.find((c) => c.id === catId) || { id: catId, name: catId };
+      }
+    }
+  }
+  return categoriesList.find((c) => c.id === 'other') || { id: 'other', name: 'Other Expenses' };
+};
+
+const EXPENSE_IMPORT_HEADERS = [
+  'Expense Date', 'School Name', 'Project Name', 'Category',
+  'Vendor Name', 'Description', 'Subtotal', 'GST %', 'GST Amount',
+  'GST Type', 'Total Amount', 'Payment Status', 'Payment Mode',
+  'Payment Date', 'Payment Month', 'Expected Payment Date',
+  'Invoice Number', 'Allocation Type', 'Notes',
+];
 
 const AdminExpenses = () => {
   const { user, getAuthHeaders } = useAuth();
@@ -79,6 +182,13 @@ const AdminExpenses = () => {
     return cached?.inquiries || (Array.isArray(cached) ? cached : []);
   });
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importFile, setImportFile] = useState(null);
+  const [importParsed, setImportParsed] = useState(null);
+  const [importingExpenses, setImportingExpenses] = useState(false);
+  const [importProgress, setImportProgress] = useState('');
+  const [importResult, setImportResult] = useState(null);
+  const importFileInputRef = useRef(null);
   const [editingExpense, setEditingExpense] = useState(null);
   const [filters, setFilters] = useState({
     school_id: '',
@@ -527,6 +637,309 @@ const AdminExpenses = () => {
     toast.success(`Exported ${filteredExpenses.length} expenses`);
   };
 
+  const resetImportState = () => {
+    setImportFile(null);
+    setImportParsed(null);
+    setImportProgress('');
+    setImportResult(null);
+    if (importFileInputRef.current) importFileInputRef.current.value = '';
+  };
+
+  const downloadExpenseTemplate = (fmtType = 'xlsx') => {
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const monthStr = todayStr.slice(0, 7);
+    const rows = [
+      EXPENSE_IMPORT_HEADERS,
+      [todayStr, 'General', '', 'Office Expense', 'Amazon Business', 'Whiteboard markers & stationery', 2500, 18, 450, 'GST', 2950, 'paid', 'upi', todayStr, monthStr, '', 'INV-2026-001', 'office', 'Bought for Mumbai office'],
+      [todayStr, '', '', 'Logistics Cost', 'Porter Logistics', 'Kit delivery to school', 1200, 0, 0, 'None', 1200, 'pending', 'bank_transfer', '', monthStr, todayStr, 'INV-2026-002', 'b2b', ''],
+    ];
+    if (fmtType === 'csv') {
+      const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'expenses_import_template.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('CSV template downloaded');
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = EXPENSE_IMPORT_HEADERS.map((h) => ({ wch: Math.max(15, h.length + 3) }));
+    XLSX.utils.book_append_sheet(wb, ws, 'Expenses');
+    const refRows = [
+      ['Category ID', 'Category Name', 'Description'],
+      ...categories.map((c) => [c.id, c.name, c.description || '']),
+      [],
+      ['Field', 'Allowed Values'],
+      ['Payment Status', 'pending, partial, paid'],
+      ['Payment Mode', 'cash, bank_transfer, upi, cheque, card'],
+      ['GST Type', 'GST, IGST, CGST+SGST, None'],
+      ['Allocation Type', 'b2b, b2c, project, office'],
+    ];
+    const wsRef = XLSX.utils.aoa_to_sheet(refRows);
+    XLSX.utils.book_append_sheet(wb, wsRef, 'Reference Values');
+    XLSX.writeFile(wb, 'expenses_import_template.xlsx');
+    toast.success('Excel template downloaded');
+  };
+
+  const handleImportFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportResult(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' })
+        .filter((r) => Array.isArray(r) && r.some((c) => c !== null && c !== undefined && String(c).trim() !== ''));
+
+      if (rawRows.length < 2) {
+        toast.error('File must have a header row and at least one expense row');
+        return;
+      }
+
+      const headerKeywords = new Set(['date', 'expensedate', 'school', 'schoolname', 'project', 'category', 'amount', 'subtotal', 'total', 'totalamount', 'grandtotal', 'vendor', 'description', 'status']);
+      let headerIdx = 0;
+      let bestScore = -1;
+      for (let i = 0; i < Math.min(10, rawRows.length); i++) {
+        const sc = rawRows[i].reduce((acc, c) => acc + (headerKeywords.has(normHeaderKey(c)) ? 1 : 0), 0);
+        if (sc > bestScore) {
+          bestScore = sc;
+          headerIdx = i;
+        }
+      }
+
+      const headersNorm = rawRows[headerIdx].map(normHeaderKey);
+      const dataRows = rawRows.slice(headerIdx + 1);
+
+      const aliases = {
+        expense_date: ['expensedate', 'date', 'billdate', 'invoicedate', 'txndate'],
+        school_name: ['schoolname', 'school'],
+        school_id: ['schoolid'],
+        project_name: ['projectname', 'project'],
+        project_id: ['projectid'],
+        category: ['category', 'categoryname', 'expensecategory', 'head', 'type'],
+        vendor_name: ['vendorname', 'vendor', 'supplier', 'party', 'payee'],
+        description: ['description', 'details', 'particulars', 'narration', 'item'],
+        amount: ['subtotal', 'baseamount', 'amount', 'base', 'price', 'cost'],
+        gst_rate: ['gst', 'gstrate', 'gstpercentage', 'gstpercent', 'taxrate'],
+        gst_amount: ['gstamount', 'gstamt', 'taxamount', 'tax'],
+        gst_type: ['gsttype', 'taxtype'],
+        grand_total: ['totalamount', 'grandtotal', 'total', 'netamount', 'finalamount'],
+        payment_status: ['paymentstatus', 'status'],
+        payment_mode: ['paymentmode', 'mode', 'paymode'],
+        payment_date: ['paymentdate', 'dateofpayment', 'paiddate'],
+        payment_month: ['paymentmonth', 'whichmonth', 'month'],
+        expected_payment_date: ['expectedpaymentdate', 'duedate'],
+        invoice_number: ['invoicenumber', 'invoiceno', 'billno', 'billnumber'],
+        po_number: ['ponumber', 'pono'],
+        allocation_type: ['allocationtype', 'allocation', 'spentagainst'],
+        notes: ['notes', 'remark', 'remarks', 'comment', 'comments'],
+      };
+
+      const colMap = {};
+      headersNorm.forEach((hk, idx) => {
+        if (!hk) return;
+        for (const [field, al] of Object.entries(aliases)) {
+          if (colMap[field] === undefined && al.includes(hk)) {
+            colMap[field] = idx;
+            break;
+          }
+        }
+      });
+      headersNorm.forEach((hk, idx) => {
+        if (hk === 'gst' && colMap.gst_amount === undefined) {
+          colMap.gst_amount = idx;
+          if (colMap.gst_rate === idx) delete colMap.gst_rate;
+        }
+      });
+
+      if (colMap.amount === undefined && colMap.grand_total === undefined) {
+        toast.error('Could not find an Amount, Subtotal, or Total column in this spreadsheet');
+        return;
+      }
+
+      const schoolByName = new Map(schools.map((s) => [String(s.school_name || '').trim().toLowerCase(), s]));
+      const projByName = new Map(projects.map((p) => [String(p.name || '').trim().toLowerCase(), p]));
+      const todayFallback = format(new Date(), 'yyyy-MM-dd');
+
+      const parsedRows = [];
+      let totalImportAmount = 0;
+
+      dataRows.forEach((row, idx) => {
+        const rowNum = headerIdx + idx + 2;
+        const getVal = (f) => (colMap[f] !== undefined ? row[colMap[f]] : '');
+        const firstTxt = String(getVal('expense_date') || getVal('school_name') || getVal('category') || '').trim().toLowerCase();
+        if (['total', 'grand total', 'subtotal'].includes(firstTxt)) return;
+
+        let baseAmt = parseImportNum(getVal('amount'));
+        let gstRate = parseImportNum(getVal('gst_rate'));
+        let gstAmt = parseImportNum(getVal('gst_amount'));
+        const explicitTotal = parseImportNum(getVal('grand_total'));
+
+        if (baseAmt <= 0 && explicitTotal <= 0) {
+          parsedRows.push({ rowNum, valid: false, error: 'Missing or zero amount', rawDesc: String(getVal('description') || getVal('vendor_name') || '') });
+          return;
+        }
+
+        if (baseAmt <= 0 && explicitTotal > 0) {
+          if (gstAmt > 0 && explicitTotal >= gstAmt) baseAmt = Math.round((explicitTotal - gstAmt) * 100) / 100;
+          else if (gstRate > 0) {
+            baseAmt = Math.round((explicitTotal / (1 + gstRate / 100)) * 100) / 100;
+            gstAmt = Math.round((explicitTotal - baseAmt) * 100) / 100;
+          } else baseAmt = explicitTotal;
+        }
+        if (gstRate > 0 && gstAmt === 0) gstAmt = Math.round(baseAmt * gstRate) / 100;
+        else if (gstAmt > 0 && gstRate === 0 && baseAmt > 0) gstRate = Math.round((gstAmt / baseAmt) * 10000) / 100;
+        else if (gstAmt === 0 && gstRate === 0 && explicitTotal > baseAmt && baseAmt > 0) {
+          gstAmt = Math.round((explicitTotal - baseAmt) * 100) / 100;
+          gstRate = Math.round((gstAmt / baseAmt) * 10000) / 100;
+        }
+
+        const grandTotal = explicitTotal || Math.round((baseAmt + gstAmt) * 100) / 100;
+        const rawSchool = String(getVal('school_name') || '').trim();
+        const schoolHit = rawSchool && !['general', 'na', 'n/a', '-'].includes(rawSchool.toLowerCase())
+          ? schoolByName.get(rawSchool.toLowerCase())
+          : null;
+        const rawProj = String(getVal('project_name') || '').trim();
+        const projHit = rawProj ? projByName.get(rawProj.toLowerCase()) : null;
+        const catObj = resolveCategoryClient(getVal('category'), categories);
+
+        const expDate = parseImportDate(getVal('expense_date')) || todayFallback;
+        const payDate = parseImportDate(getVal('payment_date'));
+        const expPayDate = parseImportDate(getVal('expected_payment_date'));
+        const payMonth = parseImportMonth(getVal('payment_month'), payDate || expDate);
+
+        let payStatus = String(getVal('payment_status') || 'pending').trim().toLowerCase();
+        if (!['pending', 'partial', 'paid'].includes(payStatus)) {
+          payStatus = payStatus.includes('paid') ? 'paid' : payStatus.includes('part') ? 'partial' : 'pending';
+        }
+        const rawMode = String(getVal('payment_mode') || '').trim().toLowerCase().replace(/\s+/g, '_');
+        const gstMode = gstRate > 0 ? 'percentage' : gstAmt > 0 ? 'amount' : 'none';
+        const gstTypeVal = String(getVal('gst_type') || '').trim() || (gstAmt > 0 ? 'GST' : 'None');
+        const allocType = String(getVal('allocation_type') || '').trim().toLowerCase() || (schoolHit ? 'b2b' : projHit ? 'project' : '');
+
+        totalImportAmount += grandTotal;
+        parsedRows.push({
+          rowNum,
+          valid: true,
+          displaySchool: schoolHit?.school_name || rawSchool || 'General',
+          displayProject: projHit?.name || rawProj || '—',
+          displayCategory: catObj.name,
+          displayVendor: String(getVal('vendor_name') || '').trim() || '—',
+          displayDesc: String(getVal('description') || '').trim() || '—',
+          payload: {
+            school_id: schoolHit?.id || String(getVal('school_id') || '').trim(),
+            school_name: schoolHit?.school_name || rawSchool || 'General',
+            project_id: projHit?.id || String(getVal('project_id') || '').trim(),
+            category: catObj.id,
+            amount: baseAmt,
+            subtotal: baseAmt,
+            gst_input_mode: gstMode,
+            gst_rate: gstRate,
+            gst_amount: gstAmt,
+            gst_type: gstTypeVal,
+            grand_total: grandTotal,
+            description: String(getVal('description') || '').trim(),
+            expense_date: expDate,
+            invoice_number: String(getVal('invoice_number') || '').trim(),
+            vendor_name: String(getVal('vendor_name') || '').trim(),
+            po_number: String(getVal('po_number') || '').trim(),
+            payment_status: payStatus,
+            payment_mode: rawMode,
+            payment_date: payDate,
+            payment_month: payMonth,
+            expected_payment_date: expPayDate,
+            allocation_type: allocType,
+            notes: String(getVal('notes') || '').trim(),
+          },
+        });
+      });
+
+      // If user picked legacy .xls, prepare an .xlsx file for openpyxl on backend
+      let uploadFileObj = file;
+      if (file.name.toLowerCase().endsWith('.xls')) {
+        const xlsxBytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+        uploadFileObj = new File([xlsxBytes], file.name.replace(/\.xls$/i, '.xlsx'), {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+      }
+
+      setImportFile(uploadFileObj);
+      setImportParsed({
+        fileName: file.name,
+        rows: parsedRows,
+        validRows: parsedRows.filter((r) => r.valid),
+        invalidRows: parsedRows.filter((r) => !r.valid),
+        totalAmount: Math.round(totalImportAmount * 100) / 100,
+      });
+    } catch (err) {
+      console.error('Failed to read spreadsheet:', err);
+      toast.error('Could not parse file. Please upload a valid .xlsx, .xls, or .csv file.');
+    }
+  };
+
+  const handleImportSubmit = async () => {
+    if (!importParsed?.validRows?.length || !importFile) return;
+    setImportingExpenses(true);
+    setImportProgress('Uploading & validating spreadsheet…');
+    try {
+      const headers = getAuthHeaders();
+      const formData = new FormData();
+      formData.append('file', importFile);
+
+      let resData = null;
+      try {
+        const res = await fetchClient.post(`${API}/school-expenses/bulk-import`, formData, {
+          headers: { ...headers, 'Content-Type': 'multipart/form-data' },
+          timeout: 120000,
+        });
+        resData = res.data;
+      } catch (bulkErr) {
+        // Fallback when backend hasn't deployed /school-expenses/bulk-import yet
+        if (bulkErr?.response?.status === 404) {
+          const validRows = importParsed.validRows;
+          let imported = 0;
+          const rowErrors = [...importParsed.invalidRows.map((r) => ({ row: r.rowNum, reason: r.error }))];
+          const BATCH = 5;
+          for (let i = 0; i < validRows.length; i += BATCH) {
+            const slice = validRows.slice(i, i + BATCH);
+            setImportProgress(`Importing ${Math.min(i + slice.length, validRows.length)} of ${validRows.length}…`);
+            const results = await Promise.allSettled(
+              slice.map((item) => fetchClient.post(`${API}/school-expenses`, item.payload, { headers }))
+            );
+            results.forEach((r, idx) => {
+              if (r.status === 'fulfilled') imported += 1;
+              else rowErrors.push({ row: slice[idx].rowNum, reason: r.reason?.response?.data?.detail || 'Save failed' });
+            });
+          }
+          resData = {
+            imported,
+            skipped: rowErrors.length,
+            errors: rowErrors,
+            message: `Imported ${imported} expense(s)` + (rowErrors.length ? `, skipped ${rowErrors.length}` : ''),
+          };
+        } else {
+          throw bulkErr;
+        }
+      }
+
+      setImportResult(resData);
+      toast.success(resData?.message || `Imported ${resData?.imported || 0} expense(s)`);
+      invalidateCache('/school-expenses');
+      invalidateCache('/school-expenses/summary');
+      fetchData({ force: true });
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to import expenses');
+    } finally {
+      setImportingExpenses(false);
+      setImportProgress('');
+    }
+  };
+
   return (
     <AdminLayout title="Expenses">
       <div className="space-y-6">
@@ -539,7 +952,7 @@ const AdminExpenses = () => {
             </h1>
             <p className="text-slate-600 text-sm mt-1">Track and manage expenses for each school</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             {activeTab === 'expenses' && <>
             <Button
               variant="outline"
@@ -550,6 +963,16 @@ const AdminExpenses = () => {
             >
               <Download className="w-4 h-4 mr-2" />
               Export CSV
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => { resetImportState(); setShowImportModal(true); }}
+              className="text-blue-700 border-blue-300 hover:bg-blue-50"
+              data-testid="import-expenses-btn"
+              title="Import expenses from Excel (.xlsx/.xls) or CSV"
+            >
+              <Upload className="w-4 h-4 mr-2" />
+              Import Excel/CSV
             </Button>
             <Button
               variant="outline"
@@ -1544,6 +1967,184 @@ const AdminExpenses = () => {
             <Button onClick={handleSubmit} className="flex-1 bg-[#1E3A5F]">
               {editingExpense ? 'Update Expense' : 'Add Expense'}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Import Expenses (Excel / CSV) Modal */}
+      <Dialog open={showImportModal} onOpenChange={(open) => { if (!importingExpenses) { setShowImportModal(open); if (!open) resetImportState(); } }}>
+        <DialogContent className="max-w-3xl max-h-[88vh] flex flex-col" data-testid="import-expenses-modal">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Upload className="w-5 h-5 text-blue-600" />
+              Import Expenses (Excel / CSV)
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 overflow-y-auto flex-1 pr-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-blue-50 border border-blue-200">
+              <div className="text-xs text-blue-900">
+                <p className="font-semibold">Upload `.xlsx`, `.xls`, or `.csv`</p>
+                <p className="text-blue-700 mt-0.5">Works with the sample template or files exported from Export CSV.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => downloadExpenseTemplate('xlsx')}
+                  className="h-8 text-xs bg-white text-blue-700 border-blue-300 hover:bg-blue-100"
+                  data-testid="download-expense-xlsx-template"
+                >
+                  <Download className="w-3.5 h-3.5 mr-1" /> Excel Template
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => downloadExpenseTemplate('csv')}
+                  className="h-8 text-xs bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                  data-testid="download-expense-csv-template"
+                >
+                  <Download className="w-3.5 h-3.5 mr-1" /> CSV Sample
+                </Button>
+              </div>
+            </div>
+
+            {!importParsed ? (
+              <label className="flex flex-col items-center justify-center gap-2 p-8 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer hover:border-blue-400 hover:bg-slate-50/70 transition-colors">
+                <Upload className="w-8 h-8 text-slate-400" />
+                <span className="text-sm font-medium text-slate-700">Click to select Excel (.xlsx, .xls) or CSV file</span>
+                <span className="text-xs text-slate-400">Columns: Expense Date, School Name, Project Name, Category, Vendor, Description, Subtotal, GST % / Amount, Total, Payment Status</span>
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleImportFileSelect}
+                  className="hidden"
+                  data-testid="import-expenses-file-input"
+                />
+              </label>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="flex items-center gap-2 text-sm">
+                    <FileText className="w-4 h-4 text-blue-600" />
+                    <span className="font-semibold text-slate-800">{importParsed.fileName}</span>
+                  </div>
+                  <Button type="button" size="sm" variant="ghost" onClick={resetImportState} disabled={importingExpenses} className="h-7 text-xs text-slate-600">
+                    <X className="w-3.5 h-3.5 mr-1" /> Choose another file
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                    <p className="text-[11px] uppercase font-semibold text-emerald-700">Ready to Import</p>
+                    <p className="text-lg font-bold text-emerald-800">{importParsed.validRows.length} rows</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-blue-50 border border-blue-200">
+                    <p className="text-[11px] uppercase font-semibold text-blue-700">Total Amount</p>
+                    <p className="text-lg font-bold text-blue-800">{formatCurrency(importParsed.totalAmount)}</p>
+                  </div>
+                  <div className={`p-3 rounded-lg border ${importParsed.invalidRows.length ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}`}>
+                    <p className={`text-[11px] uppercase font-semibold ${importParsed.invalidRows.length ? 'text-amber-700' : 'text-slate-500'}`}>Skipped / Issues</p>
+                    <p className={`text-lg font-bold ${importParsed.invalidRows.length ? 'text-amber-800' : 'text-slate-700'}`}>{importParsed.invalidRows.length} rows</p>
+                  </div>
+                </div>
+
+                {importResult && (
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900" data-testid="import-expenses-result">
+                    <p className="font-semibold">{importResult.message}</p>
+                    {importResult.errors?.length > 0 && (
+                      <ul className="mt-1 list-disc list-inside text-amber-800">
+                        {importResult.errors.slice(0, 5).map((er, i) => (
+                          <li key={i}>Row {er.row}: {er.reason}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                <div className="border rounded-xl overflow-hidden">
+                  <div className="max-h-64 overflow-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-100 sticky top-0 text-[11px] uppercase text-slate-600">
+                        <tr>
+                          <th className="px-2.5 py-2">#</th>
+                          <th className="px-2.5 py-2">Date</th>
+                          <th className="px-2.5 py-2">School / Project</th>
+                          <th className="px-2.5 py-2">Category</th>
+                          <th className="px-2.5 py-2">Vendor / Desc</th>
+                          <th className="px-2.5 py-2 text-right">Subtotal</th>
+                          <th className="px-2.5 py-2 text-right">GST</th>
+                          <th className="px-2.5 py-2 text-right">Total</th>
+                          <th className="px-2.5 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {importParsed.rows.slice(0, 100).map((r) => (
+                          <tr key={r.rowNum} className={r.valid ? 'bg-white' : 'bg-amber-50/70 text-amber-800'}>
+                            <td className="px-2.5 py-1.5 font-mono text-[11px]">{r.rowNum}</td>
+                            {r.valid ? (
+                              <>
+                                <td className="px-2.5 py-1.5 whitespace-nowrap">{r.payload.expense_date}</td>
+                                <td className="px-2.5 py-1.5">
+                                  <div className="font-medium text-slate-800">{r.displaySchool}</div>
+                                  {r.displayProject !== '—' && <div className="text-[10px] text-indigo-600">{r.displayProject}</div>}
+                                </td>
+                                <td className="px-2.5 py-1.5">{r.displayCategory}</td>
+                                <td className="px-2.5 py-1.5 max-w-[180px] truncate" title={`${r.displayVendor} · ${r.displayDesc}`}>
+                                  {r.displayVendor !== '—' ? r.displayVendor : r.displayDesc}
+                                </td>
+                                <td className="px-2.5 py-1.5 text-right">{formatCurrency(r.payload.subtotal)}</td>
+                                <td className="px-2.5 py-1.5 text-right">{r.payload.gst_amount > 0 ? formatCurrency(r.payload.gst_amount) : '-'}</td>
+                                <td className="px-2.5 py-1.5 text-right font-semibold">{formatCurrency(r.payload.grand_total)}</td>
+                                <td className="px-2.5 py-1.5 capitalize">{r.payload.payment_status}</td>
+                              </>
+                            ) : (
+                              <td colSpan={8} className="px-2.5 py-1.5 text-amber-700 font-medium">
+                                Skipped — {r.error} {r.rawDesc ? `(${r.rawDesc})` : ''}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {importParsed.rows.length > 100 && (
+                    <div className="px-3 py-1.5 bg-slate-50 border-t text-[11px] text-slate-500">
+                      Showing first 100 of {importParsed.rows.length} rows.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-4 border-t mt-2">
+            <span className="text-xs text-slate-500">{importProgress}</span>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={importingExpenses}
+                onClick={() => { setShowImportModal(false); resetImportState(); }}
+              >
+                {importResult ? 'Close' : 'Cancel'}
+              </Button>
+              {!importResult && (
+                <Button
+                  type="button"
+                  disabled={!importParsed?.validRows?.length || importingExpenses}
+                  onClick={handleImportSubmit}
+                  className="bg-[#1E3A5F] hover:bg-[#2a4a6f]"
+                  data-testid="confirm-import-expenses-btn"
+                >
+                  <Upload className="w-4 h-4 mr-2" />
+                  {importingExpenses ? 'Importing…' : `Import ${importParsed?.validRows?.length || 0} Expense(s)`}
+                </Button>
+              )}
+            </div>
           </div>
         </DialogContent>
       </Dialog>
