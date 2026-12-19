@@ -33,6 +33,8 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import logging
 import os
 import re
@@ -40,11 +42,13 @@ import time
 import uuid
 import hashlib
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 import resend
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, EmailStr, Field
 
 try:
@@ -60,7 +64,7 @@ except ImportError:
     OrderMeta = None
     CreateOrderRequest = None
 
-from .shared import db, get_current_user
+from .shared import db, get_current_user, has_permission
 from .coupons import (
     _find_coupon_by_code,
     compute_coupon_discount,
@@ -1053,6 +1057,7 @@ async def shop_refund_request(body: dict):
 @router.get("/admin/shop/orders")
 async def admin_list_orders(
     status: Optional[str] = None,
+    payment_method: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
     user: dict = Depends(get_current_user),
@@ -1060,11 +1065,23 @@ async def admin_list_orders(
     q: dict = {}
     if status:
         q["payment_status"] = {"$regex": f"^{re.escape(status)}$", "$options": "i"}
+    if payment_method:
+        pm = payment_method.strip().lower()
+        if pm in {"gpay", "cash"}:
+            q["payment_method"] = {"$regex": f"^{re.escape(pm)}$", "$options": "i"}
+        elif pm == "cashfree":
+            q["$or"] = [
+                {"payment_method": {"$regex": "^cashfree$", "$options": "i"}},
+                {"payment_method": None},
+                {"payment_method": {"$exists": False}},
+            ]
     limit = max(1, min(limit, 5000))
     cursor = db.shop_orders.find(q, {"_id": 0}).sort("created_at", -1).skip(offset).limit(limit)
     orders = await cursor.to_list(limit)
     for o in orders:
         o["payment_status"] = (o.get("payment_status") or "pending").lower()
+        if not o.get("payment_method"):
+            o["payment_method"] = "Cashfree"
     total = await db.shop_orders.count_documents(q)
     return {"orders": orders, "total": total}
 
@@ -1397,3 +1414,676 @@ async def admin_update_product_override(
         {"vendor_product_id": vendor_product_id}, {"_id": 0}
     )
     return {"override": doc}
+
+
+# ── Offline Orders (GPay / Cash) Import & Single Creation ───────────────────
+
+def _require_shop_orders_access(user: dict) -> None:
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if (user.get("role") or "").lower() in ("admin", "super_admin", "superadmin"):
+        return
+    if any(
+        has_permission(user, p)
+        for p in ("orders", "orders.robotics_shop", "robotics_shop")
+    ):
+        return
+    raise HTTPException(status_code=403, detail="Orders access required")
+
+
+def _normalize_offline_payment_method(raw: Optional[str], default: str = "GPay") -> str:
+    val = re.sub(r"\s+", " ", str(raw or "")).strip().lower()
+    if not val:
+        val = (default or "GPay").strip().lower()
+    if val in {"gpay", "g-pay", "g pay", "google pay", "googlepay", "upi", "gpay / upi", "upi / gpay"}:
+        return "GPay"
+    if val in {"cash", "cod", "cash on delivery", "cash on pickup", "hand cash"}:
+        return "Cash"
+    raise ValueError(f"Unsupported offline payment method '{raw}'. Use GPay or Cash.")
+
+
+def _parse_offline_date(raw: Any) -> str:
+    if not raw:
+        return datetime.now(timezone.utc).isoformat()
+    if isinstance(raw, datetime):
+        dt = raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    s = str(raw).strip()
+    if not s:
+        return datetime.now(timezone.utc).isoformat()
+    try:
+        iso_dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if not iso_dt.tzinfo:
+            iso_dt = iso_dt.replace(tzinfo=timezone.utc)
+        return iso_dt.astimezone(timezone.utc).isoformat()
+    except ValueError:
+        pass
+    for fmt in (
+        "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%m/%d/%Y",
+        "%d/%m/%y", "%d-%m-%y", "%d %b %Y", "%d-%b-%Y",
+        "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M", "%d-%m-%Y %H:%M",
+    ):
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc).isoformat()
+        except ValueError:
+            continue
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_float(raw: Any, default: float = 0.0) -> float:
+    if raw is None or raw == "":
+        return default
+    cleaned = re.sub(r"[₹,\s]", "", str(raw))
+    if not cleaned:
+        return default
+    try:
+        return float(cleaned)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_int(raw: Any, default: int = 1) -> int:
+    val = int(round(_parse_float(raw, float(default))))
+    return val if val > 0 else default
+
+
+async def _load_shop_catalog_lookup() -> tuple[dict, dict, dict]:
+    """Return (by_id, by_sku_lower, by_name_lower) from vendor catalog + overrides."""
+    try:
+        vendor_products = await _fetch_vendor_catalog()
+    except Exception:
+        vendor_products = []
+    overrides = await _get_overrides_map()
+    by_id: Dict[str, dict] = {}
+    by_sku: Dict[str, dict] = {}
+    by_name: Dict[str, dict] = {}
+    for v in vendor_products:
+        vid = v.get("id")
+        if not vid:
+            continue
+        merged = _merge_product(v, overrides.get(vid))
+        by_id[vid] = merged
+        sku = (merged.get("sku") or "").strip().lower()
+        if sku:
+            by_sku[sku] = merged
+        pname = re.sub(r"\s+", " ", (merged.get("name") or "")).strip().lower()
+        if pname:
+            by_name[pname] = merged
+    return by_id, by_sku, by_name
+
+
+def _resolve_catalog_product(
+    raw_name_or_id: str,
+    by_id: dict,
+    by_sku: dict,
+    by_name: dict,
+) -> Optional[dict]:
+    key = (raw_name_or_id or "").strip()
+    if not key:
+        return None
+    if key in by_id:
+        return by_id[key]
+    kl = re.sub(r"\s+", " ", key).lower()
+    if kl in by_sku:
+        return by_sku[kl]
+    if kl in by_name:
+        return by_name[kl]
+    # Substring match when unique or longest prefix match
+    partial = [p for n, p in by_name.items() if kl in n]
+    if len(partial) == 1:
+        return partial[0]
+    return None
+
+
+def _build_offline_line_item(
+    product_query: str,
+    quantity: int,
+    unit_price_override: Optional[float],
+    catalog_maps: tuple[dict, dict, dict],
+) -> dict:
+    by_id, by_sku, by_name = catalog_maps
+    prod = _resolve_catalog_product(product_query, by_id, by_sku, by_name)
+    qty = max(1, int(quantity or 1))
+    if prod:
+        unit_price = (
+            float(unit_price_override)
+            if unit_price_override is not None and unit_price_override > 0
+            else float(prod.get("selling_price") or 0.0)
+        )
+        line_total = round(unit_price * qty, 2)
+        return {
+            "product_id": prod["id"],
+            "name": prod["name"],
+            "sku": prod.get("sku") or "",
+            "vendor_id": prod.get("vendor_id") or "",
+            "vendor_name": prod.get("vendor_name") or "OLL Offline",
+            "image_url": prod.get("image_url") or "",
+            "unit_price": unit_price,
+            "mrp": float(prod.get("mrp") or unit_price),
+            "quantity": qty,
+            "line_total": line_total,
+        }
+    unit_price = float(unit_price_override or 0.0)
+    line_total = round(unit_price * qty, 2)
+    return {
+        "product_id": f"offline_{uuid.uuid4().hex[:10]}",
+        "name": (product_query or "Offline Shop Item").strip(),
+        "sku": "",
+        "vendor_id": "",
+        "vendor_name": "OLL Offline",
+        "image_url": "",
+        "unit_price": unit_price,
+        "mrp": unit_price,
+        "quantity": qty,
+        "line_total": line_total,
+    }
+
+
+def _assemble_offline_order_doc(
+    *,
+    customer_name: str,
+    phone: str,
+    email: str,
+    line_items: List[dict],
+    payment_method: str,
+    transaction_ref: str,
+    order_no: Optional[str],
+    order_date_iso: str,
+    fulfillment_type: str,
+    fulfillment_status: str,
+    delivery_charge: float,
+    discount_amount: float,
+    total_override: Optional[float],
+    line1: str,
+    line2: str,
+    city: str,
+    state: str,
+    pincode: str,
+    notes: str,
+    user: dict,
+) -> dict:
+    order_id = uuid.uuid4().hex
+    now_iso = datetime.now(timezone.utc).isoformat()
+    subtotal = round(sum(float(it.get("line_total") or 0.0) for it in line_items), 2)
+    delivery = round(max(0.0, float(delivery_charge or 0.0)), 2)
+    discount = round(max(0.0, float(discount_amount or 0.0)), 2)
+
+    if total_override is not None and total_override > 0:
+        total = round(float(total_override), 2)
+        if subtotal == 0 and len(line_items) == 1:
+            qty = max(1, int(line_items[0].get("quantity") or 1))
+            item_sub = max(0.0, round(total - delivery + discount, 2))
+            line_items[0]["line_total"] = item_sub
+            line_items[0]["unit_price"] = round(item_sub / qty, 2)
+            line_items[0]["mrp"] = line_items[0]["unit_price"]
+            subtotal = item_sub
+    else:
+        total = round(max(subtotal - discount, 0.0) + delivery, 2)
+
+    ftype = (fulfillment_type or "pickup").strip().lower()
+    if ftype not in {"pickup", "delivery"}:
+        ftype = "delivery" if (line1 or city or pincode) else "pickup"
+
+    fstatus = (fulfillment_status or "delivered").strip().lower()
+    if fstatus not in {"pending", "dispatched", "delivered", "cancelled", "po_submitted"}:
+        fstatus = "delivered"
+
+    gen_no = f"OLL-OFFLINE-{int(time.time())}-{order_id[:4].upper()}"
+    return {
+        "id": order_id,
+        "order_no": (order_no or "").strip() or gen_no,
+        "items": line_items,
+        "shipping": {
+            "full_name": customer_name.strip(),
+            "email": (email or "").strip(),
+            "phone": phone.strip(),
+            "line1": (line1 or "").strip(),
+            "line2": (line2 or "").strip(),
+            "city": (city or "").strip(),
+            "state": (state or "").strip(),
+            "pincode": (pincode or "").strip(),
+            "notes": (notes or "").strip(),
+        },
+        "fulfillment_type": ftype,
+        "pickup_address": PICKUP_ADDRESS if ftype == "pickup" else None,
+        "subtotal": subtotal,
+        "delivery_charge": delivery,
+        "coupon_code": None,
+        "coupon": None,
+        "discount_amount": discount,
+        "total": total,
+        "currency": "INR",
+        "payment_status": "paid",
+        "payment_method": payment_method,       # "GPay" | "Cash"
+        "is_offline": True,
+        "payment_source": "offline_import",
+        "transaction_ref": (transaction_ref or "").strip(),
+        "fulfillment_status": fstatus,
+        "cashfree_order_id": None,
+        "cf_order_id": None,
+        "payment_session_id": None,
+        "payment_link": None,
+        "purchase_orders": [],
+        "created_by": user.get("id") or user.get("user_id") or user.get("email"),
+        "created_by_name": user.get("name") or user.get("email") or "Admin",
+        "paid_at": order_date_iso,
+        "created_at": order_date_iso,
+        "updated_at": now_iso,
+    }
+
+
+class OfflineOrderCreateBody(BaseModel):
+    customer_name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(min_length=5, max_length=25)
+    email: Optional[str] = ""
+    product_id: Optional[str] = ""
+    product_name: str = Field(min_length=1, max_length=200)
+    quantity: int = Field(default=1, gt=0, le=500)
+    unit_price: Optional[float] = None
+    delivery_charge: float = 0.0
+    discount_amount: float = 0.0
+    total_amount: Optional[float] = None
+    payment_method: str = "GPay"
+    transaction_ref: Optional[str] = ""
+    order_no: Optional[str] = ""
+    order_date: Optional[str] = None
+    fulfillment_type: str = "pickup"
+    fulfillment_status: str = "delivered"
+    line1: Optional[str] = ""
+    line2: Optional[str] = ""
+    city: Optional[str] = ""
+    state: Optional[str] = ""
+    pincode: Optional[str] = ""
+    notes: Optional[str] = ""
+    submit_vendor_po: bool = False
+
+
+@router.get("/admin/shop/orders/offline-template")
+async def download_offline_shop_template(user: dict = Depends(get_current_user)):
+    """Download an Excel template for importing offline GPay / Cash shop orders."""
+    _require_shop_orders_access(user)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Offline Shop Orders"
+
+    headers = [
+        "Order #",
+        "Order Date",
+        "Customer Name",
+        "Phone",
+        "Email",
+        "Product Name",
+        "Quantity",
+        "Unit Price",
+        "Delivery Charge",
+        "Discount",
+        "Total Amount",
+        "Payment Method",
+        "Transaction Ref",
+        "Fulfillment Type",
+        "Delivery Status",
+        "Address",
+        "City",
+        "State",
+        "Pincode",
+        "Notes",
+    ]
+    ws.append(headers)
+    sample_rows = [
+        [
+            "",
+            datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "Aarav Sharma",
+            "9820011223",
+            "aarav@example.com",
+            "Robotics Kit",
+            1,
+            2499,
+            0,
+            0,
+            2499,
+            "GPay",
+            "UPI4356789123",
+            "pickup",
+            "delivered",
+            "Andheri West",
+            "Mumbai",
+            "Maharashtra",
+            "400053",
+            "Counter sale via GPay",
+        ],
+        [
+            "",
+            datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "Priya Verma",
+            "9811223344",
+            "",
+            "IoT Starter Kit",
+            2,
+            1500,
+            0,
+            0,
+            3000,
+            "Cash",
+            "CASH-REC-102",
+            "pickup",
+            "delivered",
+            "",
+            "Pune",
+            "Maharashtra",
+            "",
+            "Workshop cash purchase",
+        ],
+    ]
+    for r in sample_rows:
+        ws.append(r)
+
+    widths = [18, 14, 20, 14, 22, 26, 10, 12, 14, 10, 14, 16, 18, 16, 16, 24, 14, 14, 10, 24]
+    for idx, w in enumerate(widths, start=1):
+        col_letter = ws.cell(row=1, column=idx).column_letter
+        ws.column_dimensions[col_letter].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="offline_shop_orders_template.xlsx"'},
+    )
+
+
+@router.post("/admin/shop/orders/offline")
+async def create_offline_shop_order(
+    body: OfflineOrderCreateBody,
+    user: dict = Depends(get_current_user),
+):
+    """Create a single offline Robotics Shop order paid via GPay or Cash."""
+    _require_shop_orders_access(user)
+    try:
+        pay_method = _normalize_offline_payment_method(body.payment_method, "GPay")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    clean_no = (body.order_no or "").strip()
+    if clean_no:
+        dup = await db.shop_orders.find_one({"order_no": clean_no}, {"_id": 0, "id": 1})
+        if dup:
+            raise HTTPException(status_code=409, detail=f"Order # '{clean_no}' already exists")
+
+    catalog_maps = await _load_shop_catalog_lookup()
+    item = _build_offline_line_item(
+        body.product_id or body.product_name,
+        body.quantity,
+        body.unit_price,
+        catalog_maps,
+    )
+    if not body.product_id and body.product_name:
+        # Preserve exact custom label if not matched to a catalog item
+        if item["product_id"].startswith("offline_"):
+            item["name"] = body.product_name.strip()
+
+    order_doc = _assemble_offline_order_doc(
+        customer_name=body.customer_name,
+        phone=body.phone,
+        email=body.email or "",
+        line_items=[item],
+        payment_method=pay_method,
+        transaction_ref=body.transaction_ref or "",
+        order_no=clean_no or None,
+        order_date_iso=_parse_offline_date(body.order_date),
+        fulfillment_type=body.fulfillment_type,
+        fulfillment_status=body.fulfillment_status,
+        delivery_charge=body.delivery_charge,
+        discount_amount=body.discount_amount,
+        total_override=body.total_amount,
+        line1=body.line1 or "",
+        line2=body.line2 or "",
+        city=body.city or "",
+        state=body.state or "",
+        pincode=body.pincode or "",
+        notes=body.notes or "",
+        user=user,
+    )
+    await db.shop_orders.insert_one(order_doc)
+    order_doc.pop("_id", None)
+
+    pos = []
+    if body.submit_vendor_po and any(it.get("vendor_id") for it in order_doc["items"]):
+        vendor_only_order = {
+            **order_doc,
+            "items": [it for it in order_doc["items"] if it.get("vendor_id")],
+        }
+        if vendor_only_order["items"]:
+            pos = await _submit_vendor_pos(vendor_only_order)
+            await db.shop_orders.update_one(
+                {"id": order_doc["id"]},
+                {"$set": {"purchase_orders": [p["id"] for p in pos]}},
+            )
+            order_doc["purchase_orders"] = [p["id"] for p in pos]
+
+    return {"order": order_doc, "purchase_orders": pos}
+
+
+_OFFLINE_HEADER_ALIASES = {
+    "order_no": {"order #", "order no", "order_no", "order id", "order_id", "invoice no", "receipt no", "bill no"},
+    "order_date": {"order date", "order_date", "date", "payment date", "paid at"},
+    "customer_name": {"customer name", "customer_name", "customer", "name", "full name", "full_name", "buyer", "student name"},
+    "phone": {"phone", "mobile", "phone number", "mobile number", "contact", "contact no", "contact number", "whatsapp"},
+    "email": {"email", "email id", "email_id", "e-mail", "mail"},
+    "product_name": {"product name", "product_name", "product", "item", "item name", "kit", "kit name", "sku", "product id"},
+    "quantity": {"quantity", "qty", "units", "count"},
+    "unit_price": {"unit price", "unit_price", "price", "rate", "mrp"},
+    "delivery_charge": {"delivery charge", "delivery_charge", "delivery", "shipping", "shipping charge"},
+    "discount": {"discount", "discount amount", "discount_amount"},
+    "total_amount": {"total amount", "total_amount", "total", "amount", "amount paid", "paid amount", "final amount"},
+    "payment_method": {"payment method", "payment_method", "payment mode", "mode", "method", "paid via", "payment type"},
+    "transaction_ref": {"transaction ref", "transaction_ref", "transaction id", "txn id", "utr", "upi ref", "ref id", "reference"},
+    "fulfillment_type": {"fulfillment type", "fulfillment_type", "order type", "type"},
+    "fulfillment_status": {"delivery status", "fulfillment status", "fulfillment_status", "status"},
+    "line1": {"address", "line1", "address line 1", "street"},
+    "line2": {"address line 2", "line2", "landmark"},
+    "city": {"city", "town"},
+    "state": {"state"},
+    "pincode": {"pincode", "pin", "pin code", "zip", "postal code"},
+    "notes": {"notes", "note", "remarks", "comment", "comments"},
+}
+
+
+def _map_offline_headers(raw_headers: List[Any]) -> Dict[str, int]:
+    mapped: Dict[str, int] = {}
+    for idx, h in enumerate(raw_headers):
+        norm = re.sub(r"[*_]+", "", str(h or "")).strip().lower()
+        norm = re.sub(r"\s+", " ", norm)
+        # Strip helper parenthetical hints like "Order # (Optional)"
+        base = re.sub(r"\s*\([^)]*\)\s*", " ", norm).strip()
+        for key, aliases in _OFFLINE_HEADER_ALIASES.items():
+            if key not in mapped and (norm in aliases or base in aliases):
+                mapped[key] = idx
+                break
+    return mapped
+
+
+@router.post("/admin/shop/orders/offline-import")
+async def bulk_import_offline_shop_orders(
+    file: UploadFile = File(...),
+    default_payment_method: str = Form("GPay"),
+    default_delivery_status: str = Form("delivered"),
+    default_fulfillment_type: str = Form("pickup"),
+    submit_vendor_po: bool = Form(False),
+    user: dict = Depends(get_current_user),
+):
+    """Bulk import offline Robotics Shop orders (GPay / Cash) from Excel (.xlsx) or CSV."""
+    _require_shop_orders_access(user)
+    try:
+        def_pay = _normalize_offline_payment_method(default_payment_method, "GPay")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    fname = (file.filename or "").lower()
+    raw_rows: List[List[Any]] = []
+    if fname.endswith(".csv") or fname.endswith(".txt"):
+        text = raw_bytes.decode("utf-8-sig", errors="replace")
+        sample = text[:4096]
+        delim = "\t" if sample.count("\t") > sample.count(",") else (";" if sample.count(";") > sample.count(",") else ",")
+        reader = csv.reader(io.StringIO(text), delimiter=delim)
+        raw_rows = list(reader)
+    else:
+        try:
+            wb = load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+            ws = wb.active
+            raw_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read Excel file: {exc}")
+
+    if len(raw_rows) < 2:
+        raise HTTPException(status_code=400, detail="File has no data rows")
+
+    col_map = _map_offline_headers(raw_rows[0])
+    if "customer_name" not in col_map or "phone" not in col_map or "product_name" not in col_map:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing required columns: Customer Name, Phone, and Product Name. Please download the template.",
+        )
+
+    def cell(row: List[Any], key: str) -> Any:
+        i = col_map.get(key)
+        if i is None or i >= len(row):
+            return None
+        return row[i]
+
+    catalog_maps = await _load_shop_catalog_lookup()
+    existing_nos = set(
+        o["order_no"]
+        for o in await db.shop_orders.find({}, {"_id": 0, "order_no": 1}).to_list(10000)
+        if o.get("order_no")
+    )
+
+    errors: List[dict] = []
+    skipped = 0
+    grouped_orders: Dict[str, dict] = {}
+    ungrouped_seq = 0
+
+    for row_num, r in enumerate(raw_rows[1:], start=2):
+        if not r or all(v is None or str(v).strip() == "" for v in r):
+            continue
+        cust_name = str(cell(r, "customer_name") or "").strip()
+        phone_raw = cell(r, "phone")
+        phone = re.sub(r"\.0$", "", str(phone_raw or "").strip())
+        prod_name = str(cell(r, "product_name") or "").strip()
+
+        if not cust_name or not phone or not prod_name:
+            errors.append({"row": row_num, "error": "Customer Name, Phone, and Product Name are required"})
+            continue
+
+        try:
+            pay_method = _normalize_offline_payment_method(cell(r, "payment_method"), def_pay)
+        except ValueError as exc:
+            errors.append({"row": row_num, "error": str(exc)})
+            continue
+
+        explicit_order_no = str(cell(r, "order_no") or "").strip()
+        if explicit_order_no and explicit_order_no in existing_nos:
+            skipped += 1
+            continue
+
+        qty = _parse_int(cell(r, "quantity"), 1)
+        u_price_val = cell(r, "unit_price")
+        u_price = _parse_float(u_price_val, 0.0) if u_price_val not in (None, "") else None
+        tot_val = cell(r, "total_amount")
+        tot_override = _parse_float(tot_val, 0.0) if tot_val not in (None, "") else None
+        deliv_chg = _parse_float(cell(r, "delivery_charge"), 0.0)
+        disc_amt = _parse_float(cell(r, "discount"), 0.0)
+
+        # If unit_price omitted but total_amount given, infer single-row unit price when catalog doesn't supply one
+        item = _build_offline_line_item(prod_name, qty, u_price, catalog_maps)
+
+        if explicit_order_no:
+            gkey = f"ORD::{explicit_order_no}"
+        else:
+            ungrouped_seq += 1
+            gkey = f"ROW::{ungrouped_seq}"
+
+        if gkey not in grouped_orders:
+            grouped_orders[gkey] = {
+                "order_no": explicit_order_no or None,
+                "order_date_iso": _parse_offline_date(cell(r, "order_date")),
+                "customer_name": cust_name,
+                "phone": phone,
+                "email": str(cell(r, "email") or "").strip(),
+                "items": [item],
+                "payment_method": pay_method,
+                "transaction_ref": str(cell(r, "transaction_ref") or "").strip(),
+                "fulfillment_type": str(cell(r, "fulfillment_type") or default_fulfillment_type).strip().lower(),
+                "fulfillment_status": str(cell(r, "fulfillment_status") or default_delivery_status).strip().lower(),
+                "delivery_charge": deliv_chg,
+                "discount_amount": disc_amt,
+                "total_override": tot_override,
+                "line1": str(cell(r, "line1") or "").strip(),
+                "line2": str(cell(r, "line2") or "").strip(),
+                "city": str(cell(r, "city") or "").strip(),
+                "state": str(cell(r, "state") or "").strip(),
+                "pincode": re.sub(r"\.0$", "", str(cell(r, "pincode") or "").strip()),
+                "notes": str(cell(r, "notes") or "").strip(),
+            }
+        else:
+            grouped_orders[gkey]["items"].append(item)
+            if tot_override:
+                grouped_orders[gkey]["total_override"] = tot_override
+
+    inserted_orders: List[dict] = []
+    for idx, g in enumerate(grouped_orders.values(), start=1):
+        order_doc = _assemble_offline_order_doc(
+            customer_name=g["customer_name"],
+            phone=g["phone"],
+            email=g["email"],
+            line_items=g["items"],
+            payment_method=g["payment_method"],
+            transaction_ref=g["transaction_ref"],
+            order_no=g["order_no"] or f"OLL-OFFLINE-{int(time.time())}-{idx:03d}",
+            order_date_iso=g["order_date_iso"],
+            fulfillment_type=g["fulfillment_type"],
+            fulfillment_status=g["fulfillment_status"],
+            delivery_charge=g["delivery_charge"],
+            discount_amount=g["discount_amount"],
+            total_override=g["total_override"],
+            line1=g["line1"],
+            line2=g["line2"],
+            city=g["city"],
+            state=g["state"],
+            pincode=g["pincode"],
+            notes=g["notes"],
+            user=user,
+        )
+        await db.shop_orders.insert_one(order_doc)
+        order_doc.pop("_id", None)
+
+        if submit_vendor_po and any(it.get("vendor_id") for it in order_doc["items"]):
+            vendor_only = {**order_doc, "items": [it for it in order_doc["items"] if it.get("vendor_id")]}
+            if vendor_only["items"]:
+                try:
+                    pos = await _submit_vendor_pos(vendor_only)
+                    await db.shop_orders.update_one(
+                        {"id": order_doc["id"]},
+                        {"$set": {"purchase_orders": [p["id"] for p in pos]}},
+                    )
+                    order_doc["purchase_orders"] = [p["id"] for p in pos]
+                except Exception as exc:
+                    logging.warning(f"[shop offline import] PO submit failed for {order_doc['order_no']}: {exc}")
+
+        inserted_orders.append(order_doc)
+
+    return {
+        "imported_count": len(inserted_orders),
+        "skipped_count": skipped,
+        "error_count": len(errors),
+        "orders": inserted_orders,
+        "errors": errors[:25],
+        "message": f"Imported {len(inserted_orders)} offline order(s)"
+        + (f", skipped {skipped} duplicate(s)" if skipped else "")
+        + (f", {len(errors)} error(s)" if errors else ""),
+    }
