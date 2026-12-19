@@ -46,17 +46,40 @@ const emptyTranche = (idx = 1) => ({
   status: 'pending', // paid | pending
 });
 
+const MAX_INVOICE_NO_LEN = 16;
+
+const fitInvoiceNumber16 = (rawNo) => {
+  const raw = String(rawNo || '').trim().replace(/\s+/g, '');
+  if (raw.length <= MAX_INVOICE_NO_LEN) return raw;
+  const mOll = raw.match(/^OLL(\d{4})\/([A-Za-z]+-?)(\d+)$/i);
+  if (mOll) {
+    const [, yr4, tag, digits] = mOll;
+    const compact = `OLL${yr4.slice(-2)}/${tag}${digits}`;
+    if (compact.length <= MAX_INVOICE_NO_LEN) return compact;
+    const compact2 = `OLL${yr4.slice(-2)}/C-${digits}`;
+    if (compact2.length <= MAX_INVOICE_NO_LEN) return compact2;
+  }
+  const mNum = raw.match(/^(.*?)(\d+)$/);
+  if (mNum) {
+    const [, prefix, digits] = mNum;
+    if (digits.length >= MAX_INVOICE_NO_LEN) return digits.slice(-MAX_INVOICE_NO_LEN);
+    return `${prefix.slice(0, MAX_INVOICE_NO_LEN - digits.length)}${digits}`;
+  }
+  return raw.slice(0, MAX_INVOICE_NO_LEN);
+};
+
 const incrementInvoiceNumber = (lastNo, year = new Date().getFullYear()) => {
+  const yr2 = String(year).slice(-2);
   const raw = (lastNo || '').trim();
-  if (!raw) return `OLL${year}/CUST-0001`;
+  if (!raw) return `OLL${yr2}/CUST-0001`;
   const match = raw.match(/^(.*?)(\d+)$/);
   if (match) {
     const [, prefix, digits] = match;
     const nextNum = parseInt(digits, 10) + 1;
     const formattedDigits = String(nextNum).padStart(digits.length, '0');
-    return `${prefix}${formattedDigits}`;
+    return fitInvoiceNumber16(`${prefix}${formattedDigits}`);
   }
-  return `${raw}-1`;
+  return fitInvoiceNumber16(`${raw}-1`);
 };
 
 const getAuthHeaders = () => {
@@ -354,6 +377,11 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         targetInvoiceNo = incrementInvoiceNumber(form.invoice_no || editingInvoice?.invoice_no || nextSuggestedNumber);
       } else if (!targetInvoiceNo) {
         targetInvoiceNo = nextSuggestedNumber || incrementInvoiceNumber('');
+      }
+      if (targetInvoiceNo.length > MAX_INVOICE_NO_LEN) {
+        toast.error(`Invoice number cannot exceed ${MAX_INVOICE_NO_LEN} characters (${targetInvoiceNo.length}/16). Please shorten it.`);
+        setGenerating(false);
+        return;
       }
 
       const invoiceDateISO = form.invoice_date ? new Date(form.invoice_date).toISOString() : new Date().toISOString();
@@ -667,21 +695,30 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-1">
               <label className="text-xs font-semibold text-slate-700">Invoice Number *</label>
-              {form.invoice_no && (
-                <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-mono font-bold">
-                  {form.invoice_no === nextSuggestedNumber ? 'Auto-sequential' : 'Custom'}
+              <div className="flex items-center gap-1">
+                <span className={`text-[10px] font-mono font-semibold ${(form.invoice_no || '').length > MAX_INVOICE_NO_LEN ? 'text-rose-600' : 'text-slate-400'}`}>
+                  {(form.invoice_no || '').length}/{MAX_INVOICE_NO_LEN}
                 </span>
-              )}
+                {form.invoice_no && (
+                  <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-mono font-bold">
+                    {form.invoice_no === nextSuggestedNumber ? 'Auto-sequential' : 'Custom'}
+                  </span>
+                )}
+              </div>
             </div>
             <Input
-              placeholder="e.g. OLL2026/CUST-0001"
+              maxLength={MAX_INVOICE_NO_LEN}
+              placeholder="e.g. OLL26/CUST-0001"
               value={form.invoice_no || ''}
-              onChange={(e) => setForm(prev => ({ ...prev, invoice_no: e.target.value }))}
+              onChange={(e) => setForm(prev => ({ ...prev, invoice_no: e.target.value.slice(0, MAX_INVOICE_NO_LEN) }))}
               className="mt-1 font-mono text-xs font-bold bg-slate-50/50"
               data-testid="custom-invoice-number-input"
             />
+            {(form.invoice_no || '').length > MAX_INVOICE_NO_LEN && (
+              <p className="text-[10px] text-rose-600 mt-0.5">Must not exceed 16 characters.</p>
+            )}
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-700">Invoice Date *</label>
@@ -1305,7 +1342,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
                     New Invoice
                   </span>
                   <span className="text-xs text-indigo-950 font-medium">
-                    Target Invoice Number: <strong className="font-mono font-bold">{form.invoice_no || nextSuggestedNumber || 'OLL2026/CUST-0001'}</strong>
+                    Target Invoice Number: <strong className="font-mono font-bold">{form.invoice_no || nextSuggestedNumber || 'OLL26/CUST-0001'}</strong>
                   </span>
                 </div>
               </div>

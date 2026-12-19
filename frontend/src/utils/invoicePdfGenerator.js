@@ -100,14 +100,36 @@ function loadImageAsDataURL(url, maxWidth = 200, maxHeight = 200) {
   });
 }
 
+export const MAX_INVOICE_NO_LEN = 16;
+
+export function fitInvoiceNumber16(rawNo) {
+  const raw = String(rawNo || '').trim().replace(/\s+/g, '');
+  if (raw.length <= MAX_INVOICE_NO_LEN) return raw;
+  const mOll = raw.match(/^OLL(\d{4})\/([A-Za-z]+-?)(\d+)$/i);
+  if (mOll) {
+    const [, yr4, tag, digits] = mOll;
+    const compact = `OLL${yr4.slice(-2)}/${tag}${digits}`;
+    if (compact.length <= MAX_INVOICE_NO_LEN) return compact;
+    const compact2 = `OLL${yr4.slice(-2)}/C-${digits}`;
+    if (compact2.length <= MAX_INVOICE_NO_LEN) return compact2;
+  }
+  const mNum = raw.match(/^(.*?)(\d+)$/);
+  if (mNum) {
+    const [, prefix, digits] = mNum;
+    if (digits.length >= MAX_INVOICE_NO_LEN) return digits.slice(-MAX_INVOICE_NO_LEN);
+    return `${prefix.slice(0, MAX_INVOICE_NO_LEN - digits.length)}${digits}`;
+  }
+  return raw.slice(0, MAX_INVOICE_NO_LEN);
+}
+
 function generateInvoiceNumber(payment) {
-  if (payment?.invoice_no) return payment.invoice_no;
-  if (payment?.generated_invoice_no) return payment.generated_invoice_no;
+  if (payment?.invoice_no) return fitInvoiceNumber16(payment.invoice_no);
+  if (payment?.generated_invoice_no) return fitInvoiceNumber16(payment.generated_invoice_no);
   const now = new Date();
   const year = now.getFullYear();
   const idx = (payment?.tranche_index || 0) + 1;
   const schoolPart = (payment?.school_id || '').replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || 'SCH';
-  return `OLL${year}/${schoolPart}-${idx}`;
+  return fitInvoiceNumber16(`OLL${year}/${schoolPart}-${idx}`);
 }
 
 // ──────────────────────────────────────────────
@@ -255,7 +277,8 @@ export async function generateInvoicePDF(payment, schoolData, {
   y += 4;
 
   // ─── Invoice Details ───
-  const invoiceNo = String(optionsInvoiceNo || payment?.invoice_no || payment?.generated_invoice_no || generateInvoiceNumber(payment)).trim();
+  const rawInvNo = String(optionsInvoiceNo || payment?.invoice_no || payment?.generated_invoice_no || generateInvoiceNumber(payment)).trim();
+  const invoiceNo = fitInvoiceNumber16(rawInvNo);
   // Prefer the actual invoice date from the record (custom invoices store it
   // as `invoice_date`; legacy records may use `date` / `payment_date` / `created_at`).
   // Falling back to `new Date()` caused every download to show today's date.

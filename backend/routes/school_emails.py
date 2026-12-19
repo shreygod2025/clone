@@ -363,13 +363,13 @@ async def send_payment_email(school_id: str, data: dict, user: dict = Depends(ge
 
     email_type = data.get("type", "invoice")
     tranche = data.get("tranche") or {}
-    tranche_idx = data.get("tranche_index", 0)
+    tranche_idx = int(data.get("tranche_index", 0) or 0)
     school_name = school.get("school_name", "")
     amount = tranche.get("amount") or 0
     amount_str = f"₹{int(float(str(amount).replace(',', '') or 0)):,}"
     due_date = tranche.get("due_date") or tranche.get("date") or "—"
     label = tranche.get("label") or tranche.get("description") or "Program Fee"
-    invoice_no = f"OLL-{school_id[:6].upper()}-{tranche_idx+1:02d}"
+    invoice_no = f"OLL-{school_id[:6].upper()}-{tranche_idx+1:02d}"[:16]
     custom_to = data.get("to_emails")  # Optional override list
 
     # Determine recipients
@@ -545,7 +545,9 @@ async def send_order_invoice_email(data: dict, user: dict = Depends(get_current_
         raise HTTPException(status_code=404, detail="School not found")
 
     school_name = school.get("school_name", "")
-    invoice_no = f"OLL-{school_id[:6].upper()}-{tranche_index + 1:02d}"
+    idx_str = f"{tranche_index + 1:02d}"
+    school_tag = school_id[: max(1, 16 - 5 - len(idx_str))].upper()
+    invoice_no = f"OLL-{school_tag}-{idx_str}"[:16]
 
     # ── Get or generate PDF ──────────────────────────────────────────────────
     existing_invoice = await db.invoices.find_one({"payment_id": payment_id}, {"_id": 0})
@@ -704,7 +706,15 @@ async def save_invoice_pdf(data: dict, user: dict = Depends(get_current_user)):
     if not payment_id or not school_id:
         raise HTTPException(status_code=400, detail="payment_id and school_id are required")
 
-    invoice_no = data.get("invoice_no") or f"OLL-{school_id[:6].upper()}-{int(data.get('tranche_index', 0)) + 1:02d}"
+    explicit_no = (data.get("invoice_no") or "").strip()
+    if explicit_no:
+        if len(explicit_no) > 16:
+            raise HTTPException(status_code=400, detail="Invoice number cannot exceed 16 characters")
+        invoice_no = explicit_no
+    else:
+        idx_str = f"{int(data.get('tranche_index', 0)) + 1:02d}"
+        school_tag = school_id[: max(1, 16 - 5 - len(idx_str))].upper()
+        invoice_no = f"OLL-{school_tag}-{idx_str}"[:16]
     now_iso = datetime.now(timezone.utc).isoformat()
 
     doc = {

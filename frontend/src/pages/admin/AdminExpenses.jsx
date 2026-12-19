@@ -1813,10 +1813,11 @@ const AdminExpenses = () => {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Invoice Number</label>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Invoice Number (max 16)</label>
                 <Input
+                  maxLength={16}
                   value={expenseForm.invoice_number}
-                  onChange={(e) => setExpenseForm({...expenseForm, invoice_number: e.target.value})}
+                  onChange={(e) => setExpenseForm({...expenseForm, invoice_number: e.target.value.slice(0, 16)})}
                   placeholder="INV-001"
                 />
               </div>

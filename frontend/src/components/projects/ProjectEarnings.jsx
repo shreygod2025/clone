@@ -60,7 +60,7 @@ const EarningForm = ({ open, initial, onClose, onSave, getAuthHeaders }) => {
             </select>
           </label>
           <label>Date *<Input type="date" value={f.earning_date} onChange={set('earning_date')} data-testid="earning-date" /></label>
-          <label>Invoice no.<Input value={f.invoice_number} onChange={set('invoice_number')} data-testid="earning-invoice-number" /></label>
+          <label>Invoice no. (max 16)<Input maxLength={16} value={f.invoice_number} onChange={(e) => setF((p) => ({ ...p, invoice_number: e.target.value.slice(0, 16) }))} data-testid="earning-invoice-number" /></label>
           <label className="col-span-2">Client / Source<Input value={f.source} onChange={set('source')} data-testid="earning-source" /></label>
           <label className="col-span-2">Description<Input value={f.description} onChange={set('description')} data-testid="earning-description" /></label>
           <div className="col-span-2">

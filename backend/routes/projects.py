@@ -84,7 +84,7 @@ class EarningIn(BaseModel):
     earning_date: str = Field(..., min_length=8, max_length=20)
     source: str = Field("", max_length=200)   # client / payer
     description: str = Field("", max_length=1000)
-    invoice_number: str = Field("", max_length=80)
+    invoice_number: str = Field("", max_length=16)
     invoice_url: str = Field("", max_length=500)
 
 

@@ -114,24 +114,59 @@ def _compute_invoice_diff(old_doc: dict, new_data: dict) -> dict:
 
 
 
+MAX_INVOICE_NO_LEN = 16
+
+
+def _fit_invoice_no_16(candidate: str, year: int | None = None) -> str:
+    """Ensure any auto-generated or auto-incremented invoice number never exceeds 16 chars (GST Rule 46)."""
+    raw = re.sub(r"\s+", "", (candidate or "").strip())
+    if len(raw) <= MAX_INVOICE_NO_LEN:
+        return raw
+
+    # Compact OLL{YYYY}/CUST-NNNN (17 chars) -> OLL{YY}/CUST-NNNN (15 chars)
+    m_oll = re.match(r"^OLL(\d{4})/([A-Za-z]+-?)(\d+)$", raw, re.IGNORECASE)
+    if m_oll:
+        yr4, tag, digits = m_oll.groups()
+        compact = f"OLL{yr4[-2:]}/{tag}{digits}"
+        if len(compact) <= MAX_INVOICE_NO_LEN:
+            return compact
+        compact2 = f"OLL{yr4[-2:]}/C-{digits}"
+        if len(compact2) <= MAX_INVOICE_NO_LEN:
+            return compact2
+
+    # Generic compaction preserving trailing sequence digits
+    m_num = re.search(r"^(.*?)(\d+)$", raw)
+    if m_num:
+        prefix, digits = m_num.groups()
+        if len(digits) >= MAX_INVOICE_NO_LEN:
+            return digits[-MAX_INVOICE_NO_LEN:]
+        keep_prefix = prefix[: MAX_INVOICE_NO_LEN - len(digits)]
+        return f"{keep_prefix}{digits}"
+
+    return raw[:MAX_INVOICE_NO_LEN]
+
+
 def _increment_invoice_number(last_no: str, year: int) -> str:
-    """Strictly increment any invoice number pattern without going backward.
+    """Strictly increment any invoice number pattern without going backward,
+    always staying within 16 characters (GST Rule 46).
     Examples:
       '1100' -> '1101'
       'OLL2026/1100' -> 'OLL2026/1101'
-      'OLL2026/CUST-0011' -> 'OLL2026/CUST-0012'
+      'OLL2026/CUST-0030' -> 'OLL26/CUST-0031'
+      'OLL26/CUST-0031' -> 'OLL26/CUST-0032'
       'INV-99' -> 'INV-100'
     """
+    yr2 = str(year)[-2:]
     raw = (last_no or "").strip()
     if not raw:
-        return f"OLL{year}/CUST-0001"
+        return f"OLL{yr2}/CUST-0001"
     match = re.search(r"^(.*?)(\d+)$", raw)
     if match:
         prefix, digits = match.groups()
         next_num = int(digits) + 1
         formatted_digits = str(next_num).zfill(len(digits))
-        return f"{prefix}{formatted_digits}"
-    return f"{raw}-1"
+        return _fit_invoice_no_16(f"{prefix}{formatted_digits}", year)
+    return _fit_invoice_no_16(f"{raw}-1", year)
 
 
 async def _sync_counter_from_invoice_no(invoice_no: str) -> None:
@@ -150,9 +185,10 @@ async def _sync_counter_from_invoice_no(invoice_no: str) -> None:
 
 
 async def _peek_next_invoice_number() -> str:
-    """Returns what the next invoice number will be without consuming the counter."""
+    """Returns what the next invoice number will be without consuming the counter (<= 16 chars)."""
     now = datetime.now(timezone.utc)
     year = now.year
+    yr2 = str(year)[-2:]
     counter = await db.counters.find_one({"key": f"custom_invoice_{year}"})
     counter_seq = counter.get("seq", 0) if counter else 0
 
@@ -169,13 +205,14 @@ async def _peek_next_invoice_number() -> str:
         if last_digits >= counter_seq:
             return _increment_invoice_number(last_no, year)
 
-    return f"OLL{year}/CUST-{str(counter_seq + 1).zfill(4)}"
+    return _fit_invoice_no_16(f"OLL{yr2}/CUST-{str(counter_seq + 1).zfill(4)}", year)
 
 
 async def _next_custom_invoice_number() -> str:
-    """Atomic counter → returns sequential 'OLL{YEAR}/CUST-NNNN'."""
+    """Atomic counter → returns sequential 'OLL{YY}/CUST-NNNN' (<= 16 chars)."""
     now = datetime.now(timezone.utc)
     year = now.year
+    yr2 = str(year)[-2:]
     counter = await db.counters.find_one_and_update(
         {"key": f"custom_invoice_{year}"},
         {"$inc": {"seq": 1}},
@@ -183,7 +220,7 @@ async def _next_custom_invoice_number() -> str:
         return_document=True,
     )
     seq = counter["seq"]
-    return f"OLL{year}/CUST-{str(seq).zfill(4)}"
+    return _fit_invoice_no_16(f"OLL{yr2}/CUST-{str(seq).zfill(4)}", year)
 
 
 
@@ -219,6 +256,11 @@ async def create_custom_invoice(
     if not invoice_no:
         invoice_no = await _next_custom_invoice_number()
     else:
+        if len(invoice_no) > MAX_INVOICE_NO_LEN:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invoice number cannot exceed {MAX_INVOICE_NO_LEN} characters (entered {len(invoice_no)}).",
+            )
         # Check if already exists in custom_invoices
         existing = await db.custom_invoices.find_one({
             "invoice_no": {"$regex": f"^{re.escape(invoice_no)}$", "$options": "i"}
@@ -486,6 +528,11 @@ async def update_custom_invoice(
     invoice_no = (payload.get("invoice_no") or existing.get("invoice_no") or "").strip()
     if not invoice_no:
         invoice_no = existing.get("invoice_no")
+    if len(invoice_no or "") > MAX_INVOICE_NO_LEN:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invoice number cannot exceed {MAX_INVOICE_NO_LEN} characters (entered {len(invoice_no)}).",
+        )
 
     # If invoice_no changed, check for conflict with another invoice
     if invoice_no.lower() != (existing.get("invoice_no") or "").lower():
