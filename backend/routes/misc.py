@@ -2673,26 +2673,44 @@ def _parse_12h_to_24h(label: str) -> str:
 
 
 def _extract_window_times_from_message(msg: str) -> tuple[str, str]:
-    m = re.search(r"\((\d{1,2}:\d{2}\s*[AP]M)\s*[–-]\s*(\d{1,2}:\d{2}\s*[AP]M)\s*IST\)", msg or "", re.IGNORECASE)
-    if not m:
-        return "", ""
-    return _parse_12h_to_24h(m.group(1)), _parse_12h_to_24h(m.group(2))
+    text = msg or ""
+    m = re.search(
+        r"(?:from\s+|\()(\d{1,2}:\d{2}\s*[AP]M)\s*(?:to|[–-])\s*(\d{1,2}:\d{2}\s*[AP]M)\s*IST",
+        text,
+        re.IGNORECASE,
+    )
+    if m:
+        return _parse_12h_to_24h(m.group(1)), _parse_12h_to_24h(m.group(2))
+    m_start = re.search(r"from\s+(\d{1,2}:\d{2}\s*[AP]M)\s*IST", text, re.IGNORECASE)
+    if m_start:
+        return _parse_12h_to_24h(m_start.group(1)), ""
+    m_end = re.search(r"until\s+(\d{1,2}:\d{2}\s*[AP]M)\s*IST", text, re.IGNORECASE)
+    if m_end:
+        return "", _parse_12h_to_24h(m_end.group(1))
+    return "", ""
 
 
 def _build_common_banner_message(m_start: str, m_end: str) -> str:
     s = _format_hhmm_12h(m_start)
     e = _format_hhmm_12h(m_end)
     if s and e:
-        window_text = f" ({s} – {e} IST)"
-    elif s:
-        window_text = f" (from {s} IST)"
-    elif e:
-        window_text = f" (until {e} IST)"
-    else:
-        window_text = ""
+        return (
+            f"Scheduled website maintenance: Do not use the website from {s} to {e} IST. "
+            "Please save your work and avoid modifying any data during this time."
+        )
+    if s:
+        return (
+            f"Scheduled website maintenance: Do not use the website from {s} IST onwards. "
+            "Please save your work and avoid modifying any data during this time."
+        )
+    if e:
+        return (
+            f"Scheduled website maintenance: Do not use the website until {e} IST. "
+            "Please save your work and avoid modifying any data during this time."
+        )
     return (
-        f"Scheduled website maintenance in progress{window_text}. "
-        "Please refrain from using the portal or modifying any data during this window."
+        "Scheduled website maintenance: Do not use the website at this time. "
+        "Please avoid modifying any data until maintenance is complete."
     )
 
 
@@ -2782,11 +2800,17 @@ async def update_site_banner(
         "updated_by": user.get("email") or user.get("name") or "admin",
     }
     if payload.enabled:
+        existing_banner = await db.system_state.find_one({"_id": "maintenance_banner"}, {"_id": 0}) or {}
         try:
             start = _parse_banner_time(doc["start_time"])
             end = _parse_banner_time(doc["end_time"])
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Choose a valid start and end date and time.") from exc
+        now_dt = datetime.now(timezone.utc)
+        if start is not None and doc["start_time"] != (existing_banner.get("start_time") or "") and start < now_dt - timedelta(minutes=2):
+            raise HTTPException(status_code=422, detail="Start date and time cannot be in the past.")
+        if end is not None and end <= now_dt:
+            raise HTTPException(status_code=422, detail="End date and time must be in the future.")
         if start is not None and end is not None and end <= start:
             raise HTTPException(status_code=422, detail="End date and time must be after the start.")
     await db.system_state.update_one(

@@ -49,16 +49,29 @@ const parse12hTo24h = (label) => {
 };
 
 const extractWindowTimesFromMessage = (msg) => {
-  const m = String(msg || '').match(/\((\d{1,2}:\d{2}\s*[AP]M)\s*[–-]\s*(\d{1,2}:\d{2}\s*[AP]M)\s*IST\)/i);
-  if (!m) return { start: '', end: '' };
-  return { start: parse12hTo24h(m[1]), end: parse12hTo24h(m[2]) };
+  const text = String(msg || '');
+  const rangeMatch = text.match(/(?:from\s+|\()(\d{1,2}:\d{2}\s*[AP]M)\s*(?:to|[–-])\s*(\d{1,2}:\d{2}\s*[AP]M)\s*IST/i);
+  if (rangeMatch) return { start: parse12hTo24h(rangeMatch[1]), end: parse12hTo24h(rangeMatch[2]) };
+  const startMatch = text.match(/from\s+(\d{1,2}:\d{2}\s*[AP]M)\s*IST/i);
+  if (startMatch) return { start: parse12hTo24h(startMatch[1]), end: '' };
+  const endMatch = text.match(/until\s+(\d{1,2}:\d{2}\s*[AP]M)\s*IST/i);
+  if (endMatch) return { start: '', end: parse12hTo24h(endMatch[1]) };
+  return { start: '', end: '' };
 };
 
 const buildMaintenanceMessage = (mStart, mEnd) => {
   const s = formatTime12h(mStart);
   const e = formatTime12h(mEnd);
-  const windowText = s && e ? ` (${s} – ${e} IST)` : s ? ` (from ${s} IST)` : e ? ` (until ${e} IST)` : '';
-  return `Scheduled website maintenance in progress${windowText}. Please refrain from using the portal or modifying any data during this window.`;
+  if (s && e) {
+    return `Scheduled website maintenance: Do not use the website from ${s} to ${e} IST. Please save your work and avoid modifying any data during this time.`;
+  }
+  if (s) {
+    return `Scheduled website maintenance: Do not use the website from ${s} IST onwards. Please save your work and avoid modifying any data during this time.`;
+  }
+  if (e) {
+    return `Scheduled website maintenance: Do not use the website until ${e} IST. Please save your work and avoid modifying any data during this time.`;
+  }
+  return 'Scheduled website maintenance: Do not use the website at this time. Please avoid modifying any data until maintenance is complete.';
 };
 
 const isBannerCurrentlyActive = (b, nowMs = Date.now()) => {
@@ -181,9 +194,11 @@ export default function MaintenanceBanner() {
   );
 }
 
-const DateTimePickerField = ({ label, dateStr, timeStr, onDateChange, onTimeChange, testidPrefix }) => {
+const DateTimePickerField = ({ label, dateStr, timeStr, minDateStr, minTimeStr, onDateChange, onTimeChange, testidPrefix }) => {
   const [calOpen, setCalOpen] = useState(false);
   const selectedDate = dateStr ? parseISO(dateStr) : undefined;
+  const minDay = minDateStr ? parseISO(minDateStr) : undefined;
+  const activeMinTime = minDateStr && dateStr === minDateStr && minTimeStr ? minTimeStr : undefined;
 
   return (
     <div className="space-y-1.5">
@@ -208,6 +223,7 @@ const DateTimePickerField = ({ label, dateStr, timeStr, onDateChange, onTimeChan
           <input
             type="time"
             value={timeStr}
+            min={activeMinTime}
             onChange={(e) => onTimeChange(e.target.value)}
             className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-[#DC3545]"
             aria-label={`${label} time`}
@@ -217,11 +233,13 @@ const DateTimePickerField = ({ label, dateStr, timeStr, onDateChange, onTimeChan
         </div>
       </div>
       {calOpen && (
-        <div id={testidPrefix + "-calendar"} className="w-fit rounded-lg border border-slate-200">
+        <div id={testidPrefix + "-calendar"} className="w-fit rounded-lg border border-slate-200 bg-white">
           <Calendar
             mode="single"
             selected={selectedDate}
-            defaultMonth={selectedDate}
+            defaultMonth={selectedDate || minDay}
+            fromDate={minDay}
+            disabled={minDay ? { before: minDay } : undefined}
             classNames={{ day_selected: 'bg-[#DC3545] text-white hover:bg-[#BB2D3B] hover:text-white focus:bg-[#BB2D3B] focus:text-white' }}
             onSelect={(day) => {
               if (day) onDateChange(format(day, 'yyyy-MM-dd'));
@@ -249,6 +267,7 @@ export function MaintenanceBannerControl() {
   const [endTime, setEndTime] = useState('');
   const [maintStart, setMaintStart] = useState('');
   const [maintEnd, setMaintEnd] = useState('');
+  const [serverStartValue, setServerStartValue] = useState('');
 
   const applyServerState = useCallback((d) => {
     const data = d || {};
@@ -261,6 +280,7 @@ export function MaintenanceBannerControl() {
     setActiveNow(isBannerCurrentlyActive(data));
     setStartDate(st.date);
     setStartTime(st.time);
+    setServerStartValue(combineDateTime(st.date, st.time, '00:00'));
     setEndDate(et.date);
     setEndTime(et.time);
     setMaintStart(data.maintenance_start || parsedFromMsg.start || st.time || '');
@@ -321,13 +341,27 @@ export function MaintenanceBannerControl() {
 
   const commonMessage = buildMaintenanceMessage(maintStart, maintEnd);
 
-  const startMs = parseTimeMs(combineDateTime(startDate, startTime, '00:00'));
+  const nowParts = toDateParts(new Date());
+  const todayIstDate = nowParts.date;
+  const nowIstTime = nowParts.time;
+  const combinedStart = combineDateTime(startDate, startTime, '00:00');
+  const startMs = parseTimeMs(combinedStart);
   const combinedEnd = combineDateTime(endDate, endTime, '23:59');
   const endMs = parseTimeMs(combinedEnd);
-  const scheduleError = enabled && endMs !== null && (
-    startMs !== null && endMs <= startMs
-      ? 'End date and time must be after the start.'
-      : endMs <= Date.now() && 'Choose a future end date and time or clear the schedule.'
+  const startEditedToPast = Boolean(
+    enabled &&
+    startMs !== null &&
+    combinedStart !== serverStartValue &&
+    startMs < Date.now() - 120000
+  );
+  const scheduleError = enabled && (
+    startEditedToPast
+      ? 'Start date and time cannot be in the past.'
+      : endMs !== null && (
+          startMs !== null && endMs <= startMs
+            ? 'End date and time must be after the start.'
+            : endMs <= Date.now() && 'Choose a future end date and time or clear the schedule.'
+        )
   );
   const isScheduledForFuture = enabled && !scheduleError && startMs !== null && startMs > Date.now();
 
@@ -493,16 +527,46 @@ export function MaintenanceBannerControl() {
                     label="Banner Go-Live Date & Time (IST)"
                     dateStr={startDate}
                     timeStr={startTime}
-                    onDateChange={(d) => { setStartDate(d); if (!startTime) setStartTime('00:00'); setEnabled(true); }}
-                    onTimeChange={(t) => { setStartTime(t); setEnabled(true); }}
+                    minDateStr={todayIstDate}
+                    minTimeStr={nowIstTime}
+                    onDateChange={(d) => {
+                      const nextNow = toDateParts(new Date());
+                      setStartDate(d);
+                      if (d === nextNow.date && (!startTime || startTime < nextNow.time)) {
+                        setStartTime(nextNow.time);
+                      } else if (!startTime) {
+                        setStartTime('09:00');
+                      }
+                      if (endDate && endDate < d) {
+                        setEndDate(d);
+                      }
+                      setEnabled(true);
+                    }}
+                    onTimeChange={(t) => {
+                      setStartTime(t);
+                      setEnabled(true);
+                    }}
                     testidPrefix="admin-maintenance-start"
                   />
                   <DateTimePickerField
                     label="Banner Hide Date & Time (IST)"
                     dateStr={endDate}
                     timeStr={endTime}
-                    onDateChange={(d) => { setEndDate(d); if (!endTime) setEndTime('23:59'); setEnabled(true); }}
-                    onTimeChange={(t) => { setEndTime(t); setEnabled(true); }}
+                    minDateStr={startDate && startDate > todayIstDate ? startDate : todayIstDate}
+                    minTimeStr={
+                      (startDate && endDate === startDate && startTime && startTime > nowIstTime)
+                        ? startTime
+                        : nowIstTime
+                    }
+                    onDateChange={(d) => {
+                      setEndDate(d);
+                      if (!endTime) setEndTime('23:59');
+                      setEnabled(true);
+                    }}
+                    onTimeChange={(t) => {
+                      setEndTime(t);
+                      setEnabled(true);
+                    }}
                     testidPrefix="admin-maintenance-end"
                   />
                 </div>
