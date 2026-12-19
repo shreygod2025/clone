@@ -716,25 +716,15 @@ async def bulk_assign_contacts(payload: BulkAssign, user: dict = Depends(get_cur
 
     res = await db.telecalling_contacts.update_many({"id": {"$in": payload.ids}}, update)
 
-    # Sync assignments to b2b_leads and franchise_leads
+    # Sync assignments across School CRM, Franchise CRM, B2B Leads, and Student CRM
     try:
-        affected = await db.telecalling_contacts.find({"id": {"$in": payload.ids}}, {"_id": 0, "phone": 1, "call_type": 1}).to_list(len(payload.ids))
-        for c in affected:
-            phone_norm = _norm_phone(c.get("phone", ""))
-            if not phone_norm:
-                continue
-            assigned_id = update["$set"]["assigned_to"]
-            assigned_name = update["$set"]["assigned_to_name"]
-            if c.get("call_type") == "franchise":
-                await db.franchise_leads.update_many(
-                    {"phone": {"$regex": phone_norm + "$"}},
-                    {"$set": {"assigned_to": assigned_id or "", "assigned_to_name": assigned_name or "", "updated_at": _now()}}
-                )
-            else:
-                await db.b2b_leads.update_many(
-                    {"phone": {"$regex": phone_norm + "$"}},
-                    {"$set": {"assigned_to": assigned_id or "", "assigned_to_name": assigned_name or "", "updated_at": _now()}}
-                )
+        affected = await db.telecalling_contacts.find(
+            {"id": {"$in": payload.ids}},
+            {"_id": 0, "id": 1, "phone": 1, "call_type": 1, "school_inquiry_id": 1, "franchise_lead_id": 1, "student_inquiry_id": 1},
+        ).to_list(len(payload.ids))
+        assigned_id = update["$set"]["assigned_to"]
+        assigned_name = update["$set"]["assigned_to_name"]
+        await _sync_assignee_across_crms(affected, assigned_id, assigned_name)
     except Exception as e:
         logger.warning("telecalling bulk-assign sync failed: %s", e)
 
@@ -1182,6 +1172,330 @@ async def list_contacts(
     }
 
 
+async def _sync_assignee_across_crms(
+    contacts: List[dict],
+    assigned_to: Optional[str],
+    assigned_to_name: Optional[str],
+) -> None:
+    """Propagate assignment/unassignment of telecalling contacts to linked CRMs."""
+    now_iso = _now()
+    for c in contacts:
+        cid = c.get("id")
+        phone_norm = _norm_phone(c.get("phone", ""))
+        sid = c.get("school_inquiry_id")
+        sq_ors = []
+        if sid:
+            sq_ors.append({"id": sid})
+        if cid:
+            sq_ors.append({"telecalling_contact_id": cid})
+        if sq_ors:
+            await db.school_inquiries.update_many(
+                {"$or": sq_ors},
+                {"$set": {"assigned_to": assigned_to, "assigned_to_name": assigned_to_name or "", "updated_at": now_iso}},
+            )
+
+        fr_ors = []
+        if c.get("franchise_lead_id"):
+            fr_ors.append({"id": c["franchise_lead_id"]})
+        if cid:
+            fr_ors.append({"id": cid})
+        if phone_norm and len(phone_norm) >= 7:
+            fr_ors.append({"phone": {"$regex": phone_norm + "$"}})
+        if fr_ors:
+            await db.franchise_leads.update_many(
+                {"$or": fr_ors},
+                {"$set": {"assigned_to": assigned_to or "", "assigned_to_name": assigned_to_name or "", "updated_at": now_iso}},
+            )
+
+        if c.get("call_type") != "franchise":
+            b2b_ors = []
+            if cid:
+                b2b_ors.append({"id": cid})
+            if phone_norm and len(phone_norm) >= 7:
+                b2b_ors.append({"phone": {"$regex": phone_norm + "$"}})
+            if b2b_ors:
+                await db.b2b_leads.update_many(
+                    {"$or": b2b_ors},
+                    {"$set": {"assigned_to": assigned_to or "", "assigned_to_name": assigned_to_name or "", "updated_at": now_iso}},
+                )
+
+
+def _phone_or_id_filters(contact_id: str, extra_ids: List[str], phones: List[str]) -> List[dict]:
+    conds: List[dict] = []
+    seen_ids = set()
+    for eid in [contact_id, *extra_ids]:
+        if eid and eid not in seen_ids:
+            seen_ids.add(eid)
+            conds.append({"id": eid})
+    seen_phones = set()
+    for raw_p in phones:
+        raw_str = str(raw_p or "").strip()
+        pnorm = _norm_phone(raw_str)
+        if raw_str and raw_str not in seen_phones:
+            seen_phones.add(raw_str)
+            conds.append({"phone": raw_str})
+        if pnorm and len(pnorm) >= 7 and pnorm not in seen_phones:
+            seen_phones.add(pnorm)
+            conds.append({"phone": {"$regex": pnorm + "$"}})
+    return conds
+
+
+async def _sync_telecalling_edits_to_crms(
+    prev: dict,
+    updated: dict,
+    changes: dict,
+    user: dict,
+) -> None:
+    """Propagate any telecalling contact edit to School CRM, Franchise CRM, B2B Leads, and Student CRM."""
+    contact_id = updated["id"]
+    curr_uid = str(_uid(user) or "")
+    now_iso = _now()
+    prev_phone = str(prev.get("phone") or "").strip()
+    new_phone = str(updated.get("phone") or "").strip()
+
+    # 1. School CRM (db.school_inquiries)
+    school_ors: List[dict] = []
+    for sid in (updated.get("school_inquiry_id"), prev.get("school_inquiry_id")):
+        if sid and {"id": sid} not in school_ors:
+            school_ors.append({"id": sid})
+    school_ors.append({"telecalling_contact_id": contact_id})
+
+    school_up: Dict[str, Any] = {"updated_at": now_iso}
+    if "school_name" in changes:
+        school_up["school_name"] = changes["school_name"] or updated.get("name") or ""
+    if "name" in changes:
+        school_up["contact_name"] = changes["name"] or ""
+    if "phone" in changes:
+        school_up["phone"] = changes["phone"] or ""
+    if "email" in changes:
+        school_up["email"] = changes["email"] or ""
+    if "city" in changes or "address" in changes:
+        loc_val = changes.get("city") if "city" in changes else changes.get("address")
+        school_up["location"] = loc_val or ""
+        if "address" in changes:
+            school_up["address"] = changes["address"] or ""
+    if "board" in changes:
+        school_up["board"] = changes["board"] or ""
+    if "role" in changes:
+        school_up["contact_role"] = changes["role"] or ""
+    if "source" in changes:
+        school_up["telecalling_source"] = changes["source"] or ""
+    if "products_interested" in changes:
+        prods = changes["products_interested"] or []
+        school_up["selected_offerings"] = prods
+        school_up["programs_interested"] = prods
+    if "notes" in changes:
+        school_up["notes"] = changes["notes"] or ""
+    if "followup_at" in changes:
+        school_up["followup_date"] = str(changes["followup_at"])[:10] if changes["followup_at"] else None
+    if "meeting_at" in changes:
+        if changes["meeting_at"]:
+            m_str = str(changes["meeting_at"])
+            school_up["meeting_date"] = m_str[:10]
+            if "T" in m_str:
+                school_up["meeting_time"] = m_str.split("T", 1)[1][:5]
+            if "followup_at" not in changes and not updated.get("followup_at"):
+                school_up["followup_date"] = m_str[:10]
+        else:
+            school_up["meeting_date"] = None
+            school_up["meeting_time"] = None
+    if "meeting_mode" in changes or "demo_type" in changes:
+        mm = changes.get("meeting_mode") if "meeting_mode" in changes else changes.get("demo_type")
+        school_up["meeting_mode"] = mm
+        school_up["meeting_type"] = mm
+    if "meeting_link" in changes:
+        school_up["meeting_link"] = changes["meeting_link"]
+    if "meeting_address" in changes:
+        school_up["meeting_address"] = changes["meeting_address"]
+    if "contacts" in changes:
+        school_up["school_contacts"] = [
+            {**c, "role": c.get("role") or ""}
+            for c in (changes["contacts"] or [])
+            if c.get("name") or c.get("phone")
+        ]
+    if "assigned_to" in changes:
+        school_up["assigned_to"] = changes["assigned_to"]
+        school_up["assigned_to_name"] = changes.get("assigned_to_name") or ""
+
+    if len(school_up) > 1:
+        await db.school_inquiries.update_many({"$or": school_ors}, {"$set": school_up})
+
+    # 2. Franchise CRM (db.franchise_leads)
+    fr_conds = _phone_or_id_filters(
+        contact_id,
+        [updated.get("franchise_lead_id") or "", prev.get("franchise_lead_id") or ""],
+        [prev_phone, new_phone],
+    )
+    if fr_conds:
+        franchise_lead = await db.franchise_leads.find_one({"$or": fr_conds})
+        if franchise_lead:
+            lead_up: Dict[str, Any] = {"updated_at": now_iso}
+            if changes.get("call_picked") == "yes":
+                lead_up["call_status"] = "completed"
+                lead_up["last_call_at"] = now_iso
+            elif changes.get("call_picked") == "no":
+                lead_up["call_status"] = "no_answer"
+                lead_up["last_call_at"] = now_iso
+
+            if changes.get("lead_interested") == "yes":
+                lead_up["call_status"] = "interested"
+                if changes.get("meeting_at") or updated.get("meeting_at"):
+                    lead_up["status"] = "demo_scheduled"
+                    lead_up["demo_status"] = "scheduled"
+                elif franchise_lead.get("status") in ("new", "none", None):
+                    lead_up["status"] = "contacted"
+            elif changes.get("lead_interested") == "no":
+                lead_up["call_status"] = "not_interested"
+                lead_up["status"] = "lost"
+
+            if changes.get("status"):
+                tc_st = changes["status"]
+                if tc_st == "converted":
+                    lead_up["status"] = "won"
+                elif tc_st == "lost":
+                    lead_up["status"] = "lost"
+                elif tc_st == "interested":
+                    lead_up["status"] = "demo_scheduled" if (changes.get("meeting_at") or updated.get("meeting_at")) else "contacted"
+                elif tc_st in ("follow_up", "no_answer"):
+                    lead_up["status"] = "followup"
+
+            if "meeting_at" in changes:
+                if changes["meeting_at"]:
+                    lead_up["scheduled_demo_at"] = changes["meeting_at"]
+                    lead_up["scheduled_call_at"] = changes["meeting_at"]
+                    lead_up["demo_status"] = "scheduled"
+                    lead_up["status"] = "demo_scheduled"
+                else:
+                    lead_up["scheduled_demo_at"] = None
+                    lead_up["demo_status"] = "none"
+            if "meeting_mode" in changes or "demo_type" in changes:
+                mm = changes.get("meeting_mode") if "meeting_mode" in changes else changes.get("demo_type")
+                if mm:
+                    lead_up["demo_mode"] = mm
+                    lead_up["demo_type"] = "online_meet" if mm == "online" else "offline"
+            if "meeting_link" in changes:
+                lead_up["demo_link"] = changes["meeting_link"]
+            if "meeting_address" in changes:
+                lead_up["meeting_address"] = changes["meeting_address"]
+            if "followup_at" in changes:
+                lead_up["next_followup_at"] = changes["followup_at"]
+                lead_up["followup_status"] = "scheduled" if changes["followup_at"] else "none"
+            if "notes" in changes:
+                caller_note = str(changes["notes"] or "").strip()
+                lead_up["call_notes"] = caller_note
+                lead_up["notes"] = caller_note
+                if caller_note:
+                    caller_name = user.get("name") or user.get("email") or "Caller"
+                    comment_entry = {
+                        "id": str(uuid.uuid4()),
+                        "user_id": curr_uid,
+                        "user_name": caller_name,
+                        "text": f"[Telecalling Update by {caller_name}] {caller_note}",
+                        "timestamp": now_iso,
+                    }
+                    await db.franchise_leads.update_one(
+                        {"_id": franchise_lead["_id"]},
+                        {"$push": {"comments": comment_entry}},
+                    )
+            if "assigned_to" in changes:
+                lead_up["assigned_to"] = changes["assigned_to"] or ""
+                lead_up["assigned_to_name"] = changes.get("assigned_to_name") or ""
+            for fld in ("name", "phone", "email", "city", "source"):
+                if fld in changes:
+                    lead_up[fld] = changes[fld] or ""
+            if "role" in changes:
+                lead_up["occupation"] = changes["role"] or ""
+            if "products_interested" in changes:
+                lead_up["products_interested"] = changes["products_interested"] or []
+
+            await db.franchise_leads.update_one({"_id": franchise_lead["_id"]}, {"$set": lead_up})
+            await db.franchise_crm_activities.insert_one({
+                "id": str(uuid.uuid4()),
+                "lead_id": franchise_lead["id"],
+                "lead_name": lead_up.get("name") or franchise_lead.get("name") or updated.get("name", "Lead"),
+                "lead_phone": updated.get("phone", ""),
+                "user_id": curr_uid,
+                "user_name": user.get("name") or user.get("email") or "Caller",
+                "action": "telecalling_sync_update",
+                "details": {
+                    "call_picked": changes.get("call_picked"),
+                    "lead_interested": changes.get("lead_interested"),
+                    "status": lead_up.get("status"),
+                    "notes": changes.get("notes"),
+                    "meeting_at": changes.get("meeting_at"),
+                },
+                "day": now_iso[:10],
+                "timestamp": now_iso,
+            })
+
+    # 3. B2B Leads (db.b2b_leads)
+    if updated.get("call_type") != "franchise":
+        b2b_conds = _phone_or_id_filters(contact_id, [], [prev_phone, new_phone])
+        if b2b_conds:
+            b2b_up: Dict[str, Any] = {"updated_at": now_iso}
+            for fld in ("name", "phone", "email", "city", "address", "board", "role", "source", "notes"):
+                if fld in changes:
+                    b2b_up[fld] = changes[fld] or ""
+            if "school_name" in changes:
+                b2b_up["school_name"] = changes["school_name"] or updated.get("name") or ""
+                b2b_up["organization_name"] = b2b_up["school_name"]
+            if "products_interested" in changes:
+                b2b_up["products_interested"] = changes["products_interested"] or []
+            if "assigned_to" in changes:
+                b2b_up["assigned_to"] = changes.get("assigned_to") or ""
+                b2b_up["assigned_to_name"] = changes.get("assigned_to_name") or ""
+            if "followup_at" in changes:
+                b2b_up["next_followup_at"] = changes["followup_at"]
+            if "meeting_at" in changes:
+                b2b_up["scheduled_demo_at"] = changes["meeting_at"]
+            if "meeting_mode" in changes or "demo_type" in changes:
+                b2b_up["demo_type"] = changes.get("meeting_mode") if "meeting_mode" in changes else changes.get("demo_type")
+            if "meeting_link" in changes:
+                b2b_up["demo_link"] = changes["meeting_link"] or ""
+            if changes.get("call_picked") == "yes":
+                b2b_up["call_status"] = "completed"
+            elif changes.get("call_picked") == "no":
+                b2b_up["call_status"] = "no_answer"
+            if "lead_interested" in changes:
+                b2b_up["lead_interested"] = changes["lead_interested"]
+            if changes.get("status") in {"converted", "lost", "interested"}:
+                b2b_up["status"] = "converted" if changes["status"] == "converted" else ("lost" if changes["status"] == "lost" else "contacted")
+            if len(b2b_up) > 1:
+                await db.b2b_leads.update_many({"$or": b2b_conds}, {"$set": b2b_up})
+
+    # 4. Student CRM (db.student_inquiries) for B2C / linked student inquiries
+    if updated.get("call_type") == "b2c" or updated.get("student_inquiry_id") or prev.get("student_inquiry_id"):
+        stu_conds: List[dict] = [{"telecalling_contact_id": contact_id}]
+        for stid in (updated.get("student_inquiry_id"), prev.get("student_inquiry_id")):
+            if stid:
+                stu_conds.append({"id": stid})
+        for rp in (prev_phone, new_phone):
+            pn = _norm_phone(rp)
+            if pn and len(pn) >= 7:
+                stu_conds.append({"phone": {"$regex": pn + "$"}})
+        stu_up: Dict[str, Any] = {"updated_at": now_iso}
+        for fld in ("name", "phone", "email", "city", "notes", "source"):
+            if fld in changes:
+                stu_up[fld] = changes[fld] or ""
+        if "assigned_to" in changes:
+            stu_up["assigned_to"] = changes["assigned_to"] or ""
+        if "followup_at" in changes:
+            stu_up["followup_date"] = str(changes["followup_at"])[:10] if changes["followup_at"] else None
+        if "meeting_at" in changes:
+            if changes["meeting_at"]:
+                m_str = str(changes["meeting_at"])
+                stu_up["demo_date"] = m_str[:10]
+                if "T" in m_str:
+                    stu_up["demo_time"] = m_str.split("T", 1)[1][:5]
+            else:
+                stu_up["demo_date"] = None
+                stu_up["demo_time"] = None
+        if "meeting_link" in changes:
+            stu_up["meeting_link"] = changes["meeting_link"] or ""
+        if len(stu_up) > 1:
+            await db.student_inquiries.update_many({"$or": stu_conds}, {"$set": stu_up})
+
+
 # ── Update ───────────────────────────────────────────────────────
 @router.patch("/telecalling/contacts/{contact_id}")
 async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depends(get_current_user)):
@@ -1206,11 +1520,19 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
     nullable_fields = {
         "call_picked", "lead_interested", "notes", "assigned_to",
         "followup_at", "meeting_at", "meeting_mode", "demo_type",
+        "name", "email", "school_name", "city", "address", "board",
+        "role", "source", "call_type", "products_interested",
     }
     changes = {
         k: v for k, v in patch.model_dump(exclude_unset=True).items()
         if v is not None or k in nullable_fields
     }
+    if "phone" in changes:
+        cleaned_phone = str(changes["phone"] or "").strip()
+        if not cleaned_phone:
+            changes.pop("phone", None)
+        else:
+            changes["phone"] = cleaned_phone
     if not changes:
         return row
 
@@ -1273,18 +1595,25 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
         if assignee:
             changes["assigned_to_name"] = assignee.get("name") or assignee.get("email")
 
-    # Promote to School CRM if interested
-    if changes.get("lead_interested") == "yes":
+    # Promote to School CRM if interested (and no linked inquiry exists yet)
+    if changes.get("lead_interested") == "yes" and not row.get("school_inquiry_id"):
         try:
-            new_inquiry_id = row.get("school_inquiry_id")
-            if not new_inquiry_id:
+            existing_inq = await db.school_inquiries.find_one(
+                {"telecalling_contact_id": contact_id}, {"_id": 0, "id": 1}
+            )
+            if existing_inq:
+                changes["school_inquiry_id"] = existing_inq["id"]
+            else:
                 merged_products = list(dict.fromkeys(
                     (row.get("products_interested") or []) + (changes.get("products_interested") or [])
                 ))
+                meeting_val = changes.get("meeting_at") or row.get("meeting_at")
+                followup_val = changes.get("followup_at") or row.get("followup_at")
                 new_inquiry = {
                     "id":            str(uuid.uuid4()),
                     "school_name":   changes.get("school_name") or row.get("school_name") or (changes.get("name") or row.get("name") or "Unnamed Lead"),
                     "contact_name":  changes.get("name") or row.get("name") or "",
+                    "contact_role":  changes.get("role") or row.get("role") or "",
                     "phone":         changes.get("phone") or row.get("phone") or "",
                     "email":         changes.get("email") or row.get("email") or "",
                     "location":      changes.get("city") or row.get("city") or "",
@@ -1292,6 +1621,7 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
                     "status":        "new",
                     "selected_offerings": merged_products,
                     "programs_interested": merged_products,
+                    "notes":         changes.get("notes") if "notes" in changes else (row.get("notes") or ""),
                     "school_contacts": [
                         {**c, "role": c.get("role") or ""}
                         for c in (changes.get("contacts") or row.get("contacts") or []) if c.get("name")
@@ -1301,16 +1631,21 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
                     "meeting_mode":  changes.get("meeting_mode") or row.get("meeting_mode"),
                     "meeting_link":  changes.get("meeting_link") or row.get("meeting_link"),
                     "meeting_address": changes.get("meeting_address") or row.get("meeting_address"),
-                    "assigned_to":   row.get("assigned_to") or _uid(user),
-                    "assigned_to_name": row.get("assigned_to_name") or user.get("name") or user.get("email"),
+                    "assigned_to":   changes.get("assigned_to") if "assigned_to" in changes else (row.get("assigned_to") or _uid(user)),
+                    "assigned_to_name": changes.get("assigned_to_name") if "assigned_to_name" in changes else (row.get("assigned_to_name") or user.get("name") or user.get("email")),
                     "added_by":      _uid(user),
                     "created_by":    user.get("email") or _uid(user),
                     "created_at":    _now(),
                     "updated_at":    _now(),
                 }
-                # Meeting date passes through as followup_date
-                if changes.get("meeting_at"):
-                    new_inquiry["followup_date"] = str(changes["meeting_at"])[:10]
+                if meeting_val:
+                    m_str = str(meeting_val)
+                    new_inquiry["meeting_date"] = m_str[:10]
+                    if "T" in m_str:
+                        new_inquiry["meeting_time"] = m_str.split("T", 1)[1][:5]
+                    new_inquiry["followup_date"] = str(followup_val)[:10] if followup_val else m_str[:10]
+                elif followup_val:
+                    new_inquiry["followup_date"] = str(followup_val)[:10]
                 await db.school_inquiries.insert_one(new_inquiry)
                 changes["school_inquiry_id"] = new_inquiry["id"]
         except Exception as e:
@@ -1320,139 +1655,9 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
     await db.telecalling_contacts.update_one({"id": contact_id}, {"$set": changes})
     updated = await db.telecalling_contacts.find_one({"id": contact_id}, {"_id": 0})
 
-    # ── Live Two-Way Sync to Franchise CRM & B2B Leads ──────────────
+    # ── Live Propagation to School CRM, Franchise CRM, B2B Leads & Student CRM ──
     try:
-        phone_raw = updated.get("phone", "")
-        phone_norm = _norm_phone(phone_raw)
-        contact_lead_id = updated.get("franchise_lead_id")
-
-        or_conds = []
-        if contact_lead_id:
-            or_conds.append({"id": contact_lead_id})
-        if contact_id:
-            or_conds.append({"id": contact_id})
-        if phone_norm and len(phone_norm) >= 7:
-            or_conds.append({"phone": {"$regex": phone_norm + "$"}})
-            or_conds.append({"phone": phone_raw})
-
-        if or_conds:
-            franchise_lead = await db.franchise_leads.find_one({"$or": or_conds})
-            if franchise_lead:
-                now_iso = _now()
-                lead_up: Dict[str, Any] = {"updated_at": now_iso}
-
-                if changes.get("call_picked") == "yes":
-                    lead_up["call_status"] = "completed"
-                    lead_up["last_call_at"] = now_iso
-                elif changes.get("call_picked") == "no":
-                    lead_up["call_status"] = "no_answer"
-                    lead_up["last_call_at"] = now_iso
-
-                if changes.get("lead_interested") == "yes":
-                    lead_up["call_status"] = "interested"
-                    if changes.get("meeting_at") or updated.get("meeting_at"):
-                        lead_up["status"] = "demo_scheduled"
-                        lead_up["demo_status"] = "scheduled"
-                    elif franchise_lead.get("status") in ("new", "none", None):
-                        lead_up["status"] = "contacted"
-                elif changes.get("lead_interested") == "no":
-                    lead_up["call_status"] = "not_interested"
-                    lead_up["status"] = "lost"
-
-                if changes.get("status"):
-                    tc_st = changes["status"]
-                    if tc_st == "converted":
-                        lead_up["status"] = "won"
-                    elif tc_st == "lost":
-                        lead_up["status"] = "lost"
-                    elif tc_st == "interested":
-                        lead_up["status"] = "demo_scheduled" if (changes.get("meeting_at") or updated.get("meeting_at")) else "contacted"
-                    elif tc_st in ("follow_up", "no_answer"):
-                        lead_up["status"] = "followup"
-
-                if changes.get("meeting_at"):
-                    lead_up["scheduled_demo_at"] = changes["meeting_at"]
-                    lead_up["scheduled_call_at"] = changes["meeting_at"]
-                    lead_up["demo_status"] = "scheduled"
-                    lead_up["status"] = "demo_scheduled"
-                if changes.get("meeting_mode"):
-                    lead_up["demo_mode"] = changes["meeting_mode"]
-                    lead_up["demo_type"] = "online_meet" if changes["meeting_mode"] == "online" else "offline"
-                if changes.get("meeting_link"):
-                    lead_up["demo_link"] = changes["meeting_link"]
-                if changes.get("meeting_address"):
-                    lead_up["meeting_address"] = changes["meeting_address"]
-
-                if changes.get("followup_at"):
-                    lead_up["next_followup_at"] = changes["followup_at"]
-                    lead_up["followup_status"] = "scheduled"
-
-                if changes.get("notes") and str(changes["notes"]).strip():
-                    caller_note = str(changes["notes"]).strip()
-                    lead_up["call_notes"] = caller_note
-                    lead_up["notes"] = caller_note
-                    caller_name = user.get("name") or user.get("email") or "Caller"
-                    comment_entry = {
-                        "id": str(uuid.uuid4()),
-                        "user_id": curr_uid,
-                        "user_name": caller_name,
-                        "text": f"[Telecalling Update by {caller_name}] {caller_note}",
-                        "timestamp": now_iso,
-                    }
-                    await db.franchise_leads.update_one(
-                        {"_id": franchise_lead["_id"]},
-                        {"$push": {"comments": comment_entry}}
-                    )
-
-                if "assigned_to" in changes and changes["assigned_to"]:
-                    lead_up["assigned_to"] = changes["assigned_to"]
-                    lead_up["assigned_to_name"] = changes.get("assigned_to_name") or ""
-
-                for fld in ("name", "email", "city"):
-                    if changes.get(fld):
-                        lead_up[fld] = changes[fld]
-
-                await db.franchise_leads.update_one({"_id": franchise_lead["_id"]}, {"$set": lead_up})
-
-                # Insert activity stream record for tracksheet
-                await db.franchise_crm_activities.insert_one({
-                    "id": str(uuid.uuid4()),
-                    "lead_id": franchise_lead["id"],
-                    "lead_name": franchise_lead.get("name") or updated.get("name", "Lead"),
-                    "lead_phone": updated.get("phone", ""),
-                    "user_id": curr_uid,
-                    "user_name": user.get("name") or user.get("email") or "Caller",
-                    "action": "telecalling_sync_update",
-                    "details": {
-                        "call_picked": changes.get("call_picked"),
-                        "lead_interested": changes.get("lead_interested"),
-                        "status": lead_up.get("status"),
-                        "notes": changes.get("notes"),
-                        "meeting_at": changes.get("meeting_at"),
-                    },
-                    "day": now_iso[:10],
-                    "timestamp": now_iso,
-                })
-
-        # Sync to b2b_leads if applicable
-        if phone_norm and updated.get("call_type") != "franchise":
-            b2b_up = {"updated_at": _now()}
-            if "assigned_to" in changes:
-                b2b_up["assigned_to"] = changes.get("assigned_to") or ""
-                b2b_up["assigned_to_name"] = changes.get("assigned_to_name") or ""
-            if "notes" in changes and changes["notes"]:
-                b2b_up["notes"] = changes["notes"]
-            if "followup_at" in changes:
-                b2b_up["next_followup_at"] = changes["followup_at"]
-            if "meeting_at" in changes:
-                b2b_up["scheduled_demo_at"] = changes["meeting_at"]
-            if changes.get("call_picked") == "yes":
-                b2b_up["call_status"] = "completed"
-            elif changes.get("call_picked") == "no":
-                b2b_up["call_status"] = "no_answer"
-            if changes.get("status") in {"converted", "lost", "interested"}:
-                b2b_up["status"] = "converted" if changes["status"] == "converted" else ("lost" if changes["status"] == "lost" else "contacted")
-            await db.b2b_leads.update_many({"phone": {"$regex": phone_norm + "$"}}, {"$set": b2b_up})
+        await _sync_telecalling_edits_to_crms(prev, updated, changes, user)
     except Exception as e:
         logger.warning("telecalling sync failed: %s", e)
 
@@ -1500,6 +1705,16 @@ async def reassign(payload: ReassignIn, user: dict = Depends(get_current_user)):
                 "updated_at":       _now(),
             }},
         )
+        c_doc = await db.telecalling_contacts.find_one(
+            {"id": cid},
+            {"_id": 0, "id": 1, "phone": 1, "call_type": 1, "school_inquiry_id": 1, "franchise_lead_id": 1, "student_inquiry_id": 1},
+        )
+        if c_doc:
+            await _sync_assignee_across_crms(
+                [c_doc],
+                assignee.get("id") if assignee else None,
+                (assignee.get("name") or assignee.get("email")) if assignee else None,
+            )
         updated += 1
     return {"ok": True, "updated": updated}
 

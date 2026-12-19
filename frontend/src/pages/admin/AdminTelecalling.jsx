@@ -1169,8 +1169,14 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
         />
       </td>
       <td className={`${CELL} text-slate-400 font-mono w-10 min-w-[40px] text-center`}>{idx + 1}</td>
-      <td className={`${CELL} min-w-[160px]`}>
-        <div className="font-semibold text-slate-800 break-words">{row.name || <span className="text-slate-400 italic">—</span>}</div>
+      <td className={`${CELL} min-w-[175px]`}>
+        <InlineTextCell
+          value={row.name || ''}
+          placeholder="Add name..."
+          onCommit={(v) => commit('name', v)}
+          testid={`tc-name-${row.id}`}
+          className="font-semibold text-slate-800"
+        />
         <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px] text-slate-500">
           <select
             value={row.call_type || 'b2b'}
@@ -1207,8 +1213,29 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
           />
         </div>
       </td>
-      <td className={`${CELL} font-mono min-w-[130px] whitespace-nowrap`}>
-        <a href={`tel:${row.phone}`} className="text-indigo-700 font-semibold hover:underline" data-testid={`tc-phone-${row.id}`}>{row.phone}</a>
+      <td className={`${CELL} font-mono min-w-[155px] whitespace-nowrap`}>
+        <div className="flex items-center gap-1">
+          <InlineTextCell
+            value={row.phone || ''}
+            placeholder="Phone..."
+            onCommit={(v) => {
+              const clean = (v || '').trim();
+              if (clean) commit('phone', clean);
+            }}
+            testid={`tc-phone-${row.id}`}
+            className="font-mono text-indigo-700 font-semibold"
+          />
+          {row.phone && (
+            <a
+              href={`tel:${row.phone}`}
+              title={`Call ${row.phone}`}
+              className="p-1 rounded text-indigo-600 hover:bg-indigo-50 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Phone className="w-3 h-3" />
+            </a>
+          )}
+        </div>
       </td>
       {isAdmin && (
         <td className={`${CELL} min-w-[150px]`}>
@@ -1231,7 +1258,7 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
           testid={`tc-school-${row.id}`}
           className="font-medium text-slate-800"
         />
-        <div className="mt-0.5 px-1">
+        <div className="mt-0.5 px-1 flex flex-wrap items-center gap-1">
           <select
             value={row.meeting_mode || row.demo_type || ''}
             onChange={(e) => {
@@ -1250,6 +1277,16 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
             <option value="">No Demo Mode</option>
             <option value="online">Online Demo</option>
             <option value="offline">Offline Demo</option>
+          </select>
+          <select
+            value={row.board || ''}
+            onChange={(e) => commit('board', e.target.value)}
+            data-testid={`tc-board-${row.id}`}
+            className="text-[9px] font-semibold px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-600 cursor-pointer"
+          >
+            <option value="">Board</option>
+            {BOARDS.map(b => <option key={b} value={b}>{b}</option>)}
+            {row.board && !BOARDS.includes(row.board) && <option value={row.board}>{row.board}</option>}
           </select>
         </div>
       </td>
@@ -1305,12 +1342,26 @@ const ContactRow = React.memo(({ row, idx, isAdmin, currentUserId, users, onPatc
       <td className={`${CELL} min-w-[130px]`}>
         <FollowupCell row={row} onChange={(v) => commit('followup_at', v)} testid={`tc-followup-${row.id}`} />
       </td>
-      <td className={`${CELL} min-w-[160px] whitespace-nowrap`}>
-        {row.email ? (
-          <a href={`mailto:${row.email}`} className="text-indigo-600 hover:underline" data-testid={`tc-email-${row.id}`}>{row.email}</a>
-        ) : (
-          <span className="text-slate-400 italic">—</span>
-        )}
+      <td className={`${CELL} min-w-[185px] whitespace-nowrap`}>
+        <div className="flex items-center gap-1">
+          <InlineTextCell
+            value={row.email || ''}
+            placeholder="Add email..."
+            onCommit={(v) => commit('email', v)}
+            testid={`tc-email-${row.id}`}
+            className="text-indigo-600"
+          />
+          {row.email && (
+            <a
+              href={`mailto:${row.email}`}
+              title={`Email ${row.email}`}
+              className="p-1 rounded text-indigo-600 hover:bg-indigo-50 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Mail className="w-3 h-3" />
+            </a>
+          )}
+        </div>
       </td>
       <td className={`${CELL} min-w-[80px] text-center`}>
         {row.school_inquiry_id ? (
