@@ -368,7 +368,7 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
         if f_st == "won":
             update_fields["status"] = "converted"
             update_fields["lead_interested"] = "yes"
-        elif f_st == "lost":
+        elif f_st in ("lost", "not_interested"):
             update_fields["status"] = "lost"
             update_fields["lead_interested"] = "no"
         elif f_st in ("demo_scheduled", "interested"):
@@ -1303,7 +1303,7 @@ async def list_franchise_leads(
         elif effective_status == "converted":
             stage_clauses.append({"status": {"$in": ["converted", "won", "active"]}})
         elif effective_status == "lost":
-            stage_clauses.append({"status": {"$in": ["lost", "lost_lead"]}})
+            stage_clauses.append({"status": {"$in": ["lost", "lost_lead", "not_interested"]}})
         else:
             stage_clauses.append({"status": effective_status})
 
@@ -1347,7 +1347,7 @@ async def list_franchise_leads(
         "demo_scheduled": demo_scheduled_count,
         "follow_up": status_counts.get("follow_up", 0) + status_counts.get("followup", 0) + status_counts.get("demo_completed", 0) + status_counts.get("meeting_done", 0),
         "converted": status_counts.get("converted", 0) + status_counts.get("won", 0) + status_counts.get("active", 0),
-        "lost": status_counts.get("lost", 0) + status_counts.get("lost_lead", 0),
+        "lost": status_counts.get("lost", 0) + status_counts.get("lost_lead", 0) + status_counts.get("not_interested", 0),
         "archived": status_counts.get("archived", 0),
     }
 
@@ -2494,7 +2494,7 @@ async def get_franchise_tracksheet(
             stage_breakdown["follow_up"] += 1
         elif st in ("converted", "won", "active"):
             stage_breakdown["converted"] += 1
-        elif st in ("lost", "lost_lead"):
+        elif st in ("lost", "lost_lead", "not_interested"):
             stage_breakdown["lost"] += 1
         elif st == "archived":
             stage_breakdown["archived"] += 1
@@ -2649,7 +2649,7 @@ async def get_franchise_calendar(
             clauses.append({"assigned_to": assigned_to})
 
     if not include_closed:
-        clauses.append({"status": {"$nin": ["lost", "lost_lead", "archived"]}})
+        clauses.append({"status": {"$nin": ["lost", "lost_lead", "not_interested", "archived"]}})
 
     query = {"$and": clauses} if len(clauses) > 1 else clauses[0]
     leads = await db.franchise_leads.find(query, {"_id": 0}).limit(2000).to_list(2000)

@@ -526,6 +526,7 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
     invoice_number: '',
     amount: '',
     gst_input_mode: 'none',
+    gst_treatment: 'exclusive',
     gst_rate: '18',
     gst_amount: '',
     gst_type: 'GST',
@@ -544,6 +545,7 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
       invoice_number: '',
       amount: '',
       gst_input_mode: 'none',
+      gst_treatment: 'exclusive',
       gst_rate: '18',
       gst_amount: '',
       gst_type: 'GST',
@@ -564,16 +566,36 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
 
   if (!open) return null;
 
-  const baseAmt = Math.max(0, parseFloat(form.amount) || 0);
-  const gstAmt = form.gst_input_mode === 'percent'
-    ? Math.round(baseAmt * (parseFloat(form.gst_rate) || 0)) / 100
-    : form.gst_input_mode === 'amount'
-      ? Math.max(0, parseFloat(form.gst_amount) || 0)
-      : 0;
-  const gstRate = form.gst_input_mode === 'percent'
-    ? (parseFloat(form.gst_rate) || 0)
-    : (form.gst_input_mode === 'amount' && baseAmt > 0 ? Math.round((gstAmt / baseAmt) * 10000) / 100 : 0);
-  const totalAmt = Math.round((baseAmt + gstAmt) * 100) / 100;
+  const rawAmt = Math.max(0, parseFloat(form.amount) || 0);
+  const gstMode = form.gst_input_mode || 'none';
+  const gstTreatment = form.gst_treatment || 'exclusive';
+  let baseAmt = Math.round(rawAmt * 100) / 100;
+  let gstAmt = 0;
+  let gstRate = 0;
+  let totalAmt = Math.round(rawAmt * 100) / 100;
+
+  if (gstMode === 'percent') {
+    gstRate = parseFloat(form.gst_rate) || 0;
+    if (gstTreatment === 'inclusive') {
+      totalAmt = Math.round(rawAmt * 100) / 100;
+      baseAmt = gstRate > 0 ? Math.round((rawAmt / (1 + gstRate / 100)) * 100) / 100 : totalAmt;
+      gstAmt = Math.round((totalAmt - baseAmt) * 100) / 100;
+    } else {
+      gstAmt = Math.round(baseAmt * gstRate) / 100;
+      totalAmt = Math.round((baseAmt + gstAmt) * 100) / 100;
+    }
+  } else if (gstMode === 'amount') {
+    const enteredGst = Math.max(0, parseFloat(form.gst_amount) || 0);
+    if (gstTreatment === 'inclusive') {
+      totalAmt = Math.round(rawAmt * 100) / 100;
+      gstAmt = Math.min(totalAmt, Math.round(enteredGst * 100) / 100);
+      baseAmt = Math.round((totalAmt - gstAmt) * 100) / 100;
+    } else {
+      gstAmt = Math.round(enteredGst * 100) / 100;
+      totalAmt = Math.round((baseAmt + gstAmt) * 100) / 100;
+    }
+    gstRate = baseAmt > 0 ? Math.round((gstAmt / baseAmt) * 10000) / 100 : 0;
+  }
 
   const handleUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -617,6 +639,7 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
         gst_rate: gstRate,
         gst_amount: Math.round(gstAmt * 100) / 100,
         gst_type: gstAmt > 0 ? (form.gst_type || 'GST') : '',
+        gst_treatment: gstTreatment,
         grand_total: totalAmt,
         total_amount: totalAmt,
         payment_status: form.payment_status,
@@ -713,7 +736,11 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (Excl. GST) ₹ *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {form.gst_input_mode !== 'none' && form.gst_treatment === 'inclusive'
+                  ? 'Total Amount (Incl. GST) ₹ *'
+                  : 'Amount (Excl. GST) ₹ *'}
+              </label>
               <input
                 type="number"
                 step="0.01"
@@ -742,6 +769,30 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
           </div>
 
           {form.gst_input_mode !== 'none' && (
+            <>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+              <span className="font-semibold text-slate-600">GST Calculation:</span>
+              <div className="inline-flex rounded border border-slate-200 bg-white p-0.5">
+                {[
+                  { key: 'exclusive', label: 'Exclusive (Base + GST)' },
+                  { key: 'inclusive', label: 'Inclusive (Total incl. GST)' },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, gst_treatment: opt.key }))}
+                    className={`px-2 py-0.5 rounded font-medium ${
+                      (form.gst_treatment || 'exclusive') === opt.key
+                        ? 'bg-[#1E3A5F] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                    data-testid={`project-expense-gst-treatment-${opt.key}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -781,6 +832,7 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
                 </select>
               </div>
             </div>
+            </>
           )}
 
           <div className="grid grid-cols-2 gap-3">

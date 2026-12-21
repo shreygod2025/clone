@@ -362,7 +362,7 @@ export default function AdminFranchiseCRM() {
       (statusCounts.converted || 0) + (statusCounts.won || 0) + (statusCounts.active || 0)
     );
     const lostCnt = stageCounts?.lost ?? (
-      (statusCounts.lost || 0) + (statusCounts.lost_lead || 0)
+      (statusCounts.lost || 0) + (statusCounts.lost_lead || 0) + (statusCounts.not_interested || 0)
     );
     const archivedCnt = stageCounts?.archived ?? (statusCounts.archived || 0);
     const sumFromStatus = Object.values(statusCounts || {}).reduce((s, n) => s + Number(n || 0), 0);
@@ -421,7 +421,7 @@ export default function AdminFranchiseCRM() {
       } else if (selectedStage === 'follow_up') {
         result = result.filter(l => ['follow_up', 'followup', 'demo_completed', 'meeting_done'].includes(l.status));
       } else if (selectedStage === 'lost') {
-        result = result.filter(l => ['lost', 'lost_lead'].includes(l.status));
+        result = result.filter(l => ['lost', 'lost_lead', 'not_interested'].includes(l.status));
       } else if (selectedStage === 'archived') {
         result = result.filter(l => l.status === 'archived');
       } else if (selectedStage === 'new') {
@@ -677,6 +677,7 @@ export default function AdminFranchiseCRM() {
         const stageLabels = {
           new: 'New Leads',
           interested: 'Interested (New Leads)',
+          not_interested: 'Not Interested',
           no_answer: 'No Answer (New Leads)',
           follow_up: 'Follow Up',
           demo_scheduled: 'Demo Scheduled',
@@ -2070,6 +2071,7 @@ export default function AdminFranchiseCRM() {
                                   : ['demo_scheduled', 'call_scheduled'].includes(st) ? 'Demo Scheduled'
                                   : ['follow_up', 'followup', 'demo_completed', 'meeting_done'].includes(st) ? 'Follow Up'
                                   : ['converted', 'won', 'active'].includes(st) ? 'Converted'
+                                  : st === 'not_interested' ? 'Not Interested'
                                   : ['lost', 'lost_lead'].includes(st) ? 'Lost'
                                   : st === 'archived' ? 'Archived'
                                   : st;
@@ -2077,7 +2079,7 @@ export default function AdminFranchiseCRM() {
                                   ['converted', 'won', 'active'].includes(st) ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                   : ['follow_up', 'followup', 'demo_completed', 'meeting_done'].includes(st) ? 'bg-teal-50 text-teal-700 border-teal-200'
                                   : ['demo_scheduled', 'call_scheduled'].includes(st) ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                  : ['lost', 'lost_lead'].includes(st) ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : ['lost', 'lost_lead', 'not_interested'].includes(st) ? 'bg-rose-50 text-rose-700 border-rose-200'
                                   : 'bg-blue-50 text-blue-700 border-blue-200';
                                 return (
                                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tone}`}>
@@ -2311,6 +2313,7 @@ export default function AdminFranchiseCRM() {
                   >
                     <option value="new">New Lead</option>
                     <option value="interested">Interested (New Leads)</option>
+                    <option value="not_interested">Not Interested</option>
                     <option value="no_answer">No Answer (New Leads)</option>
                     <option value="demo_scheduled">Demo Scheduled</option>
                     <option value="follow_up">Follow Up</option>

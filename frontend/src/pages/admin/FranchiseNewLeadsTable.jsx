@@ -108,6 +108,7 @@ export const InlineBudgetCell = ({ leadId, value, onSave, testid }) => {
 const FRANCHISE_NEW_STATUS_OPTIONS = [
   { value: 'new',            label: 'New',            color: 'bg-slate-100 text-slate-700 border-slate-200' },
   { value: 'interested',     label: 'Interested',     color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  { value: 'not_interested', label: 'Not Interested', color: 'bg-rose-50 text-rose-700 border-rose-200' },
   { value: 'no_answer',      label: 'No Answer',      color: 'bg-amber-100 text-amber-700 border-amber-200' },
   { value: 'follow_up',      label: 'Follow-up',      color: 'bg-teal-100 text-teal-700 border-teal-200' },
   { value: 'demo_scheduled', label: 'Demo Scheduled', color: 'bg-purple-100 text-purple-700 border-purple-200' },
@@ -291,6 +292,9 @@ const FranchiseNewLeadRow = React.memo(({
             const patch = { status: nextStatus };
             if (nextStatus === 'interested') {
               patch.lead_interested = 'yes';
+              patch.call_picked = 'yes';
+            } else if (nextStatus === 'not_interested') {
+              patch.lead_interested = 'no';
               patch.call_picked = 'yes';
             } else if (nextStatus === 'no_answer') {
               patch.call_picked = 'no';

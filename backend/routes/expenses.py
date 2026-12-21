@@ -1090,6 +1090,7 @@ def _build_expense_document(
         "gst_amount": round(gst_amt, 2),
         "gst_rate": round(gst_rate, 2),
         "gst_type": gst_type,
+        "gst_treatment": str(data.get("gst_treatment") or "exclusive").strip().lower(),
         "grand_total": round(grand_total, 2),
         "description": str(data.get("description") or "").strip(),
         "expense_date": exp_date,
@@ -1471,7 +1472,7 @@ async def update_school_expense(expense_id: str, data: dict, user: dict = Depend
     """
     update_data = {"updated_at": datetime.now(timezone.utc).isoformat()}
 
-    allowed_fields = ["amount", "subtotal", "gst_amount", "gst_rate", "gst_type", "grand_total",
+    allowed_fields = ["amount", "subtotal", "gst_amount", "gst_rate", "gst_type", "gst_treatment", "grand_total",
                       "description", "expense_date", "invoice_number",
                       "vendor_name", "payment_status", "payment_mode", "notes", "attachments", "category",
                       "expense_breakup_type", "expense_breakup_value", "expected_payment_date",

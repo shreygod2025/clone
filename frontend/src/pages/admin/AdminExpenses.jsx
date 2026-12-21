@@ -248,6 +248,7 @@ const AdminExpenses = () => {
     category: '',
     amount: '',
     gst_input_mode: 'none',
+    gst_treatment: 'exclusive',
     gst_rate: '',
     gst_amount: '',
     gst_type: 'GST',
@@ -436,18 +437,38 @@ const AdminExpenses = () => {
   }, [activeTab, pnlData, fetchPnl]);
 
   const computeExpenseGst = (formObj = expenseForm) => {
-    const base = parseFloat(formObj.amount) || 0;
+    const rawAmt = parseFloat(formObj.amount) || 0;
     const mode = formObj.gst_input_mode || 'none';
+    const treatment = formObj.gst_treatment || 'exclusive';
+    let base = rawAmt;
     let gstVal = 0;
     let rateVal = 0;
+    let grandTotal = Math.round(rawAmt * 100) / 100;
+
     if (mode === 'percentage') {
       rateVal = parseFloat(formObj.gst_rate) || 0;
-      gstVal = Math.round(base * rateVal) / 100;
+      if (treatment === 'inclusive') {
+        grandTotal = Math.round(rawAmt * 100) / 100;
+        base = rateVal > 0 ? Math.round((rawAmt / (1 + rateVal / 100)) * 100) / 100 : grandTotal;
+        gstVal = Math.round((grandTotal - base) * 100) / 100;
+      } else {
+        base = Math.round(rawAmt * 100) / 100;
+        gstVal = Math.round(base * rateVal) / 100;
+        grandTotal = Math.round((base + gstVal) * 100) / 100;
+      }
     } else if (mode === 'amount') {
-      gstVal = parseFloat(formObj.gst_amount) || 0;
+      const enteredGst = Math.max(0, parseFloat(formObj.gst_amount) || 0);
+      if (treatment === 'inclusive') {
+        grandTotal = Math.round(rawAmt * 100) / 100;
+        gstVal = Math.min(grandTotal, Math.round(enteredGst * 100) / 100);
+        base = Math.round((grandTotal - gstVal) * 100) / 100;
+      } else {
+        base = Math.round(rawAmt * 100) / 100;
+        gstVal = Math.round(enteredGst * 100) / 100;
+        grandTotal = Math.round((base + gstVal) * 100) / 100;
+      }
       rateVal = base > 0 ? Math.round((gstVal / base) * 10000) / 100 : 0;
     }
-    const grandTotal = Math.round((base + gstVal) * 100) / 100;
     return { base, gstVal, rateVal, grandTotal };
   };
 
@@ -558,6 +579,7 @@ const AdminExpenses = () => {
       category: '',
       amount: '',
       gst_input_mode: 'none',
+      gst_treatment: 'exclusive',
       gst_rate: '',
       gst_amount: '',
       gst_type: 'GST',
@@ -598,6 +620,7 @@ const AdminExpenses = () => {
       category: expense.category,
       amount: baseAmt,
       gst_input_mode: gstMode,
+      gst_treatment: 'exclusive',
       gst_rate: existingRate > 0 ? String(existingRate) : '',
       gst_amount: existingGst > 0 ? String(existingGst) : '',
       gst_type: expense.gst_type && expense.gst_type !== 'None' ? expense.gst_type : 'GST',
@@ -1716,7 +1739,11 @@ const AdminExpenses = () => {
             {/* Amount and Date */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Base Amount (₹) *</label>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  {expenseForm.gst_input_mode !== 'none' && expenseForm.gst_treatment === 'inclusive'
+                    ? 'Total Amount (Incl. GST) (₹) *'
+                    : 'Base Amount (Excl. GST) (₹) *'}
+                </label>
                 <Input
                   type="number"
                   value={expenseForm.amount}
@@ -1751,7 +1778,7 @@ const AdminExpenses = () => {
                       onClick={() => setExpenseForm({
                         ...expenseForm,
                         gst_input_mode: opt.key,
-                        ...(opt.key === 'none' ? { gst_rate: '', gst_amount: '' } : {}),
+                        ...(opt.key === 'none' ? { gst_rate: '', gst_amount: '', gst_treatment: 'exclusive' } : {}),
                       })}
                       data-testid={`expense-gst-mode-${opt.key}`}
                       className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
@@ -1765,6 +1792,32 @@ const AdminExpenses = () => {
                   ))}
                 </div>
               </div>
+
+              {expenseForm.gst_input_mode !== 'none' && (
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-200/70">
+                  <span className="text-xs font-medium text-slate-600">GST Calculation:</span>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
+                    {[
+                      { key: 'exclusive', label: 'Exclusive (Base + GST)' },
+                      { key: 'inclusive', label: 'Inclusive (Total incl. GST)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setExpenseForm({ ...expenseForm, gst_treatment: opt.key })}
+                        data-testid={`expense-gst-treatment-${opt.key}`}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                          (expenseForm.gst_treatment || 'exclusive') === opt.key
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {expenseForm.gst_input_mode === 'percentage' && (
                 <div className="space-y-2">
