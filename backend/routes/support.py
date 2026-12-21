@@ -11,7 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
-from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number, get_user_identifiers
+from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number, get_user_identifiers, has_full_admin_access
 from auth_utils import get_portal_phone, assert_portal_owns_phone
 from .notifications import (
     send_whatsapp_notification,
@@ -151,6 +151,8 @@ def has_full_support_access(user: dict) -> bool:
     """Admins, super_admins, and dedicated Support roles (e.g. Customer Support)
     see the entire Support Center queue (including unassigned & all team queries).
     Other team members (Growth Partners, RMs, Sales, etc.) remain scoped to their own tickets."""
+    if has_full_admin_access(user):
+        return True
     role = (user.get("role") or "").strip().lower()
     if role in ("admin", "super_admin"):
         return True
@@ -297,12 +299,22 @@ def build_user_support_visibility_clause(user: dict) -> dict:
 async def get_support_queries(
     status: Optional[str] = None,
     assigned_to: Optional[str] = None,
+    source: Optional[str] = None,
+    query_type: Optional[str] = None,
+    user_type: Optional[str] = None,
+    search: Optional[str] = None,
     my_tickets: bool = False,
     limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
     """Get support queries - filters by assigned_to, viewers, creator, or team_user_id for non-admin/non-support users"""
+    include_src, src_extra = _source_extra_filter("support_queries", source)
+    if not include_src:
+        return []
+
     clauses = []
+    if src_extra:
+        clauses.append(src_extra)
 
     if my_tickets or not has_full_support_access(user):
         clauses.append(build_user_support_visibility_clause(user))
@@ -310,6 +322,15 @@ async def get_support_queries(
     assignee_clause = _assigned_to_clause(assigned_to)
     if assignee_clause:
         clauses.append(assignee_clause)
+    qt_clause = _query_type_clause("support_queries", query_type)
+    if qt_clause:
+        clauses.append(qt_clause)
+    ut_clause = _user_type_clause("support_queries", user_type)
+    if ut_clause:
+        clauses.append(ut_clause)
+    sc = _search_clause(search)
+    if sc:
+        clauses.append(sc)
 
     query = clauses[0] if len(clauses) == 1 else ({"$and": clauses} if clauses else {})
     return await fetch_support_collection_for_list(db.support_queries, query, status, limit)

@@ -1447,21 +1447,44 @@ async def get_inquiry_queries(
     inquiry_type: Optional[str] = None,
     status: Optional[str] = None,
     assigned_to: Optional[str] = None,
+    source: Optional[str] = None,
+    query_type: Optional[str] = None,
+    user_type: Optional[str] = None,
+    search: Optional[str] = None,
     limit: int = Query(250, ge=1, le=500),
     user: dict = Depends(get_current_user)
 ):
+    from .support import (
+        _assigned_to_clause, _source_extra_filter, _query_type_clause,
+        _user_type_clause, _search_clause,
+        build_user_support_visibility_clause, has_full_support_access, fetch_support_collection_for_list,
+    )
+
+    include_src, src_extra = _source_extra_filter("inquiry", source)
+    if not include_src:
+        return []
+
     clauses = []
+    if src_extra:
+        clauses.append(src_extra)
     if inquiry_type:
         clauses.append({"inquiry_type": inquiry_type})
 
     # Non-admin / non-support users can only see queries assigned to them, where they are viewers, or created by them
-    from .support import _assigned_to_clause, build_user_support_visibility_clause, has_full_support_access, fetch_support_collection_for_list
-
     if not has_full_support_access(user):
         clauses.append(build_user_support_visibility_clause(user))
     assignee_clause = _assigned_to_clause(assigned_to)
     if assignee_clause:
         clauses.append(assignee_clause)
+    qt_clause = _query_type_clause("inquiry", query_type)
+    if qt_clause:
+        clauses.append(qt_clause)
+    ut_clause = _user_type_clause("inquiry", user_type)
+    if ut_clause:
+        clauses.append(ut_clause)
+    sc = _search_clause(search)
+    if sc:
+        clauses.append(sc)
 
     query = clauses[0] if len(clauses) == 1 else ({"$and": clauses} if clauses else {})
     return await fetch_support_collection_for_list(db.inquiry_queries, query, status, limit)

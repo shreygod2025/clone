@@ -228,7 +228,7 @@ const QUERY_TABS = [
   { value: 'new', label: 'New', icon: MessageSquare, color: 'bg-blue-500' },
   { value: 'overdue', label: 'Overdue', icon: AlertTriangle, color: 'bg-red-500' },
   { value: 'on_hold', label: 'On Hold', icon: Clock, color: 'bg-amber-500' },
-  { value: 'closed', label: 'Closed', icon: CheckCircle, color: 'bg-green-500' },
+  { value: 'closed', label: 'Resolved', icon: CheckCircle, color: 'bg-green-500' },
 ];
 
 const STATUS_OPTIONS = [
@@ -236,7 +236,6 @@ const STATUS_OPTIONS = [
   { value: 'in_progress', label: 'In Progress' },
   { value: 'on_hold', label: 'On Hold' },
   { value: 'resolved', label: 'Resolved' },
-  { value: 'closed', label: 'Closed' },
 ];
 
 const HOLD_REASONS = [
@@ -913,10 +912,7 @@ const AdminSupportUnified = () => {
       const filterParams = getFilterParams();
       const filterKey = JSON.stringify(filterParams);
       const countsReqId = ++countsReqIdRef.current;
-      const listAssignee = filterParams.assigned_to;
-      // Fetch all sources + authoritative filtered tab counts
-      const reqConfig = { headers: getAuthHeaders(), timeout: 60000, ...(forceRefresh ? { skipCache: true } : {}) };
-      const listQueryParams = { limit: 250, ...(listAssignee ? { assigned_to: listAssignee } : {}) };
+      const listQueryParams = { limit: 250, ...filterParams };
       const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse, countsResponse] = await Promise.all([
         fetchClient.get(`${API}/inquiry/queries`, { ...reqConfig, params: listQueryParams }).catch(() => ({ data: [] })),
         fetchClient.get(`${API}/support/queries`, { ...reqConfig, params: listQueryParams }).catch(() => ({ data: [] })),
@@ -1343,13 +1339,15 @@ const AdminSupportUnified = () => {
   };
 
   // Check if query is overdue (>24 hours and not resolved/closed/on_hold)
-  // Subtracts paused_seconds (time spent on hold) — held queries never go overdue.
+  // Uses exact seconds minus paused_seconds so list grouping matches backend /support/counts.
   const isOverdue = (query) => {
     if (['resolved', 'closed', 'on_hold'].includes(query.status)) return false;
     if (!query.created_at) return false;
-    const elapsedHours = differenceInHours(new Date(), new Date(query.created_at));
-    const pausedHours = (Number(query.paused_seconds) || 0) / 3600;
-    return (elapsedHours - pausedHours) > 24;
+    const createdMs = new Date(query.created_at).getTime();
+    if (Number.isNaN(createdMs)) return false;
+    const elapsedSec = (Date.now() - createdMs) / 1000;
+    const pausedSec = Number(query.paused_seconds) || 0;
+    return (elapsedSec - pausedSec) > 86400;
   };
 
   // Human-friendly resolution duration (created → resolved_at, minus paused time)
@@ -1574,6 +1572,7 @@ const AdminSupportUnified = () => {
   // queries assigned to them OR where they are viewers OR created by them
   const hasFullSupportAccess =
     ['admin', 'super_admin'].includes((user?.role || '').toLowerCase()) ||
+    Boolean(user?.grants_full_access) ||
     (user?.role_name || '').toLowerCase().includes('support') ||
     (Array.isArray(user?.permissions) && user.permissions.includes('support.view_all'));
   const isTeamMember = !hasFullSupportAccess;
@@ -1598,6 +1597,7 @@ const AdminSupportUnified = () => {
     // Source filter
     if (sourceFilter === 'inquiry' && query._source !== 'inquiry') return false;
     if (sourceFilter === 'user_support' && query._source !== 'user_support') return false;
+    if (sourceFilter === 'educator' && query._source !== 'educator') return false;
     if (sourceFilter === 'tracking_page' && query._source !== 'tracking_page') return false;
     if (sourceFilter === 'legacy' && query._source !== 'legacy') return false;
 
@@ -1642,7 +1642,7 @@ const AdminSupportUnified = () => {
       return;
     }
     const timer = setTimeout(() => {
-      fetchCountsOnly(true);
+      fetchAllQueries(true);
     }, searchQuery ? 250 : 0);
     return () => clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1741,7 +1741,7 @@ const AdminSupportUnified = () => {
           data-testid="tab-closed"
         >
           <CheckCircle className="w-4 h-4" />
-          Closed
+          Resolved
           <span className={`ml-1 px-2 py-0.5 rounded-full text-xs ${activeTab === 'closed' ? 'bg-white/20' : 'bg-green-100 text-green-700'}`}>
             {closedCount}
           </span>
@@ -1799,6 +1799,7 @@ const AdminSupportUnified = () => {
           <option value="all">All Sources</option>
           <option value="inquiry">Team Inquiries</option>
           <option value="user_support">User Support</option>
+          <option value="educator">Educator Queries</option>
           <option value="tracking_page">Tracking Page</option>
           <option value="legacy">Legacy Tickets</option>
         </select>
@@ -1952,7 +1953,7 @@ const AdminSupportUnified = () => {
             {activeTab === 'new' && 'No new queries'}
             {activeTab === 'overdue' && 'No overdue queries - Great job!'}
             {activeTab === 'on_hold' && 'No queries on hold'}
-            {activeTab === 'closed' && 'No closed queries'}
+            {activeTab === 'closed' && 'No resolved queries'}
           </p>
         </div>
       ) : (
@@ -2161,18 +2162,23 @@ const AdminSupportUnified = () => {
 
               <div className="flex flex-wrap gap-2 items-center justify-between">
                 <div className="flex flex-wrap gap-2">
-                  {STATUS_OPTIONS.map(status => (
-                    <Button
-                      key={status.value}
-                      size="sm"
-                      variant={query.status === status.value ? 'default' : 'outline'}
-                      className={query.status === status.value ? 'bg-[#1E3A5F]' : ''}
-                      onClick={() => updateStatus(query, status.value)}
-                      data-testid={`query-${query.id}-status-${status.value}`}
-                    >
-                      {status.label}
-                    </Button>
-                  ))}
+                  {STATUS_OPTIONS.map((status) => {
+                    const isActive =
+                      query.status === status.value ||
+                      (status.value === 'resolved' && query.status === 'closed');
+                    return (
+                      <Button
+                        key={status.value}
+                        size="sm"
+                        variant={isActive ? 'default' : 'outline'}
+                        className={isActive ? 'bg-[#1E3A5F]' : ''}
+                        onClick={() => updateStatus(query, status.value)}
+                        data-testid={`query-${query.id}-status-${status.value}`}
+                      >
+                        {status.label}
+                      </Button>
+                    );
+                  })}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -2239,7 +2245,7 @@ const AdminSupportUnified = () => {
                         message: query.message || query.query_details || '',
                         priority: query.priority || 'normal',
                         source: query.source || '',
-                        status: query.status || 'open',
+                        status: query.status === 'closed' ? 'resolved' : (query.status || 'open'),
                       });
                       if (query._truncated) {
                         try {
@@ -3585,7 +3591,6 @@ const AdminSupportUnified = () => {
                   <option value="in_progress">In Progress</option>
                   <option value="on_hold">On Hold</option>
                   <option value="resolved">Resolved</option>
-                  <option value="closed">Closed</option>
                 </select>
               </div>
             </div>
