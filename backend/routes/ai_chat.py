@@ -880,6 +880,11 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
             "attachments": [],
             "gdrive_link": None,
             "created_at": now,
+            "assigned_at": now if assignee else None,
+            "in_progress_at": None,
+            "completed_at": None,
+            "status_updated_at": now,
+            "status_history": [{"status": "pending", "at": now, "by": uid}],
             "updated_at": now,
             "activity_log": [log(f"Task created via AI Chat by {user.get('name','Admin')}")],
         }
@@ -930,6 +935,20 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
                 set_fields["project_id"] = resolved
         if not set_fields:
             return {"status": "error", "detail": "No valid fields to update"}
+        if "assigned_to" in set_fields and set_fields["assigned_to"] != old.get("assigned_to"):
+            set_fields["assigned_at"] = now
+        if "status" in set_fields and set_fields["status"] != old.get("status"):
+            new_st = set_fields["status"]
+            set_fields["status_updated_at"] = now
+            hist = list(old.get("status_history") or [])
+            hist.append({"status": new_st, "at": now, "by": uid})
+            set_fields["status_history"] = hist
+            if new_st == "in_progress":
+                set_fields["in_progress_at"] = now
+            elif new_st == "completed":
+                set_fields["completed_at"] = now
+            elif old.get("status") == "completed":
+                set_fields["completed_at"] = None
         set_fields["updated_at"] = now
         await db.tasks.update_one(
             {"id": tid},
@@ -1087,6 +1106,11 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
             "end_date":   action.get("end_date"),
             "created_by": uid,
             "created_at": now,
+            "assigned_at": now if assignee else None,
+            "in_progress_at": None,
+            "completed_at": None,
+            "status_updated_at": now,
+            "status_history": [{"status": "pending", "at": now, "by": uid}],
             "updated_at": now,
         }
         await db.projects.insert_one(doc)
@@ -1103,6 +1127,20 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
         set_fields = {k: v for k, v in raw_fields.items() if k in allowed and v is not None}
         if not set_fields:
             return {"status": "error", "detail": "No valid fields to update"}
+        if "assigned_to" in set_fields and set_fields["assigned_to"] != old.get("assigned_to"):
+            set_fields["assigned_at"] = now
+        if "status" in set_fields and set_fields["status"] != old.get("status"):
+            new_st = set_fields["status"]
+            set_fields["status_updated_at"] = now
+            hist = list(old.get("status_history") or [])
+            hist.append({"status": new_st, "at": now, "by": uid})
+            set_fields["status_history"] = hist
+            if new_st == "in_progress":
+                set_fields["in_progress_at"] = now
+            elif new_st == "completed":
+                set_fields["completed_at"] = now
+            elif old.get("status") == "completed":
+                set_fields["completed_at"] = None
         set_fields["updated_at"] = now
         await db.projects.update_one({"id": pid}, {"$set": set_fields})
         return {"status": "success", "project_id": pid, "detail": f"Project updated ({', '.join(set_fields.keys())})"}

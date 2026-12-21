@@ -205,57 +205,57 @@ def _scope_bounds_iso(scope: str, ref_iso: Optional[str] = None) -> tuple[str, s
 
 
 async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -> dict:
-    """Metrics from `support_queries` where assigned_to == user_id.
+    """Metrics across all Support Center ticket collections (`support_queries`,
+    `inquiry_queries`, and `support_tickets` via `db.support_tickets`) where
+    `assigned_to` matches the user's id or email.
 
-    Semantics (rewritten 2026-10-07 — fixes undercount vs Support Center UI):
-    - `assigned`         — tickets assigned to this user that had ANY activity
-                           in [start, end]. Activity = `created_at` in window
-                           OR `updated_at` in window. This catches both
-                           brand-new tickets AND older tickets reassigned to
-                           / replied to by this user during the window.
-                           The previous rule (`created_at in window` only)
-                           undercounted massively when backlog tickets were
-                           reassigned to a user — they'd appear in the
-                           Support Center list but never in the KPI.
-    - `resolved`         — of the assigned subset, how many are now resolved
-                           or closed (regardless of when they were resolved).
-    - `resolution_rate`  — resolved / assigned.
-    - `avg_resolution`   — among the resolved subset, average
-                           (resolved_at − created_at) in hours.
-    - `overdue_queries`  — of the assigned subset, how many are STILL open
-                           (status not in resolved/closed) AND were created
-                           more than 24h ago.
-
-    `assigned_to` can be either a team_user `id` OR the user's email string
-    depending on how the ticket was assigned (support-router vs legacy
-    gmail-bot path). We look up both to avoid dropping either half.
+    - `assigned`  — tickets on the user's plate in [start_iso, end_iso]
+                    (`created_at`, `assigned_at`, `updated_at`, or `resolved_at` in window).
+    - `resolved`  — tickets assigned to this user whose status is resolved/closed
+                    AND whose resolution timestamp (`resolved_at` fallback `updated_at`
+                    fallback `created_at`) falls inside [start_iso, end_iso].
+    - `resolution_rate` — resolved / assigned * 100 (or 100% if resolved > 0 and assigned == 0).
+    - `avg_resolution`  — among resolved tickets in window, average (resolved_at - created_at) hrs.
+    - `overdue_queries` — of assigned tickets in window, still open and created > 24h ago.
     """
-    coll = db.support_queries
+    coll = db.support_tickets
 
-    # Resolve both the user's id and email so we match either shape of
-    # `assigned_to` stored on legacy tickets.
+    # Resolve both the user's id and email (original + lowercased) so we match
+    # any shape of `assigned_to` across support_queries / inquiry_queries / support_tickets.
     user_doc = await db.team_users.find_one({"id": user_id}, {"_id": 0, "id": 1, "email": 1})
     assignee_values: list = [user_id]
     if user_doc and user_doc.get("email"):
-        assignee_values.append(user_doc["email"])
+        em = str(user_doc["email"]).strip()
+        for v in (em, em.lower()):
+            if v and v not in assignee_values:
+                assignee_values.append(v)
 
     assigned_query = {
         "assigned_to": {"$in": assignee_values},
         "$or": [
             {"created_at": {"$gte": start_iso, "$lte": end_iso}},
+            {"assigned_at": {"$gte": start_iso, "$lte": end_iso}},
             {"updated_at": {"$gte": start_iso, "$lte": end_iso}},
+            {"resolved_at": {"$gte": start_iso, "$lte": end_iso}},
         ],
     }
     assigned_docs = await coll.find(
         assigned_query,
-        {"_id": 0, "created_at": 1, "resolved_at": 1, "updated_at": 1, "status": 1},
+        {"_id": 0, "created_at": 1, "assigned_at": 1, "resolved_at": 1, "updated_at": 1, "status": 1},
     ).to_list(5000)
     assigned = len(assigned_docs)
 
-    # Resolved subset — same set, filtered to resolved/closed status.
+    def _in_win(ts) -> bool:
+        if not ts:
+            return False
+        s = ts.isoformat() if isinstance(ts, datetime) else str(ts)
+        return start_iso <= s <= end_iso
+
+    # Resolved subset — tickets resolved/closed within [start_iso, end_iso]
     resolved_docs = [
         d for d in assigned_docs
         if (d.get("status") or "").lower() in ("resolved", "closed")
+        and _in_win(d.get("resolved_at") or d.get("updated_at") or d.get("created_at"))
     ]
     resolved = len(resolved_docs)
 
@@ -277,7 +277,10 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
             continue
     avg_resolution_hours = round(total_hrs / counted, 2) if counted else 0
 
-    resolution_rate = round((resolved / assigned * 100.0), 1) if assigned else 0.0
+    if assigned:
+        resolution_rate = round((resolved / assigned * 100.0), 1)
+    else:
+        resolution_rate = 100.0 if resolved else 0.0
 
     # Overdue — of the assigned subset, open + created > 24h ago.
     now_utc = datetime.now(timezone.utc)
@@ -939,8 +942,14 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
     buckets = _buckets_for_scope(scope, ref_iso)
 
     # Compute metrics for each bucket concurrently
+    has_support_kpi = any(k.startswith("support_") for k in role_kpi_ids)
+    eval_kpi_ids = list(role_kpi_ids)
+    if has_support_kpi:
+        for extra_sk in ("support_tickets_assigned", "support_tickets_resolved", "support_overdue_queries"):
+            if extra_sk not in eval_kpi_ids:
+                eval_kpi_ids.append(extra_sk)
     bucket_metrics = await asyncio.gather(
-        *[_compute_selected_metrics(uid, role_kpi_ids, b["start_iso"], b["end_iso"]) for b in buckets]
+        *[_compute_selected_metrics(uid, eval_kpi_ids, b["start_iso"], b["end_iso"]) for b in buckets]
     )
     totals: dict = {kid: 0 for kid in role_kpi_ids}
     for m in bucket_metrics:
@@ -1006,6 +1015,31 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
             "display_value": display,
         })
 
+    support_summary = None
+    if has_support_kpi:
+        sup_series = [
+            {
+                "label": b["label"],
+                "sub": b["sub"],
+                "assigned": int(bucket_metrics[i].get("support_tickets_assigned", 0) or 0),
+                "resolved": int(bucket_metrics[i].get("support_tickets_resolved", 0) or 0),
+                "overdue": int(bucket_metrics[i].get("support_overdue_queries", 0) or 0),
+            }
+            for i, b in enumerate(buckets)
+        ]
+        tot_assigned = sum(pt["assigned"] for pt in sup_series)
+        tot_resolved = sum(pt["resolved"] for pt in sup_series)
+        cur_overdue = sup_series[-1]["overdue"] if sup_series else 0
+        sup_rate = round((tot_resolved / tot_assigned * 100.0), 1) if tot_assigned else (100.0 if tot_resolved else 0.0)
+        support_summary = {
+            "total_assigned": tot_assigned,
+            "total_resolved": tot_resolved,
+            "total_open": max(0, tot_assigned - tot_resolved),
+            "overdue": cur_overdue,
+            "resolution_rate": sup_rate,
+            "series": sup_series,
+        }
+
     return {
         "user": {
             "id": (target or {}).get("id", uid),
@@ -1018,6 +1052,7 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
         "ref": ref_iso,
         "buckets": [{"label": b["label"], "sub": b["sub"]} for b in buckets],
         "kpis": kpi_series,
+        "support_summary": support_summary,
     }
 
 

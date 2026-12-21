@@ -395,6 +395,9 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
                         {kpis.length} {kpis.length === 1 ? 'metric' : 'metrics'}
                       </span>
                     </div>
+                    {cat === 'Support Center' && data.support_summary && (
+                      <SupportCenterSummaryCard summary={data.support_summary} scopeSub={scopeSub} />
+                    )}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       {kpis.map(kpi => (
                         <KpiChartCard key={kpi.id} kpi={kpi} scopeSub={scopeSub} theme={theme} />
@@ -418,6 +421,59 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
       </div>
   );
   return embedded ? body : <AdminLayout>{body}</AdminLayout>;
+};
+
+// ── Combined Support Center Assigned vs Resolved graph ───────────────────────
+const SupportCenterSummaryCard = ({ summary, scopeSub }) => {
+  const chartData = (summary?.series || []).map(pt => ({
+    label: pt.label,
+    sub: pt.sub,
+    assigned: Number(pt.assigned || 0),
+    resolved: Number(pt.resolved || 0),
+  }));
+
+  return (
+    <Card className="p-5 bg-white mb-4 border-amber-200/70" data-testid="support-center-summary-card">
+      <div className="flex items-start justify-between flex-wrap gap-3 mb-4">
+        <div>
+          <p className="text-[10px] font-semibold text-amber-600 uppercase tracking-wider">Support Center Overview</p>
+          <h3 className="text-base font-bold text-slate-900">Queries Assigned vs Resolved</h3>
+          <p className="text-xs text-slate-500">Breakdown across all Support Center queries across {scopeSub}</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap text-xs">
+          <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-100 text-amber-800 font-semibold" data-testid="support-summary-assigned">
+            Assigned: {summary.total_assigned ?? 0}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 font-semibold" data-testid="support-summary-resolved">
+            Resolved: {summary.total_resolved ?? 0}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold" data-testid="support-summary-open">
+            Open: {summary.total_open ?? 0}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-blue-800 font-semibold" data-testid="support-summary-rate">
+            Rate: {summary.resolution_rate ?? 0}%
+          </span>
+        </div>
+      </div>
+
+      <div className="h-48" data-testid="support-center-summary-chart">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+            <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={32} />
+            <Tooltip
+              contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}
+              labelFormatter={(l, pl) => pl?.[0]?.payload?.sub || l}
+            />
+            <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
+            <Bar dataKey="assigned" name="Assigned" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="resolved" name="Resolved" fill="#10b981" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </Card>
+  );
 };
 
 // ── One KPI chart card ───────────────────────────────────────────────────────

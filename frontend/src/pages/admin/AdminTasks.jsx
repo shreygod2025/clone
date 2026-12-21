@@ -692,6 +692,33 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
             )}
 
             <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-500 flex-wrap">
+              {(task.assigned_at || task.created_at) && (
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-500 bg-slate-100/80 px-1.5 py-0.5 rounded"
+                  title={`Assigned on ${new Date(task.assigned_at || task.created_at).toLocaleString('en-IN')}`}
+                  data-testid={`task-assigned-date-${task.id}`}
+                >
+                  Assigned: <strong className="font-medium text-slate-700">{fmtDate(task.assigned_at || task.created_at)}</strong>
+                </span>
+              )}
+              {(task.in_progress_at || task.started_at) && (
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded"
+                  title={`Moved to In Progress on ${new Date(task.in_progress_at || task.started_at).toLocaleString('en-IN')}`}
+                  data-testid={`task-inprogress-date-${task.id}`}
+                >
+                  In Progress: <strong className="font-medium">{fmtDate(task.in_progress_at || task.started_at)}</strong>
+                </span>
+              )}
+              {task.completed_at && (
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
+                  title={`Completed on ${new Date(task.completed_at).toLocaleString('en-IN')}`}
+                  data-testid={`task-completed-date-${task.id}`}
+                >
+                  Completed: <strong className="font-medium">{fmtDate(task.completed_at)}</strong>
+                </span>
+              )}
               {hasSubtasks && (
                 <span className="inline-flex items-center gap-1">
                   <ListChecks className="w-3 h-3" /> {task.subtask_done || 0}/{task.subtask_total}
@@ -925,6 +952,25 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
             </span>
           )}
         </div>
+        {(task.assigned_at || task.created_at || task.in_progress_at || task.started_at || task.completed_at) && (
+          <div className="flex items-center gap-1.5 mt-1.5 ml-4 flex-wrap text-[10px]">
+            {(task.assigned_at || task.created_at) && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                Assigned: <strong>{fmtDate(task.assigned_at || task.created_at)}</strong>
+              </span>
+            )}
+            {(task.in_progress_at || task.started_at) && (
+              <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">
+                In Progress: <strong>{fmtDate(task.in_progress_at || task.started_at)}</strong>
+              </span>
+            )}
+            {task.completed_at && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                Completed: <strong>{fmtDate(task.completed_at)}</strong>
+              </span>
+            )}
+          </div>
+        )}
         <div className="flex items-center justify-between mt-2 ml-4">
           <div className="flex items-center gap-1.5">
             <Avatar name={task.assigned_to_name} size="xs" />

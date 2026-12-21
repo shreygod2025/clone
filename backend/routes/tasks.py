@@ -222,9 +222,24 @@ async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str)
         print(f"[TASKS-WA] {template_key} exception: {e}")
 
 
+def _attach_lifecycle_dates(t: dict) -> None:
+    """Ensure lifecycle timestamps are consistently present on enriched task payloads."""
+    if not t.get("assigned_at") and t.get("assigned_to"):
+        t["assigned_at"] = t.get("created_at")
+    if not t.get("in_progress_at") and t.get("started_at"):
+        t["in_progress_at"] = t.get("started_at")
+    # Backfill in_progress_at from status_history if missing on top-level
+    if not t.get("in_progress_at") and isinstance(t.get("status_history"), list):
+        for entry in t["status_history"]:
+            if isinstance(entry, dict) and entry.get("status") == "in_progress" and entry.get("at"):
+                t["in_progress_at"] = entry["at"]
+                break
+
+
 async def _enrich_task(t: dict) -> dict:
     """Attach assignee & assigner display names for the UI."""
     t.pop("_id", None)
+    _attach_lifecycle_dates(t)
     for key, out in (("assigned_to", "assigned_to_name"), ("assigned_by", "assigned_by_name")):
         info = await _find_user_display(t.get(key) or "")
         t[out] = info["name"]
@@ -274,6 +289,7 @@ async def _batch_enrich_tasks(tasks: List[dict]) -> List[dict]:
         return []
     for t in tasks:
         t.pop("_id", None)
+        _attach_lifecycle_dates(t)
 
     # ── Collect ids to look up ──
     user_ids: set = set()
@@ -401,6 +417,8 @@ async def create_task(data: TaskCreate, user: dict = Depends(get_current_user)):
         if not parent:
             raise HTTPException(status_code=404, detail="Parent task not found")
 
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor_id = _current_user_id(user)
     task = {
         "id": str(uuid.uuid4()),
         "code": await _next_task_code(),
@@ -409,8 +427,8 @@ async def create_task(data: TaskCreate, user: dict = Depends(get_current_user)):
         "status": data.status,
         "priority": data.priority,
         "assigned_to": data.assigned_to,
-        "assigned_by": _current_user_id(user),
-        "created_by": _current_user_id(user),
+        "assigned_by": actor_id,
+        "created_by": actor_id,
         "account_id": user.get("account_id") or "default",
         "due_date": data.due_date,
         "project_id": data.project_id,
@@ -418,8 +436,13 @@ async def create_task(data: TaskCreate, user: dict = Depends(get_current_user)):
         "tags": data.tags or [],
         "gdrive_link": data.gdrive_link,
         "attachments": data.attachments or [],
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "completed_at": None,
+        "created_at": now_iso,
+        "assigned_at": now_iso if data.assigned_to else None,
+        "in_progress_at": now_iso if data.status == "in_progress" else None,
+        "pending_approval_at": now_iso if data.status == "pending_approval" else None,
+        "completed_at": now_iso if data.status == "completed" else None,
+        "status_updated_at": now_iso,
+        "status_history": [{"status": data.status, "at": now_iso, "by": actor_id}],
         "rejection_reason": None,
     }
     await db.tasks.insert_one(task)
@@ -481,6 +504,7 @@ async def create_tasks_bulk(payload: BulkTaskCreate, user: dict = Depends(get_cu
                 errors.append({"index": idx, "detail": "Project not found"})
                 continue
 
+            now_iso = datetime.now(timezone.utc).isoformat()
             task = {
                 "id": str(uuid.uuid4()),
                 "code": await _next_task_code(),
@@ -498,8 +522,13 @@ async def create_tasks_bulk(payload: BulkTaskCreate, user: dict = Depends(get_cu
                 "tags": row.tags or [],
                 "gdrive_link": row.gdrive_link,
                 "attachments": row.attachments or [],
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "completed_at": None,
+                "created_at": now_iso,
+                "assigned_at": now_iso if row.assigned_to else None,
+                "in_progress_at": now_iso if row.status == "in_progress" else None,
+                "pending_approval_at": now_iso if row.status == "pending_approval" else None,
+                "completed_at": now_iso if row.status == "completed" else None,
+                "status_updated_at": now_iso,
+                "status_history": [{"status": row.status, "at": now_iso, "by": actor_id}],
                 "rejection_reason": None,
             }
             await db.tasks.insert_one(task)
@@ -705,13 +734,25 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
         if v is not None:
             updates[field] = v
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     if data.status is not None:
         if data.status not in VALID_STATUSES:
             raise HTTPException(status_code=400, detail=f"Invalid status: {data.status}")
         updates["status"] = data.status
+        if data.status != t.get("status"):
+            updates["status_updated_at"] = now_iso
+            history = list(t.get("status_history") or [])
+            history.append({"status": data.status, "at": now_iso, "by": uid})
+            updates["status_history"] = history
+            if data.status == "in_progress":
+                updates["in_progress_at"] = now_iso
+            elif data.status == "pending_approval":
+                updates["pending_approval_at"] = now_iso
+            elif data.status == "rejected":
+                updates["rejected_at"] = now_iso
         # stamp completed_at when moving to completed
         if data.status == "completed" and t.get("status") != "completed":
-            updates["completed_at"] = datetime.now(timezone.utc).isoformat()
+            updates["completed_at"] = now_iso
         elif data.status != "completed":
             updates["completed_at"] = None
 
@@ -722,6 +763,8 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
         if data.assigned_to and not await _user_exists(data.assigned_to):
             raise HTTPException(status_code=404, detail="Assignee not found")
         updates["assigned_to"] = data.assigned_to
+        if data.assigned_to and data.assigned_to != t.get("assigned_to"):
+            updates["assigned_at"] = now_iso
         # Notify the new assignee
         if data.assigned_to and data.assigned_to != t.get("assigned_to"):
             await create_notification(
@@ -812,7 +855,19 @@ async def submit_task(task_id: str, user: dict = Depends(get_current_user)):
     is_admin = user.get("role") in ("admin", "super_admin")
     if t.get("assigned_to") not in self_ids and not is_admin:
         raise HTTPException(status_code=403, detail="Only the assignee can submit this task")
-    await db.tasks.update_one({"id": task_id}, {"$set": {"status": "pending_approval"}})
+    now_iso = datetime.now(timezone.utc).isoformat()
+    uid = _current_user_id(user)
+    history = list(t.get("status_history") or [])
+    history.append({"status": "pending_approval", "at": now_iso, "by": uid})
+    await db.tasks.update_one(
+        {"id": task_id},
+        {"$set": {
+            "status": "pending_approval",
+            "pending_approval_at": now_iso,
+            "status_updated_at": now_iso,
+            "status_history": history,
+        }},
+    )
     t = await db.tasks.find_one({"id": task_id})
     # Notify the assigner that the task is ready for approval
     await create_notification(
@@ -836,11 +891,17 @@ async def approve_task(task_id: str, user: dict = Depends(get_current_user)):
     is_admin = user.get("role") in ("admin", "super_admin")
     if not is_admin and t.get("assigned_by") not in self_ids:
         raise HTTPException(status_code=403, detail="Only the assigner or an admin can approve")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    uid = _current_user_id(user)
+    history = list(t.get("status_history") or [])
+    history.append({"status": "completed", "at": now_iso, "by": uid})
     await db.tasks.update_one(
         {"id": task_id},
         {"$set": {
             "status": "completed",
-            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "completed_at": now_iso,
+            "status_updated_at": now_iso,
+            "status_history": history,
             "rejection_reason": None,
         }},
     )
@@ -865,9 +926,20 @@ async def reject_task(task_id: str, payload: RejectPayload, user: dict = Depends
     is_admin = user.get("role") in ("admin", "super_admin")
     if not is_admin and t.get("assigned_by") not in self_ids:
         raise HTTPException(status_code=403, detail="Only the assigner or an admin can reject")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    uid = _current_user_id(user)
+    history = list(t.get("status_history") or [])
+    history.append({"status": "rejected", "at": now_iso, "by": uid})
     await db.tasks.update_one(
         {"id": task_id},
-        {"$set": {"status": "rejected", "rejection_reason": payload.reason or "", "completed_at": None}},
+        {"$set": {
+            "status": "rejected",
+            "rejected_at": now_iso,
+            "status_updated_at": now_iso,
+            "status_history": history,
+            "rejection_reason": payload.reason or "",
+            "completed_at": None,
+        }},
     )
     t = await db.tasks.find_one({"id": task_id})
     await create_notification(
