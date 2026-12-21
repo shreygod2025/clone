@@ -241,9 +241,62 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
     }
     assigned_docs = await coll.find(
         assigned_query,
-        {"_id": 0, "created_at": 1, "assigned_at": 1, "resolved_at": 1, "updated_at": 1, "status": 1},
+        {
+            "_id": 0,
+            "id": 1,
+            "created_at": 1,
+            "assigned_at": 1,
+            "resolved_at": 1,
+            "updated_at": 1,
+            "status": 1,
+            "paused_seconds": 1,
+            "hold_started_at": 1,
+            "activity_history": 1,
+        },
     ).to_list(5000)
     assigned = len(assigned_docs)
+
+    def _parse_dt_utc(ts):
+        if not ts:
+            return None
+        try:
+            dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            return None
+
+    def _held_secs_in_window(doc: dict, win_start: datetime, win_end: datetime) -> float:
+        """Sum on_hold duration overlapping [win_start, win_end] from activity_history."""
+        hist = doc.get("activity_history")
+        if isinstance(hist, list) and hist:
+            held = 0.0
+            hold_from = None
+            for ev in hist:
+                if not isinstance(ev, dict):
+                    continue
+                ev_dt = _parse_dt_utc(ev.get("date"))
+                if not ev_dt:
+                    continue
+                if ev.get("type") == "status_change":
+                    ns = (ev.get("new_status") or "").lower()
+                    if ns == "on_hold" and hold_from is None:
+                        hold_from = ev_dt
+                    elif ns != "on_hold" and hold_from is not None:
+                        ov_s = max(hold_from, win_start)
+                        ov_e = min(ev_dt, win_end)
+                        if ov_e > ov_s:
+                            held += (ov_e - ov_s).total_seconds()
+                        hold_from = None
+            if hold_from is not None:
+                ov_s = max(hold_from, win_start)
+                ov_e = min(win_end, win_end)
+                if ov_e > ov_s:
+                    held += (ov_e - ov_s).total_seconds()
+            return held
+        # Fallback if no activity_history and never reassigned (assigned_at == created_at or absent)
+        if not doc.get("assigned_at") or doc.get("assigned_at") == doc.get("created_at"):
+            return float(doc.get("paused_seconds") or 0)
+        return 0.0
 
     def _in_win(ts) -> bool:
         if not ts:
@@ -259,22 +312,22 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
     ]
     resolved = len(resolved_docs)
 
-    # Avg resolution time (hours) — resolved_at (fallback updated_at) − created_at.
+    # Avg resolution time (hours) — measure from assigned_at (fallback created_at)
+    # to resolved_at (fallback updated_at), excluding time spent on_hold during assignment.
     total_hrs = 0.0
     counted = 0
     for d in resolved_docs:
-        try:
-            c = datetime.fromisoformat(str(d.get("created_at")).replace("Z", "+00:00"))
-            end_ts = d.get("resolved_at") or d.get("updated_at")
-            if not end_ts:
-                continue
-            u = datetime.fromisoformat(str(end_ts).replace("Z", "+00:00"))
-            hrs = (u - c).total_seconds() / 3600.0
-            if hrs >= 0:
-                total_hrs += hrs
-                counted += 1
-        except Exception:
+        end_dt = _parse_dt_utc(d.get("resolved_at") or d.get("updated_at"))
+        assigned_dt = _parse_dt_utc(d.get("assigned_at"))
+        created_dt = _parse_dt_utc(d.get("created_at"))
+        start_dt = assigned_dt if (assigned_dt and end_dt and assigned_dt <= end_dt) else created_dt
+        if not start_dt or not end_dt or end_dt < start_dt:
             continue
+        elapsed_secs = (end_dt - start_dt).total_seconds()
+        held_secs = _held_secs_in_window(d, start_dt, end_dt)
+        active_secs = max(0.0, elapsed_secs - held_secs)
+        total_hrs += active_secs / 3600.0
+        counted += 1
     avg_resolution_hours = round(total_hrs / counted, 2) if counted else 0
 
     if assigned:
@@ -282,19 +335,23 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
     else:
         resolution_rate = 100.0 if resolved else 0.0
 
-    # Overdue — of the assigned subset, open + created > 24h ago.
+    # Overdue — active tickets (excluding resolved/closed/on_hold) open > 24h since assignment.
     now_utc = datetime.now(timezone.utc)
     overdue = 0
+    on_hold = 0
     for d in assigned_docs:
         status = (d.get("status") or "").lower()
+        if status == "on_hold":
+            on_hold += 1
+            continue
         if status in ("resolved", "closed"):
             continue
-        try:
-            c = datetime.fromisoformat(str(d.get("created_at")).replace("Z", "+00:00"))
-            if (now_utc - c).total_seconds() > 24 * 3600:
-                overdue += 1
-        except Exception:
+        start_dt = _parse_dt_utc(d.get("assigned_at")) or _parse_dt_utc(d.get("created_at"))
+        if not start_dt:
             continue
+        active_open_secs = max(0.0, (now_utc - start_dt).total_seconds() - _held_secs_in_window(d, start_dt, now_utc))
+        if active_open_secs > 24 * 3600:
+            overdue += 1
 
     return {
         "support_tickets_assigned": assigned,
@@ -302,6 +359,7 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
         "support_avg_resolution_hours": avg_resolution_hours,
         "support_resolution_rate": resolution_rate,
         "support_overdue_queries": overdue,
+        "support_tickets_on_hold": on_hold,
     }
 
 
@@ -480,7 +538,7 @@ async def _compute_hr_metrics(user_id: str, start_iso: str, end_iso: str) -> dic
                 {"category": {"$regex": "^hr_"}},
             ],
         },
-        {"_id": 0, "status": 1, "created_at": 1, "resolved_at": 1, "updated_at": 1},
+        {"_id": 0, "status": 1, "created_at": 1, "assigned_at": 1, "resolved_at": 1, "updated_at": 1},
     ).to_list(3000)
     hr_q_total = len(hr_query_docs)
     hr_q_resolved_docs = [q for q in hr_query_docs if (q.get("status") or "").lower() in ("resolved", "closed")]
@@ -488,13 +546,17 @@ async def _compute_hr_metrics(user_id: str, start_iso: str, end_iso: str) -> dic
     hr_q_hrs = []
     for q in hr_q_resolved_docs:
         try:
-            c = datetime.fromisoformat(str(q.get("created_at")).replace("Z", "+00:00"))
             u_ts = q.get("resolved_at") or q.get("updated_at")
-            if u_ts:
-                u = datetime.fromisoformat(str(u_ts).replace("Z", "+00:00"))
-                diff = (u - c).total_seconds() / 3600.0
-                if diff >= 0:
-                    hr_q_hrs.append(diff)
+            if not u_ts:
+                continue
+            u = datetime.fromisoformat(str(u_ts).replace("Z", "+00:00"))
+            start_ts = q.get("assigned_at") or q.get("created_at")
+            c = datetime.fromisoformat(str(start_ts).replace("Z", "+00:00"))
+            if c > u and q.get("created_at"):
+                c = datetime.fromisoformat(str(q.get("created_at")).replace("Z", "+00:00"))
+            diff = (u - c).total_seconds() / 3600.0
+            if diff >= 0:
+                hr_q_hrs.append(diff)
         except Exception:
             continue
     hr_query_tat_hours = round(sum(hr_q_hrs) / len(hr_q_hrs), 2) if hr_q_hrs else 0.0
@@ -980,7 +1042,12 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
     has_support_kpi = any(k.startswith("support_") for k in role_kpi_ids)
     eval_kpi_ids = list(role_kpi_ids)
     if has_support_kpi:
-        for extra_sk in ("support_tickets_assigned", "support_tickets_resolved", "support_overdue_queries"):
+        for extra_sk in (
+            "support_tickets_assigned",
+            "support_tickets_resolved",
+            "support_overdue_queries",
+            "support_tickets_on_hold",
+        ):
             if extra_sk not in eval_kpi_ids:
                 eval_kpi_ids.append(extra_sk)
     bucket_metrics = await asyncio.gather(
@@ -1059,6 +1126,7 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
                 "assigned": int(bucket_metrics[i].get("support_tickets_assigned", 0) or 0),
                 "resolved": int(bucket_metrics[i].get("support_tickets_resolved", 0) or 0),
                 "overdue": int(bucket_metrics[i].get("support_overdue_queries", 0) or 0),
+                "on_hold": int(bucket_metrics[i].get("support_tickets_on_hold", 0) or 0),
             }
             for i, b in enumerate(buckets)
         ]
@@ -1066,11 +1134,61 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
         tot_resolved = sum(pt["resolved"] for pt in sup_series)
         cur_overdue = sup_series[-1]["overdue"] if sup_series else 0
         sup_rate = round((tot_resolved / tot_assigned * 100.0), 1) if tot_assigned else (100.0 if tot_resolved else 0.0)
+
+        # Fetch all currently on_hold tickets assigned to this user (across all dates)
+        assignee_values: list = [uid]
+        if target and target.get("email"):
+            em = str(target["email"]).strip()
+            for v in (em, em.lower()):
+                if v and v not in assignee_values:
+                    assignee_values.append(v)
+        on_hold_raw = await db.support_tickets.find(
+            {
+                "assigned_to": {"$in": assignee_values},
+                "status": {"$in": ["on_hold", "On Hold"]},
+            },
+            {
+                "_id": 0,
+                "id": 1,
+                "ticket_number": 1,
+                "name": 1,
+                "email": 1,
+                "query_type": 1,
+                "priority": 1,
+                "hold_reason": 1,
+                "hold_started_at": 1,
+                "assigned_at": 1,
+                "created_at": 1,
+                "updated_at": 1,
+                "subject": 1,
+                "query_details": 1,
+                "message": 1,
+                "query": 1,
+            },
+        ).sort("updated_at", -1).to_list(100)
+        on_hold_tickets = [
+            {
+                "id": t.get("id") or "",
+                "ticket_number": str(t.get("ticket_number") or ""),
+                "name": t.get("name") or "",
+                "email": t.get("email") or "",
+                "query_type": t.get("query_type") or "general",
+                "priority": t.get("priority") or "normal",
+                "hold_reason": t.get("hold_reason") or "On Hold",
+                "hold_started_at": t.get("hold_started_at") or t.get("updated_at") or t.get("assigned_at") or "",
+                "assigned_at": t.get("assigned_at") or t.get("created_at") or "",
+                "summary": (t.get("subject") or t.get("query_details") or t.get("message") or t.get("query") or "")[:160],
+            }
+            for t in on_hold_raw
+        ]
+
         support_summary = {
             "total_assigned": tot_assigned,
             "total_resolved": tot_resolved,
             "total_open": max(0, tot_assigned - tot_resolved),
             "overdue": cur_overdue,
+            "on_hold_count": len(on_hold_tickets),
+            "on_hold_tickets": on_hold_tickets,
             "resolution_rate": sup_rate,
             "series": sup_series,
         }

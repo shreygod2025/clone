@@ -445,7 +445,10 @@ const SupportCenterSummaryCard = ({ summary, scopeSub }) => {
     sub: pt.sub,
     assigned: Number(pt.assigned || 0),
     resolved: Number(pt.resolved || 0),
+    on_hold: Number(pt.on_hold || 0),
   }));
+  const onHoldTickets = summary?.on_hold_tickets || [];
+  const onHoldCount = summary?.on_hold_count ?? onHoldTickets.length;
 
   return (
     <Card className="p-5 bg-white mb-4 border-amber-200/70" data-testid="support-center-summary-card">
@@ -461,6 +464,9 @@ const SupportCenterSummaryCard = ({ summary, scopeSub }) => {
           </span>
           <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 font-semibold" data-testid="support-summary-resolved">
             Resolved: {summary.total_resolved ?? 0}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 font-semibold" data-testid="support-summary-on-hold">
+            On Hold: {onHoldCount}
           </span>
           <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold" data-testid="support-summary-open">
             Open: {summary.total_open ?? 0}
@@ -484,8 +490,65 @@ const SupportCenterSummaryCard = ({ summary, scopeSub }) => {
             <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
             <Bar dataKey="assigned" name="Assigned" fill="#f59e0b" radius={[4, 4, 0, 0]} />
             <Bar dataKey="resolved" name="Resolved" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="on_hold" name="On Hold" fill="#f97316" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
+      </div>
+
+      {/* Currently On Hold Queries List */}
+      <div className="mt-4 pt-4 border-t border-slate-100" data-testid="support-on-hold-section">
+        <div className="flex items-center justify-between mb-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-orange-700 flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5" />
+            Currently On Hold ({onHoldCount})
+          </h4>
+        </div>
+        {onHoldTickets.length === 0 ? (
+          <p className="text-xs text-slate-400 italic">No tickets currently on hold.</p>
+        ) : (
+          <div className="space-y-2 max-h-64 overflow-y-auto pr-1" data-testid="support-on-hold-list">
+            {onHoldTickets.map((t) => {
+              const heldSince = t.hold_started_at
+                ? new Date(t.hold_started_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                : '—';
+              const qLink = `/admin/support?tab=on_hold&search=${encodeURIComponent(t.ticket_number || t.id)}`;
+              return (
+                <div
+                  key={t.id || t.ticket_number}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border border-orange-200/70 bg-orange-50/40 text-xs"
+                  data-testid={`on-hold-ticket-${t.ticket_number || t.id}`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-orange-900 bg-orange-100 px-1.5 py-0.5 rounded">
+                        #{t.ticket_number || '—'}
+                      </span>
+                      <span className="font-semibold text-slate-800">{t.name || 'Customer'}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 uppercase text-[10px] font-semibold">
+                        {t.query_type}
+                      </span>
+                      <span className="text-[11px] font-medium text-orange-800">
+                        Reason: {t.hold_reason}
+                      </span>
+                    </div>
+                    {t.summary && (
+                      <p className="text-slate-600 truncate max-w-2xl">{t.summary}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-[11px] text-slate-500">Held since {heldSince}</span>
+                    <a
+                      href={qLink}
+                      className="px-2.5 py-1 rounded-md bg-white border border-orange-300 text-orange-800 hover:bg-orange-100 font-semibold text-[11px] transition"
+                    >
+                      Open →
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </Card>
   );

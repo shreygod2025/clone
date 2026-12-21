@@ -406,9 +406,16 @@ const AdminSupportUnified = () => {
   const filterMountRef = useRef(true);
   const [loading, setLoading] = useState(!hasWarmSupportCache);
   const loadedOnceRef = useRef(hasWarmSupportCache);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('search') || ''; } catch { return ''; }
+  });
   const [queryTypeFilter, setQueryTypeFilter] = useState('');
-  const [activeTab, setActiveTab] = useState('new'); // 'new', 'overdue', 'closed'
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      return ['new', 'overdue', 'on_hold', 'closed'].includes(t) ? t : 'new';
+    } catch { return 'new'; }
+  }); // 'new', 'overdue', 'on_hold', 'closed'
   const [sourceFilter, setSourceFilter] = useState('all'); // 'all', 'inquiry', 'user_support', 'tracking_page', 'legacy'
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [userTypeFilter, setUserTypeFilter] = useState('all'); // Filter by inquiry_type
