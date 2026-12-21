@@ -252,7 +252,8 @@ export const ProtectedRoute = ({ children, permission = null, allowManager = fal
     const perms = user?.permissions || [];
     const allowed =
       perms.includes(permission) ||
-      perms.some(p => p.startsWith(`${permission}.`));
+      perms.some(p => p.startsWith(`${permission}.`)) ||
+      (permission === 'field_reports' && (perms.includes('field_reports_admin') || perms.includes('field_visit')));
     if (!allowed) {
       return (
         <Navigate
@@ -576,7 +577,7 @@ export const AppRoutes = () => {
           <Route path="/admin/data-center" element={<ProtectedRoute permission="data_center"><AdminDataCenter /></ProtectedRoute>} />
           <Route path="/admin/central-database" element={<ProtectedRoute permission="central_database"><AdminCentralDatabase /></ProtectedRoute>} />
           <Route path="/admin/live" element={<AdminLive />} />
-          <Route path="/admin/field-reports" element={<ProtectedRoute permission="field_reports"><AdminFieldReports /></ProtectedRoute>} />
+          <Route path="/admin/field-reports" element={<ProtectedRoute permission="field_reports" allowManager><AdminFieldReports /></ProtectedRoute>} />
           <Route path="/admin/telecalling" element={<ProtectedRoute permission="telecalling"><AdminTelecalling /></ProtectedRoute>} />
           <Route path="/admin/blogs" element={<ProtectedRoute permission="blogs"><AdminBlogs /></ProtectedRoute>} />
           <Route path="/admin/settings" element={<ProtectedRoute permission="settings"><AdminSettings /></ProtectedRoute>} />

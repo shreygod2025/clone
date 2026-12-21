@@ -14,7 +14,7 @@ import {
 import {
   BarChart3, TrendingUp, TrendingDown, Minus, Clock, CheckCircle2, AlertTriangle,
   Users as UsersIcon, IndianRupee, ArrowLeft, Sparkles, Wallet, PiggyBank, FileDown, Loader2,
-  Phone,
+  Phone, MapPin,
 } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -339,18 +339,32 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
             )}
           </div>
 
-          {/* PDF Download */}
-          <button
-            type="button"
-            onClick={handleDownloadPDF}
-            disabled={downloading || !userId}
-            className="ml-auto inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-300 disabled:cursor-wait text-white text-sm font-medium rounded-lg shadow-sm"
-            data-testid="performance-download-pdf"
-            title="Download this performance report as PDF"
-          >
-            {downloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-            <span className="hidden sm:inline">Download PDF</span>
-          </button>
+          {/* Field Visits + PDF Download */}
+          <div className="ml-auto flex items-center gap-2">
+            {userId && (
+              <button
+                type="button"
+                onClick={() => navigate(`/admin/field-reports?tab=reports&user_id=${userId}`)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-700 text-sm font-medium rounded-lg shadow-sm"
+                data-testid="performance-view-field-visits"
+                title="View detailed field check-ins and school visits"
+              >
+                <MapPin className="w-4 h-4" />
+                <span className="hidden sm:inline">Field Visits</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleDownloadPDF}
+              disabled={downloading || !userId}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-300 disabled:cursor-wait text-white text-sm font-medium rounded-lg shadow-sm"
+              data-testid="performance-download-pdf"
+              title="Download this performance report as PDF"
+            >
+              {downloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+              <span className="hidden sm:inline">Download PDF</span>
+            </button>
+          </div>
         </div>
 
         {/* Loading */}

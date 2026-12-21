@@ -10,7 +10,7 @@ import TaskCreateModal from '../../components/tasks/TaskCreateModal';
 import { generateTeamMemberReportPDF } from '../../utils/teamMemberReportPdf';
 import {
   Users as UsersIcon, Sparkles, ListChecks, Send, CheckCircle2, FolderKanban,
-  BarChart3, Plus, Search, Mail, Phone, FileDown, Calendar, Loader2,
+  BarChart3, Plus, Search, Mail, Phone, FileDown, Calendar, Loader2, MapPin,
 } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -263,6 +263,7 @@ const AdminMyTeam = () => {
                 onAssignTask={() => setTaskFor(m)}
                 onViewPerformance={() => navigate(`/admin/users/${m.id}/performance`)}
                 onViewTasks={() => navigate(`/admin/tasks?assignee=${m.id}`)}
+                onViewFieldVisits={() => navigate(`/admin/field-reports?tab=reports&user_id=${m.id}`)}
                 onDownloadPDF={() => handleDownloadPDF(m)}
                 onNudge={() => handleNudgeOverdue(m)}
               />
@@ -297,7 +298,7 @@ const SummaryTile = ({ label, value, icon: Icon, color }) => (
 );
 
 // ── Member Card ─────────────────────────────────────────────────────────────
-const MemberCard = ({ member, period, downloading, nudging, onAssignTask, onViewPerformance, onViewTasks, onDownloadPDF, onNudge }) => (
+const MemberCard = ({ member, period, downloading, nudging, onAssignTask, onViewPerformance, onViewTasks, onViewFieldVisits, onDownloadPDF, onNudge }) => (
   <Card className="p-4 bg-white flex flex-col gap-3" data-testid={`member-card-${member.id}`}>
     {/* Header */}
     <div className="flex items-start gap-3">
@@ -349,6 +350,15 @@ const MemberCard = ({ member, period, downloading, nudging, onAssignTask, onView
         data-testid={`view-tasks-${member.id}`}
       >
         <ListChecks className="w-3.5 h-3.5" /> View Tasks
+      </button>
+      <button
+        onClick={onViewFieldVisits}
+        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-medium rounded-lg"
+        title="View field check-ins and school visits"
+        data-testid={`view-field-visits-${member.id}`}
+      >
+        <MapPin className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">Field Visits</span>
       </button>
       <button
         onClick={onDownloadPDF}

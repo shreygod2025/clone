@@ -341,7 +341,7 @@ def has_school_permission(user: dict) -> bool:
 
 
 def has_field_visit_permission(user: dict) -> bool:
-    if user.get("role") in ("admin", "super_admin"):
+    if has_full_admin_access(user):
         return True
     perms = user.get("permissions") or []
     return any(p in perms for p in ("field_reports", "field_visit", "field_reports_admin"))

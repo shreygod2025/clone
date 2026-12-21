@@ -121,6 +121,18 @@ const AdminLayout = ({ children, title }) => {
       if (isRelationshipManager) return true;
     }
 
+    // Field Reports: Allow admins (incl. grants_full_access), managers with reports, and field_reports_admin
+    if (item.permission === 'field_reports') {
+      if (
+        user?.grants_full_access ||
+        user?.is_manager ||
+        userPermissions.includes('field_reports_admin') ||
+        userPermissions.includes('field_visit')
+      ) {
+        return true;
+      }
+    }
+
     // Check if team member has permission (supports sub-permissions e.g.
     // "orders.robotics_shop" implicitly grants access to the Orders parent
     // tab so the user can navigate there).

@@ -34,7 +34,7 @@ from typing import Optional, List
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field, EmailStr
 
-from .shared import db, get_current_user, has_field_visit_permission, get_managed_user_ids
+from .shared import db, get_current_user, has_field_visit_permission, has_full_admin_access, get_managed_user_ids
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["field-reports"])
@@ -115,7 +115,8 @@ def _now_iso() -> str:
 
 
 def _is_admin(user: dict) -> bool:
-    return user.get("role") in ("admin", "super_admin") or (user.get("permissions") or []) and "field_reports_admin" in (user.get("permissions") or [])
+    perms = user.get("permissions") or []
+    return has_full_admin_access(user) or "field_reports_admin" in perms
 
 
 # ── Endpoints ───────────────────────────────────────────────────────
@@ -432,13 +433,13 @@ async def list_field_reports(
     end_date: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
-    if not has_field_visit_permission(user):
+    uid = user.get("id") or user.get("user_id")
+    managed_ids = [] if _is_admin(user) else await get_managed_user_ids(uid)
+    if not has_field_visit_permission(user) and not managed_ids:
         raise HTTPException(status_code=403, detail="Access denied.")
 
     query: dict = {}
-    uid = user.get("id") or user.get("user_id")
     if not _is_admin(user):
-        managed_ids = await get_managed_user_ids(uid)
         allowed_uids = [uid] + managed_ids
         if user_id:
             if user_id in allowed_uids:
@@ -460,16 +461,15 @@ async def list_field_reports(
 
 @router.get("/field-reports/{report_id}")
 async def get_field_report(report_id: str, user: dict = Depends(get_current_user)):
-    if not has_field_visit_permission(user):
+    uid = user.get("id") or user.get("user_id")
+    managed = [] if _is_admin(user) else await get_managed_user_ids(uid)
+    if not has_field_visit_permission(user) and not managed:
         raise HTTPException(status_code=403, detail="Access denied.")
     r = await db.field_reports.find_one({"id": report_id}, {"_id": 0})
     if not r:
         raise HTTPException(status_code=404, detail="Report not found")
-    uid = user.get("id") or user.get("user_id")
-    if not _is_admin(user) and r.get("user_id") != uid:
-        managed = await get_managed_user_ids(uid)
-        if r.get("user_id") not in managed:
-            raise HTTPException(status_code=403, detail="Access denied.")
+    if not _is_admin(user) and r.get("user_id") != uid and r.get("user_id") not in managed:
+        raise HTTPException(status_code=403, detail="Access denied.")
     return r
 
 

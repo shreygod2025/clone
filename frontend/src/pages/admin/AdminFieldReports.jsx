@@ -10,7 +10,7 @@
  *   • Calendar     → month calendar of team visits (dot-per-visit)
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
@@ -1088,7 +1088,20 @@ const MonthCalendarView = ({ monthISO, reports }) => {
 // ── Main page ─────────────────────────────────────────────────────
 export default function AdminFieldReports() {
   const { user, getAuthHeaders } = useAuth();
-  const [tab, setTab] = useState('my-day');
+  const [searchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab');
+  const urlUserId = searchParams.get('user_id');
+  const urlMonth = searchParams.get('month');
+  const isAdmin =
+    user?.role === 'admin' ||
+    user?.role === 'super_admin' ||
+    !!user?.grants_full_access ||
+    (user?.permissions || []).includes('field_reports_admin');
+  const isManagerOrAdmin = isAdmin || !!user?.is_manager;
+
+  const [tab, setTab] = useState(() =>
+    ['my-day', 'reports', 'calendar'].includes(urlTab) ? urlTab : (isManagerOrAdmin ? 'reports' : 'my-day')
+  );
   const [current, setCurrent] = useState(null);
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -1097,10 +1110,23 @@ export default function AdminFieldReports() {
   const [meetingCtx, setMeetingCtx] = useState(null);
   const [viewVisit, setViewVisit] = useState(null);
   const [editVisit, setEditVisit] = useState(null);   // { reportId, visit }
+  const didAutoSwitchRef = useRef(false);
 
   // Filters
-  const [monthFilter, setMonthFilter] = useState(() => new Date().toISOString().slice(0, 7));
-  const [userFilter, setUserFilter] = useState('all');
+  const [monthFilter, setMonthFilter] = useState(() => urlMonth || new Date().toISOString().slice(0, 7));
+  const [userFilter, setUserFilter] = useState(() => urlUserId || 'all');
+
+  useEffect(() => {
+    if (urlTab && ['my-day', 'reports', 'calendar'].includes(urlTab)) {
+      setTab(urlTab);
+    }
+    if (urlUserId) {
+      setUserFilter(urlUserId);
+    }
+    if (urlMonth) {
+      setMonthFilter(urlMonth);
+    }
+  }, [urlTab, urlUserId, urlMonth]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1109,15 +1135,23 @@ export default function AdminFieldReports() {
       setReports(res.data || []);
       const uid = user?.id;
       const mine = (res.data || []).filter((r) => r.user_id === uid);
-      setCurrent(mine.find((r) => !r.check_out) || null);
+      const openMine = mine.find((r) => !r.check_out) || null;
+      setCurrent(openMine);
+      if (!didAutoSwitchRef.current && !urlTab) {
+        didAutoSwitchRef.current = true;
+        if (openMine) {
+          setTab('my-day');
+        } else if (isManagerOrAdmin) {
+          setTab('reports');
+        }
+      }
     } catch (e) { toast.error('Failed to load reports'); }
     finally { setLoading(false); }
-  }, [getAuthHeaders, user]);
+  }, [getAuthHeaders, user, urlTab, isManagerOrAdmin]);
 
   useEffect(() => { load(); }, [load]);
 
   // ── Delete handlers (admin OR owner) ────────────────────────────
-  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
   const canDeleteReport = (r) => isAdmin || r?.user_id === user?.id;
 
   const handleDeleteCheckin = async (r) => {
