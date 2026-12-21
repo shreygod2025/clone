@@ -6,6 +6,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
+import { OLL_LOGO_B64 } from './ollAssets';
 
 const BRAND = {
   primary:   [37, 99, 235],   // blue-600
@@ -14,42 +15,62 @@ const BRAND = {
   slateLite: [241, 245, 249], // slate-100
   amber:     [217, 119, 6],
   rose:      [225, 29, 72],
+  indigo:    [79, 70, 229],
+  teal:      [13, 148, 136],
   muted:     [148, 163, 184], // slate-400
 };
 
 const fmtDate = (v) => {
   if (!v) return '—';
-  try { return format(new Date(v), 'd MMM'); } catch { return String(v).slice(0, 10); }
+  try { return format(new Date(v), 'd MMM yyyy'); } catch { return String(v).slice(0, 10); }
 };
 
-const cap = (s) => (s || '').charAt(0).toUpperCase() + (s || '').slice(1);
+const cap = (s) => (s || '').charAt(0).toUpperCase() + (s || '').slice(1).replace(/_/g, ' ');
 
 export async function generateTeamMemberReportPDF(payload) {
-  const { user, period, breakdown_unit, buckets = [], totals = {}, tasks = {}, queries = {}, crm = {}, role_kpis = [], projects = {} } = payload || {};
+  const {
+    user,
+    period,
+    breakdown_unit,
+    buckets = [],
+    daily_breakdown = [],
+    permissions = {},
+    totals = {},
+    tasks = {},
+    field_visits_list = [],
+    telecalling = {},
+    queries = {},
+    role_kpis = [],
+    projects = {},
+  } = payload || {};
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const M = 40; // margin
+  const M = 36; // margin
 
-  // ── Header band ──────────────────────────────────────────────
+  // ── Header band with OLL logo ────────────────────────────────
   doc.setFillColor(...BRAND.primary);
   doc.rect(0, 0, pageW, 96, 'F');
+  try {
+    doc.addImage(OLL_LOGO_B64, 'PNG', M, 20, 56, 31);
+  } catch { /* non-blocking if image fails */ }
+  const titleX = M + 68;
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  doc.text('Team Member Performance Report', M, 40);
+  doc.setFontSize(18);
+  doc.text('Team Member Performance Report', titleX, 40);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(11);
-  doc.text(`${cap(period?.type)} · ${period?.label || ''}`, M, 60);
-  doc.setFontSize(9);
-  doc.text(`Generated ${format(new Date(), 'd MMM yyyy, HH:mm')} IST`, M, 78);
+  doc.setFontSize(10.5);
+  doc.text(`${cap(period?.type)} · ${period?.label || ''}`, titleX, 58);
+  doc.setFontSize(8.5);
+  doc.text(`Generated ${format(new Date(), 'd MMM yyyy, HH:mm')} IST`, titleX, 76);
 
-  // Right-side badge with OLL brand
+  // Right-side badge
   doc.setFontSize(9);
   doc.setTextColor(255, 255, 255);
-  doc.text('OLL · Live Ops', pageW - M, 40, { align: 'right' });
+  doc.text('OLL · Live Ops', pageW - M, 38, { align: 'right' });
   doc.setFontSize(8);
-  doc.text('Confidential', pageW - M, 55, { align: 'right' });
+  doc.text('Confidential', pageW - M, 53, { align: 'right' });
 
   // ── Member identity card ─────────────────────────────────────
   let y = 120;
@@ -143,12 +164,13 @@ export async function generateTeamMemberReportPDF(payload) {
   });
   y += cardH * rowCount + 8 * (rowCount - 1) + 16;
 
-  // ── Time-bucketed breakdown ──────────────────────────────────
+  // ── Time-bucketed breakdown (includes full telecalling metrics) ──
   const unitLabel = breakdown_unit === 'day'   ? 'Day-wise'
                   : breakdown_unit === 'week'  ? 'Week-wise'
                   : breakdown_unit === 'month' ? 'Month-wise'
                   : 'Breakdown';
 
+  if (y > pageH - 180) { doc.addPage(); y = M; }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(...BRAND.slate);
@@ -157,7 +179,7 @@ export async function generateTeamMemberReportPDF(payload) {
 
   autoTable(doc, {
     startY: y + 4,
-    head: [['Period', 'Tasks Assigned', 'Tasks Done', 'Queries In', 'Queries Resolved', 'Field Visits', 'Calls Made', 'Calls Connected']],
+    head: [['Period', 'Tasks In', 'Tasks Done', 'Queries In', 'Queries Out', 'Field Visits', 'Calls Made', 'Picked', 'Interested', 'Meetings']],
     body: buckets.map(b => [
       b.key,
       b.tasks_assigned || 0,
@@ -167,18 +189,92 @@ export async function generateTeamMemberReportPDF(payload) {
       b.field_visits || 0,
       b.calls_made || 0,
       b.calls_connected || 0,
+      b.leads_interested || 0,
+      b.meetings_booked || 0,
     ]),
     theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 4, halign: 'center' },
+    styles: { fontSize: 7.5, cellPadding: 3.5, halign: 'center' },
     headStyles: { fillColor: BRAND.primary, textColor: 255, fontStyle: 'bold', halign: 'center' },
     alternateRowStyles: { fillColor: BRAND.slateLite },
     columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } },
     margin: { left: M, right: M },
   });
-  y = doc.lastAutoTable.finalY + 20;
+  y = doc.lastAutoTable.finalY + 18;
+
+  // ── Explicit Day-wise breakdown (always shown for multi-day views like monthly/quarterly) ──
+  if (daily_breakdown.length > 0 && period?.type !== 'weekly') {
+    if (y > pageH - 180) { doc.addPage(); y = M; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...BRAND.slate);
+    doc.text(`Day-wise Breakdown (${daily_breakdown.length} days)`, M, y);
+    y += 6;
+
+    autoTable(doc, {
+      startY: y + 4,
+      head: [['Date', 'Tasks In', 'Tasks Done', 'Queries In', 'Queries Out', 'Field Visits', 'Calls Made', 'Picked', 'Interested', 'Meetings']],
+      body: daily_breakdown.map(d => [
+        d.label || d.date,
+        d.tasks_assigned || 0,
+        d.tasks_completed || 0,
+        d.queries_assigned || 0,
+        d.queries_resolved || 0,
+        d.field_visits || 0,
+        d.calls_made || 0,
+        d.calls_connected || 0,
+        d.leads_interested || 0,
+        d.meetings_booked || 0,
+      ]),
+      theme: 'grid',
+      styles: { fontSize: 7.5, cellPadding: 3, halign: 'center' },
+      headStyles: { fillColor: BRAND.indigo, textColor: 255, fontStyle: 'bold', halign: 'center' },
+      alternateRowStyles: { fillColor: BRAND.slateLite },
+      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 68 } },
+      margin: { left: M, right: M },
+    });
+    y = doc.lastAutoTable.finalY + 18;
+  }
+
+  // ── Overdue & Pending Tasks table ────────────────────────────
+  const overdueTasks = tasks.overdue || [];
+  const pendingTasks = tasks.pending || [];
+  const pendingAndOverdue = [...overdueTasks, ...pendingTasks];
+  if (pendingAndOverdue.length > 0) {
+    if (y > pageH - 180) { doc.addPage(); y = M; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...BRAND.rose);
+    doc.text(`Overdue (${overdueTasks.length}) & Pending Tasks (${pendingTasks.length})`, M, y);
+    y += 6;
+    autoTable(doc, {
+      startY: y + 4,
+      head: [['Task', 'Project', 'Assigned By', 'Priority', 'Status', 'Assigned Date', 'Due Date']],
+      body: pendingAndOverdue.slice(0, 80).map(t => [
+        t.title || '—',
+        t.project_name || '—',
+        t.assigned_by_name || '—',
+        cap(t.priority || 'normal'),
+        t.is_overdue ? `OVERDUE (${cap(t.status || 'pending')})` : cap(t.status || 'pending'),
+        fmtDate(t.assigned_at || t.created_at),
+        fmtDate(t.due_date),
+      ]),
+      theme: 'striped',
+      styles: { fontSize: 7.5, cellPadding: 3.5, overflow: 'linebreak' },
+      headStyles: { fillColor: BRAND.rose, textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 0: { cellWidth: 135 } },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 4 && String(data.cell.raw || '').startsWith('OVERDUE')) {
+          data.cell.styles.textColor = BRAND.rose;
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+      margin: { left: M, right: M },
+    });
+    y = doc.lastAutoTable.finalY + 16;
+  }
 
   // ── Tasks assigned during window ─────────────────────────────
-  if (y > pageH - 200) { doc.addPage(); y = M; }
+  if (y > pageH - 180) { doc.addPage(); y = M; }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(...BRAND.slate);
@@ -186,25 +282,26 @@ export async function generateTeamMemberReportPDF(payload) {
   y += 6;
   autoTable(doc, {
     startY: y + 4,
-    head: [['Task', 'Project', 'Priority', 'Status', 'Assigned', 'Due']],
+    head: [['Task', 'Project', 'Assigned By', 'Priority', 'Status', 'Assigned Date', 'Due Date']],
     body: (tasks.assigned || []).slice(0, 60).map(t => [
       t.title || '—',
       t.project_name || '—',
+      t.assigned_by_name || '—',
       cap(t.priority || 'normal'),
       cap(t.status || '—'),
-      fmtDate(t.created_at),
+      fmtDate(t.assigned_at || t.created_at),
       fmtDate(t.due_date),
     ]),
     theme: 'striped',
-    styles: { fontSize: 8, cellPadding: 4, overflow: 'linebreak' },
+    styles: { fontSize: 7.5, cellPadding: 3.5, overflow: 'linebreak' },
     headStyles: { fillColor: BRAND.slate, textColor: 255, fontStyle: 'bold' },
-    columnStyles: { 0: { cellWidth: 180 } },
+    columnStyles: { 0: { cellWidth: 135 } },
     margin: { left: M, right: M },
   });
   y = doc.lastAutoTable.finalY + 16;
 
   // ── Tasks completed ──────────────────────────────────────────
-  if (y > pageH - 200) { doc.addPage(); y = M; }
+  if (y > pageH - 180) { doc.addPage(); y = M; }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(...BRAND.emerald);
@@ -212,20 +309,93 @@ export async function generateTeamMemberReportPDF(payload) {
   y += 6;
   autoTable(doc, {
     startY: y + 4,
-    head: [['Task', 'Project', 'Priority', 'Completed On']],
+    head: [['Task', 'Project', 'Assigned By', 'Priority', 'Assigned Date', 'Due Date', 'Completed On']],
     body: (tasks.completed || []).slice(0, 60).map(t => [
       t.title || '—',
       t.project_name || '—',
+      t.assigned_by_name || '—',
       cap(t.priority || 'normal'),
+      fmtDate(t.assigned_at || t.created_at),
+      fmtDate(t.due_date),
       fmtDate(t.completed_at),
     ]),
     theme: 'striped',
-    styles: { fontSize: 8, cellPadding: 4, overflow: 'linebreak' },
+    styles: { fontSize: 7.5, cellPadding: 3.5, overflow: 'linebreak' },
     headStyles: { fillColor: BRAND.emerald, textColor: 255, fontStyle: 'bold' },
-    columnStyles: { 0: { cellWidth: 220 } },
+    columnStyles: { 0: { cellWidth: 135 } },
     margin: { left: M, right: M },
   });
   y = doc.lastAutoTable.finalY + 16;
+
+  // ── Field Visits section & table ─────────────────────────────
+  if (permissions?.field_reports || field_visits_list.length > 0 || (totals.field_visits || 0) > 0) {
+    if (y > pageH - 180) { doc.addPage(); y = M; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...BRAND.teal);
+    doc.text(
+      `Field Visits (${field_visits_list.length}) · Days: ${totals.field_days || 0} · Entries: ${totals.field_entries || 0} · Interested: ${totals.field_leads || 0} · Distance: ${totals.field_km || 0} km`,
+      M, y,
+    );
+    y += 6;
+    autoTable(doc, {
+      startY: y + 4,
+      head: [['Date', 'School', 'City', 'Met With', 'Entry', 'Interested', 'Samples']],
+      body: field_visits_list.length > 0
+        ? field_visits_list.slice(0, 80).map(v => [
+            fmtDate(v.date),
+            v.school_name || '—',
+            v.city || '—',
+            v.met_with || '—',
+            v.got_entry || 'No',
+            v.lead_interested || 'No',
+            v.book_samples || 'No',
+          ])
+        : [['—', 'No field visits logged in this period', '—', '—', '—', '—', '—']],
+      theme: 'striped',
+      styles: { fontSize: 7.5, cellPadding: 3.5, overflow: 'linebreak' },
+      headStyles: { fillColor: BRAND.teal, textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 1: { cellWidth: 130 } },
+      margin: { left: M, right: M },
+    });
+    y = doc.lastAutoTable.finalY + 16;
+  }
+
+  // ── Telecalling Summary & Recent Calls ───────────────────────
+  const tcRecent = telecalling.recent_calls || [];
+  if (permissions?.telecalling || tcRecent.length > 0 || (telecalling.calls_made || totals.calls_made || 0) > 0) {
+    if (y > pageH - 180) { doc.addPage(); y = M; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...BRAND.indigo);
+    doc.text(
+      `Telecalling Summary · Made: ${telecalling.calls_made ?? totals.calls_made ?? 0} · Picked: ${telecalling.calls_picked ?? totals.calls_connected ?? 0} (${telecalling.pickup_rate ?? totals.pickup_rate ?? 0}%) · Interested: ${telecalling.leads_interested ?? totals.leads_interested ?? 0} · Meetings: ${telecalling.meetings_booked ?? totals.meetings_booked ?? 0}`,
+      M, y,
+    );
+    y += 6;
+    if (tcRecent.length > 0) {
+      autoTable(doc, {
+        startY: y + 4,
+        head: [['Date', 'School / Contact', 'Phone', 'City', 'Outcome', 'Pipeline Status']],
+        body: tcRecent.slice(0, 60).map(c => [
+          fmtDate(c.date),
+          c.name || '—',
+          c.phone || '—',
+          c.city || '—',
+          c.outcome || '—',
+          c.status || '—',
+        ]),
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 3.5, overflow: 'linebreak' },
+        headStyles: { fillColor: BRAND.indigo, textColor: 255, fontStyle: 'bold' },
+        columnStyles: { 1: { cellWidth: 130 } },
+        margin: { left: M, right: M },
+      });
+      y = doc.lastAutoTable.finalY + 16;
+    } else {
+      y += 12;
+    }
+  }
 
   // ── Support queries assigned ─────────────────────────────────
   if ((queries.assigned || []).length > 0) {

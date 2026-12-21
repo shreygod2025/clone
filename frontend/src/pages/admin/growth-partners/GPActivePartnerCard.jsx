@@ -164,6 +164,11 @@ export default function GPActivePartnerCard({ user, role, onMarkInactive }) {
                 <MapPin className="w-3 h-3" /> {user.city}
               </span>
             )}
+            {user.created_at && (
+              <span className="inline-flex items-center gap-1 text-slate-500">
+                <Calendar className="w-3 h-3" /> Added: {fmtDate(user.created_at)}
+              </span>
+            )}
           </div>
         </div>
         <div className="flex gap-1.5 flex-wrap">

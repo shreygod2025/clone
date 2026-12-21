@@ -223,6 +223,7 @@ export default function CenterPartnersSection() {
                     <th className="px-4 py-2 text-left">City</th>
                     <th className="px-4 py-2 text-left">Status</th>
                     <th className="px-4 py-2 text-left">Source</th>
+                    <th className="px-4 py-2 text-left">Added</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -238,6 +239,9 @@ export default function CenterPartnersSection() {
                         <span className="inline-block px-2 py-0.5 rounded bg-blue-100 text-blue-700 text-[11px] font-bold uppercase tracking-wide">{l.status || 'new'}</span>
                       </td>
                       <td className="px-4 py-2.5 text-xs text-slate-500">{l.source || 'admin_direct'}</td>
+                      <td className="px-4 py-2.5 text-xs text-slate-500">
+                        {l.created_at ? new Date(l.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -269,6 +273,7 @@ export default function CenterPartnersSection() {
                       <th className="px-4 py-2 text-left">Partner</th>
                       <th className="px-4 py-2 text-left">Contact</th>
                       <th className="px-4 py-2 text-left">City</th>
+                      <th className="px-4 py-2 text-left">Added</th>
                       <th className="px-4 py-2 text-left">Login</th>
                       <th className="px-4 py-2 text-right">Actions</th>
                     </tr>
@@ -292,6 +297,9 @@ export default function CenterPartnersSection() {
                           <div className="text-xs text-slate-500">{u.phone || ''}</div>
                         </td>
                         <td className="px-4 py-2.5 text-xs">{u.city || '—'}</td>
+                        <td className="px-4 py-2.5 text-xs text-slate-500">
+                          {u.created_at ? new Date(u.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                        </td>
                         <td className="px-4 py-2.5">
                           {tab === 'active' ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">

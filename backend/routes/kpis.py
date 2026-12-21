@@ -2107,6 +2107,12 @@ async def _timeseries_payload(
         all_user_tickets=all_user_tickets,
     )
 
+    t_full, t_perms = _target_effective_access(target or {"id": uid}, role_doc)
+    has_field_access = _perms_allow_category(t_full, t_perms, "Field Ops")
+    if viewer and not has_full_admin_access(viewer) and not has_permission(viewer, "users"):
+        v_full, v_perms = _target_effective_access(viewer, None)
+        has_field_access = has_field_access and _perms_allow_category(v_full, v_perms, "Field Ops")
+
     return {
         "user": {
             "id": (target or {}).get("id", uid),
@@ -2121,6 +2127,7 @@ async def _timeseries_payload(
         "kpis": kpi_series,
         "support_summary": support_summary,
         "category_summaries": category_summaries,
+        "has_field_access": has_field_access,
     }
 
 

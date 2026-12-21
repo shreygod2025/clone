@@ -32,11 +32,15 @@ from routes.shared import (
 try:
     from routes.kpis import (
         _compute_selected_metrics, KPI_BY_ID, _buckets_for_scope,
+        _resolve_user_kpis, _target_effective_access, _perms_allow_category,
     )
 except Exception:  # pragma: no cover — keeps module importable during boot
     _compute_selected_metrics = None
     KPI_BY_ID = {}
     _buckets_for_scope = None
+    _resolve_user_kpis = None
+    _target_effective_access = None
+    _perms_allow_category = None
 
 router = APIRouter(prefix="/team", tags=["team-reports"])
 
@@ -233,46 +237,33 @@ async def _is_admin_or_manager(user: dict, target_id: str) -> bool:
 
 async def _role_kpi_series(uid: str, start: datetime, end: datetime,
                             buckets: List[tuple[str, datetime, datetime]]) -> List[Dict[str, Any]]:
-    """Compute the target user's role-assigned KPIs, bucket-by-bucket.
+    """Compute the target user's permission-gated role KPIs, bucket-by-bucket.
 
-    Mirrors the payload shape used by `/users/{id}/performance/timeseries`.
-    If the user has no role or no KPIs, returns [].
+    Mirrors `/users/{id}/performance/timeseries` so the PDF never leaks metrics
+    for sections the user does not have access to.
     """
     if not _compute_selected_metrics:
         return []
-    target = await db.team_users.find_one({"id": uid}, {"_id": 0, "role_id": 1, "permissions": 1})
+    target = await db.team_users.find_one({"id": uid}, {"_id": 0})
     role_id = (target or {}).get("role_id")
-    role_doc = None
-    role_kpi_ids: List[str] = []
-    if role_id:
-        role_doc = await db.roles.find_one({"id": role_id}, {"_id": 0, "kpis": 1, "permissions": 1})
+    role_doc = await db.roles.find_one({"id": role_id}, {"_id": 0}) if role_id else None
+
+    if _resolve_user_kpis:
+        role_kpi_ids = await _resolve_user_kpis(target or {"id": uid}, role_doc)
+    else:
         role_kpi_ids = list((role_doc or {}).get("kpis", []) or [])
 
-    # If the user or role has telecalling permissions or recorded activity, include telecalling KPIs
-    user_perms = list((target or {}).get("permissions") or []) + list((role_doc or {}).get("permissions") or [])
-    has_tc = "telecalling" in user_perms
-    if not has_tc and uid:
-        has_tc = bool(await db.telecalling_activity.find_one({"user_id": uid}))
-    if has_tc:
-        for tc_kpi in ("tc_calls_made", "tc_calls_picked", "tc_leads_interested", "tc_meetings_booked"):
-            if tc_kpi not in role_kpi_ids:
-                role_kpi_ids.append(tc_kpi)
-
-    # Fallback → same default set that /users/{id}/performance/timeseries uses
-    # so the PDF's KPI strip always matches the on-screen performance page.
     if not role_kpi_ids:
         role_kpi_ids = [
             "tasks_assigned", "tasks_completed", "tasks_overdue",
             "projects_leading", "projects_member_of",
         ]
 
-    # Total across the whole period
     totals = await _compute_selected_metrics(
         uid, role_kpi_ids, start.astimezone(timezone.utc).isoformat(),
         end.astimezone(timezone.utc).isoformat(),
     )
 
-    # Per-bucket series
     series_by_kpi: Dict[str, List[Dict[str, Any]]] = {kid: [] for kid in role_kpi_ids}
     for key, b_start, b_end in buckets:
         b_metrics = await _compute_selected_metrics(
@@ -289,7 +280,7 @@ async def _role_kpi_series(uid: str, start: datetime, end: datetime,
             continue
         out.append({
             "id":       kid,
-            "name":     meta.get("name", kid),
+            "name":     meta.get("label") or meta.get("name") or kid,
             "unit":     meta.get("unit", ""),
             "category": meta.get("category", ""),
             "target":   meta.get("target"),
@@ -300,7 +291,7 @@ async def _role_kpi_series(uid: str, start: datetime, end: datetime,
 
 
 async def _bucket_counts(uid: str, buckets: List[tuple[str, datetime, datetime]]) -> List[Dict[str, Any]]:
-    """For each bucket, roll up per-bucket metrics."""
+    """For each bucket, roll up per-bucket metrics (including full telecalling outcomes)."""
     out = []
     for key, b_start, b_end in buckets:
         tasks_assigned = await _count_in_window(
@@ -316,12 +307,6 @@ async def _bucket_counts(uid: str, buckets: List[tuple[str, datetime, datetime]]
             "support_queries", "assigned_to", uid, "resolved_at", b_start, b_end,
             extra={"status": {"$in": ["resolved", "closed"]}},
         )
-        # Field visits + calls
-        field_visits = await _count_in_window(
-            "telecalling_activity", "user_id", uid, "created_at", b_start, b_end,
-            extra={"event": "call_picked"},
-        ) if False else 0  # replaced below
-        # Real field visits: count entries in field_reports.school_visits
         try:
             fv_pipe = [
                 {"$match": {
@@ -338,13 +323,11 @@ async def _bucket_counts(uid: str, buckets: List[tuple[str, datetime, datetime]]
             field_visits = int((agg[0] or {}).get("n") or 0) if agg else 0
         except Exception:
             field_visits = 0
-        calls_made = await _count_in_window(
-            "telecalling_activity", "user_id", uid, "created_at", b_start, b_end,
-            extra={"event": "call_made"},
-        )
-        calls_connected = await _count_in_window(
-            "telecalling_activity", "user_id", uid, "created_at", b_start, b_end,
-            extra={"event": "call_picked"},
+        calls_made, calls_connected, leads_interested, meetings_booked = await asyncio.gather(
+            _count_in_window("telecalling_activity", "user_id", uid, "created_at", b_start, b_end, extra={"event": "call_made"}),
+            _count_in_window("telecalling_activity", "user_id", uid, "created_at", b_start, b_end, extra={"event": "call_picked"}),
+            _count_in_window("telecalling_activity", "user_id", uid, "created_at", b_start, b_end, extra={"event": "lead_interested"}),
+            _count_in_window("telecalling_activity", "user_id", uid, "created_at", b_start, b_end, extra={"event": "meeting_booked"}),
         )
         out.append({
             "key": key,
@@ -357,8 +340,113 @@ async def _bucket_counts(uid: str, buckets: List[tuple[str, datetime, datetime]]
             "field_visits":     field_visits,
             "calls_made":       calls_made,
             "calls_connected":  calls_connected,
+            "leads_interested": leads_interested,
+            "meetings_booked":  meetings_booked,
         })
     return out
+
+
+def _to_ist_day(val) -> str:
+    if not val:
+        return ""
+    try:
+        dt = val if isinstance(val, datetime) else datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+        if not dt.tzinfo:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(IST).strftime("%Y-%m-%d")
+    except Exception:
+        s = str(val)[:10]
+        return s if len(s) == 10 else ""
+
+
+def _build_daily_breakdown(
+    period: str,
+    start: datetime,
+    end: datetime,
+    tasks_assigned: List[Dict[str, Any]],
+    tasks_completed: List[Dict[str, Any]],
+    queries_assigned: List[Dict[str, Any]],
+    queries_resolved: List[Dict[str, Any]],
+    field_reports_docs: List[Dict[str, Any]],
+    tc_events: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Build day-wise breakdown rows across [start, end) in IST using single-pass bucketing."""
+    by_day: Dict[str, Dict[str, Any]] = {}
+
+    def _slot(day_str: str) -> Optional[Dict[str, Any]]:
+        if not day_str:
+            return None
+        if day_str not in by_day:
+            try:
+                lbl = datetime.strptime(day_str, "%Y-%m-%d").strftime("%d %b (%a)")
+            except Exception:
+                lbl = day_str
+            by_day[day_str] = {
+                "date": day_str,
+                "label": lbl,
+                "tasks_assigned": 0,
+                "tasks_completed": 0,
+                "queries_assigned": 0,
+                "queries_resolved": 0,
+                "field_visits": 0,
+                "calls_made": 0,
+                "calls_connected": 0,
+                "leads_interested": 0,
+                "meetings_booked": 0,
+            }
+        return by_day[day_str]
+
+    if period in ("daily", "weekly", "monthly"):
+        cur = start
+        while cur < end:
+            _slot(cur.strftime("%Y-%m-%d"))
+            cur += timedelta(days=1)
+
+    for t in tasks_assigned:
+        s = _slot(_to_ist_day(t.get("assigned_at") or t.get("created_at")))
+        if s:
+            s["tasks_assigned"] += 1
+    for t in tasks_completed:
+        s = _slot(_to_ist_day(t.get("completed_at")))
+        if s:
+            s["tasks_completed"] += 1
+    for q in queries_assigned:
+        s = _slot(_to_ist_day(q.get("created_at")))
+        if s:
+            s["queries_assigned"] += 1
+    for q in queries_resolved:
+        s = _slot(_to_ist_day(q.get("resolved_at")))
+        if s:
+            s["queries_resolved"] += 1
+    for fr in field_reports_docs:
+        day_s = _to_ist_day((fr.get("check_in") or {}).get("at") or fr.get("created_at"))
+        s = _slot(day_s)
+        if s:
+            s["field_visits"] += len(fr.get("school_visits") or [])
+    for ev in tc_events:
+        s = _slot(ev.get("day") or _to_ist_day(ev.get("created_at")))
+        if s:
+            ek = ev.get("event")
+            if ek == "call_made":
+                s["calls_made"] += 1
+            elif ek == "call_picked":
+                s["calls_connected"] += 1
+            elif ek == "lead_interested":
+                s["leads_interested"] += 1
+            elif ek == "meeting_booked":
+                s["meetings_booked"] += 1
+
+    rows = [by_day[k] for k in sorted(by_day.keys())]
+    if period in ("quarterly", "yearly"):
+        rows = [
+            r for r in rows
+            if any(r[k] > 0 for k in (
+                "tasks_assigned", "tasks_completed", "queries_assigned",
+                "queries_resolved", "field_visits", "calls_made",
+                "calls_connected", "leads_interested", "meetings_booked",
+            ))
+        ]
+    return rows
 
 
 # ─────────────────────── Endpoint ──────────────────────────────────────
@@ -377,28 +465,72 @@ async def team_member_report(
     start, end, period_label, buckets = _period_bounds(period, ref_dt)
 
     # ── Roll-up totals ────────────────────────────────────────────
+    task_proj = {
+        "_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1,
+        "created_at": 1, "assigned_at": 1, "completed_at": 1, "due_date": 1,
+        "assigned_by": 1, "assigned_by_name": 1, "project_name": 1,
+    }
     tasks_assigned = await _fetch_in_window(
         "tasks", "assigned_to", user_id, "created_at", start, end,
-        projection={"_id": 0, "id": 1, "title": 1, "status": 1, "priority": 1,
-                    "created_at": 1, "completed_at": 1, "due_date": 1,
-                    "assigned_by_name": 1, "project_name": 1},
+        projection=task_proj,
     )
     tasks_completed = await _fetch_in_window(
         "tasks", "assigned_to", user_id, "completed_at", start, end,
-        projection={"_id": 0, "id": 1, "title": 1, "status": 1, "priority": 1,
-                    "created_at": 1, "completed_at": 1, "due_date": 1,
-                    "assigned_by_name": 1, "project_name": 1},
+        projection=task_proj,
     )
+    today_ist = datetime.now(IST).date().isoformat()
+    open_tasks_all = await db.tasks.find(
+        {
+            "assigned_to": user_id,
+            "_source_collection": {"$nin": ["task_comments", "milestones"]},
+            "status": {"$ne": "completed"},
+        },
+        task_proj,
+    ).sort("due_date", 1).to_list(300)
+
+    # Batch-resolve missing `assigned_by_name` across all task lists
+    assigner_ids = {
+        t.get("assigned_by")
+        for t in (tasks_assigned + tasks_completed + open_tasks_all)
+        if t.get("assigned_by") and not t.get("assigned_by_name")
+    }
+    assigner_map: Dict[str, str] = {}
+    if assigner_ids:
+        async for u_doc in db.team_users.find({"id": {"$in": list(assigner_ids)}}, {"_id": 0, "id": 1, "name": 1}):
+            assigner_map[u_doc["id"]] = u_doc.get("name", "")
+        missing_a = [aid for aid in assigner_ids if aid not in assigner_map]
+        if missing_a:
+            async for a_doc in db.admins.find({"id": {"$in": missing_a}}, {"_id": 0, "id": 1, "name": 1}):
+                assigner_map[a_doc["id"]] = a_doc.get("name", "")
+
+    for t in (tasks_assigned + tasks_completed + open_tasks_all):
+        if not t.get("assigned_by_name") and t.get("assigned_by"):
+            t["assigned_by_name"] = assigner_map.get(t["assigned_by"], "")
+        if not t.get("assigned_at"):
+            t["assigned_at"] = t.get("created_at")
+
+    tasks_overdue = [
+        {**t, "is_overdue": True}
+        for t in open_tasks_all
+        if t.get("due_date") and str(t["due_date"])[:10] < today_ist
+    ]
+    overdue_ids = {t.get("id") for t in tasks_overdue}
+    tasks_pending = [
+        {**t, "is_overdue": False}
+        for t in open_tasks_all
+        if t.get("id") not in overdue_ids
+    ]
+
     queries_assigned = await _fetch_in_window(
         "support_queries", "assigned_to", user_id, "created_at", start, end,
         projection={"_id": 0, "id": 1, "ticket_number": 1, "main_category": 1,
                     "category": 1, "sub_category": 1, "status": 1, "priority": 1,
-                    "created_at": 1, "resolved_at": 1, "name": 1, "email": 1},
+                    "created_at": 1, "assigned_at": 1, "resolved_at": 1, "name": 1, "email": 1},
     )
     queries_resolved_list = await _fetch_in_window(
         "support_queries", "assigned_to", user_id, "resolved_at", start, end,
         projection={"_id": 0, "id": 1, "ticket_number": 1, "status": 1, "priority": 1,
-                    "created_at": 1, "resolved_at": 1, "name": 1},
+                    "created_at": 1, "assigned_at": 1, "resolved_at": 1, "name": 1},
         extra={"status": {"$in": ["resolved", "closed"]}},
     )
 
@@ -414,55 +546,115 @@ async def team_member_report(
         "student_inquiries", "assigned_to", user_id, "created_at", start, end,
     )
 
-    # ── Field & telecalling totals ────────────────────────────────
-    calls_made = await _count_in_window(
+    # ── Field & telecalling totals + detailed lists ───────────────
+    tc_events = await _fetch_in_window(
         "telecalling_activity", "user_id", user_id, "created_at", start, end,
-        extra={"event": "call_made"},
+        projection={"_id": 0, "contact_id": 1, "event": 1, "day": 1, "created_at": 1},
+        limit=5000,
     )
-    calls_connected_total = await _count_in_window(
-        "telecalling_activity", "user_id", user_id, "created_at", start, end,
-        extra={"event": "call_picked"},
+    calls_made = sum(1 for e in tc_events if e.get("event") == "call_made")
+    calls_connected_total = sum(1 for e in tc_events if e.get("event") == "call_picked")
+    leads_interested_total = sum(1 for e in tc_events if e.get("event") == "lead_interested")
+    meetings_booked_total = sum(1 for e in tc_events if e.get("event") == "meeting_booked")
+    tc_pickup_rate = round((calls_connected_total / calls_made) * 100.0, 1) if calls_made else 0.0
+
+    # Batch-resolve contact info for telecalling detail table (latest outcome per contact)
+    tc_cids = list({e.get("contact_id") for e in tc_events if e.get("contact_id")})
+    tc_contact_map: Dict[str, Dict[str, Any]] = {}
+    if tc_cids:
+        async for c in db.telecalling_contacts.find(
+            {"id": {"$in": tc_cids}},
+            {"_id": 0, "id": 1, "school_name": 1, "name": 1, "contact_person": 1, "phone": 1, "city": 1, "status": 1},
+        ):
+            tc_contact_map[c["id"]] = c
+    event_rank = {"meeting_booked": 4, "lead_interested": 3, "call_picked": 2, "call_made": 1}
+    tc_by_contact: Dict[str, Dict[str, Any]] = {}
+    for ev in tc_events:
+        cid = ev.get("contact_id") or ev.get("created_at")
+        ek = ev.get("event") or "call_made"
+        prev = tc_by_contact.get(cid)
+        if not prev or event_rank.get(ek, 0) > event_rank.get(prev["event"], 0):
+            tc_by_contact[cid] = {
+                "cid": ev.get("contact_id"),
+                "event": ek,
+                "date": ev.get("day") or ev.get("created_at"),
+            }
+    recent_calls = []
+    for item in list(tc_by_contact.values())[:60]:
+        c = tc_contact_map.get(item.get("cid") or "", {})
+        recent_calls.append({
+            "date": item.get("date"),
+            "name": c.get("school_name") or c.get("name") or c.get("contact_person") or "—",
+            "phone": c.get("phone") or "—",
+            "city": c.get("city") or "—",
+            "outcome": item.get("event", "").replace("_", " ").title(),
+            "status": (c.get("status") or "").replace("_", " ").title() or "—",
+        })
+
+    # Field reports in window (for totals, list, and daily breakdown)
+    field_reports_docs = await _fetch_in_window(
+        "field_reports", "user_id", user_id, "created_at", start, end,
+        projection={"_id": 0, "id": 1, "check_in": 1, "school_visits": 1, "distance_km": 1, "created_at": 1},
+        limit=500,
     )
-    # Field visits total (sum of school_visits across the user's reports)
-    try:
-        fv_pipe = [
-            {"$match": {
-                "user_id": user_id,
-                "$or": [
-                    {"created_at": {"$gte": start.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}},
-                    {"created_at": {"$gte": start.astimezone(timezone.utc).isoformat(), "$lt": end.astimezone(timezone.utc).isoformat()}},
-                ],
-            }},
-            {"$project": {
-                "visits":  {"$size": {"$ifNull": ["$school_visits", []]}},
-                "entries": {"$size": {"$filter": {"input": {"$ifNull": ["$school_visits", []]}, "cond": {"$eq": ["$$this.got_entry", "yes"]}}}},
-                "leads":   {"$size": {"$filter": {"input": {"$ifNull": ["$school_visits", []]}, "cond": {"$eq": ["$$this.lead_interested", "yes"]}}}},
-                "distance_km": {"$ifNull": ["$distance_km", 0]},
-            }},
-            {"$group": {
-                "_id": None,
-                "visits":  {"$sum": "$visits"},
-                "entries": {"$sum": "$entries"},
-                "leads":   {"$sum": "$leads"},
-                "km":      {"$sum": "$distance_km"},
-                "days":    {"$sum": 1},
-            }},
-        ]
-        fv_agg = await db.field_reports.aggregate(fv_pipe).to_list(1)
-        fv_row = fv_agg[0] if fv_agg else {}
-    except Exception:
-        fv_row = {}
+    field_visits_list: List[Dict[str, Any]] = []
+    fv_entries = 0
+    fv_leads = 0
+    fv_km = 0.0
+    for fr in field_reports_docs:
+        fv_km += float(fr.get("distance_km") or 0)
+        rep_date = (fr.get("check_in") or {}).get("at") or fr.get("created_at")
+        for v in (fr.get("school_visits") or []):
+            got_entry = (v.get("got_entry") or "no").lower() == "yes"
+            interested = (v.get("lead_interested") or "no").lower() == "yes"
+            if got_entry:
+                fv_entries += 1
+            if interested:
+                fv_leads += 1
+            field_visits_list.append({
+                "date": v.get("at") or rep_date,
+                "school_name": v.get("school_name") or "School Visit",
+                "city": v.get("city") or v.get("location_label") or "—",
+                "board": v.get("board") or "—",
+                "met_with": v.get("met_with") or "—",
+                "got_entry": "Yes" if got_entry else "No",
+                "lead_interested": "Yes" if interested else "No",
+                "book_samples": f"Yes ({v.get('book_samples_qty') or 1})" if (v.get("book_samples_given") or "").lower() == "yes" else "No",
+                "notes": (v.get("notes") or "")[:80],
+            })
 
     field_totals = {
-        "days":    int(fv_row.get("days") or 0),
-        "visits":  int(fv_row.get("visits") or 0),
-        "entries": int(fv_row.get("entries") or 0),
-        "leads":   int(fv_row.get("leads") or 0),
-        "km":      round(float(fv_row.get("km") or 0), 2),
+        "days":    len(field_reports_docs),
+        "visits":  len(field_visits_list),
+        "entries": fv_entries,
+        "leads":   fv_leads,
+        "km":      round(fv_km, 2),
     }
 
-    # ── Bucket-wise breakdown ─────────────────────────────────────
+    # Check target user permissions for optional sections
+    target_doc = await db.team_users.find_one({"id": user_id}, {"_id": 0})
+    t_role_doc = await db.roles.find_one({"id": (target_doc or {}).get("role_id")}, {"_id": 0}) if (target_doc or {}).get("role_id") else None
+    if _target_effective_access and _perms_allow_category:
+        t_full, t_perms = _target_effective_access(target_doc or {"id": user_id}, t_role_doc)
+        has_field_access = _perms_allow_category(t_full, t_perms, "Field Ops")
+        has_tc_access = _perms_allow_category(t_full, t_perms, "Telecalling")
+    else:
+        has_field_access = True
+        has_tc_access = True
+
+    # ── Bucket-wise breakdown + Day-wise breakdown ────────────────
     bucket_data = await _bucket_counts(user_id, buckets)
+    daily_breakdown = _build_daily_breakdown(
+        period=period,
+        start=start,
+        end=end,
+        tasks_assigned=tasks_assigned,
+        tasks_completed=tasks_completed,
+        queries_assigned=queries_assigned,
+        queries_resolved=queries_resolved_list,
+        field_reports_docs=field_reports_docs if has_field_access else [],
+        tc_events=tc_events if has_tc_access else [],
+    )
 
     # ── ROLE-BASED KPIs (matches /users/{id}/performance/timeseries) ──
     role_kpis = await _role_kpi_series(user_id, start, end, buckets)
@@ -518,9 +710,16 @@ async def team_member_report(
         },
         "breakdown_unit": unit_label,
         "buckets": bucket_data,
+        "daily_breakdown": daily_breakdown,
+        "permissions": {
+            "field_reports": has_field_access,
+            "telecalling": has_tc_access,
+        },
         "totals": {
             "tasks_assigned":   len(tasks_assigned),
             "tasks_completed":  len(tasks_completed),
+            "tasks_pending":    len(tasks_pending),
+            "tasks_overdue":    len(tasks_overdue),
             "queries_assigned": len(queries_assigned),
             "queries_resolved": len(queries_resolved_list),
             "leads_added":      leads_added,
@@ -528,6 +727,9 @@ async def team_member_report(
             "student_leads":    student_leads,
             "calls_made":       calls_made,
             "calls_connected":  calls_connected_total,
+            "leads_interested": leads_interested_total,
+            "meetings_booked":  meetings_booked_total,
+            "pickup_rate":      tc_pickup_rate,
             "field_visits":     field_totals["visits"],
             "field_entries":    field_totals["entries"],
             "field_leads":      field_totals["leads"],
@@ -537,6 +739,17 @@ async def team_member_report(
         "tasks": {
             "assigned":  tasks_assigned,
             "completed": tasks_completed,
+            "pending":   tasks_pending,
+            "overdue":   tasks_overdue,
+        },
+        "field_visits_list": field_visits_list if has_field_access else [],
+        "telecalling": {
+            "calls_made":       calls_made,
+            "calls_picked":     calls_connected_total,
+            "leads_interested": leads_interested_total,
+            "meetings_booked":  meetings_booked_total,
+            "pickup_rate":      tc_pickup_rate,
+            "recent_calls":     recent_calls if has_tc_access else [],
         },
         "queries": {
             "assigned": queries_assigned,

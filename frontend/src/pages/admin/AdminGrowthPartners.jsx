@@ -4,7 +4,7 @@ import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import { 
   Search, Eye, Phone, Mail, Clock, Plus, ChevronRight, MessageSquare, Archive, 
-  CheckCircle2, User, MapPin, Briefcase, Send, UserPlus, Edit, Save, 
+  CheckCircle2, User, MapPin, Briefcase, Send, UserPlus, Edit, Save, Calendar,
   FileText, GraduationCap, CreditCard, Copy, UserX, BarChart3, ExternalLink, Package
 } from 'lucide-react';
 import { Input } from '../../components/ui/input';
@@ -768,6 +768,7 @@ const AdminGrowthPartners = () => {
                       <th className="px-4 py-2 text-left">Contact</th>
                       <th className="px-4 py-2 text-left">City</th>
                       <th className="px-4 py-2 text-left">Role</th>
+                      <th className="px-4 py-2 text-left">Added</th>
                       <th className="px-4 py-2 text-left">Login</th>
                       <th className="px-4 py-2 text-right">Actions</th>
                     </tr>
@@ -795,6 +796,9 @@ const AdminGrowthPartners = () => {
                           <span className="inline-block px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[11px] font-bold">
                             {findRole(u).name}
                           </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-slate-600">
+                          {u.created_at ? format(new Date(u.created_at), 'MMM d, yyyy') : '—'}
                         </td>
                         <td className="px-4 py-2.5">
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600">
@@ -869,6 +873,11 @@ const AdminGrowthPartners = () => {
                       {gp.phone && <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5" /> {gp.phone}</span>}
                       {gp.email && <span className="flex items-center gap-1"><Mail className="w-3.5 h-3.5" /> {gp.email}</span>}
                       {gp.city && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {gp.city}</span>}
+                      {gp.created_at && (
+                        <span className="flex items-center gap-1 text-slate-500">
+                          <Calendar className="w-3.5 h-3.5" /> Added: {format(new Date(gp.created_at), 'MMM d, yyyy')}
+                        </span>
+                      )}
                     </div>
 
                     {/* Progress for onboarding */}
@@ -1074,6 +1083,12 @@ const AdminGrowthPartners = () => {
                       <span className="flex items-center gap-1 text-indigo-600">
                         <UserPlus className="w-4 h-4" />
                         Assigned: {getAssignedUserName(partner.assigned_to) || 'Team Member'}
+                      </span>
+                    )}
+                    {partner.created_at && (
+                      <span className="flex items-center gap-1 text-slate-500" data-testid={`partner-added-date-${partner.id}`}>
+                        <Calendar className="w-4 h-4" />
+                        Added: {format(new Date(partner.created_at), 'MMM d, yyyy')}
                       </span>
                     )}
                   </div>

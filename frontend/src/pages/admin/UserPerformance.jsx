@@ -325,7 +325,7 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
 
           {/* Field Visits + PDF Download */}
           <div className="ml-auto flex items-center gap-2">
-            {userId && (
+            {userId && data?.has_field_access && (
               <button
                 type="button"
                 onClick={() => navigate(`/admin/field-reports?tab=reports&user_id=${userId}`)}

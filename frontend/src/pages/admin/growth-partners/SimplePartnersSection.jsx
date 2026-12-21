@@ -15,7 +15,7 @@ import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
   Plus, RefreshCw, Search, ChevronDown, ChevronRight, Building2, Trash2,
-  Edit2, Phone, Mail, MapPin, IndianRupee, GraduationCap, Users, Link2, X,
+  Edit2, Phone, Mail, MapPin, IndianRupee, GraduationCap, Users, Link2, X, Calendar,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 import { Input } from '../../../components/ui/input';
@@ -260,6 +260,11 @@ const PartnerRow = ({ partner, onEdit, onDelete, onAssignSchools, onKpisChanged 
           <div className="mt-0.5 flex flex-wrap gap-3 text-xs text-slate-600">
             {partner.phone && <a href={`tel:${partner.phone}`} className="inline-flex items-center gap-1 hover:text-slate-900"><Phone className="w-3 h-3" /> {partner.phone}</a>}
             {partner.email && <a href={`mailto:${partner.email}`} className="inline-flex items-center gap-1 hover:text-slate-900"><Mail className="w-3 h-3" /> {partner.email}</a>}
+            {partner.created_at && (
+              <span className="inline-flex items-center gap-1 text-slate-500">
+                <Calendar className="w-3 h-3" /> Added: {new Date(partner.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+              </span>
+            )}
           </div>
         </div>
         {/* KPI pills */}
