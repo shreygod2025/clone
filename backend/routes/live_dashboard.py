@@ -139,7 +139,7 @@ async def _support_block() -> Dict[str, Any]:
     start_dt, end_dt = _today_utc_bounds()
 
     proj = {"_id": 0, "id": 1, "status": 1, "priority": 1, "created_at": 1,
-            "resolved_at": 1, "paused_seconds": 1}
+            "assigned_at": 1, "resolved_at": 1, "paused_seconds": 1}
 
     # Note: db.support_queries, db.inquiry_queries, and db.support_tickets all
     # map to the canonical `support_tickets` collection (see database.py).
@@ -225,12 +225,13 @@ async def _support_block() -> Dict[str, Any]:
 
     for r in resolved_rows:
         cdt = _to_dt(r.get("created_at"))
+        adt = _to_dt(r.get("assigned_at"))
         rdt = _to_dt(r.get("resolved_at"))
         if cdt and start_dt <= cdt < end_dt:
             created_today += 1
-        if rdt and cdt and rdt >= cdt:
-            paused_hrs = float(r.get("paused_seconds") or 0) / 3600
-            dur = (rdt - cdt).total_seconds() / 3600 - paused_hrs
+        start_for_avg = adt if (adt and rdt and adt <= rdt) else cdt
+        if rdt and start_for_avg and rdt >= start_for_avg:
+            dur = (rdt - start_for_avg).total_seconds() / 3600
             if dur >= 0:
                 resolution_durations_hours.append(dur)
         if rdt and start_dt <= rdt < end_dt:

@@ -8,7 +8,7 @@ import { Card } from '../../components/ui/card';
 import { generateTeamMemberReportPDF } from '../../utils/teamMemberReportPdf';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import {
-  ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid,
+  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
   BarChart, Bar, Legend,
 } from 'recharts';
 import {
@@ -477,17 +477,31 @@ const RichCategoryTooltip = ({ active, payload, label }) => {
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             Details ({totalDetails})
           </div>
-          <div className="space-y-1 max-h-44 overflow-y-auto">
+          <div className="space-y-1 max-h-48 overflow-y-auto">
             {details.map((d, idx) => (
-              <div key={idx} className="flex items-start justify-between gap-2 bg-slate-50/80 rounded-md px-2 py-1">
-                <div className="min-w-0">
-                  <div className="font-semibold text-slate-800 truncate max-w-[180px]">{d.title}</div>
-                  {d.meta && <div className="text-[10px] text-slate-500 truncate max-w-[180px]">{d.meta}</div>}
+              <div key={idx} className="bg-slate-50/80 rounded-md px-2 py-1.5 space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-800 truncate max-w-[195px]">{d.title}</div>
+                    {d.meta && <div className="text-[10px] text-slate-500 truncate max-w-[195px]">{d.meta}</div>}
+                  </div>
+                  {d.tag && (
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${TAG_TONE[d.tag_tone] || TAG_TONE.slate}`}>
+                      {d.tag}
+                    </span>
+                  )}
                 </div>
-                {d.tag && (
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${TAG_TONE[d.tag_tone] || TAG_TONE.slate}`}>
-                    {d.tag}
-                  </span>
+                {Array.isArray(d.dates) && d.dates.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {d.dates.map((dtItem, di) => (
+                      <span
+                        key={di}
+                        className="px-1.5 py-0.5 rounded bg-white border border-slate-200/80 text-[9px] text-slate-600"
+                      >
+                        <span className="font-semibold text-slate-700">{dtItem.label}:</span> {dtItem.value}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}
@@ -539,9 +553,24 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
   const sup = effective.support_summary || supportSummary;
   const onHoldTickets = sup?.on_hold_tickets || [];
   const onHoldCount = sup?.on_hold_count ?? onHoldTickets.length;
+  const catSlug = cat.toLowerCase().replace(/\W+/g, '-');
+  const fmtIstShort = (iso) => {
+    if (!iso) return '—';
+    try {
+      return new Date(iso).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Kolkata',
+      });
+    } catch {
+      return '—';
+    }
+  };
 
   return (
-    <Card className="p-5 bg-white" data-testid={`kpi-section-card-${cat.toLowerCase().replace(/\W+/g, '-')}`}>
+    <Card className="p-5 bg-white" data-testid={`kpi-section-card-${catSlug}`}>
       <div className="flex items-start justify-between flex-wrap gap-3 mb-4">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: theme?.color || '#3b82f6' }}>
@@ -549,7 +578,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
           </p>
           <h3 className="text-base font-bold text-slate-900">{effective.title}</h3>
           <p className="text-xs text-slate-500">
-            {effective.subtitle} across {scopeSub} · Hover bars for details
+            {effective.subtitle} across {scopeSub} · Hover on dots for details
           </p>
         </div>
 
@@ -575,6 +604,13 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-blue-800 font-semibold" data-testid="support-summary-rate">
               Rate: {sup.resolution_rate ?? 0}%
             </span>
+            <span
+              className="px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-100 text-purple-800 font-semibold"
+              data-testid="support-summary-avg-time"
+              title="Average time between assigned date and resolved date"
+            >
+              Avg Assigned → Resolved: {sup.avg_resolution_hours ?? 0} hrs
+            </span>
           </div>
         ) : (
           <div className="flex items-center gap-2 flex-wrap text-xs">
@@ -591,11 +627,11 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
         )}
       </div>
 
-      {/* Support Center extra KPIs row (e.g. Avg resolution time / Overdue) */}
-      {sup && (effective.summary_pills || []).some(p => ['support_avg_resolution_hours', 'support_overdue_queries'].includes(p.key)) && (
+      {/* Support Center extra KPIs row (e.g. Overdue) */}
+      {sup && (effective.summary_pills || []).some(p => p.key === 'support_overdue_queries') && (
         <div className="flex items-center gap-2 flex-wrap text-xs mb-3">
           {effective.summary_pills
-            .filter(p => ['support_avg_resolution_hours', 'support_overdue_queries'].includes(p.key))
+            .filter(p => p.key === 'support_overdue_queries')
             .map((p) => (
               <span key={p.key} className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium">
                 {p.label}: <strong className="text-slate-900">{p.value}</strong>
@@ -604,25 +640,37 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
         </div>
       )}
 
-      <div className="h-56" data-testid={`category-chart-${cat.toLowerCase().replace(/\W+/g, '-')}`}>
+      <div className="h-56" data-testid={`category-chart-${catSlug}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          <AreaChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+            <defs>
+              {seriesConfig.map((sc) => (
+                <linearGradient key={`grad-${catSlug}-${sc.key}`} id={`grad-${catSlug}-${sc.key}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={sc.color} stopOpacity={sc.stackId ? 0.42 : 0.28} />
+                  <stop offset="100%" stopColor={sc.color} stopOpacity={0.03} />
+                </linearGradient>
+              ))}
+            </defs>
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
             <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={34} />
-            <Tooltip content={<RichCategoryTooltip />} cursor={{ fill: 'rgba(241, 245, 249, 0.7)' }} />
+            <Tooltip content={<RichCategoryTooltip />} />
             <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
             {seriesConfig.map((sc) => (
-              <Bar
+              <Area
                 key={sc.key}
+                type="monotone"
                 dataKey={sc.key}
                 name={sc.label}
-                fill={sc.color}
+                stroke={sc.color}
+                strokeWidth={2.2}
+                fill={`url(#grad-${catSlug}-${sc.key})`}
                 stackId={sc.stackId || undefined}
-                radius={sc.stackId ? [0, 0, 0, 0] : [4, 4, 0, 0]}
+                dot={{ r: 4, fill: sc.color, strokeWidth: 1.5, stroke: '#ffffff' }}
+                activeDot={{ r: 6, fill: sc.color, strokeWidth: 2, stroke: '#ffffff' }}
               />
             ))}
-          </BarChart>
+          </AreaChart>
         </ResponsiveContainer>
       </div>
 
@@ -640,9 +688,6 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
           ) : (
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1" data-testid="support-on-hold-list">
               {onHoldTickets.map((t) => {
-                const heldSince = t.hold_started_at
-                  ? new Date(t.hold_started_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-                  : '—';
                 const qLink = `/admin/support?tab=on_hold&search=${encodeURIComponent(t.ticket_number || t.id)}`;
                 return (
                   <div
@@ -666,9 +711,14 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
                       {t.summary && (
                         <p className="text-slate-600 truncate max-w-2xl">{t.summary}</p>
                       )}
+                      <div className="flex flex-wrap gap-2 text-[10px] text-slate-500 pt-0.5">
+                        {t.raised_at && <span>Raised: <strong className="text-slate-700">{fmtIstShort(t.raised_at)}</strong></span>}
+                        {t.assigned_at && <span>Assigned: <strong className="text-slate-700">{fmtIstShort(t.assigned_at)}</strong></span>}
+                        {t.hold_started_at && <span>On Hold: <strong className="text-orange-800">{fmtIstShort(t.hold_started_at)}</strong></span>}
+                        {t.resolved_at && <span>Resolved: <strong className="text-emerald-700">{fmtIstShort(t.resolved_at)}</strong></span>}
+                      </div>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="text-[11px] text-slate-500">Held since {heldSince}</span>
                       <a
                         href={qLink}
                         className="px-2.5 py-1 rounded-md bg-white border border-orange-300 text-orange-800 hover:bg-orange-100 font-semibold text-[11px] transition"

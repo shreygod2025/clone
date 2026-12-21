@@ -1350,14 +1350,14 @@ const AdminSupportUnified = () => {
     return (elapsedSec - pausedSec) > 86400;
   };
 
-  // Human-friendly resolution duration (created → resolved_at, minus paused time)
+  // Human-friendly resolution duration (assigned_at fallback created_at → resolved_at)
   const formatResolutionTime = (query) => {
     if (!['resolved', 'closed'].includes(query.status)) return null;
     const resolvedAt = query.resolved_at || query.updated_at;
-    if (!query.created_at || !resolvedAt) return null;
-    const totalMs = new Date(resolvedAt) - new Date(query.created_at);
-    const pausedMs = (Number(query.paused_seconds) || 0) * 1000;
-    const mins = Math.max(0, Math.round((totalMs - pausedMs) / 60000));
+    const startAt = query.assigned_at || query.created_at;
+    if (!startAt || !resolvedAt) return null;
+    const totalMs = new Date(resolvedAt) - new Date(startAt);
+    const mins = Math.max(0, Math.round(totalMs / 60000));
     if (mins < 60) return `${mins} min`;
     const hrs = Math.floor(mins / 60);
     const remMins = mins % 60;
@@ -1990,7 +1990,7 @@ const AdminSupportUnified = () => {
                   {formatResolutionTime(query) && (
                     <span
                       className="badge-status bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1"
-                      title="Time from created to resolved"
+                      title="Time from assigned to resolved"
                       data-testid={`resolution-time-${query.id}`}
                     >
                       <Clock className="w-3 h-3" />
@@ -2036,6 +2036,28 @@ const AdminSupportUnified = () => {
                     <span className="flex items-center gap-1 text-indigo-600 font-medium">
                       <UserPlus className="w-4 h-4" />
                       Assigned: {getAssignedUserName(query.assigned_to) || 'Team Member'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2 mt-2 text-xs text-slate-600" data-testid={`ticket-lifecycle-dates-${query.id}`}>
+                  {query.created_at && (
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      Raised: <strong>{format(new Date(query.created_at), 'MMM d, yyyy h:mm a')}</strong>
+                    </span>
+                  )}
+                  {query.assigned_at && (
+                    <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                      Assigned: <strong>{format(new Date(query.assigned_at), 'MMM d, yyyy h:mm a')}</strong>
+                    </span>
+                  )}
+                  {(query.on_hold_at || query.hold_started_at || query.last_on_hold_at) && (
+                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800">
+                      On Hold: <strong>{format(new Date(query.on_hold_at || query.hold_started_at || query.last_on_hold_at), 'MMM d, yyyy h:mm a')}</strong>
+                    </span>
+                  )}
+                  {query.resolved_at && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                      Resolved: <strong>{format(new Date(query.resolved_at), 'MMM d, yyyy h:mm a')}</strong>
                     </span>
                   )}
                 </div>
@@ -2421,14 +2443,28 @@ const AdminSupportUnified = () => {
                 <div className="bg-white rounded-lg p-3 border border-slate-200 mt-3">
                   <p className="text-xs font-medium text-slate-500 mb-1">Original Message</p>
                   <p className="text-sm text-slate-700">{showReplyModal.message || showReplyModal.details || 'No details provided'}</p>
-                  <p className="text-xs text-slate-400 mt-2 flex items-center gap-3 flex-wrap">
-                    <span>Created {showReplyModal.created_at ? format(new Date(showReplyModal.created_at), 'MMM d, yyyy h:mm a') : ''}</span>
+                  <p className="text-xs text-slate-500 mt-2 flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      Raised: {showReplyModal.created_at ? format(new Date(showReplyModal.created_at), 'MMM d, yyyy h:mm a') : '—'}
+                    </span>
+                    {showReplyModal.assigned_at && (
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                        Assigned: {format(new Date(showReplyModal.assigned_at), 'MMM d, yyyy h:mm a')}
+                      </span>
+                    )}
+                    {(showReplyModal.on_hold_at || showReplyModal.hold_started_at || showReplyModal.last_on_hold_at) && (
+                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800">
+                        On Hold: {format(new Date(showReplyModal.on_hold_at || showReplyModal.hold_started_at || showReplyModal.last_on_hold_at), 'MMM d, yyyy h:mm a')}
+                      </span>
+                    )}
+                    {showReplyModal.resolved_at && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                        Resolved: {format(new Date(showReplyModal.resolved_at), 'MMM d, yyyy h:mm a')}
+                      </span>
+                    )}
                     {formatResolutionTime(showReplyModal) && (
                       <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                         <Clock className="w-3 h-3" /> Resolved in {formatResolutionTime(showReplyModal)}
-                        {showReplyModal.resolved_at && (
-                          <span className="text-slate-400 font-normal ml-1">({format(new Date(showReplyModal.resolved_at), 'MMM d, h:mm a')})</span>
-                        )}
                       </span>
                     )}
                   </p>

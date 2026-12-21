@@ -390,8 +390,8 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
     ]
     resolved = len(resolved_docs)
 
-    # Avg resolution time (hours) — measure from assigned_at (fallback created_at)
-    # to resolved_at (fallback updated_at), excluding time spent on_hold during assignment.
+    # Avg resolution time (hours) — exact time between when the query was assigned
+    # (`assigned_at`, falling back to `created_at` only if unassigned) and resolved (`resolved_at`).
     total_hrs = 0.0
     counted = 0
     for d in resolved_docs:
@@ -402,9 +402,7 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
         if not start_dt or not end_dt or end_dt < start_dt:
             continue
         elapsed_secs = (end_dt - start_dt).total_seconds()
-        held_secs = _held_secs_in_window(d, start_dt, end_dt)
-        active_secs = max(0.0, elapsed_secs - held_secs)
-        total_hrs += active_secs / 3600.0
+        total_hrs += max(0.0, elapsed_secs) / 3600.0
         counted += 1
     avg_resolution_hours = round(total_hrs / counted, 2) if counted else 0
 
@@ -1152,6 +1150,25 @@ async def _build_category_summaries(
     def _clip_details(items: list) -> tuple[list, int]:
         return items[:max_details], len(items)
 
+    def _fmt_ist_dt(ts) -> str:
+        dt = _parse_dt_utc(ts)
+        if not dt:
+            return ""
+        ist_dt = dt.astimezone(timezone(timedelta(hours=5, minutes=30)))
+        return ist_dt.strftime("%d %b, %I:%M %p").lstrip("0")
+
+    def _extract_hold_at(t: dict):
+        if t.get("hold_started_at"):
+            return t.get("hold_started_at")
+        if t.get("last_on_hold_at"):
+            return t.get("last_on_hold_at")
+        hist = t.get("activity_history") or []
+        for ev in reversed(hist):
+            if isinstance(ev, dict) and ev.get("type") == "status_change" and (ev.get("new_status") or "").lower() == "on_hold":
+                if ev.get("date"):
+                    return ev.get("date")
+        return None
+
     # Fetch category detail docs concurrently only for active categories
     async def _empty():
         return []
@@ -1265,11 +1282,19 @@ async def _build_category_summaries(
                         seen_tid.add(tid)
                         tag = "Completed" if in_comp else ("Overdue" if is_od else (t.get("status") or "pending").replace("_", " ").title())
                         due_s = f" · Due {str(t['due_date'])[:10]}" if t.get("due_date") else ""
+                        t_dates = []
+                        if t.get("created_at"):
+                            t_dates.append({"label": "Assigned", "value": _fmt_ist_dt(t.get("created_at"))})
+                        if t.get("due_date"):
+                            t_dates.append({"label": "Due", "value": str(t["due_date"])[:10]})
+                        if t.get("completed_at"):
+                            t_dates.append({"label": "Completed", "value": _fmt_ist_dt(t.get("completed_at"))})
                         items.append({
                             "title": f"{t.get('code') + ' · ' if t.get('code') else ''}{t.get('title') or 'Task'}",
                             "meta": f"{(t.get('priority') or 'medium').title()}{due_s}",
                             "tag": tag,
                             "tag_tone": "emerald" if tag == "Completed" else ("red" if tag == "Overdue" else "blue"),
+                            "dates": t_dates,
                         })
                 clipped, tot_d = _clip_details(items)
                 series.append({
@@ -1312,11 +1337,22 @@ async def _build_category_summaries(
                         seen_id.add(tid)
                         st = (t.get("status") or "open").replace("_", " ").title()
                         subj = (t.get("subject") or t.get("query_details") or t.get("message") or t.get("query") or "").strip()[:55]
+                        hold_ts = _extract_hold_at(t)
+                        sup_dates = []
+                        if t.get("created_at"):
+                            sup_dates.append({"label": "Raised", "value": _fmt_ist_dt(t.get("created_at"))})
+                        if t.get("assigned_at"):
+                            sup_dates.append({"label": "Assigned", "value": _fmt_ist_dt(t.get("assigned_at"))})
+                        if hold_ts:
+                            sup_dates.append({"label": "On Hold", "value": _fmt_ist_dt(hold_ts)})
+                        if t.get("resolved_at"):
+                            sup_dates.append({"label": "Resolved", "value": _fmt_ist_dt(t.get("resolved_at"))})
                         items.append({
                             "title": f"#{t.get('ticket_number') or '—'} · {t.get('name') or 'Support Ticket'}",
                             "meta": f"{(t.get('priority') or 'normal').title()}{' · ' + subj if subj else ''}",
                             "tag": st,
                             "tag_tone": "emerald" if st.lower() in ("resolved", "closed") else ("orange" if "hold" in st.lower() else "amber"),
+                            "dates": sup_dates,
                         })
                 clipped, tot_d = _clip_details(items)
                 pt["details"] = clipped
@@ -1960,6 +1996,9 @@ async def _timeseries_payload(
                 "priority": 1,
                 "assigned_at": 1,
                 "created_at": 1,
+                "hold_started_at": 1,
+                "last_on_hold_at": 1,
+                "activity_history": 1,
                 "resolved_at": 1,
                 "updated_at": 1,
                 "subject": 1,
@@ -1977,6 +2016,27 @@ async def _timeseries_payload(
             1 for t in all_user_tickets
             if (t.get("status") or "").lower() not in ("resolved", "closed", "on_hold")
         )
+        # Compute exact period Avg Resolution Time (assigned_at -> resolved_at) across resolved tickets in window
+        p_start = buckets[0]["start_iso"] if buckets else ""
+        p_end = buckets[-1]["end_iso"] if buckets else ""
+        period_res_hrs = []
+        for t in all_user_tickets:
+            if (t.get("status") or "").lower() not in ("resolved", "closed"):
+                continue
+            r_ts = t.get("resolved_at") or t.get("updated_at") or t.get("created_at")
+            if p_start and p_end and not _in_iso_window(r_ts, p_start, p_end):
+                continue
+            end_dt = _parse_dt_utc(t.get("resolved_at") or t.get("updated_at"))
+            a_dt = _parse_dt_utc(t.get("assigned_at"))
+            c_dt = _parse_dt_utc(t.get("created_at"))
+            start_dt = a_dt if (a_dt and end_dt and a_dt <= end_dt) else c_dt
+            if start_dt and end_dt and end_dt >= start_dt:
+                period_res_hrs.append((end_dt - start_dt).total_seconds() / 3600.0)
+        period_avg_res_hrs = round(sum(period_res_hrs) / len(period_res_hrs), 2) if period_res_hrs else 0.0
+        for k_obj in kpi_series:
+            if k_obj.get("id") == "support_avg_resolution_hours":
+                k_obj["display_value"] = period_avg_res_hrs
+                k_obj["avg"] = period_avg_res_hrs
         on_hold_raw = await db.support_tickets.find(
             {
                 "assigned_to": {"$in": assignee_values},
@@ -2011,7 +2071,9 @@ async def _timeseries_payload(
                 "priority": t.get("priority") or "normal",
                 "hold_reason": t.get("hold_reason") or "On Hold",
                 "hold_started_at": t.get("hold_started_at") or t.get("updated_at") or t.get("assigned_at") or "",
+                "raised_at": t.get("created_at") or "",
                 "assigned_at": t.get("assigned_at") or t.get("created_at") or "",
+                "resolved_at": t.get("resolved_at") or "",
                 "summary": (t.get("subject") or t.get("query_details") or t.get("message") or t.get("query") or "")[:160],
             }
             for t in on_hold_raw
@@ -2024,6 +2086,7 @@ async def _timeseries_payload(
             "all_time_resolved": all_time_resolved,
             "total_open": live_open_count,
             "overdue": cur_overdue,
+            "avg_resolution_hours": period_avg_res_hrs,
             "on_hold_count": len(on_hold_tickets),
             "on_hold_tickets": on_hold_tickets,
             "resolution_rate": sup_rate,

@@ -186,6 +186,28 @@ def build_support_list_pipeline(query: dict, limit: int, sort_spec: Optional[dic
         {"$match": query},
         {"$sort": sort_spec or {"created_at": -1}},
         {"$limit": limit},
+        {"$set": {
+            "on_hold_at": {
+                "$ifNull": [
+                    "$hold_started_at",
+                    {"$ifNull": [
+                        "$last_on_hold_at",
+                        {"$let": {
+                            "vars": {
+                                "holds": {
+                                    "$filter": {
+                                        "input": {"$ifNull": ["$activity_history", []]},
+                                        "as": "ev",
+                                        "cond": {"$eq": ["$$ev.new_status", "on_hold"]},
+                                    }
+                                }
+                            },
+                            "in": {"$arrayElemAt": [{"$reverseArray": "$$holds.date"}, 0]},
+                        }},
+                    ]},
+                ]
+            }
+        }},
         {"$project": {
             "_id": 0,
             "activity_history": 0,
@@ -546,6 +568,7 @@ async def update_support_query(query_id: str, data: dict, user: dict = Depends(g
 
         if new_status == "on_hold" and prev_status != "on_hold":
             update_data["hold_started_at"] = now_iso
+            update_data["last_on_hold_at"] = now_iso
             update_data["hold_reason"] = data.get("hold_reason") or existing.get("hold_reason") or "Other"
         elif prev_status == "on_hold" and new_status != "on_hold":
             try:
