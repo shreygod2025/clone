@@ -2543,8 +2543,10 @@ async def proxy_file(
         raise HTTPException(status_code=400, detail="URL is not from a trusted source")
 
     fetch_url = url
+    fetch_candidates: list = []
     fetch_headers: dict = {}
     cloudinary_priv_url = None  # set below for Cloudinary; used as primary fetch URL
+    signed_url = None
 
     # ── Cloudinary: generate signed URL so raw resources are accessible ──────
     if "cloudinary.com" in url:
@@ -2558,18 +2560,17 @@ async def proxy_file(
                 public_id_raw = m.group(2)
                 # Strip any Cloudinary transformation prefix (e.g. fl_attachment:...)
                 public_id = _re.sub(r'^[a-z_]+:[^/]+/', '', public_id_raw)
-                # PRIMARY: private_download_url — works even when the
-                # Cloudinary account has "Restricted media types" enabled
-                # for `raw` resources (the OLL account does — every direct
-                # delivery URL, signed or not, returns 401 without this).
-                try:
-                    cloudinary_priv_url = cl.utils.private_download_url(
-                        public_id, format="",  # public_id already carries the extension
-                        resource_type=resource_type, type="upload",
-                    )
-                except Exception as e:
-                    logging.warning(f"[Proxy] private_download_url failed ({e}); will try signed URL")
-                # SECONDARY: ordinary signed URL (kept as fallback)
+                # PRIMARY for raw files: private_download_url bypasses Cloudinary's
+                # Restricted Media Types 401 on `raw` uploads.
+                if resource_type == "raw":
+                    try:
+                        cloudinary_priv_url = cl.utils.private_download_url(
+                            public_id, format="",  # public_id already carries the extension
+                            resource_type=resource_type, type="upload",
+                        )
+                    except Exception as e:
+                        logging.warning(f"[Proxy] private_download_url failed ({e}); will try signed URL")
+                # Signed delivery URL (also works for `image` resources where private_download_url 404s)
                 signed_url, _ = cl.utils.cloudinary_url(
                     public_id,
                     resource_type=resource_type,
@@ -2577,7 +2578,6 @@ async def proxy_file(
                     secure=True,
                     type="upload",
                 )
-                fetch_url = cloudinary_priv_url or signed_url
         except Exception as e:
             logging.warning(f"[Proxy] Cloudinary sign failed ({e}), trying direct fetch")
             # Fall through with original URL
@@ -2588,20 +2588,31 @@ async def proxy_file(
         if vp_key:
             fetch_headers["X-API-Key"] = vp_key
 
+    for candidate in (cloudinary_priv_url, signed_url, url):
+        if candidate and candidate not in fetch_candidates:
+            fetch_candidates.append(candidate)
+
     # ── Fetch and stream ──────────────────────────────────────────────────────
     try:
+        resp = None
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            resp = await client.get(fetch_url, headers=fetch_headers)
+            for candidate in fetch_candidates:
+                resp = await client.get(candidate, headers=fetch_headers)
+                if resp.status_code in (200, 206):
+                    break
 
-        if resp.status_code not in (200, 206):
+        if resp is None or resp.status_code not in (200, 206):
+            code = resp.status_code if resp is not None else 502
             raise HTTPException(
-                status_code=resp.status_code,
-                detail=f"Remote file returned HTTP {resp.status_code}",
+                status_code=code,
+                detail=f"Remote file returned HTTP {code}",
             )
 
-        content_type = resp.headers.get("content-type", "application/octet-stream")
+        content_type = (resp.headers.get("content-type") or "application/octet-stream").split(";")[0].strip().lower()
         # Normalise: Cloudinary often returns application/octet-stream for raw
-        # uploads — but if the source URL ends in a known extension we override.
+        # uploads. Check exact URL extension first, then magic bytes, and only
+        # infer PDF from "invoice" in path if neither matched (never override
+        # .jpg/.png invoice images as application/pdf!).
         url_path = url.lower().split("?")[0]
         ext_map = {
             ".pdf": "application/pdf",
@@ -2609,14 +2620,19 @@ async def proxy_file(
             ".jpeg": "image/jpeg",
             ".png": "image/png",
             ".webp": "image/webp",
+            ".gif": "image/gif",
             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         }
+        matched_ext_ct = None
         for ext, ct in ext_map.items():
-            if url_path.endswith(ext) or ("invoice" in url_path and ext == ".pdf"):
-                content_type = ct
+            if url_path.endswith(ext):
+                matched_ext_ct = ct
                 break
-        if content_type in ("application/octet-stream", "binary/octet-stream", "application/x-download"):
+        if matched_ext_ct:
+            content_type = matched_ext_ct
+
+        if content_type in ("application/octet-stream", "binary/octet-stream", "application/x-download", ""):
             head = resp.content[:16]
             if head.startswith(b"%PDF"):
                 content_type = "application/pdf"
@@ -2626,17 +2642,17 @@ async def proxy_file(
                 content_type = "image/png"
             elif head[:4] == b"RIFF" and head[8:12] == b"WEBP":
                 content_type = "image/webp"
+            elif head[:4] == b"GIF8":
+                content_type = "image/gif"
+            elif "invoice" in url_path:
+                content_type = "application/pdf"
 
         disp_name = (
             filename
             or url.rstrip("/").split("/")[-1].split("?")[0]
             or "file"
         )
-        # If the URL is a PDF (e.g. an MOU) but the desired filename lacks the
-        # extension, append `.pdf` so the OS recognises the file after download.
-        if url_path.endswith(".pdf") and not disp_name.lower().endswith(".pdf"):
-            disp_name += ".pdf"
-        elif not disp_name.endswith(".pdf") and "pdf" in content_type:
+        if content_type == "application/pdf" and not disp_name.lower().endswith(".pdf"):
             disp_name += ".pdf"
 
         # Force `attachment` (browser downloads) when the caller passed a

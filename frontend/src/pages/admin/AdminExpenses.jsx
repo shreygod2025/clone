@@ -39,12 +39,37 @@ const normalizeVendorUrl = (url) => {
 // Route all vendor/Cloudinary file URLs through backend proxy (handles auth headers).
 // Browser-tab opens (window.open / <a href>) drop the Authorization header, so
 // we also append the JWT as a `token` query param — the backend accepts either.
+// Omit `filename` when viewing inline so /proxy/file serves Content-Disposition: inline.
+const isViewableFileUrl = (url) => Boolean(
+  url && url !== 'null' && (url.startsWith('http') || url.startsWith('data:') || url.startsWith('/'))
+);
+
 const proxyFileUrl = (url, filename = '') => {
   if (!url) return url;
+  if (url.startsWith('data:') || url.startsWith('blob:')) return url;
   const normalized = normalizeVendorUrl(url);
   const jwtToken = (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
   const tokenParam = jwtToken ? `&token=${encodeURIComponent(jwtToken)}` : '';
-  return `${API}/proxy/file?url=${encodeURIComponent(normalized)}&filename=${encodeURIComponent(filename)}${tokenParam}`;
+  const fnParam = filename ? `&filename=${encodeURIComponent(filename)}` : '';
+  return `${API}/proxy/file?url=${encodeURIComponent(normalized)}${fnParam}${tokenParam}`;
+};
+
+const openExpenseFile = (e, url) => {
+  if (!url || !url.startsWith('data:')) return; // let normal <a href={proxyFileUrl(url)} target="_blank"> handle HTTP URLs
+  e.preventDefault();
+  try {
+    const [meta, base64] = url.split(',', 2);
+    const mimeMatch = (meta || '').match(/data:([^;]+)/i);
+    const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+    const binary = atob(base64 || '');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  } catch {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
 };
 
 const normHeaderKey = (raw) => String(raw ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -1344,9 +1369,10 @@ const AdminExpenses = () => {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-center gap-1 flex-wrap">
-                      {expense.po_pdf_url && expense.po_pdf_url !== 'null' && expense.po_pdf_url.startsWith('http') && (
+                      {isViewableFileUrl(expense.po_pdf_url) && (
                         <a
-                          href={proxyFileUrl(expense.po_pdf_url, `PO-${expense.po_number || expense.id}.pdf`)}
+                          href={proxyFileUrl(expense.po_pdf_url)}
+                          onClick={(e) => openExpenseFile(e, expense.po_pdf_url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs px-2 py-1 bg-blue-50 text-blue-600 rounded hover:bg-blue-100"
@@ -1355,9 +1381,10 @@ const AdminExpenses = () => {
                           PO
                         </a>
                       )}
-                      {expense.invoice_file_url && expense.invoice_file_url !== 'null' && expense.invoice_file_url.startsWith('http') && (
+                      {isViewableFileUrl(expense.invoice_file_url) && (
                         <a
-                          href={proxyFileUrl(expense.invoice_file_url, `Invoice-${expense.po_number || expense.id}.pdf`)}
+                          href={proxyFileUrl(expense.invoice_file_url)}
+                          onClick={(e) => openExpenseFile(e, expense.invoice_file_url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs px-2 py-1 bg-green-50 text-green-600 rounded hover:bg-green-100"
@@ -1366,9 +1393,10 @@ const AdminExpenses = () => {
                           INV
                         </a>
                       )}
-                      {expense.logistics_bill_url && expense.logistics_bill_url !== 'null' && expense.logistics_bill_url.startsWith('http') && (
+                      {isViewableFileUrl(expense.logistics_bill_url) && (
                         <a
-                          href={proxyFileUrl(expense.logistics_bill_url, `Logistics-${expense.po_number || expense.id}.pdf`)}
+                          href={proxyFileUrl(expense.logistics_bill_url)}
+                          onClick={(e) => openExpenseFile(e, expense.logistics_bill_url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs px-2 py-1 bg-amber-50 text-amber-600 rounded hover:bg-amber-100"
@@ -1377,9 +1405,10 @@ const AdminExpenses = () => {
                           LB
                         </a>
                       )}
-                      {expense.delivery_proof_url && expense.delivery_proof_url !== 'null' && expense.delivery_proof_url.startsWith('http') && (
+                      {isViewableFileUrl(expense.delivery_proof_url) && (
                         <a
-                          href={proxyFileUrl(expense.delivery_proof_url, `DeliveryProof-${expense.po_number || expense.id}.pdf`)}
+                          href={proxyFileUrl(expense.delivery_proof_url)}
+                          onClick={(e) => openExpenseFile(e, expense.delivery_proof_url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs px-2 py-1 bg-purple-50 text-purple-600 rounded hover:bg-purple-100"
@@ -1388,10 +1417,10 @@ const AdminExpenses = () => {
                           DP
                         </a>
                       )}
-                      {(!expense.po_pdf_url || !expense.po_pdf_url.startsWith('http')) && 
-                       (!expense.invoice_file_url || !expense.invoice_file_url.startsWith('http')) && 
-                       (!expense.logistics_bill_url || !expense.logistics_bill_url.startsWith('http')) && 
-                       (!expense.delivery_proof_url || !expense.delivery_proof_url.startsWith('http')) && (
+                      {!isViewableFileUrl(expense.po_pdf_url) && 
+                       !isViewableFileUrl(expense.invoice_file_url) && 
+                       !isViewableFileUrl(expense.logistics_bill_url) && 
+                       !isViewableFileUrl(expense.delivery_proof_url) && (
                         <span className="text-xs text-slate-400">-</span>
                       )}
                     </div>
@@ -1947,8 +1976,8 @@ const AdminExpenses = () => {
                   {expenseForm.invoice_file_url ? (
                     <div className="flex items-center gap-2 p-2 bg-green-50 border border-green-200 rounded-lg">
                       <Paperclip className="w-4 h-4 text-green-600 flex-shrink-0" />
-                      <a href={expenseForm.invoice_file_url} target="_blank" rel="noopener noreferrer"
-                         className="text-sm text-green-700 hover:underline truncate flex-1">
+                      <a href={proxyFileUrl(expenseForm.invoice_file_url)} onClick={(e) => openExpenseFile(e, expenseForm.invoice_file_url)} target="_blank" rel="noopener noreferrer"
+                         className="text-sm text-green-700 hover:underline truncate flex-1" data-testid="edit-view-invoice-link">
                         View Invoice
                       </a>
                       <button
