@@ -188,7 +188,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
     }
   };
 
-  // Sync mode with initialMode on open
+  // Sync mode with initialMode on open, and reset transient edit state on close
   useEffect(() => {
     if (open) {
       const targetMode = initialMode === 'edit' ? 'edit' : 'create';
@@ -205,6 +205,11 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         handleCancelEdit();
         fetchNextInvoiceNumber();
       }
+    } else {
+      setEditingInvoice(null);
+      setSearchInvoiceNo('');
+      setLookupError('');
+      setEditStep(1);
     }
   }, [open, initialMode]);
 
@@ -378,7 +383,12 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
       } else if (!targetInvoiceNo) {
         targetInvoiceNo = nextSuggestedNumber || incrementInvoiceNumber('');
       }
-      if (targetInvoiceNo.length > MAX_INVOICE_NO_LEN) {
+      const isUnchangedExistingInvNo = (
+        genMode === 'update'
+        && !!editingInvoice?.invoice_no
+        && targetInvoiceNo.toLowerCase() === editingInvoice.invoice_no.trim().toLowerCase()
+      );
+      if (!isUnchangedExistingInvNo && targetInvoiceNo.length > MAX_INVOICE_NO_LEN) {
         toast.error(`Invoice number cannot exceed ${MAX_INVOICE_NO_LEN} characters (${targetInvoiceNo.length}/16). Please shorten it.`);
         setGenerating(false);
         return;
@@ -427,6 +437,7 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         {
           skipDownload: false,
           invoiceNo: targetInvoiceNo,
+          preserveInvoiceNo: isUnchangedExistingInvNo,
           customLineItems: valid.map(r => ({
             desc: r.desc,
             qty: Number(r.qty),
@@ -695,30 +706,61 @@ export default function CustomInvoiceModal({ open, onClose, currentUser, initial
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
-            <div className="flex items-center justify-between gap-1">
-              <label className="text-xs font-semibold text-slate-700">Invoice Number *</label>
-              <div className="flex items-center gap-1">
-                <span className={`text-[10px] font-mono font-semibold ${(form.invoice_no || '').length > MAX_INVOICE_NO_LEN ? 'text-rose-600' : 'text-slate-400'}`}>
-                  {(form.invoice_no || '').length}/{MAX_INVOICE_NO_LEN}
-                </span>
-                {form.invoice_no && (
-                  <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-mono font-bold">
-                    {form.invoice_no === nextSuggestedNumber ? 'Auto-sequential' : 'Custom'}
-                  </span>
-                )}
-              </div>
-            </div>
-            <Input
-              maxLength={MAX_INVOICE_NO_LEN}
-              placeholder="e.g. OLL26/CUST-0001"
-              value={form.invoice_no || ''}
-              onChange={(e) => setForm(prev => ({ ...prev, invoice_no: e.target.value.slice(0, MAX_INVOICE_NO_LEN) }))}
-              className="mt-1 font-mono text-xs font-bold bg-slate-50/50"
-              data-testid="custom-invoice-number-input"
-            />
-            {(form.invoice_no || '').length > MAX_INVOICE_NO_LEN && (
-              <p className="text-[10px] text-rose-600 mt-0.5">Must not exceed 16 characters.</p>
-            )}
+            {(() => {
+              const invNo = form.invoice_no || '';
+              const isUnchangedLegacy = (
+                mode === 'edit'
+                && !!editingInvoice?.invoice_no
+                && invNo.trim().toLowerCase() === editingInvoice.invoice_no.trim().toLowerCase()
+              );
+              const over16 = invNo.length > MAX_INVOICE_NO_LEN;
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-slate-700">Invoice Number *</label>
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[10px] font-mono font-semibold ${over16 ? (isUnchangedLegacy ? 'text-amber-600' : 'text-rose-600') : 'text-slate-400'}`}>
+                        {invNo.length}/{MAX_INVOICE_NO_LEN}
+                      </span>
+                      {invNo && (
+                        <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-mono font-bold">
+                          {invNo === nextSuggestedNumber ? 'Auto-sequential' : 'Custom'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <Input
+                    maxLength={over16 ? undefined : MAX_INVOICE_NO_LEN}
+                    placeholder="e.g. OLL26/CUST-0001"
+                    value={invNo}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setForm(prev => ({
+                        ...prev,
+                        invoice_no: over16 ? nextVal.slice(0, Math.max(invNo.length, MAX_INVOICE_NO_LEN)) : nextVal.slice(0, MAX_INVOICE_NO_LEN),
+                      }));
+                    }}
+                    className="mt-1 font-mono text-xs font-bold bg-slate-50/50"
+                    data-testid="custom-invoice-number-input"
+                  />
+                  {over16 && (
+                    <div className="flex items-center justify-between gap-1 mt-0.5">
+                      <p className={`text-[10px] ${isUnchangedLegacy ? 'text-amber-700' : 'text-rose-600'}`}>
+                        {isUnchangedLegacy ? 'Legacy >16 chars (allowed as-is)' : 'New/edited number max 16 chars.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setForm(prev => ({ ...prev, invoice_no: fitInvoiceNumber16(prev.invoice_no) }))}
+                        className="text-[10px] font-semibold text-indigo-700 hover:underline shrink-0"
+                        data-testid="custom-invoice-compact-btn"
+                      >
+                        Shorten to 16
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-700">Invoice Date *</label>

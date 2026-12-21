@@ -525,17 +525,19 @@ async def update_custom_invoice(
     if not isinstance(line_items, list) or not line_items:
         raise HTTPException(status_code=400, detail="At least one line item is required")
 
-    invoice_no = (payload.get("invoice_no") or existing.get("invoice_no") or "").strip()
+    existing_inv_no = (existing.get("invoice_no") or "").strip()
+    invoice_no = (payload.get("invoice_no") or existing_inv_no or "").strip()
     if not invoice_no:
-        invoice_no = existing.get("invoice_no")
-    if len(invoice_no or "") > MAX_INVOICE_NO_LEN:
+        invoice_no = existing_inv_no
+    is_unchanged_inv_no = bool(existing_inv_no) and invoice_no.lower() == existing_inv_no.lower()
+    if not is_unchanged_inv_no and len(invoice_no or "") > MAX_INVOICE_NO_LEN:
         raise HTTPException(
             status_code=400,
             detail=f"Invoice number cannot exceed {MAX_INVOICE_NO_LEN} characters (entered {len(invoice_no)}).",
         )
 
     # If invoice_no changed, check for conflict with another invoice
-    if invoice_no.lower() != (existing.get("invoice_no") or "").lower():
+    if not is_unchanged_inv_no:
         conflict = await db.custom_invoices.find_one({
             "invoice_no": {"$regex": f"^{re.escape(invoice_no)}$", "$options": "i"},
             "id": {"$ne": invoice_id}

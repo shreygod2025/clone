@@ -195,6 +195,7 @@ function calculateGST(amount, gstType, schoolState) {
 export async function generateInvoicePDF(payment, schoolData, {
   skipDownload = false,
   invoiceNo: optionsInvoiceNo = '',
+  preserveInvoiceNo = false,
   nameOverride = '',
   customLineItems = null,
   billTo = null,         // { name, address, gstin, state } — full override of Bill To
@@ -278,7 +279,7 @@ export async function generateInvoicePDF(payment, schoolData, {
 
   // ─── Invoice Details ───
   const rawInvNo = String(optionsInvoiceNo || payment?.invoice_no || payment?.generated_invoice_no || generateInvoiceNumber(payment)).trim();
-  const invoiceNo = fitInvoiceNumber16(rawInvNo);
+  const invoiceNo = preserveInvoiceNo ? rawInvNo : fitInvoiceNumber16(rawInvNo);
   // Prefer the actual invoice date from the record (custom invoices store it
   // as `invoice_date`; legacy records may use `date` / `payment_date` / `created_at`).
   // Falling back to `new Date()` caused every download to show today's date.
