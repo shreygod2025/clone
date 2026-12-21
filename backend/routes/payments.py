@@ -30,6 +30,7 @@ except ImportError:
     OrderMeta = None
 
 from .shared import db, get_current_user
+from auth_utils import get_portal_phone, assert_portal_owns_phone
 
 # Scheduler + Cashfree payment sync config
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -593,8 +594,9 @@ async def get_student_payment_info(student_id: str):
     }
 
 @router.get("/payments/by-phone/{phone}")
-async def get_payment_info_by_phone(phone: str):
-    """Get payment info for a student by phone (for logged-in student dashboard)"""
+async def get_payment_info_by_phone(phone: str, token_phone: str = Depends(get_portal_phone)):
+    """Get payment info for a student by phone (requires phone-scoped portal token)"""
+    assert_portal_owns_phone(token_phone, phone)
     # Find student by phone - prioritize students with pending payments
     student = await db.student_inquiries.find_one(
         {"phone": phone, "pending_payment": {"$ne": None}}, 

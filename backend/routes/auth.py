@@ -2,7 +2,7 @@
 Authentication routes for OLL Platform.
 Handles admin login, registration, OTP authentication for students/educators.
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 from datetime import datetime, timezone, timedelta
@@ -11,6 +11,7 @@ import bcrypt
 import random
 import os
 import re
+import time
 import logging
 import asyncio
 import resend
@@ -269,21 +270,79 @@ async def register_admin(data: AdminCreate):
         detail="Admin self-registration is disabled. Please contact your administrator.",
     )
 
+LOGIN_RATE_WINDOW_SEC = 15 * 60
+LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 5
+LOGIN_MAX_ATTEMPTS_PER_IP = 15
+FORGOT_PW_MAX_PER_WINDOW = 5
+
+
+def _client_ip(request: Optional[Request]) -> str:
+    if not request:
+        return "unknown"
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri
+    return request.client.host if request.client else "unknown"
+
+
+async def _check_rate_limit(key: str, max_attempts: int, window_sec: int) -> None:
+    now = time.time()
+    cutoff = now - window_sec
+    doc = await db.auth_rate_limits.find_one({"key": key}, {"_id": 0, "attempts": 1})
+    recent = [ts for ts in (doc.get("attempts") or []) if isinstance(ts, (int, float)) and ts > cutoff] if doc else []
+    if len(recent) >= max_attempts:
+        retry_after = max(1, int(recent[0] + window_sec - now))
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many attempts. Please try again in {max(1, (retry_after + 59) // 60)} minute(s).",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+async def _record_rate_limit_hit(key: str, window_sec: int) -> None:
+    now = time.time()
+    cutoff = now - window_sec
+    doc = await db.auth_rate_limits.find_one({"key": key}, {"_id": 0, "attempts": 1})
+    recent = [ts for ts in (doc.get("attempts") or []) if isinstance(ts, (int, float)) and ts > cutoff] if doc else []
+    recent.append(now)
+    await db.auth_rate_limits.update_one(
+        {"key": key},
+        {"$set": {"key": key, "attempts": recent, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+
+
+async def _clear_rate_limit(key: str) -> None:
+    await db.auth_rate_limits.delete_one({"key": key})
+
+
 @router.post("/login", response_model=TokenResponse)
-async def login_admin(data: AdminLogin):
+async def login_admin(data: AdminLogin, request: Request):
     # 🔒 Login is restricted to the `team_users` collection (= Users & Roles UI)
     # and `center_users`. The legacy `admins` collection is NO LONGER consulted —
     # this ensures only admins provisioned via the Users & Roles page can log in.
     # (Audit 2026-07-28 · issue: unauthorised admin accounts were self-registered
     # via the previously-open /register endpoint.)
+    ip = _client_ip(request)
+    email_norm = (data.email or "").strip().lower()
+    acct_key = f"login:acct:{ip}:{email_norm}"
+    ip_key = f"login:ip:{ip}"
+    await _check_rate_limit(acct_key, LOGIN_MAX_ATTEMPTS_PER_ACCOUNT, LOGIN_RATE_WINDOW_SEC)
+    await _check_rate_limit(ip_key, LOGIN_MAX_ATTEMPTS_PER_IP, LOGIN_RATE_WINDOW_SEC)
 
     # Check team_users collection (canonical source of admin/team login accounts)
     team_user = await db.team_users.find_one({"email": data.email})
     if team_user:
         if is_team_user_deactivated(team_user):
+            await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+            await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
             raise HTTPException(status_code=401, detail="User account is disabled")
 
         if bcrypt.checkpw(data.password.encode('utf-8'), team_user.get("password_hash", "").encode('utf-8')):
+            await _clear_rate_limit(acct_key)
             # Preserve actual role (super_admin / admin / team_member / manager …)
             actual_role = team_user.get("role") or "team_member"
             if actual_role == "past_member":
@@ -331,8 +390,11 @@ async def login_admin(data: AdminLogin):
     fs_center = await db.future_skills_centers.find_one({"owner_email": (data.email or "").lower()})
     if fs_center and fs_center.get("owner_password_hash"):
         if not fs_center.get("is_active", True):
+            await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+            await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
             raise HTTPException(status_code=401, detail="Centre is disabled")
         if bcrypt.checkpw(data.password.encode('utf-8'), fs_center["owner_password_hash"].encode('utf-8')):
+            await _clear_rate_limit(acct_key)
             token = create_access_token({
                 "sub": data.email,
                 "role": "fs_center_owner",
@@ -354,9 +416,12 @@ async def login_admin(data: AdminLogin):
     center_user = await db.center_users.find_one({"email": data.email})
     if center_user:
         if not center_user.get("is_active", True):
+            await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+            await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
             raise HTTPException(status_code=401, detail="User account is disabled")
         
         if bcrypt.checkpw(data.password.encode('utf-8'), center_user.get("hashed_password", "").encode('utf-8')):
+            await _clear_rate_limit(acct_key)
             token = create_access_token({
                 "sub": data.email, 
                 "role": "center_user", 
@@ -374,6 +439,8 @@ async def login_admin(data: AdminLogin):
             )
             return TokenResponse(access_token=token, user=user)
     
+    await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+    await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
     raise HTTPException(status_code=401, detail="Invalid credentials")
 
 @router.get("/me")
@@ -489,12 +556,25 @@ async def verify_otp(data: OTPVerify):
 # ========================
 
 @router.post("/forgot-password")
-async def forgot_password(data: ForgotPasswordRequest):
+async def forgot_password(data: ForgotPasswordRequest, request: Request):
     """
     Request 6-digit OTP sent to registered email for password reset.
-    Searches across team_users, future_skills_centers, and center_users.
+    Returns a uniform generic response regardless of whether the account exists
+    to prevent email enumeration (FT-05).
     """
     email = data.email.strip().lower()
+    ip = _client_ip(request)
+    fp_acct_key = f"forgot:acct:{ip}:{email}"
+    fp_ip_key = f"forgot:ip:{ip}"
+    await _check_rate_limit(fp_acct_key, FORGOT_PW_MAX_PER_WINDOW, LOGIN_RATE_WINDOW_SEC)
+    await _check_rate_limit(fp_ip_key, LOGIN_MAX_ATTEMPTS_PER_IP, LOGIN_RATE_WINDOW_SEC)
+    await _record_rate_limit_hit(fp_acct_key, LOGIN_RATE_WINDOW_SEC)
+    await _record_rate_limit_hit(fp_ip_key, LOGIN_RATE_WINDOW_SEC)
+
+    generic_response = {
+        "ok": True,
+        "message": "If an account exists with this email address, a 6-digit verification code has been sent.",
+    }
 
     user_doc = None
     collection_name = None
@@ -523,14 +603,8 @@ async def forgot_password(data: ForgotPasswordRequest):
             collection_name = "center_users"
             name = cu.get("name") or "User"
 
-    if not user_doc:
-        raise HTTPException(
-            status_code=404,
-            detail="No account found with this email address. Please check your email or contact your administrator."
-        )
-
-    if not user_doc.get("is_active", True):
-        raise HTTPException(status_code=403, detail="This account has been disabled. Please contact your administrator.")
+    if not user_doc or not user_doc.get("is_active", True):
+        return generic_response
 
     otp = f"{random.randint(100000, 999999):06d}"
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
@@ -551,14 +625,8 @@ async def forgot_password(data: ForgotPasswordRequest):
         upsert=True
     )
 
-    email_result = await send_password_reset_email(email, name, otp)
-
-    return {
-        "ok": True,
-        "message": f"A 6-digit OTP verification code has been sent to {email}.",
-        "email": email,
-        "sender": email_result.get("sender") or "OLL Support <welcome@oll.co>",
-    }
+    await send_password_reset_email(email, name, otp)
+    return generic_response
 
 
 @router.post("/verify-reset-otp")

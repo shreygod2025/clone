@@ -194,6 +194,13 @@ def require_admin():
     return require_role("admin", "super_admin")
 
 
+async def require_admin_user(user: dict = Depends(get_current_user)) -> dict:
+    """FastAPI dependency requiring full admin access (admin/super_admin or grants_full_access role)."""
+    if not has_full_admin_access(user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
 # ── RBAC & Data Isolation Helpers ─────────────────────────────────────────────
 
 def has_full_admin_access(user: dict) -> bool:

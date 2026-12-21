@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import uuid
 from datetime import datetime, timezone, date
 from typing import Dict, List, Optional, Any
@@ -32,8 +33,11 @@ from calendar import monthrange
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Header, Query
+from fastapi.security import APIKeyHeader
 
 from .shared import db, get_current_user
+
+_cron_header_scheme = APIKeyHeader(name="X-Cron-Secret", auto_error=False)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -354,7 +358,7 @@ async def import_educator_salaries(
 # Cron trigger (7th of every month, materializes the previous month)
 # ─────────────────────────────────────────────────────────────
 @router.post("/cron/educator-salary-materialize")
-async def cron_materialize_prev_month(x_cron_secret: Optional[str] = Header(None)):
+async def cron_materialize_prev_month(x_cron_secret: Optional[str] = Depends(_cron_header_scheme)):
     """Called by Emergent cron on the 7th of every month at ~04:00 IST.
 
     Runs `_materialize` for JUST the previous month so the ledger picks up
@@ -362,9 +366,9 @@ async def cron_materialize_prev_month(x_cron_secret: Optional[str] = Header(None
     idempotent — re-running is safe.
     """
     import os
-    expected = os.environ.get("WEBHOOK_CRON_SECRET") or ""
-    if expected and x_cron_secret != expected:
-        raise HTTPException(status_code=403, detail="Bad cron secret")
+    expected = (os.environ.get("WEBHOOK_CRON_SECRET") or "").strip()
+    if not expected or not secrets.compare_digest((x_cron_secret or "").strip(), expected):
+        raise HTTPException(status_code=403, detail="Unauthorized cron trigger")
 
     now = datetime.now(timezone.utc)
     year, month = now.year, now.month - 1

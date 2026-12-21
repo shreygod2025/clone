@@ -129,7 +129,16 @@ if not SECRET_KEY:
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 
-app = FastAPI(title="OLL Platform API")
+_enable_api_docs = (
+    os.environ.get("ENABLE_API_DOCS", "").strip().lower() == "true"
+    or os.environ.get("ENVIRONMENT", "").strip().lower() in ("dev", "development", "local")
+)
+app = FastAPI(
+    title="OLL Platform API",
+    docs_url="/docs" if _enable_api_docs else None,
+    redoc_url="/redoc" if _enable_api_docs else None,
+    openapi_url="/openapi.json" if _enable_api_docs else None,
+)
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -4289,12 +4298,20 @@ _static_dir = _os.path.join(_os.path.dirname(__file__), "static")
 _os.makedirs(_static_dir, exist_ok=True)
 app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
-# CORS: allow all origins with credentials enabled via allow_origin_regex
-_cors_origins_raw = os.environ.get('CORS_ORIGINS', '*').strip().strip('"\'')
+# CORS: strict origin allowlist with credentials enabled (no wildcard/regex reflection)
+_DEFAULT_ALLOWED_ORIGINS = [
+    "https://oll.co",
+    "https://clone-lake.vercel.app",
+]
+_cors_origins_raw = os.environ.get('CORS_ORIGINS', '').strip().strip('"\'')
 if _cors_origins_raw and _cors_origins_raw != '*':
-    _allow_origins = [o.strip() for o in _cors_origins_raw.split(',') if o.strip()]
+    _allow_origins = [
+        o.strip().rstrip('/')
+        for o in _cors_origins_raw.split(',')
+        if o.strip() and o.strip() != '*'
+    ] or _DEFAULT_ALLOWED_ORIGINS
 else:
-    _allow_origins = []
+    _allow_origins = _DEFAULT_ALLOWED_ORIGINS
 
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)
@@ -4303,7 +4320,6 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_allow_origins,
-    allow_origin_regex=r'.*',  # Always match all origins (localhost, vercel previews, production domains)
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],

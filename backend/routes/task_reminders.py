@@ -18,14 +18,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import secrets
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 
 import resend
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.security import APIKeyHeader
 
 from database import db
 from routes.admin_keys import get_resend_api_key
+from routes.shared import get_current_user, require_admin_user
+
+_cron_header_scheme = APIKeyHeader(name="X-Cron-Secret", auto_error=False)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -196,9 +201,9 @@ def _digest_body_html(name: str, tasks: List[dict]) -> str:
 # ────────────────────────────────────────────────────────────
 
 def _check_cron_secret(x_cron_secret: Optional[str]):
-    expected = os.environ.get("WEBHOOK_CRON_SECRET") or ""
-    if expected and x_cron_secret != expected:
-        raise HTTPException(status_code=403, detail="Bad cron secret")
+    expected = (os.environ.get("WEBHOOK_CRON_SECRET") or "").strip()
+    if not expected or not secrets.compare_digest((x_cron_secret or "").strip(), expected):
+        raise HTTPException(status_code=403, detail="Unauthorized cron trigger")
 
 
 async def _tasks_due_for_reminder(window_hours: int, already_sent_field: str, prereq_field: Optional[str] = None) -> list[dict]:
@@ -253,7 +258,7 @@ async def _send_reminder_batch(tasks: list[dict], stage: str) -> dict:
 
 
 @router.post("/cron/task-reminder-6h")
-async def cron_task_reminder_6h(x_cron_secret: Optional[str] = Header(None)):
+async def cron_task_reminder_6h(x_cron_secret: Optional[str] = Depends(_cron_header_scheme)):
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     _check_cron_secret(x_cron_secret)
 
@@ -270,7 +275,7 @@ async def cron_task_reminder_6h(x_cron_secret: Optional[str] = Header(None)):
 
 
 @router.post("/cron/task-reminder-24h")
-async def cron_task_reminder_24h(x_cron_secret: Optional[str] = Header(None)):
+async def cron_task_reminder_24h(x_cron_secret: Optional[str] = Depends(_cron_header_scheme)):
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     _check_cron_secret(x_cron_secret)
 
@@ -287,7 +292,7 @@ async def cron_task_reminder_24h(x_cron_secret: Optional[str] = Header(None)):
 
 
 @router.post("/cron/task-daily-digest")
-async def cron_task_daily_digest(x_cron_secret: Optional[str] = Header(None)):
+async def cron_task_daily_digest(x_cron_secret: Optional[str] = Depends(_cron_header_scheme)):
     """9 AM IST digest: group open tasks by assignee and email each one a
     personalised snapshot."""
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
@@ -335,7 +340,7 @@ async def cron_task_daily_digest(x_cron_secret: Optional[str] = Header(None)):
 # ────────────────────────────────────────────────────────────
 
 @router.post("/admin/tasks/run-reminders-now")
-async def admin_run_reminders_now(stage: str = "6h"):
+async def admin_run_reminders_now(stage: str = "6h", user: dict = Depends(require_admin_user)):
     """Fires the chosen reminder pass synchronously so an admin can test
     the whole pipeline (template, Resend delivery, Mongo flag) from the
     UI without waiting for cron. `stage` ∈ {`6h`, `24h`, `digest`}."""
@@ -348,9 +353,6 @@ async def admin_run_reminders_now(stage: str = "6h"):
 # ────────────────────────────────────────────────────────────
 # Admin: send a one-off reminder for a specific task from the UI
 # ────────────────────────────────────────────────────────────
-
-from fastapi import Depends
-from routes.shared import get_current_user
 
 
 @router.post("/admin/tasks/{task_id}/send-reminder")

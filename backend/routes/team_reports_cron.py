@@ -20,7 +20,10 @@ from io import BytesIO
 from typing import Optional, List, Dict, Any
 
 import resend
-from fastapi import APIRouter, Header, HTTPException, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, BackgroundTasks
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+_cron_bearer = HTTPBearer(auto_error=False)
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -622,9 +625,10 @@ async def _run_weekly_pipeline() -> Dict[str, Any]:
 async def weekly_team_report(
     request: Request,
     background_tasks: BackgroundTasks,
-    authorization: Optional[str] = Header(None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_cron_bearer),
     x_webhook_id: Optional[str] = Header(None),
 ):
+    authorization = f"Bearer {credentials.credentials}" if credentials else None
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     if not _auth_ok(authorization):
         raise HTTPException(status_code=401, detail="Unauthorized")

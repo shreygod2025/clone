@@ -19,7 +19,15 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Q
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
-from .shared import UPLOAD_DIR, db, get_current_user, get_next_ticket_number, is_school_admin_or_manager
+from .shared import (
+    UPLOAD_DIR,
+    db,
+    get_current_user,
+    get_next_ticket_number,
+    has_full_admin_access,
+    has_permission,
+    is_school_admin_or_manager,
+)
 import jwt
 from .notifications import send_whatsapp_notification
 
@@ -971,8 +979,18 @@ async def get_cities(search: Optional[str] = None, active_only: bool = False):
     return cities
 
 
+def _require_cities_centers_admin(user: dict = Depends(get_current_user)) -> dict:
+    if not (
+        has_full_admin_access(user)
+        or has_permission(user, "settings")
+        or has_permission(user, "centers")
+    ):
+        raise HTTPException(status_code=403, detail="Admin or Settings access required")
+    return user
+
+
 @router.post("/cities/seed-india")
-async def seed_india_cities(user: dict = Depends(get_current_user)):
+async def seed_india_cities(user: dict = Depends(_require_cities_centers_admin)):
     """Seed the DB with all India cities and states. Skips cities already present (by name)."""
     INDIA_CITIES = [
         # Andhra Pradesh
@@ -1165,13 +1183,13 @@ async def seed_india_cities(user: dict = Depends(get_current_user)):
 
 
 @router.post("/cities", response_model=City)
-async def create_city(city: CityCreate):
+async def create_city(city: CityCreate, user: dict = Depends(_require_cities_centers_admin)):
     city_data = City(**city.model_dump())
     await db.cities.insert_one(city_data.model_dump())
     return city_data
 
 @router.patch("/cities/{city_id}", response_model=City)
-async def update_city(city_id: str, city_update: CityUpdate):
+async def update_city(city_id: str, city_update: CityUpdate, user: dict = Depends(_require_cities_centers_admin)):
     update_data = {k: v for k, v in city_update.model_dump().items() if v is not None}
     if update_data:
         await db.cities.update_one({"id": city_id}, {"$set": update_data})
@@ -1181,14 +1199,14 @@ async def update_city(city_id: str, city_update: CityUpdate):
     return city
 
 @router.delete("/cities/{city_id}")
-async def delete_city(city_id: str):
+async def delete_city(city_id: str, user: dict = Depends(_require_cities_centers_admin)):
     result = await db.cities.delete_one({"id": city_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="City not found")
     return {"message": "City deleted"}
 
 @router.post("/cities/reorder")
-async def reorder_cities(city_orders: List[dict]):
+async def reorder_cities(city_orders: List[dict], user: dict = Depends(_require_cities_centers_admin)):
     for item in city_orders:
         await db.cities.update_one({"id": item["id"]}, {"$set": {"order": item["order"]}})
     return {"message": "Cities reordered"}
@@ -1208,7 +1226,7 @@ async def get_centers_by_city(city: str):
     return centers
 
 @router.post("/centers", response_model=Center)
-async def create_center(center: CenterCreate):
+async def create_center(center: CenterCreate, user: dict = Depends(_require_cities_centers_admin)):
     center_data = Center(**center.model_dump())
     await db.centers.insert_one(center_data.model_dump())
     # Update city to mark it has a center
@@ -1216,7 +1234,7 @@ async def create_center(center: CenterCreate):
     return center_data
 
 @router.patch("/centers/{center_id}", response_model=Center)
-async def update_center(center_id: str, center_update: CenterUpdate):
+async def update_center(center_id: str, center_update: CenterUpdate, user: dict = Depends(_require_cities_centers_admin)):
     update_data = {k: v for k, v in center_update.model_dump().items() if v is not None}
     if update_data:
         await db.centers.update_one({"id": center_id}, {"$set": update_data})
@@ -1226,7 +1244,7 @@ async def update_center(center_id: str, center_update: CenterUpdate):
     return center
 
 @router.delete("/centers/{center_id}")
-async def delete_center(center_id: str):
+async def delete_center(center_id: str, user: dict = Depends(_require_cities_centers_admin)):
     center = await db.centers.find_one({"id": center_id}, {"_id": 0})
     if not center:
         raise HTTPException(status_code=404, detail="Center not found")

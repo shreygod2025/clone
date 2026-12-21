@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import jwt as pyjwt
@@ -40,7 +40,14 @@ import resend
 
 from database import db
 from routes.faq_settings import read_settings
-from routes.shared import SENDER_EMAIL, ensure_resend_api_key, get_next_ticket_number
+from routes.shared import (
+    SENDER_EMAIL,
+    ensure_resend_api_key,
+    get_current_user,
+    get_next_ticket_number,
+    has_full_admin_access,
+    has_permission,
+)
 
 router = APIRouter()
 logger = logging.getLogger("faq_chat")
@@ -1263,8 +1270,14 @@ async def faq_chat_raise_ticket(payload: dict, request: Request):
 
 
 
+def _require_faq_admin(user: dict = Depends(get_current_user)) -> dict:
+    if not (has_full_admin_access(user) or has_permission(user, "support")):
+        raise HTTPException(status_code=403, detail="Admin or Support permission required")
+    return user
+
+
 @router.get("/admin/faq-chat/analytics")
-async def faq_chat_analytics(days: int = 30, sort: str = "count_desc", user: dict = None):
+async def faq_chat_analytics(days: int = 30, sort: str = "count_desc", user: dict = Depends(_require_faq_admin)):
     """AI Resolutions dashboard. `sort` ∈ {count_desc, count_asc, latest, oldest,
     most_liked, most_disliked}. Returns totals, per-query aggregates, and an
     estimated INR cost of running the AI agent in the selected window."""
@@ -1380,7 +1393,7 @@ async def faq_chat_analytics(days: int = 30, sort: str = "count_desc", user: dic
 
 
 @router.post("/admin/faq-chat/canonical-answer")
-async def faq_chat_save_canonical_answer(request: Request):
+async def faq_chat_save_canonical_answer(request: Request, user: dict = Depends(_require_faq_admin)):
     """Save a trusted answer for a specific normalised question.
 
     Two flows:
@@ -1437,7 +1450,7 @@ async def faq_chat_save_canonical_answer(request: Request):
 
 
 @router.delete("/admin/faq-chat/canonical-answer")
-async def faq_chat_delete_canonical_answer(question: str = ""):
+async def faq_chat_delete_canonical_answer(question: str = "", user: dict = Depends(_require_faq_admin)):
     """Remove a trained override so Claude goes back to generating its own
     answer for this question."""
     if not question:

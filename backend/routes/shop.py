@@ -48,8 +48,11 @@ import httpx
 import resend
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, EmailStr, Field
+
+from auth_utils import assert_portal_owns_phone, decode_token, _normalize_phone
 
 try:
     from cashfree_pg.models.create_order_request import CreateOrderRequest
@@ -64,7 +67,9 @@ except ImportError:
     OrderMeta = None
     CreateOrderRequest = None
 
-from .shared import db, get_current_user, has_permission
+from .shared import db, get_current_user, has_full_admin_access, has_permission
+
+_shop_bearer = HTTPBearer(auto_error=False)
 from .coupons import (
     _find_coupon_by_code,
     compute_coupon_discount,
@@ -965,30 +970,89 @@ async def get_shop_order(order_id: str):
     return {"order": order, "purchase_orders": pos}
 
 
-@router.get("/shop/my-orders")
-async def shop_my_orders(email: Optional[str] = None, phone: Optional[str] = None):
-    """Return paid shop orders for a logged-in customer so the /my-bookings
-    page can show tracking links + refund request CTAs.
+async def _require_shop_customer_or_admin(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_shop_bearer),
+) -> dict:
+    """Authenticate `/shop/my-orders` callers via either X-Portal-Token or Bearer JWT."""
+    token = (credentials.credentials if credentials and credentials.credentials else None) or request.headers.get("X-Portal-Token")
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required — please verify OTP again")
+    payload = decode_token(token)
+    if payload.get("kind") == "portal" and payload.get("phone"):
+        return {"kind": "portal", "phone": payload["phone"]}
+    sub = payload.get("sub") or payload.get("email")
+    if sub or payload.get("user_id"):
+        return {
+            "kind": "jwt",
+            "email": (payload.get("email") or payload.get("sub") or "").strip().lower(),
+            "phone": (payload.get("phone") or "").strip(),
+            "role": (payload.get("role") or "").strip().lower(),
+        }
+    raise HTTPException(status_code=401, detail="Invalid authentication token")
 
-    Keyed on either `email` OR `phone` — whatever the account has. Phones are
-    matched on the LAST 10 DIGITS so a profile stored as `9699188188` still
-    finds orders checked out as `09699188188`, `+919699188188`, etc."""
-    if not email and not phone:
+
+@router.get("/shop/my-orders")
+async def shop_my_orders(
+    email: Optional[str] = None,
+    phone: Optional[str] = None,
+    caller: dict = Depends(_require_shop_customer_or_admin),
+):
+    """Return paid shop orders for an authenticated customer so /my-bookings
+    can show tracking links + refund request CTAs without exposing other users' orders."""
+    is_admin = caller.get("kind") == "jwt" and caller.get("role") in ("admin", "super_admin")
+    effective_email = (email or "").strip().lower() or None
+    effective_phone = (phone or "").strip() or None
+
+    if not is_admin:
+        if caller.get("kind") == "portal":
+            token_phone = caller["phone"]
+            if effective_phone:
+                assert_portal_owns_phone(token_phone, effective_phone)
+            else:
+                effective_phone = token_phone
+            # Only permit `email` filtering if the portal user's own phone record matches that email
+            if effective_email:
+                p10 = _normalize_phone(token_phone)
+                p_filter = {"$or": [{"phone": token_phone}, {"phone": {"$regex": f"{p10}$"}}]} if len(p10) == 10 and p10.isdigit() else {"phone": token_phone}
+                owned = False
+                for col_name in ("student_inquiries", "educator_applications", "school_inquiries", "school_student_payments"):
+                    rec = await db[col_name].find_one({**p_filter, "email": {"$regex": f"^{re.escape(effective_email)}$", "$options": "i"}}, {"_id": 1})
+                    if rec:
+                        owned = True
+                        break
+                if not owned:
+                    effective_email = None
+        else:
+            caller_email = caller.get("email") or ""
+            caller_phone = caller.get("phone") or ""
+            if effective_email and effective_email != caller_email:
+                raise HTTPException(status_code=403, detail="Not authorized for this email")
+            if effective_phone and caller_phone:
+                assert_portal_owns_phone(caller_phone, effective_phone)
+            elif effective_phone and not caller_phone:
+                effective_phone = None
+            if not effective_email and caller_email:
+                effective_email = caller_email
+            if not effective_phone and caller_phone:
+                effective_phone = caller_phone
+
+    if not effective_email and not effective_phone:
         raise HTTPException(status_code=400, detail="`email` or `phone` is required")
     or_clauses = []
-    if email:
-        or_clauses.append({"customer.email": email.lower().strip()})
+    if effective_email:
+        or_clauses.append({"customer.email": effective_email})
         # Shop checkout stores email under `shipping.email` for guest orders,
         # so also match that path.
-        or_clauses.append({"shipping.email": email.lower().strip()})
-    if phone:
-        digits = re.sub(r"\D", "", phone or "")[-10:]
+        or_clauses.append({"shipping.email": effective_email})
+    if effective_phone:
+        digits = re.sub(r"\D", "", effective_phone or "")[-10:]
         if len(digits) == 10:
             tail = re.compile(rf"{digits}$")
             or_clauses.append({"customer.phone": tail})
             or_clauses.append({"shipping.phone": tail})
         else:
-            or_clauses.append({"customer.phone": phone.strip()})
+            or_clauses.append({"customer.phone": effective_phone})
     q = {"$or": or_clauses, "payment_status": {"$in": ["PAID", "paid"]}} if or_clauses else {}
     cursor = db.shop_orders.find(q, {"_id": 0}).sort("created_at", -1).limit(100)
     orders = await cursor.to_list(100)

@@ -123,7 +123,7 @@ const MyBookingsPage = () => {
   const fetchPaymentInfo = async () => {
     if (!user?.phone) return;
     try {
-      const response = await fetchClient.get(`${API}/payments/by-phone/${user.phone}`);
+      const response = await fetchClient.get(`${API}/payments/by-phone/${user.phone}`, withPortalAuth());
       setPaymentInfo(response.data);
     } catch (error) {
       console.error('Failed to fetch payment info:', error);
@@ -161,7 +161,10 @@ const MyBookingsPage = () => {
       const params = {};
       if (email) params.email = email;
       if (phone) params.phone = phone;
-      const response = await fetchClient.get(`${API}/shop/my-orders`, { params });
+      const response = await fetchClient.get(`${API}/shop/my-orders`, {
+        ...withPortalAuth(),
+        params,
+      });
       setShopOrders(response.data?.orders || []);
     } catch (err) {
       // 404s or empty responses are fine — just show nothing.
@@ -200,7 +203,7 @@ const MyBookingsPage = () => {
   const fetchSessions = async () => {
     if (!user?.phone) return;
     try {
-      const response = await fetchClient.get(`${API}/user/my-sessions/${user.phone}`);
+      const response = await fetchClient.get(`${API}/user/my-sessions/${user.phone}`, withPortalAuth());
       setSessions(response.data.sessions || []);
       setStudentInfo(response.data.student);
       // If user has sessions, default to sessions tab

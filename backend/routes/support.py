@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
 from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number, get_user_identifiers
+from auth_utils import get_portal_phone, assert_portal_owns_phone
 from .notifications import (
     send_whatsapp_notification,
     send_support_ticket_assignment_email,
@@ -1878,8 +1879,9 @@ async def update_session(session_id: str, data: dict, user: dict = Depends(get_c
     return {"message": "Session updated successfully"}
 
 @router.get("/user/my-sessions/{phone}")
-async def get_user_sessions(phone: str):
-    """Get sessions for a student by phone number (no auth required for user flow)"""
+async def get_user_sessions(phone: str, token_phone: str = Depends(get_portal_phone)):
+    """Get sessions for a student by phone number (requires phone-scoped portal token)"""
+    assert_portal_owns_phone(token_phone, phone)
     # First find the student inquiry by phone
     student = await db.student_inquiries.find_one({"phone": phone, "status": "converted"}, {"_id": 0})
     

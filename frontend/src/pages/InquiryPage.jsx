@@ -666,25 +666,14 @@ const InquiryPage = () => {
         referred_by: formData.source === 'referral' ? formData.referred_by : '',
         added_by: teamUser?.id || '',
         assigned_to: assignedTo,
-        notes: formData.details
+        notes: formData.details,
+        send_personalized_email: Boolean(formData.send_personalized_email && formData.email),
       });
 
-      // Send personalized email if checkbox is checked
       if (formData.send_personalized_email && formData.email) {
-        try {
-          await fetchClient.post(`${API}/schools/send-personalized-email`, {
-            school_id: schoolResponse.data?.id,
-            school_name: formData.school_name || formData.name,
-            contact_name: formData.name,
-            email: formData.email,
-            programs_interested: formData.programs_interested,
-            selected_offerings: formData.selected_offerings,
-            meeting_date: demoDate,
-            meeting_time: demoTime
-          });
+        if (schoolResponse.data?.personalized_email_sent) {
           toast.success('School lead added and personalized email sent!');
-        } catch (emailError) {
-          console.error('Failed to send email:', emailError);
+        } else {
           toast.success('School lead added! (Email sending failed)');
         }
       } else {

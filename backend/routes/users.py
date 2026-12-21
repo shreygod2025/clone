@@ -7,7 +7,7 @@ import asyncio
 import bcrypt
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
@@ -193,19 +193,39 @@ async def register_admin(data: AdminCreate):
         detail="Admin self-registration is disabled. Please contact your administrator.",
     )
 
+from routes.auth import (
+    _client_ip,
+    _check_rate_limit,
+    _record_rate_limit_hit,
+    _clear_rate_limit,
+    LOGIN_RATE_WINDOW_SEC,
+    LOGIN_MAX_ATTEMPTS_PER_ACCOUNT,
+    LOGIN_MAX_ATTEMPTS_PER_IP,
+)
+
+
 @router.post("/auth/login", response_model=TokenResponse)
-async def login_admin(data: AdminLogin):
+async def login_admin(data: AdminLogin, request: Request):
     # 🔒 Restricted to team_users + center_users (audit 2026-07-28). The legacy
     # `admins` collection is no longer consulted — only accounts provisioned
     # via the Users & Roles UI can log in.
+    ip = _client_ip(request)
+    email_norm = (data.email or "").strip().lower()
+    acct_key = f"login:acct:{ip}:{email_norm}"
+    ip_key = f"login:ip:{ip}"
+    await _check_rate_limit(acct_key, LOGIN_MAX_ATTEMPTS_PER_ACCOUNT, LOGIN_RATE_WINDOW_SEC)
+    await _check_rate_limit(ip_key, LOGIN_MAX_ATTEMPTS_PER_IP, LOGIN_RATE_WINDOW_SEC)
 
     # team_users collection (canonical source of admin/team login accounts)
     team_user = await db.team_users.find_one({"email": data.email})
     if team_user:
         if is_team_user_deactivated(team_user):
+            await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+            await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
             raise HTTPException(status_code=401, detail="User account is disabled")
 
         if bcrypt.checkpw(data.password.encode('utf-8'), team_user.get("password_hash", "").encode('utf-8')):
+            await _clear_rate_limit(acct_key)
             # Resolve effective role:
             #   admin / super_admin  → "admin" for downstream gates
             #   role_id → grants_full_access role → "admin"
@@ -254,9 +274,12 @@ async def login_admin(data: AdminLogin):
     center_user = await db.center_users.find_one({"email": data.email})
     if center_user:
         if not center_user.get("is_active", True):
+            await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+            await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
             raise HTTPException(status_code=401, detail="User account is disabled")
         
         if bcrypt.checkpw(data.password.encode('utf-8'), center_user.get("hashed_password", "").encode('utf-8')):
+            await _clear_rate_limit(acct_key)
             token = create_access_token({
                 "sub": data.email, 
                 "role": "center_user", 
@@ -278,8 +301,11 @@ async def login_admin(data: AdminLogin):
     fs_center = await db.centers.find_one({"owner_email": (data.email or "").lower()})
     if fs_center and fs_center.get("owner_password_hash"):
         if not fs_center.get("is_active", True):
+            await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+            await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
             raise HTTPException(status_code=401, detail="Centre is disabled")
         if bcrypt.checkpw(data.password.encode('utf-8'), fs_center["owner_password_hash"].encode('utf-8')):
+            await _clear_rate_limit(acct_key)
             token = create_access_token({
                 "sub": data.email,
                 "role": "fs_center_owner",
@@ -297,6 +323,8 @@ async def login_admin(data: AdminLogin):
             )
             return TokenResponse(access_token=token, user=user)
 
+    await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
+    await _record_rate_limit_hit(ip_key, LOGIN_RATE_WINDOW_SEC)
     raise HTTPException(status_code=401, detail="Invalid credentials")
 
 @router.get("/auth/me")
@@ -1336,8 +1364,8 @@ from routes.auth import (
 )
 
 @router.post("/auth/forgot-password")
-async def users_forgot_password(data: ForgotPasswordRequest):
-    return await handle_forgot_password(data)
+async def users_forgot_password(data: ForgotPasswordRequest, request: Request):
+    return await handle_forgot_password(data, request)
 
 @router.post("/auth/verify-reset-otp")
 async def users_verify_reset_otp(data: VerifyResetOTPRequest):
