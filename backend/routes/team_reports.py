@@ -331,6 +331,7 @@ async def _bucket_counts(uid: str, buckets: List[tuple[str, datetime, datetime]]
         )
         out.append({
             "key": key,
+            "day": b_start.strftime("%A"),
             "start": b_start.strftime("%Y-%m-%d"),
             "end": (b_end - timedelta(seconds=1)).strftime("%Y-%m-%d"),
             "tasks_assigned":   tasks_assigned,
@@ -378,12 +379,16 @@ def _build_daily_breakdown(
             return None
         if day_str not in by_day:
             try:
-                lbl = datetime.strptime(day_str, "%Y-%m-%d").strftime("%d %b (%a)")
+                dt_obj = datetime.strptime(day_str, "%Y-%m-%d")
+                lbl = dt_obj.strftime("%d %b")
+                day_name = dt_obj.strftime("%A")
             except Exception:
                 lbl = day_str
+                day_name = ""
             by_day[day_str] = {
                 "date": day_str,
                 "label": lbl,
+                "day": day_name,
                 "tasks_assigned": 0,
                 "tasks_completed": 0,
                 "queries_assigned": 0,
@@ -638,9 +643,11 @@ async def team_member_report(
         t_full, t_perms = _target_effective_access(target_doc or {"id": user_id}, t_role_doc)
         has_field_access = _perms_allow_category(t_full, t_perms, "Field Ops")
         has_tc_access = _perms_allow_category(t_full, t_perms, "Telecalling")
+        has_support_access = _perms_allow_category(t_full, t_perms, "Support Center")
     else:
         has_field_access = True
         has_tc_access = True
+        has_support_access = True
 
     # ── Bucket-wise breakdown + Day-wise breakdown ────────────────
     bucket_data = await _bucket_counts(user_id, buckets)
@@ -714,6 +721,7 @@ async def team_member_report(
         "permissions": {
             "field_reports": has_field_access,
             "telecalling": has_tc_access,
+            "support": has_support_access,
         },
         "totals": {
             "tasks_assigned":   len(tasks_assigned),

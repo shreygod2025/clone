@@ -86,11 +86,11 @@ export async function generateTeamMemberReportPDF(payload) {
   doc.setTextColor(100, 116, 139);
   doc.text(user?.role_name || 'Team Member', M + 16, y + 38);
   doc.text(`${user?.email || ''}   ${user?.phone ? '· ' + user.phone : ''}`, M + 16, y + 52);
-  // Period on the right
+  // Period on the right (use plain ASCII 'to' so WinAnsi font never clips or garbles)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(...BRAND.primary);
-  doc.text(`${period?.start} → ${period?.end}`, pageW - M - 16, y + 30, { align: 'right' });
+  doc.text(`${period?.start || ''} to ${period?.end || ''}`, pageW - M - 16, y + 30, { align: 'right' });
 
   // ── Summary KPI strip — ROLE-BASED (falls back to activity totals) ──
   y += 80;
@@ -110,6 +110,10 @@ export async function generateTeamMemberReportPDF(payload) {
     [14, 165, 233], [217, 70, 239], [16, 185, 129], [37, 99, 235],
   ];
 
+  const hasSupportCol = Boolean(permissions?.support || (totals.queries_assigned || 0) > 0 || (totals.queries_resolved || 0) > 0);
+  const hasFieldCol = Boolean(permissions?.field_reports || (totals.field_visits || 0) > 0);
+  const hasTcCol = Boolean(permissions?.telecalling || (totals.calls_made || 0) > 0 || (totals.calls_connected || 0) > 0);
+
   const kpisToShow = (role_kpis && role_kpis.length > 0)
     ? role_kpis.map((k, idx) => ({
         label: k.name || k.id || 'KPI',
@@ -120,12 +124,17 @@ export async function generateTeamMemberReportPDF(payload) {
     : [
         { label: 'Tasks Assigned',    value: fmtVal(totals.tasks_assigned),   color: BRAND.primary },
         { label: 'Tasks Completed',   value: fmtVal(totals.tasks_completed),  color: BRAND.emerald },
-        { label: 'Queries Assigned',  value: fmtVal(totals.queries_assigned), color: BRAND.amber },
-        { label: 'Queries Resolved',  value: fmtVal(totals.queries_resolved), color: BRAND.emerald },
-        { label: 'Calls Made',        value: fmtVal(totals.calls_made),       color: BRAND.primary },
-        { label: 'Calls Connected',   value: fmtVal(totals.calls_connected),  color: BRAND.emerald },
-        { label: 'Field Visits',      value: fmtVal(totals.field_visits),     color: [8, 145, 178] },
-        { label: 'Schools Onboarded', value: fmtVal(totals.schools_onboarded), color: [124, 58, 237] },
+        ...(hasSupportCol ? [
+          { label: 'Queries Assigned',  value: fmtVal(totals.queries_assigned), color: BRAND.amber },
+          { label: 'Queries Resolved',  value: fmtVal(totals.queries_resolved), color: BRAND.emerald },
+        ] : []),
+        ...(hasTcCol ? [
+          { label: 'Calls Made',        value: fmtVal(totals.calls_made),       color: BRAND.primary },
+          { label: 'Calls Connected',   value: fmtVal(totals.calls_connected),  color: BRAND.emerald },
+        ] : []),
+        ...(hasFieldCol ? [
+          { label: 'Field Visits',      value: fmtVal(totals.field_visits),     color: [8, 145, 178] },
+        ] : []),
       ];
 
   // Section heading — only if we're rendering role-based KPIs
@@ -164,75 +173,104 @@ export async function generateTeamMemberReportPDF(payload) {
   });
   y += cardH * rowCount + 8 * (rowCount - 1) + 16;
 
-  // ── Time-bucketed breakdown (includes full telecalling metrics) ──
-  const unitLabel = breakdown_unit === 'day'   ? 'Day-wise'
-                  : breakdown_unit === 'week'  ? 'Week-wise'
-                  : breakdown_unit === 'month' ? 'Month-wise'
-                  : 'Breakdown';
-
-  if (y > pageH - 180) { doc.addPage(); y = M; }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(...BRAND.slate);
-  doc.text(`${unitLabel} Breakdown`, M, y);
-  y += 6;
-
-  autoTable(doc, {
-    startY: y + 4,
-    head: [['Period', 'Tasks In', 'Tasks Done', 'Queries In', 'Queries Out', 'Field Visits', 'Calls Made', 'Picked', 'Interested', 'Meetings']],
-    body: buckets.map(b => [
-      b.key,
-      b.tasks_assigned || 0,
-      b.tasks_completed || 0,
-      b.queries_assigned || 0,
-      b.queries_resolved || 0,
-      b.field_visits || 0,
-      b.calls_made || 0,
-      b.calls_connected || 0,
-      b.leads_interested || 0,
-      b.meetings_booked || 0,
-    ]),
-    theme: 'grid',
-    styles: { fontSize: 7.5, cellPadding: 3.5, halign: 'center' },
-    headStyles: { fillColor: BRAND.primary, textColor: 255, fontStyle: 'bold', halign: 'center' },
-    alternateRowStyles: { fillColor: BRAND.slateLite },
-    columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } },
-    margin: { left: M, right: M },
-  });
-  y = doc.lastAutoTable.finalY + 18;
-
-  // ── Explicit Day-wise breakdown (always shown for multi-day views like monthly/quarterly) ──
-  if (daily_breakdown.length > 0 && period?.type !== 'weekly') {
+  // ── Shared builder for Period & Day-wise breakdown tables (permission-gated + Day col + Total footer) ──
+  const renderBreakdownTable = (title, rows, { includeDayCol, headColor, isDaily }) => {
+    if (!rows || rows.length === 0) return;
     if (y > pageH - 180) { doc.addPage(); y = M; }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
     doc.setTextColor(...BRAND.slate);
-    doc.text(`Day-wise Breakdown (${daily_breakdown.length} days)`, M, y);
+    doc.text(title, M, y);
     y += 6;
+
+    const metrics = [
+      { key: 'tasks_assigned', label: 'Tasks In' },
+      { key: 'tasks_completed', label: 'Tasks Done' },
+      ...(hasSupportCol ? [
+        { key: 'queries_assigned', label: 'Queries In' },
+        { key: 'queries_resolved', label: 'Queries Out' },
+      ] : []),
+      ...(hasFieldCol ? [
+        { key: 'field_visits', label: 'Field Visits' },
+      ] : []),
+      ...(hasTcCol ? [
+        { key: 'calls_made', label: 'Calls Made' },
+        { key: 'calls_connected', label: 'Picked' },
+        { key: 'leads_interested', label: 'Interested' },
+        { key: 'meetings_booked', label: 'Meetings' },
+      ] : []),
+    ];
+
+    const headRow = [
+      isDaily ? 'Date' : 'Period',
+      ...(includeDayCol ? ['Day'] : []),
+      ...metrics.map(m => m.label),
+    ];
+
+    const bodyRows = rows.map((r) => {
+      const firstVal = isDaily ? (r.date || r.label) : (r.key || r.label);
+      const dayName = r.day || (() => {
+        const dtStr = r.date || (isDaily || period?.type === 'weekly' || period?.type === 'daily' ? r.start || r.key : '');
+        if (!dtStr) return '';
+        try { return format(new Date(dtStr), 'EEEE'); } catch { return ''; }
+      })();
+      return [
+        firstVal,
+        ...(includeDayCol ? [dayName || '—'] : []),
+        ...metrics.map(m => Number(r[m.key] || 0)),
+      ];
+    });
+
+    const totalRow = [
+      'Total',
+      ...(includeDayCol ? [''] : []),
+      ...metrics.map(m => rows.reduce((sum, r) => sum + Number(r[m.key] || 0), 0)),
+    ];
 
     autoTable(doc, {
       startY: y + 4,
-      head: [['Date', 'Tasks In', 'Tasks Done', 'Queries In', 'Queries Out', 'Field Visits', 'Calls Made', 'Picked', 'Interested', 'Meetings']],
-      body: daily_breakdown.map(d => [
-        d.label || d.date,
-        d.tasks_assigned || 0,
-        d.tasks_completed || 0,
-        d.queries_assigned || 0,
-        d.queries_resolved || 0,
-        d.field_visits || 0,
-        d.calls_made || 0,
-        d.calls_connected || 0,
-        d.leads_interested || 0,
-        d.meetings_booked || 0,
-      ]),
+      head: [headRow],
+      body: bodyRows,
+      foot: [totalRow],
+      showFoot: 'lastPage',
       theme: 'grid',
-      styles: { fontSize: 7.5, cellPadding: 3, halign: 'center' },
-      headStyles: { fillColor: BRAND.indigo, textColor: 255, fontStyle: 'bold', halign: 'center' },
+      styles: { fontSize: 8, cellPadding: 4, halign: 'center' },
+      headStyles: { fillColor: headColor, textColor: 255, fontStyle: 'bold', halign: 'center' },
+      footStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
       alternateRowStyles: { fillColor: BRAND.slateLite },
-      columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 68 } },
+      columnStyles: {
+        0: { halign: 'left', fontStyle: 'bold' },
+        ...(includeDayCol ? { 1: { halign: 'left' } } : {}),
+      },
+      didParseCell: (data) => {
+        if (data.section === 'foot' && data.column.index === 0) {
+          data.cell.styles.halign = 'left';
+        }
+      },
       margin: { left: M, right: M },
     });
     y = doc.lastAutoTable.finalY + 18;
+  };
+
+  // ── Time-bucketed breakdown ──────────────────────────────────
+  const unitLabel = breakdown_unit === 'day'   ? 'Day-wise'
+                  : breakdown_unit === 'week'  ? 'Week-wise'
+                  : breakdown_unit === 'month' ? 'Month-wise'
+                  : 'Breakdown';
+  const bucketsAreDays = period?.type === 'weekly' || period?.type === 'daily';
+  renderBreakdownTable(`${unitLabel} Breakdown`, buckets, {
+    includeDayCol: bucketsAreDays,
+    headColor: BRAND.primary,
+    isDaily: false,
+  });
+
+  // ── Explicit Day-wise breakdown for multi-day periods (monthly / quarterly / yearly) ──
+  if (daily_breakdown.length > 0 && !bucketsAreDays) {
+    renderBreakdownTable(`Day-wise Breakdown (${daily_breakdown.length} days)`, daily_breakdown, {
+      includeDayCol: true,
+      headColor: BRAND.indigo,
+      isDaily: true,
+    });
   }
 
   // ── Overdue & Pending Tasks table ────────────────────────────
