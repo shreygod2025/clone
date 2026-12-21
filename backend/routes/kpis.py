@@ -720,18 +720,53 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
 
 
 async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> list:
-    """Resolve role KPIs and automatically include telecalling KPIs if the user
-    has telecalling permission or has recorded calling activity."""
+    """Resolve role KPIs and automatically include KPIs for active/permitted workstreams
+    (Telecalling, Tasks & Projects, Field Ops, B2B Sales, HR) so adding e.g. Support Center
+    KPIs to a role never hides the user's tasks, telecalling, or field work."""
     role_kpis = list((role_doc or {}).get("kpis", []) or [])
     uid = target_user.get("id") or target_user.get("user_id") or ""
     user_perms = list(target_user.get("permissions") or []) + list((role_doc or {}).get("permissions") or [])
-    has_tc = "telecalling" in user_perms
-    if not has_tc and uid:
-        has_tc = bool(await db.telecalling_activity.find_one({"user_id": uid}))
+
+    has_tc_perm = "telecalling" in user_perms
+    has_field_perm = "field_reports" in user_perms
+
+    has_tc = has_tc_perm
+    has_field = has_field_perm
+    has_tasks = False
+    has_b2b = False
+
+    if uid:
+        tc_doc, fr_doc, task_doc, proj_doc, b2b_doc = await asyncio.gather(
+            db.telecalling_activity.find_one({"user_id": uid}, {"_id": 1}) if not has_tc else asyncio.sleep(0, result=True),
+            db.field_reports.find_one({"user_id": uid}, {"_id": 1}) if not has_field else asyncio.sleep(0, result=True),
+            db.tasks.find_one({"assigned_to": uid}, {"_id": 1}),
+            db.projects.find_one({"$or": [{"lead_id": uid}, {"member_ids": uid}]}, {"_id": 1}),
+            db.school_inquiries.find_one({"assigned_to": uid}, {"_id": 1}),
+        )
+        has_tc = bool(tc_doc)
+        has_field = bool(fr_doc)
+        has_tasks = bool(task_doc or proj_doc)
+        has_b2b = bool(b2b_doc)
+
+    if has_tasks:
+        for tk_kpi in ("tasks_assigned", "tasks_completed", "tasks_overdue", "projects_member_of", "projects_leading"):
+            if tk_kpi not in role_kpis:
+                role_kpis.append(tk_kpi)
+
     if has_tc:
         for tc_kpi in ("tc_calls_made", "tc_calls_picked", "tc_leads_interested", "tc_meetings_booked"):
             if tc_kpi not in role_kpis:
                 role_kpis.append(tc_kpi)
+
+    if has_field:
+        for f_kpi in ("field_days_on_ground", "field_schools_visited", "field_schools_interested", "field_entries_gained"):
+            if f_kpi not in role_kpis:
+                role_kpis.append(f_kpi)
+
+    if has_b2b:
+        for b_kpi in ("b2b_leads_assigned", "b2b_schools_onboarded", "b2b_conversion_rate", "b2b_revenue_generated"):
+            if b_kpi not in role_kpis:
+                role_kpis.append(b_kpi)
 
     role_name_l = ((role_doc or {}).get("name") or target_user.get("role_name") or "").lower()
     if "hr" in role_name_l or "human resource" in role_name_l:
