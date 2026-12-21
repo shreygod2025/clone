@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AdminLayout } from './AdminDashboard';
 import { 
   Wallet, Plus, Search, Building2, Calendar, Edit, Trash2, 
@@ -176,6 +177,11 @@ const EXPENSE_IMPORT_HEADERS = [
 
 const AdminExpenses = () => {
   const { user, getAuthHeaders } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialProjectId = searchParams.get('project_id') || '';
+  const initialSchoolId = searchParams.get('school_id') || '';
+  const initialCategory = searchParams.get('category') || '';
+  const hasInitialUrlFilters = Boolean(initialProjectId || initialSchoolId || initialCategory);
   // Sub-tab permission gating
   const perms = user?.permissions || [];
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
@@ -188,7 +194,9 @@ const AdminExpenses = () => {
   const [pnlLoading, setPnlLoading] = useState(false);
   const PAGE_SIZE = 50;
   const [page, setPage] = useState(1);
-  const initialExpensesCache = getCachedData('/school-expenses', { paginated: true, page: 1, limit: PAGE_SIZE });
+  const initialExpensesCache = hasInitialUrlFilters
+    ? null
+    : getCachedData('/school-expenses', { paginated: true, page: 1, limit: PAGE_SIZE });
   const initialExpensesList = Array.isArray(initialExpensesCache)
     ? initialExpensesCache
     : (initialExpensesCache?.items || initialExpensesCache?.expenses || []);
@@ -200,7 +208,11 @@ const AdminExpenses = () => {
   const [totalPages, setTotalPages] = useState(
     initialExpensesCache?.total_pages ?? 1
   );
-  const [summary, setSummary] = useState(() => getCachedData('/school-expenses/summary') || { grand_total: 0, schools: [] });
+  const [summary, setSummary] = useState(() => (
+    hasInitialUrlFilters
+      ? { grand_total: 0, schools: [] }
+      : (getCachedData('/school-expenses/summary') || { grand_total: 0, schools: [] })
+  ));
   const [categories, setCategories] = useState(() => getCachedData('/school-expenses/categories') || []);
   const [schools, setSchools] = useState(() => {
     const cached = getCachedData('/schools/names');
@@ -216,9 +228,9 @@ const AdminExpenses = () => {
   const importFileInputRef = useRef(null);
   const [editingExpense, setEditingExpense] = useState(null);
   const [filters, setFilters] = useState({
-    school_id: '',
-    project_id: '',
-    category: '',
+    school_id: initialSchoolId,
+    project_id: initialProjectId,
+    category: initialCategory,
     start_date: '',
     end_date: ''
   });
@@ -285,10 +297,41 @@ const AdminExpenses = () => {
     return () => clearTimeout(t);
   }, [searchQuery]);
 
+  // Sync URL query params (?project_id=..., ?school_id=..., ?category=...) into filters
+  useEffect(() => {
+    const urlProj = searchParams.get('project_id') || '';
+    const urlSchool = searchParams.get('school_id') || '';
+    const urlCat = searchParams.get('category') || '';
+    setFilters((prev) => {
+      if (prev.project_id === urlProj && prev.school_id === urlSchool && prev.category === urlCat) {
+        return prev;
+      }
+      return {
+        ...prev,
+        project_id: urlProj,
+        school_id: urlSchool,
+        category: urlCat,
+      };
+    });
+  }, [searchParams]);
+
   // Reset to page 1 when filters change
   useEffect(() => {
     setPage(1);
   }, [filters]);
+
+  const updateProjectFilter = (nextProjectId) => {
+    setFilters((prev) => ({ ...prev, project_id: nextProjectId }));
+    const next = new URLSearchParams(searchParams);
+    if (nextProjectId) next.set('project_id', nextProjectId);
+    else next.delete('project_id');
+    setSearchParams(next, { replace: true });
+  };
+
+  const clearAllFilters = () => {
+    setFilters({ school_id: '', project_id: '', category: '', start_date: '', end_date: '' });
+    setSearchParams(new URLSearchParams(), { replace: true });
+  };
 
   useEffect(() => {
     fetchData();
@@ -320,7 +363,10 @@ const AdminExpenses = () => {
       if (filters.end_date) params.append('end_date', filters.end_date);
       if (debouncedSearch) params.append('search', debouncedSearch);
       const expUrl = `${API}/school-expenses?${params.toString()}`;
-      const summaryQuery = filters.school_id ? `?school_id=${filters.school_id}` : '';
+      const summaryParams = new URLSearchParams();
+      if (filters.school_id) summaryParams.append('school_id', filters.school_id);
+      if (filters.project_id) summaryParams.append('project_id', filters.project_id);
+      const summaryQuery = summaryParams.toString() ? `?${summaryParams.toString()}` : '';
 
       // Only show full blocking loading spinner if no cached data exists for this page or explicit refresh was forced
       if (!hasCachedData(expUrl) || force) {
@@ -344,7 +390,7 @@ const AdminExpenses = () => {
           console.warn('Failed to fetch summary:', err);
           return { data: { grand_total: 0, schools: [] } };
         }),
-        fetchClient.get(`${API}/projects?status=active`, { headers }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/projects`, { headers }).catch(() => ({ data: [] })),
       ]);
 
       setCategories(Array.isArray(catRes.data) ? catRes.data : []);
@@ -1120,7 +1166,7 @@ const AdminExpenses = () => {
             </div>
             <div>
               <p className="text-slate-600 text-sm">Total Entries</p>
-              <p className="text-2xl font-bold text-slate-800">{expenses.length}</p>
+              <p className="text-2xl font-bold text-slate-800">{totalExpenses}</p>
             </div>
           </div>
         </div>
@@ -1168,7 +1214,7 @@ const AdminExpenses = () => {
 
           <select
             value={filters.project_id}
-            onChange={(e) => setFilters({...filters, project_id: e.target.value})}
+            onChange={(e) => updateProjectFilter(e.target.value)}
             className="h-10 px-3 border border-slate-200 rounded-lg min-w-[180px]"
             data-testid="expense-filter-project"
           >
@@ -1206,7 +1252,7 @@ const AdminExpenses = () => {
             placeholder="End Date"
           />
           
-          <Button variant="outline" onClick={() => setFilters({ school_id: '', project_id: '', category: '', start_date: '', end_date: '' })}>
+          <Button variant="outline" onClick={clearAllFilters}>
             <X className="w-4 h-4 mr-1" />
             Clear
           </Button>

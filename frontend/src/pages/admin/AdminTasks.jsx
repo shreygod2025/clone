@@ -47,13 +47,39 @@ const avatarColor = (name = '') => {
   return AVATAR_COLORS[h];
 };
 
-const fmtDate = (iso) => {
-  if (!iso) return '';
-  try { return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); }
-  catch { return ''; }
+const istDayKey = (d = new Date()) => {
+  try {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    }
+  } catch { /* fallback */ }
+  return '';
 };
 
-const isOverdue = (t) => t.status !== 'completed' && t.due_date && new Date(t.due_date) < new Date();
+const taskDueDayIST = (due) => {
+  if (!due) return '';
+  const s = String(due).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const parsed = new Date(s);
+  return Number.isNaN(parsed.getTime()) ? s.slice(0, 10) : istDayKey(parsed);
+};
+
+const fmtDate = (iso) => {
+  if (!iso) return '';
+  try {
+    const s = String(iso).trim();
+    const dt = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00+05:30`) : new Date(s);
+    return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
+  } catch { return ''; }
+};
+
+const isOverdue = (t) => {
+  if (t.status === 'completed' || !t.due_date) return false;
+  const dueDay = taskDueDayIST(t.due_date);
+  const todayIst = istDayKey(new Date());
+  return Boolean(dueDay && todayIst && dueDay < todayIst);
+};
 
 // ── Avatar chip ──────────────────────────────────────────────────────────────
 const Avatar = ({ name, size = 'sm' }) => {

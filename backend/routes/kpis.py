@@ -741,10 +741,10 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
         "status": "completed",
         "completed_at": {"$gte": start_iso, "$lte": end_iso},
     })
-    now_iso = datetime.now(timezone.utc).isoformat()
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
     tasks_overdue = await db.tasks.count_documents({
         "assigned_to": user_id,
-        "due_date": {"$lt": now_iso, "$ne": None},
+        "due_date": {"$lt": today_ist, "$gt": ""},
         "status": {"$ne": "completed"},
     })
 

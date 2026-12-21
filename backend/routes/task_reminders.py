@@ -110,7 +110,10 @@ def _days_overdue(due: Optional[str]) -> Optional[int]:
     dt = _parse_dt(due)
     if not dt:
         return None
-    delta = datetime.now(timezone.utc).date() - dt.date()
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today_ist = datetime.now(ist).date()
+    due_date_ist = dt.date() if (isinstance(due, str) and len(due.strip()) <= 10) else dt.astimezone(ist).date()
+    delta = today_ist - due_date_ist
     return delta.days  # negative = future, 0 = today, positive = overdue
 
 

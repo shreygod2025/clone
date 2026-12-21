@@ -647,19 +647,17 @@ async def list_todays_tasks(user: dict = Depends(get_current_user)):
       - overdue:    due < today AND not completed
     """
     self_ids = await _user_id_aliases(user)
-    now = datetime.now(timezone.utc)
-    today = now.date()
-    start_today = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc).isoformat()
-    end_today = datetime.combine(today, datetime.max.time(), tzinfo=timezone.utc).isoformat()
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today = datetime.now(ist).date()
+    today_str = today.isoformat()
+    tomorrow = today + timedelta(days=1)
+    tomorrow_str = tomorrow.isoformat()
 
-    # This week — from tomorrow's start through Sunday's end
+    # This week — from tomorrow's start through Sunday's end in IST
     weekday = today.weekday()  # Mon=0
     days_left = 6 - weekday
-    from datetime import timedelta as _td
-    tomorrow = today + _td(days=1)
-    week_end = today + _td(days=days_left)
-    start_week = datetime.combine(tomorrow, datetime.min.time(), tzinfo=timezone.utc).isoformat()
-    end_week = datetime.combine(week_end, datetime.max.time(), tzinfo=timezone.utc).isoformat()
+    week_end = today + timedelta(days=days_left)
+    end_week_str = week_end.isoformat() + "T23:59:59"
 
     base_filter = {
         "assigned_to": {"$in": self_ids},
@@ -668,16 +666,16 @@ async def list_todays_tasks(user: dict = Depends(get_current_user)):
     due_today, this_week, overdue = await asyncio.gather(
         db.tasks.find({
             **base_filter,
-            "due_date": {"$gte": start_today, "$lte": end_today},
+            "due_date": {"$gte": today_str, "$lt": tomorrow_str},
         }).sort("priority", -1).to_list(500),
         db.tasks.find({
             **base_filter,
             "status": {"$ne": "completed"},
-            "due_date": {"$gte": start_week, "$lte": end_week},
+            "due_date": {"$gte": tomorrow_str, "$lte": end_week_str},
         }).sort("due_date", 1).to_list(500),
         db.tasks.find({
             **base_filter,
-            "due_date": {"$lt": start_today},
+            "due_date": {"$lt": today_str, "$gt": ""},
             "status": {"$ne": "completed"},
         }).sort("due_date", 1).to_list(500),
     )

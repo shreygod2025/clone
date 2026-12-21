@@ -200,12 +200,15 @@ async def get_all_school_expenses(
 @router.get("/school-expenses/summary")
 async def get_school_expenses_summary(
     school_id: Optional[str] = None,
+    project_id: Optional[str] = None,
     user: dict = Depends(get_current_user)
 ):
     """Get expense summary by school and category (computed server-side in MongoDB)."""
     query: dict = {}
     if school_id:
         query["school_id"] = school_id
+    if project_id:
+        query["project_id"] = project_id
 
     pipeline = [
         {"$match": query},

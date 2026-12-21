@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import { AdminLayout } from './AdminDashboard';
@@ -35,6 +35,7 @@ const resolveExpenseFileUrl = (url) => {
   if (!url) return '';
   const raw = String(url).trim();
   if (!raw || raw === 'null' || raw === 'undefined') return '';
+  if (raw.startsWith('data:') || raw.startsWith('blob:')) return raw;
   if (!/^https?:\/\//i.test(raw) && !raw.startsWith('/')) return '';
   const normalized = normalizeVendorUrl(raw);
   if (!needsFileProxy(normalized)) return normalized;
@@ -44,13 +45,31 @@ const resolveExpenseFileUrl = (url) => {
   return `${API}/proxy/file?url=${encodeURIComponent(normalized)}${tokenParam}`;
 };
 
+const openExpenseAttachment = (e, url) => {
+  if (!url || !url.startsWith('data:')) return;
+  e.preventDefault();
+  try {
+    const [meta, base64] = url.split(',', 2);
+    const mimeMatch = (meta || '').match(/data:([^;]+)/i);
+    const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+    const binary = atob(base64 || '');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  } catch {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+};
+
 const collectExpenseAttachments = (e) => {
   const out = [];
   const seen = new Set();
   const pushItem = (rawUrl, label) => {
     const clean = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (!clean || clean === 'null' || clean === 'undefined') return;
-    if (!/^https?:\/\//i.test(clean) && !clean.startsWith('/')) return;
+    if (!/^https?:\/\//i.test(clean) && !clean.startsWith('/') && !clean.startsWith('data:')) return;
     if (seen.has(clean)) return;
     seen.add(clean);
     out.push({
@@ -357,7 +376,13 @@ const AdminProjectDetail = () => {
 
         {activeTab === 'expenses' && (
           <section data-testid="project-section-expenses">
-            <ProjectExpensesTab expenses={expenses} projectId={id} />
+            <ProjectExpensesTab
+              expenses={expenses}
+              projectId={id}
+              projectName={project?.name || ''}
+              onRefresh={load}
+              getAuthHeaders={getAuthHeaders}
+            />
           </section>
         )}
 
@@ -484,7 +509,355 @@ const _statusPill = (status) => {
   return <span className={`inline-block text-[10px] font-medium px-1.5 py-0.5 rounded border ${cls}`}>{status || '—'}</span>;
 };
 
-const ProjectExpensesTab = ({ expenses, projectId }) => {
+const _todayIST = () => {
+  try { return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); }
+  catch { return new Date().toISOString().slice(0, 10); }
+};
+
+const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved, getAuthHeaders }) => {
+  const [categories, setCategories] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [form, setForm] = useState({
+    category: 'other',
+    expense_date: _todayIST(),
+    vendor_name: '',
+    description: '',
+    invoice_number: '',
+    amount: '',
+    gst_input_mode: 'none',
+    gst_rate: '18',
+    gst_amount: '',
+    gst_type: 'GST',
+    payment_status: 'pending',
+    payment_mode: '',
+    invoice_file_url: '',
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setForm({
+      category: 'other',
+      expense_date: _todayIST(),
+      vendor_name: '',
+      description: '',
+      invoice_number: '',
+      amount: '',
+      gst_input_mode: 'none',
+      gst_rate: '18',
+      gst_amount: '',
+      gst_type: 'GST',
+      payment_status: 'pending',
+      payment_mode: '',
+      invoice_file_url: '',
+    });
+    fetchClient.get(`${API}/school-expenses/categories`, { headers: getAuthHeaders() })
+      .then((r) => {
+        const list = Array.isArray(r.data) ? r.data : [];
+        setCategories(list);
+        if (list.length > 0) {
+          setForm((prev) => ({ ...prev, category: list.find((c) => c.id === prev.category)?.id || list[0].id }));
+        }
+      })
+      .catch(() => {});
+  }, [open, getAuthHeaders]);
+
+  if (!open) return null;
+
+  const baseAmt = Math.max(0, parseFloat(form.amount) || 0);
+  const gstAmt = form.gst_input_mode === 'percent'
+    ? Math.round(baseAmt * (parseFloat(form.gst_rate) || 0)) / 100
+    : form.gst_input_mode === 'amount'
+      ? Math.max(0, parseFloat(form.gst_amount) || 0)
+      : 0;
+  const gstRate = form.gst_input_mode === 'percent'
+    ? (parseFloat(form.gst_rate) || 0)
+    : (form.gst_input_mode === 'amount' && baseAmt > 0 ? Math.round((gstAmt / baseAmt) * 10000) / 100 : 0);
+  const totalAmt = Math.round((baseAmt + gstAmt) * 100) / 100;
+
+  const handleUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetchClient.post(`${API}/upload?type=invoices`, fd, {
+        headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
+      });
+      setForm((prev) => ({ ...prev, invoice_file_url: res.data.url }));
+      toast.success('Invoice uploaded');
+    } catch {
+      toast.error('Invoice upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!baseAmt || baseAmt <= 0) {
+      toast.error('Enter a valid amount (without GST)');
+      return;
+    }
+    setSaving(true);
+    try {
+      await fetchClient.post(`${API}/school-expenses`, {
+        project_id: projectId,
+        allocation_type: 'project',
+        allocation_ref_id: projectId,
+        allocation_ref_label: projectName || '',
+        category: form.category || 'other',
+        expense_date: form.expense_date || _todayIST(),
+        vendor_name: form.vendor_name.trim(),
+        description: form.description.trim(),
+        invoice_number: form.invoice_number.trim(),
+        amount: baseAmt,
+        subtotal: baseAmt,
+        gst_rate: gstRate,
+        gst_amount: Math.round(gstAmt * 100) / 100,
+        gst_type: gstAmt > 0 ? (form.gst_type || 'GST') : '',
+        grand_total: totalAmt,
+        total_amount: totalAmt,
+        payment_status: form.payment_status,
+        payment_mode: form.payment_mode.trim(),
+        invoice_file_url: form.invoice_file_url || '',
+      }, { headers: getAuthHeaders() });
+      toast.success('Project expense added');
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to add expense');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] bg-slate-900/50 flex items-center justify-center p-4" onClick={onClose} data-testid="project-add-expense-modal">
+      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-[#1E3A5F]" /> Add Project Expense
+            </h3>
+            {projectName && <p className="text-xs text-slate-500 mt-0.5">Linked to: {projectName}</p>}
+          </div>
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-3 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Category *</label>
+              <select
+                value={form.category}
+                onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm bg-white"
+                data-testid="project-expense-category"
+              >
+                {categories.length === 0 ? <option value="other">Other Expenses</option> : categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Expense Date *</label>
+              <input
+                type="date"
+                required
+                value={form.expense_date}
+                onChange={(e) => setForm((prev) => ({ ...prev, expense_date: e.target.value }))}
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+                data-testid="project-expense-date"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Vendor / Payee</label>
+              <input
+                type="text"
+                value={form.vendor_name}
+                onChange={(e) => setForm((prev) => ({ ...prev, vendor_name: e.target.value }))}
+                placeholder="e.g. Robokits India"
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+                data-testid="project-expense-vendor"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Invoice No.</label>
+              <input
+                type="text"
+                value={form.invoice_number}
+                onChange={(e) => setForm((prev) => ({ ...prev, invoice_number: e.target.value }))}
+                placeholder="Optional"
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+                data-testid="project-expense-invoice-no"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Description</label>
+            <input
+              type="text"
+              value={form.description}
+              onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+              placeholder="What was this expense for?"
+              className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+              data-testid="project-expense-description"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (Excl. GST) ₹ *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={form.amount}
+                onChange={(e) => setForm((prev) => ({ ...prev, amount: e.target.value }))}
+                placeholder="0.00"
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+                data-testid="project-expense-amount"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">GST Mode</label>
+              <select
+                value={form.gst_input_mode}
+                onChange={(e) => setForm((prev) => ({ ...prev, gst_input_mode: e.target.value }))}
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm bg-white"
+                data-testid="project-expense-gst-mode"
+              >
+                <option value="none">No GST</option>
+                <option value="percent">GST %</option>
+                <option value="amount">GST ₹ Amount</option>
+              </select>
+            </div>
+          </div>
+
+          {form.gst_input_mode !== 'none' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  {form.gst_input_mode === 'percent' ? 'GST Rate (%)' : 'GST Amount (₹)'}
+                </label>
+                {form.gst_input_mode === 'percent' ? (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="28"
+                    value={form.gst_rate}
+                    onChange={(e) => setForm((prev) => ({ ...prev, gst_rate: e.target.value }))}
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+                  />
+                ) : (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.gst_amount}
+                    onChange={(e) => setForm((prev) => ({ ...prev, gst_amount: e.target.value }))}
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+                  />
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">GST Type</label>
+                <select
+                  value={form.gst_type}
+                  onChange={(e) => setForm((prev) => ({ ...prev, gst_type: e.target.value }))}
+                  className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm bg-white"
+                >
+                  <option value="GST">CGST + SGST / IGST</option>
+                  <option value="CGST_SGST">CGST + SGST</option>
+                  <option value="IGST">IGST</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Status</label>
+              <select
+                value={form.payment_status}
+                onChange={(e) => setForm((prev) => ({ ...prev, payment_status: e.target.value }))}
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm bg-white"
+              >
+                <option value="pending">Pending</option>
+                <option value="paid">Paid</option>
+                <option value="partial">Partial</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+              <input
+                type="text"
+                value={form.payment_mode}
+                onChange={(e) => setForm((prev) => ({ ...prev, payment_mode: e.target.value }))}
+                placeholder="UPI / Bank / Cash"
+                className="w-full h-9 px-2.5 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Invoice File (optional)</label>
+            {form.invoice_file_url ? (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs">
+                <a
+                  href={resolveExpenseFileUrl(form.invoice_file_url)}
+                  onClick={(e) => openExpenseAttachment(e, form.invoice_file_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-emerald-700 font-medium hover:underline truncate"
+                >
+                  View uploaded invoice
+                </a>
+                <button type="button" onClick={() => setForm((prev) => ({ ...prev, invoice_file_url: '' }))} className="text-slate-400 hover:text-red-500">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp"
+                onChange={handleUpload}
+                disabled={uploading}
+                className="text-xs text-slate-600"
+              />
+            )}
+          </div>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between text-xs text-slate-600">
+            <span>Cost (excl. GST): <strong>₹{_formatINR(baseAmt)}</strong></span>
+            <span>GST: <strong>₹{_formatINR(gstAmt)}</strong></span>
+            <span>Incl. GST: <strong>₹{_formatINR(totalAmt)}</strong></span>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={onClose} disabled={saving} className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium">
+              Cancel
+            </button>
+            <button type="submit" disabled={saving || uploading} className="px-4 py-2 rounded-lg bg-[#1E3A5F] hover:bg-[#152a45] text-white text-xs font-semibold disabled:opacity-50" data-testid="project-expense-submit">
+              {saving ? 'Saving…' : 'Save Expense'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+const ProjectExpensesTab = ({ expenses, projectId, projectName, onRefresh, getAuthHeaders }) => {
+  const [showAddExpense, setShowAddExpense] = useState(false);
   const items = expenses?.expenses || [];
   const count = expenses?.count || 0;
   const sums = items.reduce(
@@ -502,28 +875,44 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
     <Card className="p-4" data-testid="project-expenses-card">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
-          <div className="text-xs text-slate-500 uppercase tracking-wide">Total Project Expenses</div>
+          <div className="text-xs text-slate-500 uppercase tracking-wide">Total Project Cost (Excl. GST)</div>
           <div className="text-2xl font-bold text-slate-900 flex items-center gap-1" data-testid="project-expenses-total">
-            <IndianRupee className="w-5 h-5 text-slate-400" />{_formatINR(sums.total)}
+            <IndianRupee className="w-5 h-5 text-slate-400" />{_formatINR(sums.amount)}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            Amount ₹{_formatINR(sums.amount)} · GST ₹{_formatINR(sums.gstAmount)} · {count} entr{count === 1 ? 'y' : 'ies'} linked
+            Without GST ₹{_formatINR(sums.amount)} · GST ₹{_formatINR(sums.gstAmount)} · Incl. GST ₹{_formatINR(sums.total)} · {count} entr{count === 1 ? 'y' : 'ies'} linked
           </div>
         </div>
-        <a
-          href={`/admin/expenses?project_id=${projectId}`}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium"
-          data-testid="project-expenses-open-full"
-        >
-          <Wallet className="w-3.5 h-3.5" /> Open in Expenses
-        </a>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowAddExpense(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E3A5F] hover:bg-[#152a45] text-white text-xs font-semibold shadow-xs"
+            data-testid="project-add-expense-btn"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Expense
+          </button>
+          <Link
+            to={`/admin/expenses?project_id=${encodeURIComponent(projectId)}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium"
+            data-testid="project-expenses-open-full"
+          >
+            <Wallet className="w-3.5 h-3.5" /> Open in Expenses
+          </Link>
+        </div>
       </div>
 
       {items.length === 0 ? (
         <div className="text-center py-8 text-slate-400 text-sm border border-dashed border-slate-200 rounded-lg">
-          No expenses linked to this project yet. Add one from
-          <a href="/admin/expenses" className="text-indigo-600 hover:underline mx-1">Admin → Expenses</a>
-          and pick this project in the form.
+          No expenses linked to this project yet. Click{' '}
+          <button
+            type="button"
+            onClick={() => setShowAddExpense(true)}
+            className="text-indigo-600 font-semibold hover:underline mx-1"
+          >
+            + Add Expense
+          </button>
+          to record one directly here.
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -589,6 +978,7 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
                             <a
                               key={i}
                               href={att.url}
+                              onClick={(ev) => openExpenseAttachment(ev, att.url)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[10px] font-medium"
@@ -621,6 +1011,15 @@ const ProjectExpensesTab = ({ expenses, projectId }) => {
           </table>
         </div>
       )}
+
+      <ProjectAddExpenseModal
+        open={showAddExpense}
+        onClose={() => setShowAddExpense(false)}
+        projectId={projectId}
+        projectName={projectName}
+        onSaved={() => onRefresh?.()}
+        getAuthHeaders={getAuthHeaders}
+      />
     </Card>
   );
 };
