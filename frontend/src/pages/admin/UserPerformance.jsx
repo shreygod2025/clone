@@ -373,18 +373,19 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
           </Card>
         )}
 
-        {/* KPI grouped by category */}
+        {/* KPI grouped by category (Tasks & Responsibilities on top, Support Center below) */}
         {!loading && data && (data.kpis || []).length > 0 && (() => {
-          // Group by category preserving KPI order
           const groups = new Map();
           for (const kpi of data.kpis) {
             const cat = kpi.category || 'Other';
             if (!groups.has(cat)) groups.set(cat, []);
             groups.get(cat).push(kpi);
           }
+          const catRank = (c) => (c === 'Tasks & Responsibilities' ? 0 : c === 'Support Center' ? 2 : 1);
+          const orderedCategories = Array.from(groups.entries()).sort(([a], [b]) => catRank(a) - catRank(b));
           return (
             <div className="space-y-6" data-testid="kpi-groups">
-              {Array.from(groups.entries()).map(([cat, kpis]) => {
+              {orderedCategories.map(([cat, kpis]) => {
                 const theme = themeFor(cat);
                 return (
                   <section key={cat} data-testid={`kpi-category-${cat.toLowerCase().replace(/\W+/g,'-')}`}>
