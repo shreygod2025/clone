@@ -1685,6 +1685,16 @@ const AdminOrders = () => {
             </div>
           ) : (
             <>
+            <TablePagination
+              position="top"
+              totalItems={activeTab === 'school' ? groupedSchoolPayments.length : sortedPayments.length}
+              currentPage={currentPage}
+              pageSize={pageSize}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(v) => { setPageSize(v); setCurrentPage(1); }}
+              itemLabel={activeTab === 'school' ? 'schools' : 'payments'}
+              testIdPrefix={activeTab === 'school' ? 'school-payments' : 'student-payments'}
+            />
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
@@ -2279,6 +2289,16 @@ const AdminOrders = () => {
               </div>
             ) : (
               <>
+              <TablePagination
+                position="top"
+                totalItems={schoolStudentList.length}
+                currentPage={currentPage}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={(v) => { setPageSize(v); setCurrentPage(1); }}
+                itemLabel="schools"
+                testIdPrefix="school-student-payments"
+              />
               <div className="p-6 space-y-6">
                 {/* School-wise Summary Cards */}
                 {paginatedSchoolStudents.map((schoolStat) => (

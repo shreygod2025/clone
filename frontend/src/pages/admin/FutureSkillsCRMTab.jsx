@@ -253,6 +253,37 @@ const FutureSkillsCRMTab = ({ getAuthHeaders }) => {
             No {subTab === 'trials' ? 'trial bookings' : 'subscriptions'} yet.
           </div>
         ) : (
+          <>
+          {rows.length > pageSize && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 text-xs text-slate-600" data-testid="fscrm-pagination-top">
+              <div>
+                Showing <span className="font-bold text-[#0F1E33]">{pageOffset + 1}</span> to{' '}
+                <span className="font-bold text-[#0F1E33]">{Math.min(pageOffset + pageSize, rows.length)}</span> of{' '}
+                <span className="font-bold text-[#0F1E33]">{rows.length}</span> entries
+              </div>
+              <div className="flex items-center gap-1 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  disabled={safePage <= 1}
+                  className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-bold"
+                >
+                  ‹ Prev
+                </button>
+                <span className="px-2 font-bold text-slate-700">
+                  Page {safePage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  disabled={safePage >= totalPages}
+                  className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-bold"
+                >
+                  Next ›
+                </button>
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider">
@@ -298,16 +329,17 @@ const FutureSkillsCRMTab = ({ getAuthHeaders }) => {
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {rows.length > pageSize && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600">
-            <div>
+          <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600" data-testid="fscrm-pagination-bottom">
+            <div className="sm:justify-self-start">
               Showing <span className="font-bold text-[#0F1E33]">{pageOffset + 1}</span> to{' '}
               <span className="font-bold text-[#0F1E33]">{Math.min(pageOffset + pageSize, rows.length)}</span> of{' '}
               <span className="font-bold text-[#0F1E33]">{rows.length}</span> entries
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 sm:justify-self-center">
               <button
                 type="button"
                 onClick={() => setPage(p => Math.max(1, p - 1))}

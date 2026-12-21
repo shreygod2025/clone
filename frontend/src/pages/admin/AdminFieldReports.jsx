@@ -99,8 +99,34 @@ const fmtDay = (iso) => {
   try { return new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }); }
   catch { return iso; }
 };
-const dayKey = (iso) => (iso ? String(iso).slice(0, 10) : '');
-const monthKey = (iso) => (iso ? String(iso).slice(0, 7) : ''); // YYYY-MM
+const dayKey = (iso) => {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    }
+  } catch { /* fallback */ }
+  return String(iso).slice(0, 10);
+};
+const monthKey = (iso) => {
+  const dk = dayKey(iso);
+  return dk ? dk.slice(0, 7) : ''; // YYYY-MM in IST
+};
+const formatApiError = (err, fallback = 'Save failed') => {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        const field = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : '';
+        return field ? `${field}: ${item?.msg || 'invalid value'}` : (item?.msg || 'Validation error');
+      })
+      .join('; ');
+  }
+  return err?.message || fallback;
+};
 
 // ── Geolocation ─────────────────────────────────────────────────
 const getCoords = () => new Promise((resolve, reject) => {
@@ -395,6 +421,7 @@ const emptyVisit = () => ({
 const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, initialVisit = null, editMode = false }) => {
   const [form, setForm] = useState(emptyVisit());
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [locBusy, setLocBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   // Pre-save "action points" — collected inline with the visit form.
@@ -444,6 +471,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
     }
     setFollowupDate(''); setFollowupNote(''); setWantEmail(false);
     setEmailTpl(EMAIL_TEMPLATES[0].id); setEmailTo('');
+    setFormError('');
   }, [open, initialVisit, captureLocation]);
 
   // Pre-select recipient email when contacts have one
@@ -477,27 +505,45 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
   const removeContact = (i) => setForm((f) => ({ ...f, contacts: f.contacts.length > 1 ? f.contacts.filter((_, idx) => idx !== i) : f.contacts }));
 
   const save = async () => {
-    if (!form.school_name.trim()) { toast.error('School name is required'); return; }
-    if (!form.photo_url && !editMode) { toast.error('Please click a photo of the visit'); return; }
-    if (!['yes', 'no'].includes(form.got_entry)) { toast.error('Please select whether you got entry (Yes/No)'); return; }
-    if (form.got_entry === 'yes' && !form.met_with.trim()) { toast.error('Please enter who you met since entry was completed'); return; }
-    if (!['yes', 'no'].includes(form.has_robotics)) { toast.error('Please select whether the school has Robotics (Yes/No)'); return; }
-    if (!['yes', 'no'].includes(form.lead_interested)) { toast.error('Please select whether the lead is interested (Yes/No)'); return; }
-    if (!['yes', 'no'].includes(form.book_samples_given)) { toast.error('Please select whether book samples were given (Yes/No)'); return; }
+    const fail = (msg) => {
+      setFormError(msg);
+      toast.error(msg);
+    };
+    setFormError('');
+    if (!reportId) { fail('No active check-in session found. Please Check In first and try again.'); return; }
+    if (!form.school_name.trim()) { fail('School name is required'); return; }
+    if (!form.photo_url && !editMode) { fail('Please click a photo of the visit'); return; }
+    if (!['yes', 'no'].includes(form.got_entry)) { fail('Please select whether you got entry (Yes/No)'); return; }
+    if (form.got_entry === 'yes' && !form.met_with.trim()) { fail('Please enter who you met since entry was completed'); return; }
+    if (!['yes', 'no'].includes(form.has_robotics)) { fail('Please select whether the school has Robotics (Yes/No)'); return; }
+    if (!['yes', 'no'].includes(form.lead_interested)) { fail('Please select whether the lead is interested (Yes/No)'); return; }
+    if (!['yes', 'no'].includes(form.book_samples_given)) { fail('Please select whether book samples were given (Yes/No)'); return; }
     if (form.book_samples_given === 'yes' && (!form.book_samples_qty || parseInt(form.book_samples_qty, 10) < 1)) {
-      toast.error('Please enter how many book samples were given');
+      fail('Please enter how many book samples were given');
       return;
     }
-    if (wantEmail && !emailTo.trim()) { toast.error('Enter recipient email or uncheck Send Email'); return; }
+    if (wantEmail && !emailTo.trim()) { fail('Enter recipient email or uncheck Send Email'); return; }
     setSaving(true);
     try {
+      const cleanedContacts = (form.contacts || [])
+        .map((c) => ({
+          name: (c.name || '').trim(),
+          phone: (c.phone || '').trim(),
+          email: (c.email || '').trim(),
+          role: (c.role || '').trim(),
+        }))
+        .filter((c) => c.name || c.phone || c.email || c.role)
+        .map((c) => ({
+          name: c.name,
+          phone: c.phone || undefined,
+          email: c.email || undefined,
+          role: c.role || undefined,
+        }));
       const payload = {
         ...form,
         followup_mode: followupMode,
         book_samples_qty: form.book_samples_given === 'yes' ? parseInt(form.book_samples_qty, 10) : null,
-        contacts: form.contacts
-          .filter((c) => c.name?.trim())
-          .map((c) => ({ ...c, email: c.email?.trim() ? c.email.trim() : undefined })),
+        contacts: cleanedContacts,
       };
       let saved;
       if (editMode && initialVisit?.id) {
@@ -532,7 +578,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
         toast.warning('Follow-up skipped: mark Lead Interested = Yes to auto-create the CRM lead first.');
       }
       if (wantEmail) {
-        const firstContact = (saved.contacts || form.contacts || [])[0] || {};
+        const firstContact = (saved.contacts || cleanedContacts || [])[0] || {};
         const subject = currentTpl.subject
           .replaceAll('{name}', firstContact.name || 'there')
           .replaceAll('{school}', saved.school_name || '');
@@ -544,14 +590,14 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
           to: emailTo, subject, body_html: body.replace(/\n/g, '<br>'), body_text: body,
         }, { headers: getAuthHeaders() })
           .then(() => toast.success('Email sent'))
-          .catch((e) => toast.error(e?.response?.data?.detail || 'Email failed')));
+          .catch((e) => toast.error(formatApiError(e, 'Email failed'))));
       }
       await Promise.allSettled(jobs);
 
-      onSaved(saved);
+      onSaved(saved, reportId, editMode);
       onClose();
     } catch (e) {
-      toast.error(e?.response?.data?.detail || 'Save failed');
+      fail(formatApiError(e, 'Save failed'));
     } finally { setSaving(false); }
   };
 
@@ -560,8 +606,13 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
   };
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto" data-testid="school-visit-modal">
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen && !saving) onClose(); }}>
+      <DialogContent
+        className="max-w-2xl max-h-[92vh] overflow-y-auto"
+        data-testid="school-visit-modal"
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+      >
         <DialogHeader><DialogTitle className="flex items-center gap-2"><Building2 className="w-5 h-5 text-emerald-600" /> {editMode ? 'Edit School Visit' : 'Log School Visit'}</DialogTitle></DialogHeader>
 
         <div className="space-y-4 mt-2">
@@ -794,8 +845,14 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
               </div>
             </div>
 
+            {formError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700" data-testid="visit-form-error">
+                {formError}
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <Button variant="outline" onClick={onClose} data-testid="visit-cancel">Cancel</Button>
+              <Button variant="outline" onClick={onClose} disabled={saving} data-testid="visit-cancel">Cancel</Button>
               <Button onClick={save} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700" data-testid="visit-save">
                 {saving ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : null} {editMode ? 'Update visit' : 'Save visit'}
               </Button>
@@ -945,8 +1002,8 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
       <div className="mt-2 text-xs text-slate-700 space-y-0.5">
         {v.contacts.map((c, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{c.name}</span>
-            {c.role && <span className="text-slate-400">· {c.role}</span>}
+            <span className="font-medium">{c.name || c.role || 'Contact'}</span>
+            {c.name && c.role && <span className="text-slate-400">· {c.role}</span>}
             {c.phone && <span className="inline-flex items-center gap-1 text-slate-500"><Phone className="w-3 h-3" /> {c.phone}</span>}
             {c.email && <span className="inline-flex items-center gap-1 text-slate-500"><Mail className="w-3 h-3" /> {c.email}</span>}
           </div>
@@ -1113,7 +1170,7 @@ export default function AdminFieldReports() {
   const didAutoSwitchRef = useRef(false);
 
   // Filters
-  const [monthFilter, setMonthFilter] = useState(() => urlMonth || new Date().toISOString().slice(0, 7));
+  const [monthFilter, setMonthFilter] = useState(() => urlMonth || monthKey(new Date().toISOString()));
   const [userFilter, setUserFilter] = useState(() => urlUserId || 'all');
 
   useEffect(() => {
@@ -1305,6 +1362,27 @@ export default function AdminFieldReports() {
     return { days: days.size, visits, entries, interested, km: Math.round(km * 100) / 100 };
   }, [filteredReports]);
 
+  const handleVisitSaved = useCallback((savedVisit, targetReportId, isEdit) => {
+    if (savedVisit && targetReportId) {
+      const mergeVisits = (list = []) => (
+        isEdit
+          ? list.map((v) => (v.id === savedVisit.id ? savedVisit : v))
+          : (list.some((v) => v.id === savedVisit.id) ? list : [...list, savedVisit])
+      );
+      setCurrent((prev) => (prev && prev.id === targetReportId
+        ? { ...prev, school_visits: mergeVisits(prev.school_visits) }
+        : prev));
+      setReports((prev) => prev.map((r) => (r.id === targetReportId
+        ? { ...r, school_visits: mergeVisits(r.school_visits) }
+        : r)));
+    }
+    load();
+  }, [load]);
+
+  const todayIstDay = dayKey(new Date().toISOString());
+  const currentSessionDay = current ? dayKey(current.check_in?.at || current.created_at) : '';
+  const isStaleOpenSession = Boolean(current && currentSessionDay && currentSessionDay !== todayIstDay);
+
   return (
     <AdminLayout>
       <div className="p-6 max-w-7xl mx-auto" data-testid="admin-field-reports">
@@ -1335,13 +1413,18 @@ export default function AdminFieldReports() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Chip tone="emerald">Live</Chip>
-                    <span className="text-sm text-slate-600">since {fmtDateTime(current.check_in?.at)}</span>
+                    <span className="text-sm text-slate-600">since {fmtDateTime(current.check_in?.at || current.created_at)}</span>
                     {current.distance_km > 0 && <Chip tone="rose">{Number(current.distance_km).toFixed(1)} km so far</Chip>}
                   </div>
                   <Button variant="outline" size="sm" onClick={doCheckOut} disabled={busy} data-testid="checkout-btn">
                     {busy ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <LogOut className="w-4 h-4 mr-1" />} Check Out
                   </Button>
                 </div>
+                {isStaleOpenSession && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="stale-session-warning">
+                    <strong>Active check-in from {fmtDay(current.check_in?.at || current.created_at)}:</strong> New school visits added right now attach to that check-in date in Reports. Click <strong>Check Out</strong> first if you want a new session for today.
+                  </div>
+                )}
                 {current.check_in?.photo_url && <img src={current.check_in.photo_url} alt="check-in" className="w-24 h-24 object-cover rounded-lg border border-slate-200" />}
                 {current.check_in?.latitude != null && <MapPreview lat={current.check_in.latitude} lon={current.check_in.longitude} />}
                 <Button onClick={() => setShowVisit(true)} className="w-full bg-[#1E3A5F] hover:bg-[#0F203E]" data-testid="add-school-visit-btn">
@@ -1350,7 +1433,9 @@ export default function AdminFieldReports() {
 
                 {(current.school_visits || []).length > 0 && (
                   <div className="space-y-2 mt-2">
-                    <div className="text-xs font-bold uppercase text-slate-500">Today's visits</div>
+                    <div className="text-xs font-bold uppercase text-slate-500">
+                      {isStaleOpenSession ? `Session visits (${fmtDay(current.check_in?.at || current.created_at)})` : "Today's visits"}
+                    </div>
                     {current.school_visits.map((v) => (
                       <div key={v.id} className="rounded-lg border border-slate-200 bg-white p-3">
                         <div className="flex items-center justify-between">
@@ -1516,7 +1601,7 @@ export default function AdminFieldReports() {
       <SchoolVisitModal
         open={showVisit}
         onClose={() => setShowVisit(false)}
-        onSaved={() => load()}
+        onSaved={handleVisitSaved}
         reportId={current?.id}
         getAuthHeaders={getAuthHeaders}
       />
@@ -1539,7 +1624,7 @@ export default function AdminFieldReports() {
       <SchoolVisitModal
         open={!!editVisit}
         onClose={() => setEditVisit(null)}
-        onSaved={() => load()}
+        onSaved={handleVisitSaved}
         reportId={editVisit?.reportId}
         getAuthHeaders={getAuthHeaders}
         initialVisit={editVisit?.visit || null}

@@ -1213,6 +1213,36 @@ const AdminExpenses = () => {
             <span className="text-sm text-slate-500">{filteredExpenses.length} entries</span>
           </div>
         </div>
+        {totalExpenses > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 text-sm" data-testid="expenses-pagination-top">
+            <span className="text-slate-600">
+              Showing <strong>{Math.min((page - 1) * PAGE_SIZE + 1, totalExpenses)}</strong>–<strong>{Math.min(page * PAGE_SIZE, totalExpenses)}</strong> of <strong>{totalExpenses}</strong> expenses
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                data-testid="expenses-top-prev-page"
+              >
+                Previous
+              </Button>
+              <span className="text-xs font-medium text-slate-700 px-2">
+                Page {page} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                data-testid="expenses-top-next-page"
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
         
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px]">
@@ -1419,11 +1449,11 @@ const AdminExpenses = () => {
           </table>
         </div>
         {totalExpenses > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 bg-slate-50/70 text-sm">
-            <span className="text-slate-600">
+          <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-3 border-t border-slate-100 bg-slate-50/70 text-sm" data-testid="expenses-pagination-bottom">
+            <span className="text-slate-600 sm:justify-self-start">
               Showing <strong>{Math.min((page - 1) * PAGE_SIZE + 1, totalExpenses)}</strong>–<strong>{Math.min(page * PAGE_SIZE, totalExpenses)}</strong> of <strong>{totalExpenses}</strong> expenses
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 sm:justify-self-center">
               <Button
                 variant="outline"
                 size="sm"

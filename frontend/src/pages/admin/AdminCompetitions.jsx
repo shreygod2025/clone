@@ -274,12 +274,15 @@ const PaginationBar = ({
   loading,
   label = 'rows',
   testidPrefix = 'admin-competitions-pagination',
+  position = 'bottom',
 }) => {
   if (!total && !totalAll) return null;
   const safeTotalPages = Math.max(1, totalPages || 1);
   const safePage = Math.min(Math.max(1, page || 1), safeTotalPages);
   const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
   const end = Math.min(total, safePage * pageSize);
+  const isTop = position === 'top';
+  const tid = (suffix) => (isTop ? `${testidPrefix}-top-${suffix}` : `${testidPrefix}-${suffix}`);
 
   const pages = [];
   const maxVisible = 5;
@@ -288,12 +291,16 @@ const PaginationBar = ({
   if (endP - startP + 1 < maxVisible) startP = Math.max(1, endP - maxVisible + 1);
   for (let p = startP; p <= endP; p += 1) pages.push(p);
 
+  const containerCls = isTop
+    ? 'flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 text-xs text-slate-600'
+    : 'flex flex-col md:grid md:grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600';
+
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600"
-      data-testid={testidPrefix}
+      className={containerCls}
+      data-testid={isTop ? `${testidPrefix}-top` : testidPrefix}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 md:justify-self-start">
         <span>
           Showing <strong className="text-slate-900">{start}–{end}</strong> of{' '}
           <strong className="text-slate-900">{total}</strong> {label}
@@ -308,7 +315,7 @@ const PaginationBar = ({
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
             disabled={loading}
             className="h-7 px-2 border border-slate-200 rounded-md bg-white text-slate-800 text-xs font-medium"
-            data-testid={`${testidPrefix}-size`}
+            data-testid={tid('size')}
           >
             {[25, 50, 100, 200].map((n) => (
               <option key={n} value={n}>{n}</option>
@@ -316,14 +323,14 @@ const PaginationBar = ({
           </select>
         </label>
       </div>
-      <div className="flex items-center gap-1">
+      <div className={`flex items-center gap-1 ${isTop ? 'ml-auto' : 'md:justify-self-center'}`}>
         <button
           type="button"
           onClick={() => onPageChange(1)}
           disabled={safePage <= 1 || loading}
           className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
           title="First page"
-          data-testid={`${testidPrefix}-first`}
+          data-testid={tid('first')}
         >
           <ChevronsLeft className="w-3.5 h-3.5" />
         </button>
@@ -333,7 +340,7 @@ const PaginationBar = ({
           disabled={safePage <= 1 || loading}
           className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
           title="Previous page"
-          data-testid={`${testidPrefix}-prev`}
+          data-testid={tid('prev')}
         >
           <ChevronLeft className="w-3.5 h-3.5" />
         </button>
@@ -348,7 +355,7 @@ const PaginationBar = ({
                 ? 'bg-[#0A1F44] text-white border-[#0A1F44]'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
             }`}
-            data-testid={`${testidPrefix}-page-${p}`}
+            data-testid={tid(`page-${p}`)}
           >
             {p}
           </button>
@@ -359,7 +366,7 @@ const PaginationBar = ({
           disabled={safePage >= safeTotalPages || loading}
           className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
           title="Next page"
-          data-testid={`${testidPrefix}-next`}
+          data-testid={tid('next')}
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </button>
@@ -369,7 +376,7 @@ const PaginationBar = ({
           disabled={safePage >= safeTotalPages || loading}
           className="h-7 w-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none"
           title="Last page"
-          data-testid={`${testidPrefix}-last`}
+          data-testid={tid('last')}
         >
           <ChevronsRight className="w-3.5 h-3.5" />
         </button>
@@ -1327,6 +1334,19 @@ export default function AdminCompetitions() {
                   </div>
                 ) : (
                   <>
+                    <PaginationBar
+                      position="top"
+                      page={combinedPage}
+                      totalPages={combinedTotalPages}
+                      total={combinedTotal}
+                      totalAll={combinedTotalAll}
+                      pageSize={combinedPageSize}
+                      onPageChange={setCombinedPage}
+                      onPageSizeChange={setCombinedPageSize}
+                      loading={combinedLoading}
+                      label="schools"
+                      testidPrefix="admin-competitions-combined-pagination"
+                    />
                     <table className="w-full text-sm" data-testid="admin-competitions-combined-table">
                       <thead className="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-500 border-b border-slate-200 sticky top-0">
                         <tr>
@@ -1439,6 +1459,21 @@ export default function AdminCompetitions() {
                   </>
                 )}
               </>
+            )}
+            {isRegistrationTab && !loading && regTotal > 0 && (
+              <PaginationBar
+                position="top"
+                page={regPage}
+                totalPages={regTotalPages}
+                total={regTotal}
+                totalAll={regTotalAll}
+                pageSize={regPageSize}
+                onPageChange={setRegPage}
+                onPageSizeChange={setRegPageSize}
+                loading={loading}
+                label={tab === 'student' ? 'students' : tab === 'educator' ? 'educators' : 'schools'}
+                testidPrefix={`admin-competitions-${tab}-pagination`}
+              />
             )}
             {isRegistrationTab && (
               loading ? (
@@ -1851,6 +1886,19 @@ export default function AdminCompetitions() {
                     onReview={(decision) => setReviewTarget({ ids: selectedVisibleSubIds, decision, onBulkDone: () => setSubSelected(new Set()) })}
                     onClear={() => setSubSelected(new Set())}
                     onSent={() => { setSubSelected(new Set()); setTimeout(loadSubmissions, 4000); }} />
+                  <PaginationBar
+                    position="top"
+                    page={subPage}
+                    totalPages={subTotalPages}
+                    total={subTotal}
+                    totalAll={subTotalAll}
+                    pageSize={subPageSize}
+                    onPageChange={setSubPage}
+                    onPageSizeChange={setSubPageSize}
+                    loading={subLoading}
+                    label="submissions"
+                    testidPrefix="admin-submissions-pagination"
+                  />
                   <table className="w-full text-sm" data-testid="admin-competitions-submissions-table">
                     <thead className="bg-slate-50 text-[10px] uppercase tracking-widest text-slate-500 border-b border-slate-200">
                       <tr>

@@ -295,6 +295,31 @@ const SchoolReports = () => {
           </div>
         ) : (
           <>
+            {/* Top-Right Pagination */}
+            {data?.meta?.total > perPage && (
+              <div className="flex items-center justify-between flex-wrap gap-2 text-sm bg-white border border-slate-200 rounded-xl px-4 py-2.5">
+                <div className="text-slate-500">
+                  Showing {(page - 1) * perPage + 1}-{Math.min(page * perPage, data.meta.total)} of {data.meta.total}
+                </div>
+                <div className="flex gap-2 ml-auto">
+                  <Button
+                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                    disabled={page <= 1}
+                    variant="outline"
+                    className="h-8 text-xs"
+                    data-testid="reports-top-prev-page"
+                  >Prev</Button>
+                  <Button
+                    onClick={() => setPage(p => p + 1)}
+                    disabled={page * perPage >= data.meta.total}
+                    variant="outline"
+                    className="h-8 text-xs"
+                    data-testid="reports-top-next-page"
+                  >Next</Button>
+                </div>
+              </div>
+            )}
+
             {/* Desktop table */}
             <div className="hidden md:block bg-white border border-slate-200 rounded-xl overflow-hidden">
               <table className="w-full text-sm">
@@ -324,13 +349,13 @@ const SchoolReports = () => {
               ))}
             </div>
 
-            {/* Pagination */}
+            {/* Bottom-Center Pagination */}
             {data?.meta?.total > perPage && (
-              <div className="flex items-center justify-between text-sm">
-                <div className="text-slate-500">
+              <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-3 text-sm bg-white border border-slate-200 rounded-xl px-4 py-2.5">
+                <div className="text-slate-500 sm:justify-self-start">
                   Showing {(page - 1) * perPage + 1}-{Math.min(page * perPage, data.meta.total)} of {data.meta.total}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 sm:justify-self-center">
                   <Button
                     onClick={() => setPage(p => Math.max(1, p - 1))}
                     disabled={page <= 1}

@@ -2148,6 +2148,58 @@ export default function AdminFranchiseCRM() {
                 </div>
               </div>
             )}
+            {filteredLeads.length > 0 && (
+              <div
+                className="mt-4 flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-3 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs text-xs"
+                data-testid="franchise-pagination-bottom"
+              >
+                <div className="flex items-center gap-2 sm:justify-self-start">
+                  <span className="text-[11px] text-slate-600 font-medium tabular-nums whitespace-nowrap">
+                    {pageOffset + 1}–{Math.min(pageOffset + paginatedLeads.length, filteredLeads.length)} of{' '}
+                    <span className="font-bold text-slate-800">{filteredLeads.length}</span>
+                  </span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                    className="h-6 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded text-slate-700 font-semibold focus:outline-none"
+                    aria-label="Rows per page"
+                    data-testid="franchise-bottom-page-size"
+                  >
+                    <option value={25}>25 / page</option>
+                    <option value={50}>50 / page</option>
+                    <option value={100}>100 / page</option>
+                    <option value="all">All</option>
+                  </select>
+                </div>
+                {pageSize !== 'all' && (
+                  <div className="flex items-center gap-1.5 sm:justify-self-center">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 font-medium"
+                      aria-label="Previous page"
+                      data-testid="franchise-bottom-page-prev"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" /> Previous
+                    </button>
+                    <span className="text-[11px] font-semibold text-slate-700 px-2 tabular-nums whitespace-nowrap">
+                      Page {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-2.5 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 font-medium"
+                      aria-label="Next page"
+                      data-testid="franchise-bottom-page-next"
+                    >
+                      Next <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

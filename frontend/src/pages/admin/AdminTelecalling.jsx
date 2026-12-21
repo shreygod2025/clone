@@ -2291,6 +2291,56 @@ export default function AdminTelecalling() {
               </div>
             </div>
 
+            {/* Top-Right Pagination controls */}
+            {pageSize !== 'all' && totalPages > 1 && (
+              <div className="flex items-center justify-between flex-wrap gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 text-xs shadow-sm" data-testid="tc-pagination-bar-top">
+                <div className="text-slate-600">
+                  Showing <span className="font-bold text-slate-800">{(currentPage - 1) * pageSize + 1}</span> to{' '}
+                  <span className="font-bold text-slate-800">{Math.min(currentPage * pageSize, sortedContacts.length)}</span> of{' '}
+                  <span className="font-bold text-slate-800">{sortedContacts.length}</span> contacts
+                </div>
+                <div className="flex items-center gap-1 ml-auto">
+                  <button
+                    disabled={currentPage <= 1}
+                    onClick={() => setCurrentPage(1)}
+                    className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition"
+                    title="First page"
+                    data-testid="tc-top-page-first"
+                  >
+                    <ChevronsLeft className="w-4 h-4 text-slate-600" />
+                  </button>
+                  <button
+                    disabled={currentPage <= 1}
+                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition flex items-center gap-1 font-medium text-slate-700"
+                    data-testid="tc-top-page-prev"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" /> Previous
+                  </button>
+                  <span className="px-3 py-1 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 font-medium">
+                    Page <span className="font-bold text-indigo-700">{currentPage}</span> of <span className="font-bold">{totalPages}</span>
+                  </span>
+                  <button
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition flex items-center gap-1 font-medium text-slate-700"
+                    data-testid="tc-top-page-next"
+                  >
+                    Next <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPage(totalPages)}
+                    className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition"
+                    title="Last page"
+                    data-testid="tc-top-page-last"
+                  >
+                    <ChevronsRight className="w-4 h-4 text-slate-600" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto shadow-sm w-full max-w-full">
               {loading ? (
                 <div className="text-center py-8 text-slate-400"><Loader2 className="w-5 h-5 mx-auto animate-spin" /></div>
@@ -2356,15 +2406,15 @@ export default function AdminTelecalling() {
               )}
             </div>
 
-            {/* Bottom Pagination controls */}
+            {/* Bottom-Center Pagination controls */}
             {pageSize !== 'all' && totalPages > 1 && (
-              <div className="flex items-center justify-between flex-wrap gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 text-xs shadow-sm" data-testid="tc-pagination-bar">
-                <div className="text-slate-600">
+              <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 text-xs shadow-sm" data-testid="tc-pagination-bar">
+                <div className="text-slate-600 sm:justify-self-start">
                   Showing <span className="font-bold text-slate-800">{(currentPage - 1) * pageSize + 1}</span> to{' '}
                   <span className="font-bold text-slate-800">{Math.min(currentPage * pageSize, sortedContacts.length)}</span> of{' '}
                   <span className="font-bold text-slate-800">{sortedContacts.length}</span> contacts
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 sm:justify-self-center">
                   <button
                     disabled={currentPage <= 1}
                     onClick={() => setCurrentPage(1)}

@@ -725,6 +725,51 @@ const AdminFutureSkills = () => {
             </div>
           ) : (
             <>
+              {['leads', 'trials', 'customers', 'renewals', 'lost'].includes(tab) && totalFiltered > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 text-xs text-slate-600 select-none" data-testid="fs-pagination-top">
+                  <div className="flex items-center gap-3">
+                    <span>
+                      Showing <span className="font-bold text-[#0F1E33]">{pageOffset + 1}</span> to{' '}
+                      <span className="font-bold text-[#0F1E33]">{Math.min(pageOffset + numPageSize, totalFiltered)}</span> of{' '}
+                      <span className="font-bold text-[#0F1E33]">{totalFiltered}</span> {tab === 'leads' ? 'leads' : 'entries'}
+                    </span>
+                    <div className="flex items-center gap-1.5 ml-2 border-l border-slate-200 pl-3">
+                      <span className="text-slate-500">Rows:</span>
+                      <select
+                        value={pageSize}
+                        onChange={(e) => {
+                          const val = e.target.value === 'all' ? 'all' : Number(e.target.value);
+                          setPageSize(val);
+                        }}
+                        className="border border-slate-200 rounded px-2 py-1 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        data-testid="fs-top-page-size-select"
+                      >
+                        <option value={25}>25</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                        <option value="all">All</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 ml-auto" data-testid="fs-top-page-controls">
+                    <button type="button" onClick={() => setPage(1)} disabled={safePage <= 1} className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 font-bold transition-colors" title="First page" data-testid="fs-top-page-first">«</button>
+                    <button type="button" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={safePage <= 1} className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 font-bold transition-colors" title="Previous page" data-testid="fs-top-page-prev">‹</button>
+                    {(() => {
+                      const pages = [];
+                      const maxVisible = 5;
+                      let start = Math.max(1, safePage - Math.floor(maxVisible / 2));
+                      let end = Math.min(totalPages, start + maxVisible - 1);
+                      if (end - start + 1 < maxVisible) start = Math.max(1, end - maxVisible + 1);
+                      for (let i = start; i <= end; i++) pages.push(i);
+                      return pages.map(p => (
+                        <button key={p} type="button" onClick={() => setPage(p)} className={`min-w-[28px] px-2 py-1 rounded text-xs font-bold border transition-colors ${safePage === p ? 'bg-[#1E3A5F] text-white border-[#1E3A5F]' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'}`} data-testid={`fs-top-page-${p}`}>{p}</button>
+                      ));
+                    })()}
+                    <button type="button" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages} className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 font-bold transition-colors" title="Next page" data-testid="fs-top-page-next">›</button>
+                    <button type="button" onClick={() => setPage(totalPages)} disabled={safePage >= totalPages} className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 font-bold transition-colors" title="Last page" data-testid="fs-top-page-last">»</button>
+                  </div>
+                </div>
+              )}
               <div className="overflow-x-auto">
               {tab === 'leads' && selectedIds.size > 0 && (
                 <div className="mb-2 flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-blue-50 border border-blue-100" data-testid="leads-bulk-bar">
@@ -822,10 +867,10 @@ const AdminFutureSkills = () => {
               {tab === 'lost'      && <LostTable rows={paginatedRows} pageOffset={pageOffset} onOpen={setSelected} />}
             </div>
 
-            {/* Pagination controls */}
+            {/* Bottom-Center Pagination controls */}
             {['leads', 'trials', 'customers', 'renewals', 'lost'].includes(tab) && totalFiltered > 0 && (
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600 select-none" data-testid="fs-pagination">
-                <div className="flex items-center gap-3">
+              <div className="flex flex-col md:grid md:grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600 select-none" data-testid="fs-pagination">
+                <div className="flex items-center gap-3 md:justify-self-start">
                   <span>
                     Showing <span className="font-bold text-[#0F1E33]">{pageOffset + 1}</span> to{' '}
                     <span className="font-bold text-[#0F1E33]">{Math.min(pageOffset + numPageSize, totalFiltered)}</span> of{' '}
@@ -850,7 +895,7 @@ const AdminFutureSkills = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1" data-testid="fs-page-controls">
+                <div className="flex items-center gap-1 md:justify-self-center" data-testid="fs-page-controls">
                   <button
                     type="button"
                     onClick={() => setPage(1)}

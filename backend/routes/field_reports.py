@@ -42,10 +42,29 @@ router = APIRouter(tags=["field-reports"])
 
 # ── Models ──────────────────────────────────────────────────────────
 class Contact(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120)
-    phone: Optional[str] = Field(None, max_length=20)
-    email: Optional[EmailStr] = None
+    name: Optional[str] = Field("", max_length=120)
+    phone: Optional[str] = Field(None, max_length=80)
+    email: Optional[str] = Field(None, max_length=200)
     role: Optional[str] = Field(None, max_length=80)
+
+
+def _normalize_contacts(raw_contacts: list) -> list:
+    """Keep any contact that has at least one filled field (name/phone/email/role)."""
+    cleaned = []
+    for item in (raw_contacts or []):
+        c = item.model_dump() if hasattr(item, "model_dump") else (dict(item) if isinstance(item, dict) else {})
+        name = (c.get("name") or "").strip()
+        phone = (c.get("phone") or "").strip() or None
+        email = (c.get("email") or "").strip() or None
+        role = (c.get("role") or "").strip()
+        if any([name, phone, email, role]):
+            cleaned.append({
+                "name": name,
+                "phone": phone,
+                "email": email,
+                "role": role,
+            })
+    return cleaned
 
 
 class CheckInIn(BaseModel):
@@ -211,7 +230,7 @@ async def check_out(report_id: str, payload: CheckOutIn, user: dict = Depends(ge
 
 
 def _build_school_inquiry_fields(visit: dict, report: dict, user: dict, report_id: str, visit_id: str) -> dict:
-    contacts = [c for c in (visit.get("contacts") or []) if isinstance(c, dict) and (c.get("name") or "").strip()]
+    contacts = _normalize_contacts(visit.get("contacts") or [])
     first_contact = contacts[0] if contacts else {}
     met_with = (visit.get("met_with") or "").strip()
     if not contacts and met_with:
@@ -227,7 +246,7 @@ def _build_school_inquiry_fields(visit: dict, report: dict, user: dict, report_i
 
     return {
         "school_name": (visit.get("school_name") or "").strip(),
-        "contact_name": (first_contact.get("name") or met_with or "").strip(),
+        "contact_name": (first_contact.get("name") or met_with or first_contact.get("role") or "School Contact").strip(),
         "contact_role": (first_contact.get("role") or "").strip(),
         "phone": (first_contact.get("phone") or "").strip(),
         "email": (first_contact.get("email") or "").strip(),
@@ -343,10 +362,12 @@ async def add_school_visit(report_id: str, payload: SchoolVisitIn, user: dict = 
     if not _is_admin(user) and r.get("user_id") != (user.get("id") or user.get("user_id")):
         raise HTTPException(status_code=403, detail="Access denied.")
 
+    visit_data = payload.model_dump()
+    visit_data["contacts"] = _normalize_contacts(visit_data.get("contacts") or [])
     visit = {
         "id": str(uuid.uuid4()),
         "at": _now_iso(),
-        **payload.model_dump(),
+        **visit_data,
         "meeting": None,
     }
     visit["school_inquiry_id"] = await _sync_visit_to_school_crm(
@@ -383,6 +404,7 @@ async def edit_visit(report_id: str, visit_id: str, payload: SchoolVisitIn, user
 
     existing = visits[idx]
     updated_fields = payload.model_dump()
+    updated_fields["contacts"] = _normalize_contacts(updated_fields.get("contacts") or [])
     # Preserve id, timestamps, and previously-linked inquiry id
     updated_fields["id"]                = existing.get("id")
     updated_fields["at"]                = existing.get("at")
@@ -455,7 +477,7 @@ async def list_field_reports(
         if start_date: dr["$gte"] = start_date
         if end_date:   dr["$lte"] = end_date
         query["created_at"] = dr
-    rows = await db.field_reports.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
+    rows = await db.field_reports.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
     return rows
 
 

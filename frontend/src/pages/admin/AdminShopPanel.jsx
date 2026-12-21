@@ -435,6 +435,16 @@ const OrdersTab = ({ embedded = false }) => {
         <Empty msg="No orders yet." />
       ) : (
         <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <TablePagination
+            position="top"
+            totalItems={filtered.length}
+            currentPage={currentPage}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(v) => { setPageSize(v); setCurrentPage(1); }}
+            itemLabel="orders"
+            testIdPrefix="shop-orders"
+          />
           <table className="w-full text-sm" data-testid="shop-orders-table">
             <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
               <tr>
