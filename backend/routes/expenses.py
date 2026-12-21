@@ -111,27 +111,15 @@ def _clean_expense_list_stages() -> list:
     ]
 
 
-@router.get("/school-expenses")
-async def get_all_school_expenses(
+def _build_expense_filter_query(
     school_id: Optional[str] = None,
     project_id: Optional[str] = None,
     category: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     search: Optional[str] = None,
-    page: Optional[int] = None,
-    paginated: bool = False,
-    limit: int = 1000,
-    skip: int = 0,
-    user: dict = Depends(get_current_user)
-):
-    """Get school expenses with optional filters & server-side pagination.
-
-    Strips multi-MB legacy base64 `data:` URIs INSIDE MongoDB before wire transfer
-    (reduces 71+ MB collection scans to ~18 KB per 50-row page).
-    When `paginated=true` (or `page` is passed), returns `{items, total, page, limit, total_pages}`.
-    Otherwise returns the plain list for backwards compatibility.
-    """
+) -> dict:
+    """Shared MongoDB filter builder for /school-expenses and /school-expenses/summary."""
     query: dict = {}
     if school_id:
         query["school_id"] = school_id
@@ -161,6 +149,31 @@ async def get_all_school_expenses(
             query = {"$and": [query, {"$or": search_or}]}
         else:
             query = {"$or": search_or}
+    return query
+
+
+@router.get("/school-expenses")
+async def get_all_school_expenses(
+    school_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    category: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
+    page: Optional[int] = None,
+    paginated: bool = False,
+    limit: int = 1000,
+    skip: int = 0,
+    user: dict = Depends(get_current_user)
+):
+    """Get school expenses with optional filters & server-side pagination.
+
+    Strips multi-MB legacy base64 `data:` URIs INSIDE MongoDB before wire transfer
+    (reduces 71+ MB collection scans to ~18 KB per 50-row page).
+    When `paginated=true` (or `page` is passed), returns `{items, total, page, limit, total_pages}`.
+    Otherwise returns the plain list for backwards compatibility.
+    """
+    query = _build_expense_filter_query(school_id, project_id, category, start_date, end_date, search)
 
     use_pagination = paginated or page is not None
     safe_limit = max(1, min(int(limit), 1000))
@@ -201,14 +214,42 @@ async def get_all_school_expenses(
 async def get_school_expenses_summary(
     school_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    category: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
     user: dict = Depends(get_current_user)
 ):
-    """Get expense summary by school and category (computed server-side in MongoDB)."""
-    query: dict = {}
-    if school_id:
-        query["school_id"] = school_id
-    if project_id:
-        query["project_id"] = project_id
+    """Get expense summary by school and category (computed server-side in MongoDB).
+
+    Applies the exact same filter parameters as `/school-expenses` and computes
+    `base_total` (excl. GST), `gst_total`, and `grand_total` (incl. GST).
+    """
+    query = _build_expense_filter_query(school_id, project_id, category, start_date, end_date, search)
+
+    # Row total incl. GST = grand_total (when > 0) else total_amount (when > 0) else (amount + gst_amount)
+    base_expr = {
+        "$toDouble": {
+            "$ifNull": [
+                "$subtotal",
+                {"$ifNull": ["$amount", 0]},
+            ]
+        }
+    }
+    gst_expr = {"$toDouble": {"$ifNull": ["$gst_amount", 0]}}
+    tot_expr = {
+        "$cond": [
+            {"$gt": [{"$toDouble": {"$ifNull": ["$grand_total", 0]}}, 0]},
+            {"$toDouble": "$grand_total"},
+            {
+                "$cond": [
+                    {"$gt": [{"$toDouble": {"$ifNull": ["$total_amount", 0]}}, 0]},
+                    {"$toDouble": "$total_amount"},
+                    {"$add": [{"$toDouble": {"$ifNull": ["$amount", 0]}}, gst_expr]},
+                ]
+            },
+        ]
+    }
 
     pipeline = [
         {"$match": query},
@@ -219,7 +260,9 @@ async def get_school_expenses_summary(
                     "category": {"$ifNull": ["$category", "other"]},
                 },
                 "school_name": {"$first": {"$ifNull": ["$school_name", "Unknown School"]}},
-                "amount": {"$sum": {"$toDouble": {"$ifNull": ["$amount", 0]}}},
+                "base_amount": {"$sum": base_expr},
+                "gst_amount": {"$sum": gst_expr},
+                "amount": {"$sum": tot_expr},
                 "count": {"$sum": 1},
             }
         },
@@ -227,34 +270,50 @@ async def get_school_expenses_summary(
     rows = await db.school_expenses.aggregate(pipeline).to_list(5000)
 
     schools_summary = {}
+    base_grand_total = 0.0
+    gst_grand_total = 0.0
     for r in rows:
         sid = r["_id"]["school_id"] or "unknown"
         sname = r.get("school_name") or "Unknown School"
         cat = r["_id"]["category"] or "other"
+        base_amt = float(r.get("base_amount") or 0.0)
+        gst_amt = float(r.get("gst_amount") or 0.0)
         amt = float(r.get("amount") or 0.0)
         cnt = int(r.get("count") or 0)
+        base_grand_total += base_amt
+        gst_grand_total += gst_amt
 
         if sid not in schools_summary:
             schools_summary[sid] = {
                 "school_id": sid,
                 "school_name": sname,
                 "total_expenses": 0.0,
+                "base_expenses": 0.0,
+                "gst_expenses": 0.0,
                 "by_category": {},
             }
         schools_summary[sid]["by_category"][cat] = {
             "amount": round(amt, 2),
+            "base_amount": round(base_amt, 2),
+            "gst_amount": round(gst_amt, 2),
             "count": cnt,
         }
         schools_summary[sid]["total_expenses"] += amt
+        schools_summary[sid]["base_expenses"] += base_amt
+        schools_summary[sid]["gst_expenses"] += gst_amt
 
     sorted_schools = sorted(schools_summary.values(), key=lambda s: (s.get("school_name") or "").lower())
     for s in sorted_schools:
         s["total_expenses"] = round(s["total_expenses"], 2)
+        s["base_expenses"] = round(s["base_expenses"], 2)
+        s["gst_expenses"] = round(s["gst_expenses"], 2)
 
     grand_total = round(sum(s["total_expenses"] for s in sorted_schools), 2)
 
     return {
         "grand_total": grand_total,
+        "base_total": round(base_grand_total, 2),
+        "gst_total": round(gst_grand_total, 2),
         "schools": sorted_schools,
     }
 

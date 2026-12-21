@@ -55,8 +55,15 @@ export default function ProjectsPnLTab() {
           const r = await fetchClient.get(`${API}/school-expenses/project/${p.id}`, { headers: getAuthHeaders() });
           const er = await fetchClient.get(`${API}/projects/${p.id}/earnings`, { headers: getAuthHeaders() })
             .catch(() => ({ data: { total: 0, earnings: [] } }));
-          nextTotals[p.id] = { total: r.data.total || 0, count: r.data.count || 0, expenses: r.data.expenses || [],
-            earned: er.data.total || 0, earnings: er.data.earnings || [] };
+          nextTotals[p.id] = {
+            total: r.data.total || 0,
+            gstTotal: r.data.gst_total || 0,
+            grandTotal: r.data.grand_total || r.data.total || 0,
+            count: r.data.count || 0,
+            expenses: r.data.expenses || [],
+            earned: er.data.total || 0,
+            earnings: er.data.earnings || [],
+          };
         } catch {
           nextTotals[p.id] = { total: 0, count: 0, expenses: [], earned: 0, earnings: [] };
         }
@@ -169,9 +176,12 @@ export default function ProjectsPnLTab() {
                       <div className="text-[10px] uppercase tracking-wide text-emerald-700 font-bold">Earned</div>
                       <div className="text-sm font-black text-emerald-800">{fmtINR(t.earned)}</div>
                     </div>
-                    <div className="text-right min-w-[90px]">
+                    <div className="text-right min-w-[110px]">
                       <div className="text-[10px] uppercase tracking-wide text-rose-700 font-bold">Spent · {t.count}</div>
                       <div className="text-sm font-black text-rose-800">{fmtINR(t.total)}</div>
+                      {t.gstTotal > 0 && (
+                        <div className="text-[10px] text-slate-500">Incl. GST {fmtINR(t.grandTotal)}</div>
+                      )}
                     </div>
                     <div className="text-right min-w-[100px]" data-testid={`project-net-${p.id}`}>
                       <div className="text-[10px] uppercase tracking-wide text-slate-500 font-bold">Net</div>

@@ -367,6 +367,10 @@ const AdminExpenses = () => {
       const summaryParams = new URLSearchParams();
       if (filters.school_id) summaryParams.append('school_id', filters.school_id);
       if (filters.project_id) summaryParams.append('project_id', filters.project_id);
+      if (filters.category) summaryParams.append('category', filters.category);
+      if (filters.start_date) summaryParams.append('start_date', filters.start_date);
+      if (filters.end_date) summaryParams.append('end_date', filters.end_date);
+      if (debouncedSearch) summaryParams.append('search', debouncedSearch);
       const summaryQuery = summaryParams.toString() ? `?${summaryParams.toString()}` : '';
 
       // Only show full blocking loading spinner if no cached data exists for this page or explicit refresh was forced
@@ -1165,7 +1169,12 @@ const AdminExpenses = () => {
             </div>
             <div>
               <p className="text-white/80 text-sm">Total Expenses</p>
-              <p className="text-2xl font-bold">{formatCurrency(summary.grand_total)}</p>
+              <p className="text-2xl font-bold" data-testid="expenses-grand-total">{formatCurrency(summary.grand_total)}</p>
+              {(summary.gst_total > 0) && (
+                <p className="text-[11px] text-white/75 mt-0.5">
+                  Subtotal {formatCurrency(summary.base_total)} + GST {formatCurrency(summary.gst_total)}
+                </p>
+              )}
             </div>
           </div>
         </div>
