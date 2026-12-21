@@ -656,14 +656,6 @@ const AdminGrowthPartners = () => {
             </button>
           ))}
         </div>
-        <button
-          onClick={() => navigate('/admin/franchise-crm')}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-sm shadow-red-200 transition"
-          data-testid="goto-franchise-crm-btn"
-        >
-          <span>Open Franchise CRM</span>
-          <ExternalLink className="w-4 h-4" />
-        </button>
       </div>
 
       {partnerType === 'referral' ? (

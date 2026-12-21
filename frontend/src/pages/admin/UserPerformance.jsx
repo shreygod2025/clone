@@ -8,13 +8,12 @@ import { Card } from '../../components/ui/card';
 import { generateTeamMemberReportPDF } from '../../utils/teamMemberReportPdf';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import {
-  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
+  ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid,
   BarChart, Bar, Legend,
 } from 'recharts';
 import {
-  BarChart3, TrendingUp, TrendingDown, Minus, Clock, CheckCircle2, AlertTriangle,
-  Users as UsersIcon, IndianRupee, ArrowLeft, Sparkles, Wallet, PiggyBank, FileDown, Loader2,
-  Phone, MapPin,
+  TrendingUp, TrendingDown, Clock, AlertTriangle,
+  ArrowLeft, Sparkles, Wallet, PiggyBank, FileDown, Loader2, MapPin,
 } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -26,18 +25,6 @@ const SCOPE_TABS = [
   { key: 'year',    label: 'Year',    sub: 'quarters' },
 ];
 
-const iconFor = (kpi) => {
-  const cat = kpi.category || '';
-  if (cat.includes('Support')) return kpi.id.includes('breach') ? AlertTriangle : Clock;
-  if (cat.includes('B2B')) return IndianRupee;
-  if (cat.includes('B2C')) return UsersIcon;
-  if (cat.includes('Task')) return CheckCircle2;
-  if (cat.includes('Social')) return TrendingUp;
-  if (cat.includes('Future Skills')) return TrendingUp;
-  if (cat.includes('Telecalling')) return Phone;
-  return TrendingUp;
-};
-
 const formatValue = (val, unit) => {
   if (val === null || val === undefined) return '—';
   if (unit === '₹') return `₹${Number(val).toLocaleString('en-IN')}`;
@@ -45,9 +32,6 @@ const formatValue = (val, unit) => {
   if (unit === 'hours') return `${val} hrs`;
   return Number(val).toLocaleString('en-IN');
 };
-
-const trendColor = (t) => (t > 0 ? 'text-green-600' : t < 0 ? 'text-red-600' : 'text-slate-400');
-const TrendIcon = ({ t }) => (t > 0 ? <TrendingUp className="w-3.5 h-3.5" /> : t < 0 ? <TrendingDown className="w-3.5 h-3.5" /> : <Minus className="w-3.5 h-3.5" />);
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
@@ -387,7 +371,7 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
           </Card>
         )}
 
-        {/* KPI grouped by category (Tasks & Responsibilities on top, Support Center below) */}
+        {/* KPI grouped by category — ONE overall graph per accessible section */}
         {!loading && data && (data.kpis || []).length > 0 && (() => {
           const groups = new Map();
           for (const kpi of data.kpis) {
@@ -401,6 +385,7 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
             <div className="space-y-6" data-testid="kpi-groups">
               {orderedCategories.map(([cat, kpis]) => {
                 const theme = themeFor(cat);
+                const catSummary = data.category_summaries?.[cat] || null;
                 return (
                   <section key={cat} data-testid={`kpi-category-${cat.toLowerCase().replace(/\W+/g,'-')}`}>
                     <div className="flex items-center gap-2 mb-3 px-1">
@@ -410,14 +395,14 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
                         {kpis.length} {kpis.length === 1 ? 'metric' : 'metrics'}
                       </span>
                     </div>
-                    {cat === 'Support Center' && data.support_summary && (
-                      <SupportCenterSummaryCard summary={data.support_summary} scopeSub={scopeSub} />
-                    )}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {kpis.map(kpi => (
-                        <KpiChartCard key={kpi.id} kpi={kpi} scopeSub={scopeSub} theme={theme} />
-                      ))}
-                    </div>
+                    <CategoryOverviewCard
+                      cat={cat}
+                      summary={catSummary}
+                      fallbackKpis={kpis}
+                      supportSummary={cat === 'Support Center' ? data.support_summary : null}
+                      scopeSub={scopeSub}
+                      theme={theme}
+                    />
                   </section>
                 );
               })}
@@ -438,211 +423,266 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
   return embedded ? body : <AdminLayout>{body}</AdminLayout>;
 };
 
-// ── Combined Support Center Assigned vs Resolved graph ───────────────────────
-const SupportCenterSummaryCard = ({ summary, scopeSub }) => {
-  const chartData = (summary?.series || []).map(pt => ({
-    label: pt.label,
-    sub: pt.sub,
-    assigned: Number(pt.assigned || 0),
-    resolved: Number(pt.resolved || 0),
-    on_hold: Number(pt.on_hold || 0),
-  }));
-  const onHoldTickets = summary?.on_hold_tickets || [];
-  const onHoldCount = summary?.on_hold_count ?? onHoldTickets.length;
+const TAG_TONE = {
+  blue:    'bg-blue-100 text-blue-800',
+  violet:  'bg-violet-100 text-violet-800',
+  emerald: 'bg-emerald-100 text-emerald-800',
+  orange:  'bg-orange-100 text-orange-800',
+  indigo:  'bg-indigo-100 text-indigo-800',
+  amber:   'bg-amber-100 text-amber-800',
+  red:     'bg-red-100 text-red-800',
+  cyan:    'bg-cyan-100 text-cyan-800',
+  purple:  'bg-purple-100 text-purple-800',
+  pink:    'bg-pink-100 text-pink-800',
+  teal:    'bg-teal-100 text-teal-800',
+  slate:   'bg-slate-100 text-slate-700',
+};
+
+const PILL_TONE = {
+  blue:    'bg-blue-50 border-blue-100 text-blue-800',
+  violet:  'bg-violet-50 border-violet-100 text-violet-800',
+  emerald: 'bg-emerald-50 border-emerald-100 text-emerald-800',
+  orange:  'bg-orange-50 border-orange-200 text-orange-800',
+  indigo:  'bg-indigo-50 border-indigo-100 text-indigo-800',
+  amber:   'bg-amber-50 border-amber-100 text-amber-800',
+  cyan:    'bg-cyan-50 border-cyan-100 text-cyan-800',
+  slate:   'bg-slate-50 border-slate-200 text-slate-800',
+};
+
+// ── Rich hover tooltip showing counts + item-level breakdown (tasks, tickets, leads) ──
+const RichCategoryTooltip = ({ active, payload, label }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload || {};
+  const details = Array.isArray(row.details) ? row.details : [];
+  const totalDetails = row.details_total ?? details.length;
 
   return (
-    <Card className="p-5 bg-white mb-4 border-amber-200/70" data-testid="support-center-summary-card">
+    <div className="bg-white border border-slate-200 rounded-xl shadow-xl p-3 max-w-xs sm:max-w-sm text-xs z-50">
+      <div className="font-bold text-slate-900 mb-1.5 border-b border-slate-100 pb-1">
+        {row.sub || label}
+      </div>
+      <div className="space-y-1 mb-2">
+        {payload.map((entry) => (
+          <div key={entry.dataKey || entry.name} className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1.5 text-slate-700">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: entry.color }} />
+              {entry.name}
+            </span>
+            <span className="font-bold text-slate-900">{entry.value ?? 0}</span>
+          </div>
+        ))}
+      </div>
+      {details.length > 0 && (
+        <div className="border-t border-slate-100 pt-2 mt-1.5 space-y-1.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Details ({totalDetails})
+          </div>
+          <div className="space-y-1 max-h-44 overflow-y-auto">
+            {details.map((d, idx) => (
+              <div key={idx} className="flex items-start justify-between gap-2 bg-slate-50/80 rounded-md px-2 py-1">
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-800 truncate max-w-[180px]">{d.title}</div>
+                  {d.meta && <div className="text-[10px] text-slate-500 truncate max-w-[180px]">{d.meta}</div>}
+                </div>
+                {d.tag && (
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${TAG_TONE[d.tag_tone] || TAG_TONE.slate}`}>
+                    {d.tag}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+          {totalDetails > details.length && (
+            <div className="text-[10px] text-slate-400 italic text-right">
+              +{totalDetails - details.length} more
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ── ONE overall chart card per KPI category ─────────────────────────────────
+const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scopeSub, theme }) => {
+  // Build fallback series if backend category_summaries is absent
+  const palette = [theme?.color || '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
+  const effective = summary || (() => {
+    const first = fallbackKpis?.[0];
+    const series = (first?.series || []).map((pt, idx) => {
+      const row = { label: pt.label, sub: pt.sub, details: [] };
+      for (const k of fallbackKpis || []) {
+        row[k.id] = Number(k.series?.[idx]?.value || 0);
+      }
+      return row;
+    });
+    return {
+      title: `${cat} Overview`,
+      subtitle: `Combined breakdown across ${scopeSub}`,
+      series_config: (fallbackKpis || []).map((k, idx) => ({
+        key: k.id,
+        label: k.label,
+        color: palette[idx % palette.length],
+      })),
+      summary_pills: (fallbackKpis || []).map((k) => ({
+        key: k.id,
+        label: k.label,
+        value: formatValue(k.display_value ?? k.total ?? 0, k.unit),
+        tone: 'slate',
+      })),
+      series,
+    };
+  })();
+
+  const chartData = effective.series || [];
+  const seriesConfig = effective.series_config || [];
+  const sup = effective.support_summary || supportSummary;
+  const onHoldTickets = sup?.on_hold_tickets || [];
+  const onHoldCount = sup?.on_hold_count ?? onHoldTickets.length;
+
+  return (
+    <Card className="p-5 bg-white" data-testid={`kpi-section-card-${cat.toLowerCase().replace(/\W+/g, '-')}`}>
       <div className="flex items-start justify-between flex-wrap gap-3 mb-4">
         <div>
-          <p className="text-[10px] font-semibold text-amber-600 uppercase tracking-wider">Support Center Overview</p>
-          <h3 className="text-base font-bold text-slate-900">Queries Assigned vs Resolved</h3>
-          <p className="text-xs text-slate-500">Breakdown across all Support Center queries across {scopeSub}</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: theme?.color || '#3b82f6' }}>
+            {cat} Overview
+          </p>
+          <h3 className="text-base font-bold text-slate-900">{effective.title}</h3>
+          <p className="text-xs text-slate-500">
+            {effective.subtitle} across {scopeSub} · Hover bars for details
+          </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap text-xs">
-          <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-100 text-amber-800 font-semibold" data-testid="support-summary-assigned">
-            Assigned: {summary.total_assigned ?? 0}
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 font-semibold" data-testid="support-summary-resolved">
-            Resolved: {summary.total_resolved ?? 0}
-          </span>
-          {typeof summary.all_time_assigned === 'number' && (
-            <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-800 font-semibold" data-testid="support-summary-alltime">
-              All-Time: {summary.all_time_resolved ?? 0}/{summary.all_time_assigned} Resolved
+
+        {sup ? (
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-100 text-amber-800 font-semibold" data-testid="support-summary-assigned">
+              Assigned: {sup.total_assigned ?? 0}
             </span>
-          )}
-          <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 font-semibold" data-testid="support-summary-on-hold">
-            On Hold: {onHoldCount}
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold" data-testid="support-summary-open">
-            Open: {summary.total_open ?? 0}
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-blue-800 font-semibold" data-testid="support-summary-rate">
-            Rate: {summary.resolution_rate ?? 0}%
-          </span>
-        </div>
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 font-semibold" data-testid="support-summary-resolved">
+              Resolved: {sup.total_resolved ?? 0}
+            </span>
+            {typeof sup.all_time_assigned === 'number' && (
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-800 font-semibold" data-testid="support-summary-alltime">
+                All-Time: {sup.all_time_resolved ?? 0}/{sup.all_time_assigned} Resolved
+              </span>
+            )}
+            <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 font-semibold" data-testid="support-summary-on-hold">
+              On Hold: {onHoldCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold" data-testid="support-summary-open">
+              Open: {sup.total_open ?? 0}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-blue-800 font-semibold" data-testid="support-summary-rate">
+              Rate: {sup.resolution_rate ?? 0}%
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            {(effective.summary_pills || []).map((p) => (
+              <span
+                key={p.key}
+                className={`px-2.5 py-1 rounded-lg border font-semibold ${PILL_TONE[p.tone] || PILL_TONE.slate}`}
+                data-testid={`summary-pill-${p.key}`}
+              >
+                {p.label}: {p.value}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="h-48" data-testid="support-center-summary-chart">
+      {/* Support Center extra KPIs row (e.g. Avg resolution time / Overdue) */}
+      {sup && (effective.summary_pills || []).some(p => ['support_avg_resolution_hours', 'support_overdue_queries'].includes(p.key)) && (
+        <div className="flex items-center gap-2 flex-wrap text-xs mb-3">
+          {effective.summary_pills
+            .filter(p => ['support_avg_resolution_hours', 'support_overdue_queries'].includes(p.key))
+            .map((p) => (
+              <span key={p.key} className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium">
+                {p.label}: <strong className="text-slate-900">{p.value}</strong>
+              </span>
+            ))}
+        </div>
+      )}
+
+      <div className="h-56" data-testid={`category-chart-${cat.toLowerCase().replace(/\W+/g, '-')}`}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={32} />
-            <Tooltip
-              contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}
-              labelFormatter={(l, pl) => pl?.[0]?.payload?.sub || l}
-            />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={34} />
+            <Tooltip content={<RichCategoryTooltip />} cursor={{ fill: 'rgba(241, 245, 249, 0.7)' }} />
             <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
-            <Bar dataKey="assigned" name="Assigned" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="resolved" name="Resolved" fill="#10b981" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="on_hold" name="On Hold" fill="#f97316" radius={[4, 4, 0, 0]} />
+            {seriesConfig.map((sc) => (
+              <Bar
+                key={sc.key}
+                dataKey={sc.key}
+                name={sc.label}
+                fill={sc.color}
+                stackId={sc.stackId || undefined}
+                radius={sc.stackId ? [0, 0, 0, 0] : [4, 4, 0, 0]}
+              />
+            ))}
           </BarChart>
         </ResponsiveContainer>
       </div>
 
-      {/* Currently On Hold Queries List */}
-      <div className="mt-4 pt-4 border-t border-slate-100" data-testid="support-on-hold-section">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-orange-700 flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5" />
-            Currently On Hold ({onHoldCount})
-          </h4>
-        </div>
-        {onHoldTickets.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">No tickets currently on hold.</p>
-        ) : (
-          <div className="space-y-2 max-h-64 overflow-y-auto pr-1" data-testid="support-on-hold-list">
-            {onHoldTickets.map((t) => {
-              const heldSince = t.hold_started_at
-                ? new Date(t.hold_started_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-                : '—';
-              const qLink = `/admin/support?tab=on_hold&search=${encodeURIComponent(t.ticket_number || t.id)}`;
-              return (
-                <div
-                  key={t.id || t.ticket_number}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border border-orange-200/70 bg-orange-50/40 text-xs"
-                  data-testid={`on-hold-ticket-${t.ticket_number || t.id}`}
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-bold text-orange-900 bg-orange-100 px-1.5 py-0.5 rounded">
-                        #{t.ticket_number || '—'}
-                      </span>
-                      <span className="font-semibold text-slate-800">{t.name || 'Customer'}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 uppercase text-[10px] font-semibold">
-                        {t.query_type}
-                      </span>
-                      <span className="text-[11px] font-medium text-orange-800">
-                        Reason: {t.hold_reason}
-                      </span>
+      {/* Currently On Hold Queries List (Support Center only) */}
+      {sup && (
+        <div className="mt-4 pt-4 border-t border-slate-100" data-testid="support-on-hold-section">
+          <div className="flex items-center justify-between mb-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-orange-700 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" />
+              Currently On Hold ({onHoldCount})
+            </h4>
+          </div>
+          {onHoldTickets.length === 0 ? (
+            <p className="text-xs text-slate-400 italic">No tickets currently on hold.</p>
+          ) : (
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1" data-testid="support-on-hold-list">
+              {onHoldTickets.map((t) => {
+                const heldSince = t.hold_started_at
+                  ? new Date(t.hold_started_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                  : '—';
+                const qLink = `/admin/support?tab=on_hold&search=${encodeURIComponent(t.ticket_number || t.id)}`;
+                return (
+                  <div
+                    key={t.id || t.ticket_number}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border border-orange-200/70 bg-orange-50/40 text-xs"
+                    data-testid={`on-hold-ticket-${t.ticket_number || t.id}`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-orange-900 bg-orange-100 px-1.5 py-0.5 rounded">
+                          #{t.ticket_number || '—'}
+                        </span>
+                        <span className="font-semibold text-slate-800">{t.name || 'Customer'}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 uppercase text-[10px] font-semibold">
+                          {t.query_type}
+                        </span>
+                        <span className="text-[11px] font-medium text-orange-800">
+                          Reason: {t.hold_reason}
+                        </span>
+                      </div>
+                      {t.summary && (
+                        <p className="text-slate-600 truncate max-w-2xl">{t.summary}</p>
+                      )}
                     </div>
-                    {t.summary && (
-                      <p className="text-slate-600 truncate max-w-2xl">{t.summary}</p>
-                    )}
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-[11px] text-slate-500">Held since {heldSince}</span>
+                      <a
+                        href={qLink}
+                        className="px-2.5 py-1 rounded-md bg-white border border-orange-300 text-orange-800 hover:bg-orange-100 font-semibold text-[11px] transition"
+                      >
+                        Open →
+                      </a>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-[11px] text-slate-500">Held since {heldSince}</span>
-                    <a
-                      href={qLink}
-                      className="px-2.5 py-1 rounded-md bg-white border border-orange-300 text-orange-800 hover:bg-orange-100 font-semibold text-[11px] transition"
-                    >
-                      Open →
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </Card>
-  );
-};
-
-// ── One KPI chart card ───────────────────────────────────────────────────────
-const KpiChartCard = ({ kpi, scopeSub, theme }) => {
-  const Icon = iconFor(kpi);
-  const data = (kpi.series || []).map(pt => ({
-    label: pt.label,
-    sub: pt.sub,
-    value: typeof pt.value === 'number' ? pt.value : Number(pt.value) || 0,
-  }));
-  const trend = kpi.trend || 0;
-  const isPct = kpi.unit === '%';
-  const isHrs = kpi.unit === 'hours';
-  const isSnapshot = kpi.aggregation === 'snapshot' || kpi.aggregation === 'max';
-  const display = kpi.display_value ?? kpi.total ?? 0;
-
-  // Compute % change for the header pill
-  const lastVal = data[data.length - 1]?.value ?? 0;
-  const prevVal = data[data.length - 2]?.value ?? 0;
-  let pctChange = 0;
-  if (prevVal !== 0) pctChange = ((lastVal - prevVal) / Math.abs(prevVal)) * 100;
-  else if (lastVal !== 0) pctChange = 100;
-
-  const gradientId = `grad-${kpi.id}`;
-  // Chart color uses the CATEGORY theme; trend pill still colors by direction
-  const strokeColor = theme?.color || '#3b82f6';
-
-  return (
-    <Card className="p-5 bg-white" data-testid={`kpi-card-${kpi.id}`}>
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: strokeColor + '20' }}>
-            <Icon className="w-4 h-4" style={{ color: strokeColor }} />
-          </div>
-          <div>
-            <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">{kpi.category}</p>
-            <p className="text-sm font-semibold text-slate-800">{kpi.label}</p>
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-        <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${trendColor(trend)} ${
-          trend > 0 ? 'bg-green-50' : trend < 0 ? 'bg-red-50' : 'bg-slate-50'
-        }`} data-testid={`kpi-trend-${kpi.id}`}>
-          <TrendIcon t={trend} />
-          {pctChange !== 0 ? `${pctChange > 0 ? '+' : ''}${pctChange.toFixed(1)}%` : '0%'}
-        </div>
-      </div>
-
-      <div className="flex items-baseline gap-2 mb-3">
-        <p className="text-3xl font-bold text-slate-900" data-testid={`kpi-value-${kpi.id}`}>
-          {formatValue(display, kpi.unit)}
-        </p>
-        <p className="text-xs text-slate-400">
-          {isSnapshot ? `peak across ${scopeSub}` : isPct || isHrs ? `avg across ${scopeSub}` : `total across ${scopeSub}`}
-        </p>
-      </div>
-
-      <div className="h-32" data-testid={`kpi-chart-${kpi.id}`}>
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={strokeColor} stopOpacity={0.35} />
-                <stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-            <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} width={30} />
-            <Tooltip
-              contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}
-              formatter={(v) => [formatValue(v, kpi.unit), kpi.label]}
-              labelFormatter={(l, pl) => pl?.[0]?.payload?.sub || l}
-            />
-            <Area
-              type="monotone"
-              dataKey="value"
-              stroke={strokeColor}
-              strokeWidth={2}
-              fill={`url(#${gradientId})`}
-              dot={{ r: 3, fill: strokeColor, strokeWidth: 0 }}
-              activeDot={{ r: 5 }}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
+      )}
     </Card>
   );
 };

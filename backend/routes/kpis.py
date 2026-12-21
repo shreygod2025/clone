@@ -118,6 +118,74 @@ KPI_CATALOG = [
 
 KPI_BY_ID = {k["id"]: k for k in KPI_CATALOG}
 
+# Maps each KPI category to the module permission prefixes required to view its graphs.
+# `None` means the category is available to all team members (My Space Tasks & Projects).
+KPI_CATEGORY_PERMISSIONS = {
+    "Tasks & Responsibilities": None,
+    "Support Center": ("support",),
+    "Sales — B2B": ("schools", "b2b_crm"),
+    "Sales — B2C": ("students",),
+    "Growth Partners": ("growth_partners", "franchise_crm"),
+    "Telecalling": ("telecalling",),
+    "Field Ops": ("field_reports", "field_reports_admin", "field_visit"),
+    "Future Skills": ("future_skills",),
+    "HR": ("team_applications", "users", "educators", "requirements"),
+    "Educator HR": ("educators", "requirements", "team_applications"),
+    "Social Media": ("blogs", "reports", "social_media"),
+}
+
+
+def _target_effective_access(target_user: dict, role_doc: Optional[dict]) -> tuple[bool, set]:
+    """Return (has_full_access, merged_permission_set) for a team user + role."""
+    u_perms = [p for p in (target_user.get("permissions") or []) if isinstance(p, str)]
+    r_perms = [p for p in ((role_doc or {}).get("permissions") or []) if isinstance(p, str)]
+    role_val = (target_user.get("role") or "").strip().lower()
+    is_full = bool(
+        target_user.get("grants_full_access") is True
+        or (role_doc or {}).get("grants_full_access") is True
+        or (role_val in ("admin", "super_admin", "superadmin") and not u_perms and not r_perms)
+    )
+    return is_full, set(u_perms) | set(r_perms)
+
+
+def _perms_allow_category(has_full: bool, perms: set, category: str) -> bool:
+    if has_full:
+        return True
+    required = KPI_CATEGORY_PERMISSIONS.get(category)
+    if required is None:
+        return True if category in KPI_CATEGORY_PERMISSIONS else False
+    return any(p == req or p.startswith(f"{req}.") for p in perms for req in required)
+
+
+def _user_can_access_kpi(target_user: dict, role_doc: Optional[dict], kpi_id: str) -> bool:
+    meta = KPI_BY_ID.get(kpi_id)
+    if not meta:
+        return False
+    has_full, perms = _target_effective_access(target_user, role_doc)
+    return _perms_allow_category(has_full, perms, meta.get("category", ""))
+
+
+def _parse_dt_utc(ts):
+    if not ts:
+        return None
+    try:
+        dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _in_iso_window(ts, start_iso: str, end_iso: str) -> bool:
+    if not ts:
+        return False
+    dt = _parse_dt_utc(ts)
+    s_dt = _parse_dt_utc(start_iso)
+    e_dt = _parse_dt_utc(end_iso)
+    if dt and s_dt and e_dt:
+        return s_dt <= dt <= e_dt
+    s = ts.isoformat() if isinstance(ts, datetime) else str(ts)
+    return start_iso <= s <= end_iso
+
 
 @router.get("/kpis/catalog")
 async def get_kpi_catalog(user: dict = Depends(get_current_user)):
@@ -792,33 +860,37 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
 
 
 async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> list:
-    """Resolve role KPIs and automatically include KPIs for active/permitted workstreams
-    (Telecalling, Tasks & Projects, Field Ops, B2B Sales, HR) so adding e.g. Support Center
-    KPIs to a role never hides the user's tasks, telecalling, or field work."""
+    """Resolve role KPIs and auto-include permitted active workstreams, while strictly
+    removing any KPI / graph for sections the user does not have access to."""
     role_kpis = list((role_doc or {}).get("kpis", []) or [])
     uid = target_user.get("id") or target_user.get("user_id") or ""
-    user_perms = list(target_user.get("permissions") or []) + list((role_doc or {}).get("permissions") or [])
+    has_full, perms = _target_effective_access(target_user, role_doc)
 
-    has_tc_perm = "telecalling" in user_perms
-    has_field_perm = "field_reports" in user_perms
+    has_tc_perm = _perms_allow_category(has_full, perms, "Telecalling")
+    has_field_perm = _perms_allow_category(has_full, perms, "Field Ops")
+    has_b2b_perm = _perms_allow_category(has_full, perms, "Sales — B2B")
+    has_gp_perm = _perms_allow_category(has_full, perms, "Growth Partners")
 
     has_tc = has_tc_perm
     has_field = has_field_perm
     has_tasks = False
     has_b2b = False
+    has_gp = False
 
     if uid:
-        tc_doc, fr_doc, task_doc, proj_doc, b2b_doc = await asyncio.gather(
-            db.telecalling_activity.find_one({"user_id": uid}, {"_id": 1}) if not has_tc else asyncio.sleep(0, result=True),
-            db.field_reports.find_one({"user_id": uid}, {"_id": 1}) if not has_field else asyncio.sleep(0, result=True),
+        tc_doc, fr_doc, task_doc, proj_doc, b2b_doc, gp_doc = await asyncio.gather(
+            db.telecalling_activity.find_one({"user_id": uid}, {"_id": 1}) if has_tc_perm else asyncio.sleep(0, result=None),
+            db.field_reports.find_one({"user_id": uid}, {"_id": 1}) if has_field_perm else asyncio.sleep(0, result=None),
             db.tasks.find_one({"assigned_to": uid}, {"_id": 1}),
             db.projects.find_one({"$or": [{"lead_id": uid}, {"member_ids": uid}]}, {"_id": 1}),
-            db.school_inquiries.find_one({"assigned_to": uid}, {"_id": 1}),
+            db.school_inquiries.find_one({"assigned_to": uid}, {"_id": 1}) if has_b2b_perm else asyncio.sleep(0, result=None),
+            db.growth_partners.find_one({"assigned_to": uid}, {"_id": 1}) if has_gp_perm else asyncio.sleep(0, result=None),
         )
-        has_tc = bool(tc_doc)
-        has_field = bool(fr_doc)
+        has_tc = has_tc_perm and bool(tc_doc or "telecalling" in perms)
+        has_field = has_field_perm and bool(fr_doc or "field_reports" in perms or "field_reports_admin" in perms)
         has_tasks = bool(task_doc or proj_doc)
-        has_b2b = bool(b2b_doc)
+        has_b2b = has_b2b_perm and bool(b2b_doc)
+        has_gp = has_gp_perm and bool(gp_doc)
 
     if has_tasks:
         for tk_kpi in ("tasks_assigned", "tasks_completed", "tasks_overdue", "projects_member_of", "projects_leading"):
@@ -840,8 +912,13 @@ async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> lis
             if b_kpi not in role_kpis:
                 role_kpis.append(b_kpi)
 
+    if has_gp:
+        for gp_kpi in ("gp_leads", "gp_onboarded", "gp_conversions"):
+            if gp_kpi not in role_kpis:
+                role_kpis.append(gp_kpi)
+
     role_name_l = ((role_doc or {}).get("name") or target_user.get("role_name") or "").lower()
-    if "hr" in role_name_l or "human resource" in role_name_l:
+    if ("hr" in role_name_l or "human resource" in role_name_l) and _perms_allow_category(has_full, perms, "HR"):
         for hr_kpi in (
             "hr_requirement_fulfilment_rate",
             "hr_deadline_compliance_rate",
@@ -857,7 +934,8 @@ async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> lis
         ):
             if hr_kpi not in role_kpis:
                 role_kpis.append(hr_kpi)
-    return role_kpis
+
+    return [k for k in role_kpis if _user_can_access_kpi(target_user, role_doc, k)]
 
 
 @router.get("/users/{user_id}/performance")
@@ -1033,12 +1111,702 @@ def _buckets_for_scope(scope: str, ref_iso: Optional[str]) -> list:
     return buckets
 
 
-async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> dict:
+async def _build_category_summaries(
+    uid: str,
+    target: Optional[dict],
+    role_kpi_ids: list,
+    buckets: list,
+    bucket_metrics: list,
+    kpi_series: list,
+    support_summary: Optional[dict],
+    all_user_tickets: Optional[list],
+) -> dict:
+    """Build ONE unified overview chart + summary pills + per-bucket hover item details
+    for each KPI category present in `role_kpi_ids`."""
+    kpi_by_id = {k["id"]: k for k in kpi_series}
+    present_cats = []
+    for kid in role_kpi_ids:
+        cat = (KPI_BY_ID.get(kid) or {}).get("category")
+        if cat and cat not in present_cats:
+            present_cats.append(cat)
+
+    p_start = buckets[0]["start_iso"] if buckets else ""
+    p_end = buckets[-1]["end_iso"] if buckets else ""
+    max_details = 8
+
+    def _fmt_pill_val(k_obj: dict) -> str:
+        val = k_obj.get("display_value", k_obj.get("total", 0))
+        unit = k_obj.get("unit", "count")
+        if val is None:
+            return "—"
+        if unit == "₹":
+            return f"₹{int(round(float(val))):,}"
+        if unit == "%":
+            return f"{val}%"
+        if unit == "hours":
+            return f"{val} hrs"
+        if unit == "days":
+            return f"{val} d"
+        return f"{int(val) if float(val).is_integer() else val}"
+
+    def _clip_details(items: list) -> tuple[list, int]:
+        return items[:max_details], len(items)
+
+    # Fetch category detail docs concurrently only for active categories
+    async def _empty():
+        return []
+
+    task_docs, b2b_docs, gp_docs, b2c_docs, tc_docs, fr_docs, hr_reqs, hr_apps, edu_reqs, edu_onb, fs_leads, fs_trials, fs_subs = await asyncio.gather(
+        db.tasks.find(
+            {"assigned_to": uid},
+            {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "due_date": 1, "created_at": 1, "completed_at": 1},
+        ).sort("created_at", -1).to_list(1000) if "Tasks & Responsibilities" in present_cats else _empty(),
+        db.school_inquiries.find(
+            {
+                "assigned_to": uid,
+                "$or": [
+                    {"created_at": {"$gte": p_start, "$lte": p_end}},
+                    {"updated_at": {"$gte": p_start, "$lte": p_end}},
+                ],
+            },
+            {"_id": 0, "id": 1, "school_name": 1, "city": 1, "status": 1, "created_at": 1, "updated_at": 1, "conversion_amount": 1},
+        ).sort("updated_at", -1).to_list(2000) if "Sales — B2B" in present_cats else _empty(),
+        db.growth_partners.find(
+            {"$or": [{"assigned_to": uid}, {"added_by": uid}]},
+            {"_id": 0, "id": 1, "name": 1, "city": 1, "status": 1, "partner_type": 1, "created_at": 1, "updated_at": 1},
+        ).sort("updated_at", -1).to_list(1000) if "Growth Partners" in present_cats else _empty(),
+        db.student_inquiries.find(
+            {
+                "assigned_to": uid,
+                "$or": [
+                    {"created_at": {"$gte": p_start, "$lte": p_end}},
+                    {"updated_at": {"$gte": p_start, "$lte": p_end}},
+                ],
+            },
+            {"_id": 0, "id": 1, "name": 1, "status": 1, "created_at": 1, "updated_at": 1, "conversion_amount": 1},
+        ).sort("updated_at", -1).to_list(2000) if "Sales — B2C" in present_cats else _empty(),
+        db.telecalling_activity.find(
+            {"user_id": uid, "created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "contact_id": 1, "event": 1, "created_at": 1},
+        ).sort("created_at", -1).to_list(5000) if "Telecalling" in present_cats else _empty(),
+        db.field_reports.find(
+            {"user_id": uid, "created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "check_in": 1, "school_visits": 1, "created_at": 1},
+        ).sort("created_at", -1).to_list(1000) if "Field Ops" in present_cats else _empty(),
+        db.team_requirements.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "title": 1, "role_title": 1, "department": 1, "status": 1, "created_at": 1},
+        ).to_list(500) if "HR" in present_cats else _empty(),
+        db.team_applications.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "name": 1, "position": 1, "status": 1, "created_at": 1},
+        ).to_list(500) if "HR" in present_cats else _empty(),
+        db.open_requirements.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "title": 1, "subject": 1, "city": 1, "status": 1, "created_at": 1},
+        ).to_list(500) if "Educator HR" in present_cats else _empty(),
+        db.educator_onboarding.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "name": 1, "subject": 1, "city": 1, "created_at": 1},
+        ).to_list(500) if "Educator HR" in present_cats else _empty(),
+        db.future_skills_leads.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "name": 1, "city": 1, "status": 1, "created_at": 1},
+        ).to_list(500) if "Future Skills" in present_cats else _empty(),
+        db.future_skills_trials.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}},
+            {"_id": 0, "student_name": 1, "parent_name": 1, "status": 1, "created_at": 1},
+        ).to_list(500) if "Future Skills" in present_cats else _empty(),
+        db.future_skills_subscriptions.find(
+            {"created_at": {"$gte": p_start, "$lte": p_end}, "payment_status": "paid"},
+            {"_id": 0, "student_name": 1, "parent_name": 1, "amount": 1, "created_at": 1},
+        ).to_list(500) if "Future Skills" in present_cats else _empty(),
+    )
+
+    tc_contact_map: dict = {}
+    if tc_docs:
+        cids = list({d.get("contact_id") for d in tc_docs if d.get("contact_id")})
+        if cids:
+            async for c in db.telecalling_contacts.find(
+                {"id": {"$in": cids}},
+                {"_id": 0, "id": 1, "school_name": 1, "name": 1, "contact_person": 1, "phone": 1, "city": 1},
+            ):
+                tc_contact_map[c["id"]] = c
+
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    summaries: dict = {}
+
+    for cat in present_cats:
+        cat_kpis = [k for k in kpi_series if k.get("category") == cat]
+        pills = [
+            {
+                "key": k["id"],
+                "label": k["label"],
+                "value": _fmt_pill_val(k),
+                "tone": "slate",
+            }
+            for k in cat_kpis
+        ]
+
+        if cat == "Tasks & Responsibilities":
+            series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                items = []
+                seen_tid = set()
+                for t in task_docs:
+                    tid = t.get("id")
+                    in_comp = t.get("status") == "completed" and _in_iso_window(t.get("completed_at"), bs, be)
+                    in_created = _in_iso_window(t.get("created_at"), bs, be)
+                    is_od = (t.get("status") != "completed") and bool(t.get("due_date")) and str(t.get("due_date"))[:10] < today_ist and (i == len(buckets) - 1)
+                    if in_comp or in_created or is_od:
+                        if tid in seen_tid:
+                            continue
+                        seen_tid.add(tid)
+                        tag = "Completed" if in_comp else ("Overdue" if is_od else (t.get("status") or "pending").replace("_", " ").title())
+                        due_s = f" · Due {str(t['due_date'])[:10]}" if t.get("due_date") else ""
+                        items.append({
+                            "title": f"{t.get('code') + ' · ' if t.get('code') else ''}{t.get('title') or 'Task'}",
+                            "meta": f"{(t.get('priority') or 'medium').title()}{due_s}",
+                            "tag": tag,
+                            "tag_tone": "emerald" if tag == "Completed" else ("red" if tag == "Overdue" else "blue"),
+                        })
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "assigned": int(bucket_metrics[i].get("tasks_assigned", 0) or 0),
+                    "completed": int(bucket_metrics[i].get("tasks_completed", 0) or 0),
+                    "overdue": int(bucket_metrics[i].get("tasks_overdue", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "Tasks & Projects Overview",
+                "subtitle": "Tasks assigned, completed, and overdue",
+                "series_config": [
+                    {"key": "assigned", "label": "Assigned", "color": "#3b82f6"},
+                    {"key": "completed", "label": "Completed", "color": "#10b981"},
+                    {"key": "overdue", "label": "Overdue", "color": "#ef4444"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+        elif cat == "Support Center" and support_summary is not None:
+            tickets = all_user_tickets or []
+            enriched_sup_series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                pt = dict(support_summary["series"][i])
+                items = []
+                seen_id = set()
+                for t in tickets:
+                    tid = t.get("id")
+                    assigned_in = _in_iso_window(t.get("assigned_at") or t.get("created_at"), bs, be)
+                    resolved_in = (t.get("status") or "").lower() in ("resolved", "closed") and _in_iso_window(t.get("resolved_at") or t.get("updated_at") or t.get("created_at"), bs, be)
+                    if assigned_in or resolved_in:
+                        if tid in seen_id:
+                            continue
+                        seen_id.add(tid)
+                        st = (t.get("status") or "open").replace("_", " ").title()
+                        subj = (t.get("subject") or t.get("query_details") or t.get("message") or t.get("query") or "").strip()[:55]
+                        items.append({
+                            "title": f"#{t.get('ticket_number') or '—'} · {t.get('name') or 'Support Ticket'}",
+                            "meta": f"{(t.get('priority') or 'normal').title()}{' · ' + subj if subj else ''}",
+                            "tag": st,
+                            "tag_tone": "emerald" if st.lower() in ("resolved", "closed") else ("orange" if "hold" in st.lower() else "amber"),
+                        })
+                clipped, tot_d = _clip_details(items)
+                pt["details"] = clipped
+                pt["details_total"] = tot_d
+                enriched_sup_series.append(pt)
+            support_summary["series"] = enriched_sup_series
+            summaries[cat] = {
+                "category": cat,
+                "title": "Queries Assigned vs Resolved",
+                "subtitle": "Breakdown across Support Center queries",
+                "series_config": [
+                    {"key": "assigned", "label": "Assigned", "color": "#f59e0b"},
+                    {"key": "resolved", "label": "Resolved", "color": "#10b981"},
+                    {"key": "on_hold", "label": "On Hold", "color": "#f97316"},
+                ],
+                "summary_pills": pills,
+                "series": enriched_sup_series,
+                "support_summary": support_summary,
+            }
+
+        elif cat == "Sales — B2B":
+            series = []
+            tot_new = 0
+            tot_existing = 0
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                bs_dt = _parse_dt_utc(bs)
+                new_cnt = 0
+                exist_cnt = 0
+                items = []
+                for d in b2b_docs:
+                    c_in = _in_iso_window(d.get("created_at"), bs, be)
+                    u_in = _in_iso_window(d.get("updated_at"), bs, be)
+                    c_dt = _parse_dt_utc(d.get("created_at"))
+                    is_existing = bool(not c_in and c_dt and bs_dt and c_dt < bs_dt and u_in)
+                    if c_in:
+                        new_cnt += 1
+                    elif is_existing:
+                        exist_cnt += 1
+                    if c_in or is_existing:
+                        st = (d.get("status") or "new").replace("_", " ").title()
+                        items.append({
+                            "title": d.get("school_name") or "School Lead",
+                            "meta": f"{d.get('city') or '—'} · {st}",
+                            "tag": "New Lead" if c_in else "Existing Lead",
+                            "tag_tone": "blue" if c_in else "violet",
+                        })
+                tot_new += new_cnt
+                tot_existing += exist_cnt
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "new_leads": new_cnt,
+                    "existing_leads": exist_cnt,
+                    "onboarded": int(bucket_metrics[i].get("b2b_schools_onboarded", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            lead_pills = [
+                {"key": "b2b_new_leads", "label": "New Leads", "value": str(tot_new), "tone": "blue"},
+                {"key": "b2b_existing_leads", "label": "Existing Leads Worked", "value": str(tot_existing), "tone": "violet"},
+                *[p for p in pills if p["key"] != "b2b_leads_assigned"],
+            ]
+            summaries[cat] = {
+                "category": cat,
+                "title": "School Leads Pipeline (New vs Existing)",
+                "subtitle": "New leads vs existing leads progressed, plus onboarded schools",
+                "series_config": [
+                    {"key": "new_leads", "label": "New Leads", "color": "#3b82f6", "stackId": "b2b"},
+                    {"key": "existing_leads", "label": "Existing Leads", "color": "#8b5cf6", "stackId": "b2b"},
+                    {"key": "onboarded", "label": "Onboarded", "color": "#10b981"},
+                ],
+                "summary_pills": lead_pills,
+                "series": series,
+            }
+
+        elif cat == "Growth Partners":
+            series = []
+            tot_new = 0
+            tot_existing = 0
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                bs_dt = _parse_dt_utc(bs)
+                new_cnt = 0
+                exist_cnt = 0
+                conv_cnt = 0
+                items = []
+                for d in gp_docs:
+                    c_in = _in_iso_window(d.get("created_at"), bs, be)
+                    u_in = _in_iso_window(d.get("updated_at"), bs, be)
+                    c_dt = _parse_dt_utc(d.get("created_at"))
+                    is_existing = bool(not c_in and c_dt and bs_dt and c_dt < bs_dt and u_in)
+                    if c_in:
+                        new_cnt += 1
+                    elif is_existing:
+                        exist_cnt += 1
+                    if (c_in or is_existing) and (d.get("status") or "").lower() in ("converted", "active", "onboarding"):
+                        conv_cnt += 1
+                    if c_in or is_existing:
+                        st = (d.get("status") or "new").replace("_", " ").title()
+                        items.append({
+                            "title": d.get("name") or "Growth Partner",
+                            "meta": f"{d.get('city') or '—'} · {st}",
+                            "tag": "New Lead" if c_in else "Existing Lead",
+                            "tag_tone": "orange" if c_in else "indigo",
+                        })
+                tot_new += new_cnt
+                tot_existing += exist_cnt
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "new_leads": new_cnt,
+                    "existing_leads": exist_cnt,
+                    "conversions": conv_cnt,
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            gp_pills = [
+                {"key": "gp_new_leads", "label": "New Leads", "value": str(tot_new), "tone": "orange"},
+                {"key": "gp_existing_leads", "label": "Existing Leads Worked", "value": str(tot_existing), "tone": "indigo"},
+                *[p for p in pills if p["key"] != "gp_leads"],
+            ]
+            summaries[cat] = {
+                "category": cat,
+                "title": "Growth Partner Leads (New vs Existing)",
+                "subtitle": "New leads vs existing leads progressed, plus conversions",
+                "series_config": [
+                    {"key": "new_leads", "label": "New Leads", "color": "#f97316", "stackId": "gp"},
+                    {"key": "existing_leads", "label": "Existing Leads", "color": "#6366f1", "stackId": "gp"},
+                    {"key": "conversions", "label": "Onboarded / Converted", "color": "#10b981"},
+                ],
+                "summary_pills": gp_pills,
+                "series": series,
+            }
+
+        elif cat == "Sales — B2C":
+            series = []
+            tot_new = 0
+            tot_existing = 0
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                bs_dt = _parse_dt_utc(bs)
+                new_cnt = 0
+                exist_cnt = 0
+                items = []
+                for d in b2c_docs:
+                    c_in = _in_iso_window(d.get("created_at"), bs, be)
+                    u_in = _in_iso_window(d.get("updated_at"), bs, be)
+                    c_dt = _parse_dt_utc(d.get("created_at"))
+                    is_existing = bool(not c_in and c_dt and bs_dt and c_dt < bs_dt and u_in)
+                    if c_in:
+                        new_cnt += 1
+                    elif is_existing:
+                        exist_cnt += 1
+                    if c_in or is_existing:
+                        st = (d.get("status") or "new").replace("_", " ").title()
+                        items.append({
+                            "title": d.get("name") or "Student Lead",
+                            "meta": st,
+                            "tag": "New Lead" if c_in else "Existing Lead",
+                            "tag_tone": "cyan" if c_in else "violet",
+                        })
+                tot_new += new_cnt
+                tot_existing += exist_cnt
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "new_leads": new_cnt,
+                    "existing_leads": exist_cnt,
+                    "closed": int(bucket_metrics[i].get("b2c_bookings_closed", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            b2c_pills = [
+                {"key": "b2c_new_leads", "label": "New Leads", "value": str(tot_new), "tone": "cyan"},
+                {"key": "b2c_existing_leads", "label": "Existing Leads Worked", "value": str(tot_existing), "tone": "violet"},
+                *[p for p in pills if p["key"] != "b2c_leads_assigned"],
+            ]
+            summaries[cat] = {
+                "category": cat,
+                "title": "Student Leads Pipeline (New vs Existing)",
+                "subtitle": "New student inquiries vs existing follow-ups and closures",
+                "series_config": [
+                    {"key": "new_leads", "label": "New Leads", "color": "#06b6d4", "stackId": "b2c"},
+                    {"key": "existing_leads", "label": "Existing Leads", "color": "#8b5cf6", "stackId": "b2c"},
+                    {"key": "closed", "label": "Closed / Enrolled", "color": "#10b981"},
+                ],
+                "summary_pills": b2c_pills,
+                "series": series,
+            }
+
+        elif cat == "Telecalling":
+            event_rank = {"meeting_booked": 4, "lead_interested": 3, "call_picked": 2, "call_made": 1}
+            event_lbl = {"meeting_booked": "Meeting Booked", "lead_interested": "Interested", "call_picked": "Call Picked", "call_made": "Called"}
+            series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                by_contact: dict = {}
+                for ev in tc_docs:
+                    if not _in_iso_window(ev.get("created_at"), bs, be):
+                        continue
+                    cid = ev.get("contact_id") or ev.get("created_at")
+                    ek = ev.get("event") or "call_made"
+                    prev = by_contact.get(cid)
+                    if not prev or event_rank.get(ek, 0) > event_rank.get(prev["event"], 0):
+                        by_contact[cid] = {"cid": ev.get("contact_id"), "event": ek}
+                items = []
+                for entry in by_contact.values():
+                    c = tc_contact_map.get(entry["cid"] or "", {})
+                    label = c.get("school_name") or c.get("name") or c.get("contact_person") or c.get("phone") or "Telecalling Contact"
+                    ev_k = entry["event"]
+                    items.append({
+                        "title": label,
+                        "meta": c.get("city") or "—",
+                        "tag": event_lbl.get(ev_k, ev_k),
+                        "tag_tone": "emerald" if ev_k in ("lead_interested", "meeting_booked") else "indigo",
+                    })
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "calls_made": int(bucket_metrics[i].get("tc_calls_made", 0) or 0),
+                    "calls_picked": int(bucket_metrics[i].get("tc_calls_picked", 0) or 0),
+                    "interested": int(bucket_metrics[i].get("tc_leads_interested", 0) or 0),
+                    "meetings": int(bucket_metrics[i].get("tc_meetings_booked", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "Telecalling Activity Overview",
+                "subtitle": "Calls made, picked, interested leads, and meetings booked",
+                "series_config": [
+                    {"key": "calls_made", "label": "Calls Made", "color": "#6366f1"},
+                    {"key": "calls_picked", "label": "Calls Picked", "color": "#3b82f6"},
+                    {"key": "interested", "label": "Interested", "color": "#10b981"},
+                    {"key": "meetings", "label": "Meetings", "color": "#f59e0b"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+        elif cat == "Field Ops":
+            series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                items = []
+                for rep in fr_docs:
+                    if not _in_iso_window(rep.get("created_at"), bs, be):
+                        continue
+                    visits = rep.get("school_visits") or []
+                    if not visits:
+                        ci = (rep.get("check_in") or {})
+                        items.append({
+                            "title": ci.get("location_label") or "Field Check-in",
+                            "meta": str(ci.get("at") or rep.get("created_at") or "")[:10],
+                            "tag": "Check-in",
+                            "tag_tone": "teal",
+                        })
+                    for v in visits:
+                        intr = (v.get("lead_interested") or "").lower() == "yes"
+                        ent = (v.get("got_entry") or "").lower() == "yes"
+                        items.append({
+                            "title": v.get("school_name") or "School Visit",
+                            "meta": f"{v.get('city') or '—'} · Entry: {'Yes' if ent else 'No'}",
+                            "tag": "Interested" if intr else ("Entry" if ent else "Visited"),
+                            "tag_tone": "emerald" if intr else ("blue" if ent else "slate"),
+                        })
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "days": int(bucket_metrics[i].get("field_days_on_ground", 0) or 0),
+                    "visited": int(bucket_metrics[i].get("field_schools_visited", 0) or 0),
+                    "interested": int(bucket_metrics[i].get("field_schools_interested", 0) or 0),
+                    "entries": int(bucket_metrics[i].get("field_entries_gained", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "Field Visits & Entries Overview",
+                "subtitle": "Days on field, schools visited, interested, and entries gained",
+                "series_config": [
+                    {"key": "days", "label": "Days on Field", "color": "#0d9488"},
+                    {"key": "visited", "label": "Schools Visited", "color": "#3b82f6"},
+                    {"key": "interested", "label": "Interested", "color": "#10b981"},
+                    {"key": "entries", "label": "Entries Gained", "color": "#f59e0b"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+        elif cat == "Future Skills":
+            series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                items = []
+                for s in fs_subs:
+                    if _in_iso_window(s.get("created_at"), bs, be):
+                        items.append({
+                            "title": s.get("student_name") or s.get("parent_name") or "Paid Student",
+                            "meta": f"₹{int(round(float(s.get('amount') or 0))):,}",
+                            "tag": "Paid",
+                            "tag_tone": "emerald",
+                        })
+                for tr in fs_trials:
+                    if _in_iso_window(tr.get("created_at"), bs, be):
+                        items.append({
+                            "title": tr.get("student_name") or tr.get("parent_name") or "Trial",
+                            "meta": (tr.get("status") or "trial").replace("_", " ").title(),
+                            "tag": "Trial",
+                            "tag_tone": "amber",
+                        })
+                for fl in fs_leads:
+                    if _in_iso_window(fl.get("created_at"), bs, be):
+                        items.append({
+                            "title": fl.get("name") or "FS Lead",
+                            "meta": fl.get("city") or "Website",
+                            "tag": "Lead",
+                            "tag_tone": "blue",
+                        })
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "leads": int(bucket_metrics[i].get("fs_leads_generated", 0) or 0),
+                    "lead_to_trial": float(bucket_metrics[i].get("fs_lead_to_trial", 0) or 0),
+                    "trial_to_paid": float(bucket_metrics[i].get("fs_trial_to_paid", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "Future Skills Funnel Overview",
+                "subtitle": "Leads generated, trial conversion %, and paid conversion %",
+                "series_config": [
+                    {"key": "leads", "label": "FS Leads", "color": "#0284c7"},
+                    {"key": "lead_to_trial", "label": "Lead → Trial %", "color": "#f59e0b"},
+                    {"key": "trial_to_paid", "label": "Trial → Paid %", "color": "#10b981"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+        elif cat == "HR":
+            series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                items = []
+                for app in hr_apps:
+                    if _in_iso_window(app.get("created_at"), bs, be):
+                        st = (app.get("status") or "applied").replace("_", " ").title()
+                        items.append({
+                            "title": app.get("name") or "Candidate",
+                            "meta": app.get("position") or "Team Application",
+                            "tag": st,
+                            "tag_tone": "emerald" if st.lower() in ("hired", "active") else "purple",
+                        })
+                for r in hr_reqs:
+                    if _in_iso_window(r.get("created_at"), bs, be):
+                        items.append({
+                            "title": r.get("title") or r.get("role_title") or "Team Opening",
+                            "meta": r.get("department") or "Requirement",
+                            "tag": (r.get("status") or "open").title(),
+                            "tag_tone": "blue",
+                        })
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "openings": int(bucket_metrics[i].get("hr_team_openings", 0) or 0),
+                    "filled": int(bucket_metrics[i].get("hr_openings_filled", 0) or 0),
+                    "over_deadline": int(bucket_metrics[i].get("hr_openings_over_deadline", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "HR & Hiring Overview",
+                "subtitle": "Team openings, filled positions, and over-deadline snapshot",
+                "series_config": [
+                    {"key": "openings", "label": "Team Openings", "color": "#a855f7"},
+                    {"key": "filled", "label": "Openings Filled", "color": "#10b981"},
+                    {"key": "over_deadline", "label": "Over Deadline", "color": "#ef4444"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+        elif cat == "Educator HR":
+            series = []
+            for i, b in enumerate(buckets):
+                bs, be = b["start_iso"], b["end_iso"]
+                items = []
+                for onb in edu_onb:
+                    if _in_iso_window(onb.get("created_at"), bs, be):
+                        items.append({
+                            "title": onb.get("name") or "Educator",
+                            "meta": f"{onb.get('subject') or '—'} · {onb.get('city') or '—'}",
+                            "tag": "Onboarded",
+                            "tag_tone": "emerald",
+                        })
+                for r in edu_reqs:
+                    if _in_iso_window(r.get("created_at"), bs, be):
+                        items.append({
+                            "title": r.get("title") or r.get("subject") or "Requirement",
+                            "meta": r.get("city") or "—",
+                            "tag": (r.get("status") or "open").title(),
+                            "tag_tone": "pink",
+                        })
+                clipped, tot_d = _clip_details(items)
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "requirements": int(bucket_metrics[i].get("edu_requirements", 0) or 0),
+                    "fulfilled": int(bucket_metrics[i].get("edu_requirements_fulfilled", 0) or 0),
+                    "over_deadline": int(bucket_metrics[i].get("edu_requirements_over_deadline", 0) or 0),
+                    "details": clipped,
+                    "details_total": tot_d,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "Educator Hiring Overview",
+                "subtitle": "Educator requirements, fulfilled, and over-deadline",
+                "series_config": [
+                    {"key": "requirements", "label": "Requirements", "color": "#ec4899"},
+                    {"key": "fulfilled", "label": "Fulfilled", "color": "#10b981"},
+                    {"key": "over_deadline", "label": "Over Deadline", "color": "#ef4444"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+        elif cat == "Social Media":
+            series = []
+            for i, b in enumerate(buckets):
+                ig_f = int(bucket_metrics[i].get("social_ig_follower_growth", 0) or 0)
+                yt_s = int(bucket_metrics[i].get("social_yt_subscriber_growth", 0) or 0)
+                ig_e = float(bucket_metrics[i].get("social_ig_engagement_growth", 0) or 0)
+                yt_e = float(bucket_metrics[i].get("social_yt_engagement_growth", 0) or 0)
+                items = [
+                    {"title": "Instagram", "meta": f"Followers Δ: {ig_f:+} · Engagement: {ig_e:+}%", "tag": "IG", "tag_tone": "pink"},
+                    {"title": "YouTube", "meta": f"Subscribers Δ: {yt_s:+} · Engagement: {yt_e:+}%", "tag": "YT", "tag_tone": "red"},
+                ]
+                series.append({
+                    "label": b["label"],
+                    "sub": b["sub"],
+                    "ig_followers": ig_f,
+                    "yt_subscribers": yt_s,
+                    "details": items,
+                    "details_total": 2,
+                })
+            summaries[cat] = {
+                "category": cat,
+                "title": "Social Media Growth Overview",
+                "subtitle": "Instagram follower & YouTube subscriber growth",
+                "series_config": [
+                    {"key": "ig_followers", "label": "Instagram Followers Δ", "color": "#ec4899"},
+                    {"key": "yt_subscribers", "label": "YouTube Subscribers Δ", "color": "#ef4444"},
+                ],
+                "summary_pills": pills,
+                "series": series,
+            }
+
+    return summaries
+
+
+async def _timeseries_payload(
+    uid: str,
+    scope: str,
+    ref_iso: Optional[str],
+    viewer: Optional[dict] = None,
+) -> dict:
     """Compute the KPI catalog + time-series buckets payload for a user."""
     target = await db.team_users.find_one({"id": uid}, {"_id": 0})
     role_id = (target or {}).get("role_id") or ""
     role_doc = await db.roles.find_one({"id": role_id}, {"_id": 0}) if role_id else None
     role_kpi_ids = await _resolve_user_kpis(target or {"id": uid}, role_doc)
+
+    # Also enforce viewer module access if a restricted non-admin / non-Users-admin views someone
+    if viewer and not has_full_admin_access(viewer) and not has_permission(viewer, "users"):
+        v_full, v_perms = _target_effective_access(viewer, None)
+        role_kpi_ids = [
+            k for k in role_kpi_ids
+            if _perms_allow_category(v_full, v_perms, (KPI_BY_ID.get(k) or {}).get("category", ""))
+        ]
 
     if not role_kpi_ids:
         role_kpi_ids = [
@@ -1050,16 +1818,45 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
 
     # Compute metrics for each bucket concurrently
     has_support_kpi = any(k.startswith("support_") for k in role_kpi_ids)
+    has_b2b_kpi = any(k.startswith("b2b_") for k in role_kpi_ids)
+    has_b2c_kpi = any(k.startswith("b2c_") for k in role_kpi_ids)
+    has_gp_kpi = any(k.startswith("gp_") for k in role_kpi_ids)
+    has_tasks_kpi = any(k.startswith("tasks_") or k.startswith("projects_") for k in role_kpi_ids)
+    has_tc_kpi = any(k.startswith("tc_") for k in role_kpi_ids)
+    has_field_kpi = any(k.startswith("field_") for k in role_kpi_ids)
+    has_fs_kpi = any(k.startswith("fs_") for k in role_kpi_ids)
+    has_hr_kpi = any(k.startswith("hr_") for k in role_kpi_ids)
+    has_edu_kpi = any(k.startswith("edu_") for k in role_kpi_ids)
+    has_social_kpi = any(k.startswith("social_") for k in role_kpi_ids)
+
     eval_kpi_ids = list(role_kpi_ids)
+    extra_chart_kpis = []
     if has_support_kpi:
-        for extra_sk in (
-            "support_tickets_assigned",
-            "support_tickets_resolved",
-            "support_overdue_queries",
-            "support_tickets_on_hold",
-        ):
-            if extra_sk not in eval_kpi_ids:
-                eval_kpi_ids.append(extra_sk)
+        extra_chart_kpis += ["support_tickets_assigned", "support_tickets_resolved", "support_overdue_queries", "support_tickets_on_hold"]
+    if has_tasks_kpi:
+        extra_chart_kpis += ["tasks_assigned", "tasks_completed", "tasks_overdue"]
+    if has_b2b_kpi:
+        extra_chart_kpis += ["b2b_schools_onboarded"]
+    if has_b2c_kpi:
+        extra_chart_kpis += ["b2c_bookings_closed"]
+    if has_gp_kpi:
+        extra_chart_kpis += ["gp_leads", "gp_onboarded", "gp_conversions"]
+    if has_tc_kpi:
+        extra_chart_kpis += ["tc_calls_made", "tc_calls_picked", "tc_leads_interested", "tc_meetings_booked"]
+    if has_field_kpi:
+        extra_chart_kpis += ["field_days_on_ground", "field_schools_visited", "field_schools_interested", "field_entries_gained"]
+    if has_fs_kpi:
+        extra_chart_kpis += ["fs_leads_generated", "fs_lead_to_trial", "fs_trial_to_paid"]
+    if has_hr_kpi:
+        extra_chart_kpis += ["hr_team_openings", "hr_openings_filled", "hr_openings_over_deadline"]
+    if has_edu_kpi:
+        extra_chart_kpis += ["edu_requirements", "edu_requirements_fulfilled", "edu_requirements_over_deadline"]
+    if has_social_kpi:
+        extra_chart_kpis += ["social_ig_follower_growth", "social_yt_subscriber_growth", "social_ig_engagement_growth", "social_yt_engagement_growth"]
+
+    for ek in extra_chart_kpis:
+        if ek not in eval_kpi_ids:
+            eval_kpi_ids.append(ek)
     bucket_metrics = await asyncio.gather(
         *[_compute_selected_metrics(uid, eval_kpi_ids, b["start_iso"], b["end_iso"]) for b in buckets]
     )
@@ -1154,7 +1951,22 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
                     assignee_values.append(v)
         all_user_tickets = await db.support_tickets.find(
             {"assigned_to": {"$in": assignee_values}},
-            {"_id": 0, "id": 1, "status": 1},
+            {
+                "_id": 0,
+                "id": 1,
+                "status": 1,
+                "ticket_number": 1,
+                "name": 1,
+                "priority": 1,
+                "assigned_at": 1,
+                "created_at": 1,
+                "resolved_at": 1,
+                "updated_at": 1,
+                "subject": 1,
+                "query_details": 1,
+                "message": 1,
+                "query": 1,
+            },
         ).to_list(5000)
         all_time_assigned = len(all_user_tickets)
         all_time_resolved = sum(
@@ -1218,6 +2030,20 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
             "series": sup_series,
         }
 
+    else:
+        all_user_tickets = None
+
+    category_summaries = await _build_category_summaries(
+        uid=uid,
+        target=target,
+        role_kpi_ids=role_kpi_ids,
+        buckets=buckets,
+        bucket_metrics=bucket_metrics,
+        kpi_series=kpi_series,
+        support_summary=support_summary,
+        all_user_tickets=all_user_tickets,
+    )
+
     return {
         "user": {
             "id": (target or {}).get("id", uid),
@@ -1231,6 +2057,7 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
         "buckets": [{"label": b["label"], "sub": b["sub"]} for b in buckets],
         "kpis": kpi_series,
         "support_summary": support_summary,
+        "category_summaries": category_summaries,
     }
 
 
@@ -1244,7 +2071,7 @@ async def get_my_performance_timeseries(
     uid = user.get("id") or user.get("user_id") or ""
     if not uid:
         raise HTTPException(status_code=400, detail="Missing user id in token")
-    return await _timeseries_payload(uid, scope, ref)
+    return await _timeseries_payload(uid, scope, ref, viewer=user)
 
 
 @router.get("/users/{user_id}/performance/timeseries")
@@ -1260,7 +2087,7 @@ async def get_user_performance_timeseries(
         raise HTTPException(status_code=404, detail="User not found")
     if not await _is_admin_or_manager_of(user, user_id):
         raise HTTPException(status_code=403, detail="Not allowed to view this user's performance")
-    return await _timeseries_payload(user_id, scope, ref)
+    return await _timeseries_payload(user_id, scope, ref, viewer=user)
 
 
 # ── Shared metric routing ─────────────────────────────────────────────────────
