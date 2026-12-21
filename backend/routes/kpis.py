@@ -230,30 +230,46 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
             if v and v not in assignee_values:
                 assignee_values.append(v)
 
+    # Count each ticket ONLY once on its effective assignment timestamp
+    # (`assigned_at` when present, falling back to `created_at`) so tickets are
+    # never double-counted across weeks or bumped by unrelated `updated_at` touches.
     assigned_query = {
         "assigned_to": {"$in": assignee_values},
         "$or": [
-            {"created_at": {"$gte": start_iso, "$lte": end_iso}},
             {"assigned_at": {"$gte": start_iso, "$lte": end_iso}},
-            {"updated_at": {"$gte": start_iso, "$lte": end_iso}},
-            {"resolved_at": {"$gte": start_iso, "$lte": end_iso}},
+            {"$and": [
+                {"$or": [{"assigned_at": None}, {"assigned_at": {"$exists": False}}, {"assigned_at": ""}]},
+                {"created_at": {"$gte": start_iso, "$lte": end_iso}},
+            ]},
         ],
     }
-    assigned_docs = await coll.find(
-        assigned_query,
-        {
-            "_id": 0,
-            "id": 1,
-            "created_at": 1,
-            "assigned_at": 1,
-            "resolved_at": 1,
-            "updated_at": 1,
-            "status": 1,
-            "paused_seconds": 1,
-            "hold_started_at": 1,
-            "activity_history": 1,
-        },
+    proj_fields = {
+        "_id": 0,
+        "id": 1,
+        "created_at": 1,
+        "assigned_at": 1,
+        "resolved_at": 1,
+        "updated_at": 1,
+        "status": 1,
+        "paused_seconds": 1,
+        "hold_started_at": 1,
+        "activity_history": 1,
+    }
+    all_user_docs = await coll.find(
+        {"assigned_to": {"$in": assignee_values}},
+        proj_fields,
     ).to_list(5000)
+
+    def _in_win(ts) -> bool:
+        if not ts:
+            return False
+        s = ts.isoformat() if isinstance(ts, datetime) else str(ts)
+        return start_iso <= s <= end_iso
+
+    assigned_docs = [
+        d for d in all_user_docs
+        if _in_win(d.get("assigned_at") or d.get("created_at"))
+    ]
     assigned = len(assigned_docs)
 
     def _parse_dt_utc(ts):
@@ -298,15 +314,9 @@ async def _compute_support_metrics(user_id: str, start_iso: str, end_iso: str) -
             return float(doc.get("paused_seconds") or 0)
         return 0.0
 
-    def _in_win(ts) -> bool:
-        if not ts:
-            return False
-        s = ts.isoformat() if isinstance(ts, datetime) else str(ts)
-        return start_iso <= s <= end_iso
-
     # Resolved subset — tickets resolved/closed within [start_iso, end_iso]
     resolved_docs = [
-        d for d in assigned_docs
+        d for d in all_user_docs
         if (d.get("status") or "").lower() in ("resolved", "closed")
         and _in_win(d.get("resolved_at") or d.get("updated_at") or d.get("created_at"))
     ]
@@ -1135,13 +1145,26 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
         cur_overdue = sup_series[-1]["overdue"] if sup_series else 0
         sup_rate = round((tot_resolved / tot_assigned * 100.0), 1) if tot_assigned else (100.0 if tot_resolved else 0.0)
 
-        # Fetch all currently on_hold tickets assigned to this user (across all dates)
+        # Fetch lifetime totals + currently open + on_hold tickets assigned to this user
         assignee_values: list = [uid]
         if target and target.get("email"):
             em = str(target["email"]).strip()
             for v in (em, em.lower()):
                 if v and v not in assignee_values:
                     assignee_values.append(v)
+        all_user_tickets = await db.support_tickets.find(
+            {"assigned_to": {"$in": assignee_values}},
+            {"_id": 0, "id": 1, "status": 1},
+        ).to_list(5000)
+        all_time_assigned = len(all_user_tickets)
+        all_time_resolved = sum(
+            1 for t in all_user_tickets
+            if (t.get("status") or "").lower() in ("resolved", "closed")
+        )
+        live_open_count = sum(
+            1 for t in all_user_tickets
+            if (t.get("status") or "").lower() not in ("resolved", "closed", "on_hold")
+        )
         on_hold_raw = await db.support_tickets.find(
             {
                 "assigned_to": {"$in": assignee_values},
@@ -1185,7 +1208,9 @@ async def _timeseries_payload(uid: str, scope: str, ref_iso: Optional[str]) -> d
         support_summary = {
             "total_assigned": tot_assigned,
             "total_resolved": tot_resolved,
-            "total_open": max(0, tot_assigned - tot_resolved),
+            "all_time_assigned": all_time_assigned,
+            "all_time_resolved": all_time_resolved,
+            "total_open": live_open_count,
             "overdue": cur_overdue,
             "on_hold_count": len(on_hold_tickets),
             "on_hold_tickets": on_hold_tickets,

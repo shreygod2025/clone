@@ -465,6 +465,11 @@ const SupportCenterSummaryCard = ({ summary, scopeSub }) => {
           <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 font-semibold" data-testid="support-summary-resolved">
             Resolved: {summary.total_resolved ?? 0}
           </span>
+          {typeof summary.all_time_assigned === 'number' && (
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-800 font-semibold" data-testid="support-summary-alltime">
+              All-Time: {summary.all_time_resolved ?? 0}/{summary.all_time_assigned} Resolved
+            </span>
+          )}
           <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 font-semibold" data-testid="support-summary-on-hold">
             On Hold: {onHoldCount}
           </span>

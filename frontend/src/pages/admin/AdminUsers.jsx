@@ -314,11 +314,20 @@ const AdminUsers = () => {
   };
 
   const toggleUserStatus = async (user) => {
+    const isCurrentlyActive = user.is_active !== false;
+    const actionLabel = isCurrentlyActive ? 'deactivate (make inactive)' : 'activate';
+    const userLabel = user.name || user.email || 'this user';
+    const confirmed = window.confirm(
+      `Are you sure you want to ${actionLabel} "${userLabel}"?${
+        isCurrentlyActive ? '\n\nInactive users cannot access the portal until reactivated.' : ''
+      }`
+    );
+    if (!confirmed) return;
     try {
       await fetchClient.patch(`${API}/team-users/${user.id}`, {
-        is_active: !user.is_active
+        is_active: !isCurrentlyActive
       }, { headers: getAuthHeaders() });
-      toast.success(user.is_active ? 'User deactivated' : 'User activated');
+      toast.success(isCurrentlyActive ? 'User deactivated' : 'User activated');
       fetchData();
     } catch (error) {
       toast.error('Failed to update user');
@@ -895,6 +904,7 @@ const AdminUsers = () => {
                           user.is_active !== false ? 'bg-green-100 text-green-600' : 'bg-slate-100 text-slate-500'
                         }`}
                         title={user.is_active !== false ? 'Deactivate' : 'Activate'}
+                        data-testid={`toggle-user-active-${user.id}`}
                       >
                         {user.is_active !== false ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
                       </button>
