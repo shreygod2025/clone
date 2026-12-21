@@ -147,13 +147,24 @@ const UserPerformance = ({ mode = 'admin', embedded = false }) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, scope, selMonth, selQuarter, selYear, selWeekRef, selfMode]);
 
-  // Load user switcher list only for admin/manager mode
+  // Load user switcher list (full list for admins/users-permitted; managed team for managers)
   useEffect(() => {
     if (selfMode) return;
-    fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
-      .then(res => setAllUsers(res.data || []))
-      .catch(() => setAllUsers([]));
-  }, [selfMode, getAuthHeaders]);
+    const isAdminOrUsers =
+      authUser?.role === 'admin' ||
+      authUser?.role === 'super_admin' ||
+      authUser?.grants_full_access ||
+      (authUser?.permissions || []).includes('users');
+    if (isAdminOrUsers) {
+      fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() })
+        .then(res => setAllUsers(res.data || []))
+        .catch(() => setAllUsers([]));
+    } else {
+      fetchClient.get(`${API}/team/my-team`, { headers: getAuthHeaders() })
+        .then(res => setAllUsers(res.data?.members || []))
+        .catch(() => setAllUsers([]));
+    }
+  }, [selfMode, authUser, getAuthHeaders]);
 
   const handleUserChange = (newUserId) => {
     if (newUserId && newUserId !== userId) navigate(`/admin/users/${newUserId}/performance`);

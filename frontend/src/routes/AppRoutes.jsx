@@ -197,7 +197,7 @@ const ProblemStatementPage = lazy(() => import('../pages/techfest/ProblemStateme
 const AccessDenied = lazy(() => import('../pages/admin/AccessDenied'));
 
 // ProtectedRoute component
-export const ProtectedRoute = ({ children, permission = null }) => {
+export const ProtectedRoute = ({ children, permission = null, allowManager = false }) => {
   const { isAuthenticated, loading, user } = useAuth();
   const location = useLocation();
 
@@ -215,7 +215,10 @@ export const ProtectedRoute = ({ children, permission = null }) => {
 
   if (permission) {
     const role = user?.role;
-    if (role === 'admin' || role === 'super_admin') {
+    if (role === 'admin' || role === 'super_admin' || user?.grants_full_access) {
+      return children;
+    }
+    if (allowManager && user?.is_manager) {
       return children;
     }
     if (role === 'fs_center_owner') {
@@ -559,7 +562,7 @@ export const AppRoutes = () => {
           <Route path="/admin/team-onboarding" element={<ProtectedRoute permission="team_applications"><AdminTeamOnboarding /></ProtectedRoute>} />
           <Route path="/admin/users" element={<ProtectedRoute permission="users"><AdminUsers /></ProtectedRoute>} />
           <Route path="/admin/org-chart" element={<ProtectedRoute permission="users"><AdminOrgChart /></ProtectedRoute>} />
-          <Route path="/admin/users/:id/performance" element={<ProtectedRoute permission="users"><UserPerformance /></ProtectedRoute>} />
+          <Route path="/admin/users/:id/performance" element={<ProtectedRoute permission="users" allowManager><UserPerformance /></ProtectedRoute>} />
           <Route path="/admin/me/performance" element={<ProtectedRoute><UserPerformance mode="me" /></ProtectedRoute>} />
           <Route path="/admin/team" element={<ProtectedRoute><AdminMyTeam /></ProtectedRoute>} />
           <Route path="/admin/tasks" element={<ProtectedRoute><AdminTasks /></ProtectedRoute>} />

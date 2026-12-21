@@ -13,7 +13,9 @@ from typing import Optional
 import asyncio
 import uuid
 
-from routes.shared import db, get_current_user
+from routes.shared import (
+    db, get_current_user, has_full_admin_access, has_permission, get_managed_user_ids,
+)
 
 router = APIRouter(tags=["kpis"])
 
@@ -128,14 +130,20 @@ async def get_kpi_catalog(user: dict = Depends(get_current_user)):
 
 # ── Access control helper ─────────────────────────────────────────────────────
 async def _is_admin_or_manager_of(requester: dict, target_user_id: str) -> bool:
-    """Admin can view any user. A team_user can view a target user if the target
-    reports_to (directly or transitively) the requester."""
-    if requester.get("role") == "admin":
+    """Admins, full-access / Users-permitted roles, self, or direct/transitive managers can view performance."""
+    if not requester or not target_user_id:
+        return False
+    if has_full_admin_access(requester) or has_permission(requester, "users"):
         return True
     requester_id = requester.get("id") or requester.get("user_id")
     if not requester_id:
         return False
-    # Walk the reports_to chain from target upward
+    if requester_id == target_user_id:
+        return True
+    managed_ids = await get_managed_user_ids(requester_id)
+    if target_user_id in managed_ids:
+        return True
+    # Also walk target's reports_to chain upward in case target is marked inactive
     seen = set()
     current_id = target_user_id
     while current_id and current_id not in seen:

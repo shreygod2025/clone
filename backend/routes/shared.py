@@ -126,6 +126,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             effective_role = stored_role
             role_perms: list = []
             role_name = ""
+            full_access = bool(team_user.get("grants_full_access"))
             if stored_role in ("admin", "super_admin"):
                 effective_role = "admin"
             if team_user.get("role_id"):
@@ -135,11 +136,16 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
                 )
                 if role_doc and role_doc.get("is_active", True):
                     role_name = role_doc.get("name") or ""
-                    if stored_role not in ("admin", "super_admin") and role_doc.get("grants_full_access"):
+                    if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin"):
+                        full_access = True
+                    if stored_role not in ("admin", "super_admin") and full_access:
                         effective_role = "admin"
                     role_perms = list(role_doc.get("permissions") or [])
+            elif full_access and stored_role not in ("admin", "super_admin"):
+                effective_role = "admin"
             team_user["role"] = effective_role
             team_user["role_name"] = role_name
+            team_user["grants_full_access"] = full_access
             # Merge role-level permissions onto the user so every route +
             # /auth/me sees the effective permission set on each request.
             # Without this the sidebar and ProtectedRoute both fail to reflect
@@ -190,11 +196,26 @@ def require_admin():
 
 # ── RBAC & Data Isolation Helpers ─────────────────────────────────────────────
 
+def has_full_admin_access(user: dict) -> bool:
+    """Return True if user is an admin/super_admin, holds grants_full_access, or has an Admin role name."""
+    if not user:
+        return False
+    role = (user.get("role") or "").strip().lower()
+    role_name = (user.get("role_name") or "").strip().lower()
+    if role in ("admin", "super_admin", "superadmin"):
+        return True
+    if user.get("grants_full_access") is True:
+        return True
+    if role_name in ("admin", "super admin", "super_admin"):
+        return True
+    return False
+
+
 def has_permission(user: dict, perm: str) -> bool:
     """Check if user has a specific permission (or sub-permission) or is an admin."""
     if not user:
         return False
-    if user.get("role") in ("admin", "super_admin"):
+    if has_full_admin_access(user):
         return True
     perms = user.get("permissions") or []
     prefix = f"{perm}."
@@ -344,7 +365,7 @@ async def can_manage_user(manager: dict, target_user_id: str) -> bool:
     """Return True if manager is admin/manager, target is self, or target is in manager's reporting line."""
     if not manager or not target_user_id:
         return False
-    if is_school_admin_or_manager(manager) or manager.get("role") in ("admin", "super_admin"):
+    if has_full_admin_access(manager) or is_school_admin_or_manager(manager):
         return True
     uid = manager.get("id") or manager.get("user_id")
     if target_user_id == uid:

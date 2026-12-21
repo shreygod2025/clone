@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from database import db
 from routes.auth import get_current_user
+from routes.shared import has_full_admin_access, get_managed_user_ids
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -52,19 +53,18 @@ MONTH_FMT = "%Y-%m"
 
 
 def _is_admin(user: dict) -> bool:
-    return user.get("role") == "admin"
+    return has_full_admin_access(user)
 
 
 async def _visible_user_ids(user: dict) -> Optional[List[str]]:
     """Return the list of user_ids this caller may view. `None` means unrestricted (admin)."""
     if _is_admin(user):
         return None
-    uid = user.get("id") or ""
-    ids = {uid}
-    # Manager → include direct reports
-    async for tu in db.team_users.find({"reports_to": uid, "is_active": {"$ne": False}}, {"_id": 0, "id": 1}):
-        if tu.get("id"):
-            ids.add(tu["id"])
+    uid = user.get("id") or user.get("user_id") or ""
+    ids = {uid} if uid else set()
+    # Manager → include direct and transitive reports
+    if uid:
+        ids.update(await get_managed_user_ids(uid))
     return list(ids)
 
 

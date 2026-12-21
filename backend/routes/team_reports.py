@@ -23,7 +23,9 @@ from calendar import monthrange
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from routes.shared import db, get_current_user
+from routes.shared import (
+    db, get_current_user, has_full_admin_access, has_permission, get_managed_user_ids,
+)
 
 # Reuse the KPI machinery so role-specific metrics are always in sync
 # with the /users/{id}/performance page.
@@ -218,18 +220,14 @@ async def _get_member(user_id: str) -> Dict[str, Any]:
 
 
 async def _is_admin_or_manager(user: dict, target_id: str) -> bool:
-    role = (user.get("role") or "").lower()
-    if role in {"admin", "super_admin", "superadmin"}:
+    if has_full_admin_access(user) or has_permission(user, "users"):
         return True
-    if user.get("id") == target_id or user.get("email") == target_id:
+    uid = user.get("id") or user.get("user_id") or ""
+    if uid == target_id or (user.get("email") and user.get("email") == target_id):
         return True
-    # Check reports_to chain
-    try:
-        target = await db.team_users.find_one({"id": target_id}, {"reports_to": 1})
-        if target and target.get("reports_to") == user.get("id"):
-            return True
-    except Exception:
-        pass
+    # Direct & transitive reports_to chain
+    if uid and target_id in await get_managed_user_ids(uid):
+        return True
     return False
 
 

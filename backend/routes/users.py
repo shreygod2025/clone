@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, EmailStr, ConfigDict
 from .shared import (
     db, get_current_user, hash_password, verify_password,
     create_access_token, is_accountant_user, is_team_user_deactivated,
+    has_full_admin_access, has_permission,
 )
 from auth_utils import (
     create_portal_token,
@@ -35,6 +36,7 @@ class AdminUser(BaseModel):
     role_name: str = ""
     user_type: str = ""
     is_accountant: bool = False
+    grants_full_access: bool = False
     username: str = ""  # unique username for /add/{username} routes
     is_active: bool = True
     permissions: List[str] = []  # ['students', 'schools', 'educators', 'support', 'growth_partners', 'team_applications']
@@ -214,19 +216,24 @@ async def login_admin(data: AdminLogin):
             effective_role = stored_role
             role_name = ""
             merged_perms = list(team_user.get("permissions") or [])
+            full_access = bool(team_user.get("grants_full_access"))
             if stored_role in ("admin", "super_admin"):
                 effective_role = "admin"
             if team_user.get("role_id"):
                 role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
                 if role_doc and role_doc.get("is_active", True):
                     role_name = role_doc.get("name") or ""
-                    if stored_role not in ("admin", "super_admin") and role_doc.get("grants_full_access"):
+                    if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin"):
+                        full_access = True
+                    if stored_role not in ("admin", "super_admin") and full_access:
                         effective_role = "admin"
                     # Merge role-level permissions so the sidebar reflects
                     # the assigned role immediately on login.
                     for p in (role_doc.get("permissions") or []):
                         if p not in merged_perms:
                             merged_perms.append(p)
+            elif full_access and stored_role not in ("admin", "super_admin"):
+                effective_role = "admin"
             acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
             token = create_access_token({"sub": data.email, "role": effective_role, "user_id": team_user["id"]})
             user = AdminUser(
@@ -237,6 +244,7 @@ async def login_admin(data: AdminLogin):
                 role_name=role_name,
                 user_type=team_user.get("user_type", "team_user"),
                 is_accountant=acct_flag,
+                grants_full_access=full_access,
                 username=team_user.get("username", ""),
                 permissions=merged_perms,
             )
@@ -296,7 +304,7 @@ async def get_me(user: dict = Depends(get_current_user)):
     # Attach is_manager flag so the frontend can hide "My Team" for non-managers.
     # Admins are always managers; team members only if someone has them as reports_to.
     uid = user.get("id") or ""
-    if user.get("role") in ("admin", "super_admin"):
+    if has_full_admin_access(user):
         is_manager = True
     else:
         reports_count = await db.team_users.count_documents({"reports_to": uid, "is_active": {"$ne": False}})
@@ -896,18 +904,26 @@ async def team_user_login(data: AdminLogin):
 
     # Merge permissions from the linked role_id so the frontend sees the
     # effective set immediately on login (mirrors /auth/login above).
-    effective_role = "team_member"
+    stored_role = team_user.get("role") or "team_member"
+    if stored_role == "past_member":
+        stored_role = "team_member"
+    effective_role = "admin" if stored_role in ("admin", "super_admin") else stored_role
     role_name = ""
     merged_perms = list(team_user.get("permissions") or [])
+    full_access = bool(team_user.get("grants_full_access"))
     if team_user.get("role_id"):
         role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
         if role_doc and role_doc.get("is_active", True):
             role_name = role_doc.get("name") or ""
-            if role_doc.get("grants_full_access"):
+            if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin"):
+                full_access = True
+            if stored_role not in ("admin", "super_admin") and full_access:
                 effective_role = "admin"
             for p in (role_doc.get("permissions") or []):
                 if p not in merged_perms:
                     merged_perms.append(p)
+    elif full_access and stored_role not in ("admin", "super_admin"):
+        effective_role = "admin"
 
     acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
     access_token = create_access_token(data={"sub": team_user["email"], "role": effective_role, "user_id": team_user["id"]})
@@ -924,6 +940,7 @@ async def team_user_login(data: AdminLogin):
             "role_name": role_name,
             "user_type": team_user.get("user_type", "team_user"),
             "is_accountant": acct_flag,
+            "grants_full_access": full_access,
             "permissions": merged_perms,
         }
     }
@@ -1520,7 +1537,8 @@ async def get_my_team(user: dict = Depends(get_current_user)):
     # limit them to their direct reports.
     is_admin_user = (
         bool(await db.admins.find_one({"id": uid}, {"_id": 0, "id": 1}))
-        or user.get("role") in ("admin", "super_admin")
+        or has_full_admin_access(user)
+        or has_permission(user, "users")
     )
 
     if is_admin_user:
