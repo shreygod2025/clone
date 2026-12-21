@@ -647,7 +647,7 @@ const TodaysTasksWidget = () => {
               task={t}
               expanded={false}
               onToggle={() => {}}
-              onOpen={(target) => setDetailTask(target || t)}
+              onOpen={(target) => setDetailTask(target?.id ? target : t)}
               onDelete={() => deleteTask(t)}
               onStatus={(s) => { if (s === '__reload__') reload(); }}
               onAddSubtask={() => setShowCreate(true)}

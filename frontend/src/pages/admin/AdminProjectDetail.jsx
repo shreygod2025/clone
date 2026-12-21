@@ -455,7 +455,7 @@ const ProjectTasksList = ({ tasks, totalTaskCount, activeFilterLabel, expandedId
           task={t}
           expanded={expandedIds.has(t.id)}
           onToggle={() => toggleExpand(t.id)}
-          onOpen={(target) => onOpen(target || t)}
+          onOpen={(target) => onOpen(target?.id ? target : t)}
           onDelete={() => onDelete(t)}
           onStatus={(s) => { if (s === '__reload__') onReload(); }}
           onAddSubtask={() => onAddSubtask(t)}

@@ -434,7 +434,7 @@ const AdminTasks = ({ embedded = false }) => {
                   task={t}
                   expanded={expandedIds.has(t.id)}
                   onToggle={() => toggleExpand(t.id)}
-                  onOpen={(target) => setDetailTask(target || t)}
+                  onOpen={(target) => setDetailTask(target?.id ? target : t)}
                   onDelete={() => deleteTask(t)}
                   onStatus={(s) => updateStatus(t, s)}
                   onAddSubtask={() => openCreate(t)}
@@ -528,7 +528,7 @@ const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDele
               task={t}
               expanded={expandedIds.has(t.id)}
               onToggle={() => onToggle(t.id)}
-              onOpen={(target) => onOpen(target || t)}
+              onOpen={(target) => onOpen(target?.id ? target : t)}
               onDelete={() => onDelete(t)}
               onStatus={(s) => onStatus(t, s)}
               onAddSubtask={() => onAddSubtask(t)}
@@ -680,7 +680,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
 
         {/* Main content */}
         <div className="flex-1 min-w-0">
-          <button onClick={onOpen} className="text-left w-full block">
+          <button type="button" onClick={() => onOpen(task)} className="text-left w-full block">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
                 {task.title}
@@ -894,7 +894,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
                 <Plus className="w-3.5 h-3.5" /> Add sub-task
               </button>
               <button
-                onClick={() => { setMenuOpen(false); onOpen(); }}
+                onClick={() => { setMenuOpen(false); onOpen(task); }}
                 className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
               >
                 <MessageSquare className="w-3.5 h-3.5" /> Open detail
@@ -939,7 +939,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
       <div className="sm:hidden">
         <div className="flex items-start gap-2">
           <span className={`w-2 h-2 rounded-full mt-2 shrink-0 ${P.dot}`} title={`${P.label} priority`} />
-          <button onClick={onOpen} className="flex-1 min-w-0 text-left">
+          <button type="button" onClick={() => onOpen(task)} className="flex-1 min-w-0 text-left">
             <p className="font-semibold text-slate-900 line-clamp-2">{task.title}</p>
             {descSnippet && <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{descSnippet}</p>}
           </button>
@@ -1045,7 +1045,7 @@ export const TaskCard = ({ task, expanded, onToggle, onOpen, onDelete, onStatus,
               className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2">
               <Plus className="w-3.5 h-3.5" /> Add sub-task
             </button>
-            <button onClick={() => { setMenuOpen(false); onOpen(); }}
+            <button onClick={() => { setMenuOpen(false); onOpen(task); }}
               className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2">
               <MessageSquare className="w-3.5 h-3.5" /> Open detail
             </button>
