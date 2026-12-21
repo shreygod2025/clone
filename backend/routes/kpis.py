@@ -818,11 +818,22 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
         "completed_at": {"$gte": start_iso, "$lte": end_iso},
     })
     today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
-    tasks_overdue = await db.tasks.count_documents({
-        "assigned_to": user_id,
-        "due_date": {"$lt": today_ist, "$gt": ""},
-        "status": {"$ne": "completed"},
-    })
+    b_start_day = start_iso[:10]
+    b_end_day = end_iso[:10]
+    if b_start_day > today_ist:
+        tasks_overdue = 0
+    else:
+        cutoff_ist = (
+            today_ist
+            if b_end_day >= today_ist
+            else (datetime.strptime(b_end_day, "%Y-%m-%d").date() + timedelta(days=1)).isoformat()
+        )
+        tasks_overdue = await db.tasks.count_documents({
+            "assigned_to": user_id,
+            "created_at": {"$lte": end_iso},
+            "due_date": {"$lt": cutoff_ist, "$gt": ""},
+            "status": {"$ne": "completed"},
+        })
 
     # Project overlap — dates in `projects` are stored as ISO date strings (YYYY-MM-DD)
     period_start_date = start_iso[:10]
@@ -1269,13 +1280,26 @@ async def _build_category_summaries(
             series = []
             for i, b in enumerate(buckets):
                 bs, be = b["start_iso"], b["end_iso"]
+                b_start_d, b_end_d = bs[:10], be[:10]
+                if b_start_d > today_ist:
+                    b_cutoff = None
+                elif b_end_d >= today_ist:
+                    b_cutoff = today_ist
+                else:
+                    b_cutoff = (datetime.strptime(b_end_d, "%Y-%m-%d").date() + timedelta(days=1)).isoformat()
                 items = []
                 seen_tid = set()
                 for t in task_docs:
                     tid = t.get("id")
                     in_comp = t.get("status") == "completed" and _in_iso_window(t.get("completed_at"), bs, be)
                     in_created = _in_iso_window(t.get("created_at"), bs, be)
-                    is_od = (t.get("status") != "completed") and bool(t.get("due_date")) and str(t.get("due_date"))[:10] < today_ist and (i == len(buckets) - 1)
+                    is_od = (
+                        b_cutoff is not None
+                        and (t.get("status") != "completed")
+                        and str(t.get("created_at") or "") <= be
+                        and bool(t.get("due_date"))
+                        and str(t.get("due_date"))[:10] < b_cutoff
+                    )
                     if in_comp or in_created or is_od:
                         if tid in seen_tid:
                             continue
@@ -1938,9 +1962,18 @@ async def _timeseries_payload(
 
         total_val = totals.get(kid, 0)
         aggregation = meta.get("aggregation", "sum")
-        # For snapshot KPIs (currently overdue etc.) — display current count only
+        # For snapshot KPIs (currently overdue etc.) — use latest non-future bucket so
+        # trailing future weeks (e.g. Wk 5) don't mask active current overdue counts.
+        today_ist_snap = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
         if aggregation == "snapshot":
-            display = series[-1]["value"] if series else 0
+            non_future = [
+                s["value"] for s, b in zip(series, buckets)
+                if b["start_iso"][:10] <= today_ist_snap
+            ]
+            if non_future:
+                display = non_future[-1]
+            else:
+                display = series[-1]["value"] if series else 0
         elif aggregation == "max":
             # Peak concurrent (used for project counts) — display the highest observed
             values = [s["value"] for s in series if s["value"] is not None]
