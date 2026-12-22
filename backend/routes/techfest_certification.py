@@ -408,6 +408,28 @@ def _is_valid_email(value: str) -> bool:
     return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", cleaned))
 
 
+_HONORIFIC_RE = re.compile(r"^(master|mr|ms|mrs|miss|dr)\.?\s+", re.IGNORECASE)
+
+
+def _strip_honorific(value: str) -> str:
+    return _HONORIFIC_RE.sub("", _clean_text(value)).strip()
+
+
+def _schools_compatible(entered: str, db_school: str) -> bool:
+    """Verify entered school matches DB school (handles exact, punctuation, or city-suffix omissions)."""
+    a = _normalize_alnum_key(entered)
+    b = _normalize_alnum_key(db_school)
+    if not a or not b:
+        return False
+    if a == b or b.startswith(a) or a.startswith(b):
+        return True
+    a_tokens = [t for t in a.split() if len(t) > 1]
+    b_tokens = {t for t in b.split() if len(t) > 1}
+    if len(a_tokens) >= 2 and all(t in b_tokens for t in a_tokens):
+        return True
+    return False
+
+
 async def _check_roster_by_email(
     certificate_type: str,
     email: str,
@@ -420,28 +442,21 @@ async def _check_roster_by_email(
     email_regex = r"^\s*" + re.escape(clean_email) + r"\s*$"
 
     if certificate_type == "student":
-        email_cond = {
+        query = {
+            "certificate_type": "student",
+            "competition": competition_key,
             "$or": [
                 {"email": {"$regex": email_regex, "$options": "i"}},
                 {"emails": {"$regex": email_regex, "$options": "i"}},
                 {"student_email": {"$regex": email_regex, "$options": "i"}},
-            ]
+            ],
         }
-        norm_school = _normalize_key(school_name)
-        alnum_school = _normalize_alnum_key(school_name)
-        school_regex = _build_ws_regex(school_name)
-        school_cond = {
-            "$or": [
-                {"normalized_school": norm_school},
-                {"alnum_school": alnum_school},
-                {"school_name": {"$regex": school_regex, "$options": "i"}},
-            ]
-        }
-        query = {
-            "certificate_type": "student",
-            "competition": competition_key,
-            "$and": [email_cond, school_cond],
-        }
+        candidates = await db[ROSTER_COLLECTION].find(query, {"_id": 0}).to_list(30)
+        matched_school = [c for c in candidates if _schools_compatible(school_name, c.get("school_name", ""))]
+        if not matched_school:
+            return None
+        matched_school.sort(key=lambda c: len(c.get("participant_name") or ""), reverse=True)
+        return matched_school[0]
     elif certificate_type == "mentor":
         query = {
             "certificate_type": "mentor",
@@ -479,27 +494,54 @@ async def _check_roster_entry(
 ) -> Optional[dict]:
     norm_name = _normalize_key(participant_name)
     alnum_name = _normalize_alnum_key(participant_name)
+    stripped_lower = _normalize_key(_strip_honorific(participant_name))
     norm_school = _normalize_key(school_name)
     alnum_school = _normalize_alnum_key(school_name)
     name_regex = _build_ws_regex(participant_name)
     school_regex = _build_ws_regex(school_name)
 
     if certificate_type == "student":
-        query = {
+        exact_query = {
             "certificate_type": "student",
             "competition": competition_key,
             "$or": [
                 {"normalized_name": norm_name},
                 {"alnum_name": alnum_name},
+                {"stripped_name": stripped_lower},
                 {"participant_name": {"$regex": name_regex, "$options": "i"}},
             ],
         }
+        exact_candidates = await db[ROSTER_COLLECTION].find(exact_query, {"_id": 0}).to_list(30)
+        school_matched = [c for c in exact_candidates if _schools_compatible(school_name, c.get("school_name", ""))]
+        if school_matched:
+            return school_matched[0]
+
+        # Single-word / no-surname allowance: first token matches a DB single-word student at the same school
+        tokens = stripped_lower.split()
+        if tokens:
+            single_query = {
+                "certificate_type": "student",
+                "competition": competition_key,
+                "first_word": tokens[0],
+                "$or": [
+                    {"is_single_word": True},
+                    {"name_flag": {"$regex": "single", "$options": "i"}},
+                ],
+            }
+            single_candidates = await db[ROSTER_COLLECTION].find(single_query, {"_id": 0}).to_list(30)
+            for sc in single_candidates:
+                if _schools_compatible(school_name, sc.get("school_name", "")):
+                    copy_doc = dict(sc)
+                    copy_doc["_expanded_from_single_word"] = True
+                    return copy_doc
+        return None
     elif certificate_type == "mentor":
         query = {
             "certificate_type": "mentor",
             "$or": [
                 {"normalized_name": norm_name},
                 {"alnum_name": alnum_name},
+                {"stripped_name": stripped_lower},
                 {"participant_name": {"$regex": name_regex, "$options": "i"}},
             ],
         }
@@ -813,11 +855,45 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
             raise HTTPException(status_code=403, detail=reason)
 
         clean_name = _to_title_case(matched_roster.get("participant_name") or "")
-        clean_school = _to_title_case(matched_roster.get("school_name") or "")
+        clean_school = _to_title_case(matched_roster.get("school_name") or entered_school)
         if cert_type == "mentor":
             clean_school = ""
         elif cert_type == "school":
             clean_name = ""
+        elif cert_type == "student" and (matched_roster.get("is_single_word") or matched_roster.get("name_missing")):
+            supplied_name = _to_title_case(payload.participant_name)
+            if len(supplied_name) < 2:
+                first_disp = _to_title_case(matched_roster.get("participant_name") or "")
+                return {
+                    "requires_full_name": True,
+                    "first_name": first_disp,
+                    "school_name": clean_school,
+                    "name_missing": bool(matched_roster.get("name_missing")),
+                    "message": (
+                        f"Only your first name ({first_disp}) is recorded for this registration. Please enter your full name with surname."
+                        if first_disp
+                        else "Please enter your full name as you want it printed on your certificate."
+                    ),
+                }
+            if not matched_roster.get("name_missing") and matched_roster.get("first_word"):
+                sup_first = (_normalize_key(_strip_honorific(supplied_name)).split() or [""])[0]
+                if sup_first != matched_roster["first_word"]:
+                    reason = (
+                        f"Entered full name must start with your registered first name ({_to_title_case(matched_roster['first_word'])}). "
+                        f"Need help? Contact {SUPPORT_PHONE}."
+                    )
+                    await _insert_failure_record(
+                        certificate_type=cert_type,
+                        participant_name=supplied_name,
+                        school_name=clean_school,
+                        email=clean_email,
+                        competition_key=comp_key,
+                        failure_reason=reason,
+                        ip_address=ip_addr,
+                        user_agent=ua,
+                    )
+                    raise HTTPException(status_code=403, detail=reason)
+            clean_name = supplied_name
     else:
         try:
             cert_type, clean_name, clean_school, comp_key = _validate_inputs(
@@ -854,11 +930,14 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
                 )
                 raise HTTPException(status_code=403, detail=reason)
 
-            # Use canonical database spelling formatted in Title Case when matched in roster
-            if matched_roster.get("participant_name") and cert_type in ("student", "mentor"):
-                clean_name = _to_title_case(matched_roster["participant_name"])
-            if matched_roster.get("school_name") and cert_type == "school":
-                clean_school = _to_title_case(matched_roster["school_name"])
+            # Use canonical database spelling unless a single-word DB entry was expanded with surname
+            if matched_roster.get("_expanded_from_single_word"):
+                clean_school = _to_title_case(matched_roster.get("school_name") or clean_school)
+            else:
+                if matched_roster.get("participant_name") and cert_type in ("student", "mentor"):
+                    clean_name = _to_title_case(matched_roster["participant_name"])
+                if matched_roster.get("school_name") and cert_type in ("student", "school"):
+                    clean_school = _to_title_case(matched_roster["school_name"])
 
     now = _now_iso()
     record_id = str(uuid.uuid4())
@@ -919,7 +998,10 @@ async def generate_participant_certification(record_id: str):
 
     settings = await _get_cert_settings()
     if settings["enforce_roster"]:
-        matched = await _check_roster_entry(cert_type, participant_name, school_name, competition_key)
+        if doc.get("lookup_by") == "email" and doc.get("email"):
+            matched = await _check_roster_by_email(cert_type, doc["email"], competition_key, school_name=school_name)
+        else:
+            matched = await _check_roster_entry(cert_type, participant_name, school_name, competition_key)
         if not matched:
             reason = _roster_mismatch_reason(cert_type)
             await db[COLLECTION_NAME].update_one(

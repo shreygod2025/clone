@@ -83,6 +83,7 @@ export default function ParticipantCertificationPage() {
   const [participantName, setParticipantName] = useState('');
   const [schoolName, setSchoolName] = useState('');
   const [emailInput, setEmailInput] = useState('');
+  const [needsFullNameInfo, setNeedsFullNameInfo] = useState(null);
   const [competitions, setCompetitions] = useState(DEFAULT_COMPETITIONS);
   const [enforceRoster, setEnforceRoster] = useState(false);
   const [supportPhone, setSupportPhone] = useState(DEFAULT_SUPPORT_PHONE);
@@ -130,6 +131,7 @@ export default function ParticipantCertificationPage() {
   const handleSelectType = (nextType) => {
     setCertType(nextType);
     setErrorMsg('');
+    setNeedsFullNameInfo(null);
     setCompletedRecord(null);
     if (pdfObjectUrl) {
       window.URL.revokeObjectURL(pdfObjectUrl);
@@ -183,6 +185,9 @@ export default function ParticipantCertificationPage() {
       }
       if (certType === 'student' && trimmedSchool.length < 2) {
         return { message: 'Please enter your school name (at least 2 characters).', focusRef: schoolNameRef };
+      }
+      if (certType === 'student' && needsFullNameInfo && trimmedName.length < 2) {
+        return { message: 'Please enter your full name with surname.', focusRef: studentNameRef };
       }
       return null;
     }
@@ -241,6 +246,7 @@ export default function ParticipantCertificationPage() {
           ? {
               certificate_type: certType,
               email: emailInput.trim(),
+              participant_name: certType === 'student' && needsFullNameInfo ? participantName.trim() : '',
               school_name: certType === 'student' ? schoolName.trim() : '',
               lookup_by: 'email',
               competition: certType === 'student' ? competition : '',
@@ -255,6 +261,15 @@ export default function ParticipantCertificationPage() {
 
       const initRes = await fetchClient.post(`${API}/techfest/certifications/initiate`, payload);
       const record = initRes?.data;
+      if (record?.requires_full_name) {
+        setNeedsFullNameInfo(record);
+        if (record.first_name && !participantName.trim()) {
+          setParticipantName(`${record.first_name} `);
+        }
+        setSubmitting(false);
+        setTimeout(() => studentNameRef.current?.focus(), 40);
+        return;
+      }
       if (!record?.id) {
         throw new Error('Could not initiate certificate generation.');
       }
@@ -376,6 +391,7 @@ export default function ParticipantCertificationPage() {
                   type="button"
                   onClick={() => {
                     setLookupMode('name');
+                    setNeedsFullNameInfo(null);
                     if (errorMsg) setErrorMsg('');
                   }}
                   className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
@@ -391,6 +407,7 @@ export default function ParticipantCertificationPage() {
                   type="button"
                   onClick={() => {
                     setLookupMode('email');
+                    setNeedsFullNameInfo(null);
                     if (errorMsg) setErrorMsg('');
                   }}
                   className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
@@ -456,6 +473,7 @@ export default function ParticipantCertificationPage() {
                       value={emailInput}
                       onChange={(e) => {
                         setEmailInput(e.target.value);
+                        setNeedsFullNameInfo(null);
                         if (errorMsg) setErrorMsg('');
                       }}
                       placeholder="e.g. name@school.com"
@@ -485,6 +503,7 @@ export default function ParticipantCertificationPage() {
                         value={schoolName}
                         onChange={(e) => {
                           setSchoolName(toTitleCase(e.target.value));
+                          setNeedsFullNameInfo(null);
                           if (errorMsg) setErrorMsg('');
                         }}
                         placeholder="e.g. Delhi Public School, R.K. Puram"
@@ -492,6 +511,34 @@ export default function ParticipantCertificationPage() {
                         disabled={submitting}
                         className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                       />
+                    </div>
+                  )}
+
+                  {certType === 'student' && needsFullNameInfo && (
+                    <div className="rounded-xl border border-blue-400/35 bg-blue-500/10 p-4 space-y-2.5">
+                      <p className="text-xs text-blue-200 font-medium">{needsFullNameInfo.message}</p>
+                      <div>
+                        <label
+                          htmlFor="student-email-fullname-input"
+                          className="block text-xs font-semibold uppercase tracking-wider text-blue-100 mb-1.5"
+                        >
+                          4. Full Name (First Name + Surname) <span className="text-red-400">*</span>
+                        </label>
+                        <Input
+                          id="student-email-fullname-input"
+                          ref={studentNameRef}
+                          type="text"
+                          value={participantName}
+                          onChange={(e) => {
+                            setParticipantName(toTitleCase(e.target.value));
+                            if (errorMsg) setErrorMsg('');
+                          }}
+                          placeholder="e.g. Kavish Jain"
+                          maxLength={140}
+                          disabled={submitting}
+                          className="h-12 text-base bg-white/10 border-blue-300/30 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-400"
+                        />
+                      </div>
                     </div>
                   )}
                 </>
