@@ -913,6 +913,10 @@ const AdminSupportUnified = () => {
       const filterKey = JSON.stringify(filterParams);
       const countsReqId = ++countsReqIdRef.current;
       const listQueryParams = { limit: 250, ...filterParams };
+      const reqConfig = {
+        headers: getAuthHeaders(),
+        ...(forceRefresh ? { skipCache: true } : {}),
+      };
       const [inquiryResponse, supportQueriesResponse, legacyResponse, trackingTicketsResponse, countsResponse] = await Promise.all([
         fetchClient.get(`${API}/inquiry/queries`, { ...reqConfig, params: listQueryParams }).catch(() => ({ data: [] })),
         fetchClient.get(`${API}/support/queries`, { ...reqConfig, params: listQueryParams }).catch(() => ({ data: [] })),
