@@ -167,7 +167,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
         "fields": {
             "participant_name": {
                 "center_x": 415.0,
-                "top_baseline_y": 342.0,
+                "top_baseline_y": 339.5,
                 "font_name": "Helvetica-BoldOblique",
                 "start_size": 32.0,
                 "min_size": 14.0,
