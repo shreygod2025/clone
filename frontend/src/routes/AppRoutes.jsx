@@ -478,8 +478,10 @@ export const AppRoutes = () => {
           <Route path="/techfest-iitbombay/robo-race-competition" element={<RoboRacerCompetitionPage />} />
           <Route path="/techfest-iitbombay/robo-innovation-competition" element={<RoboInnovationCompetitionPage />} />
           <Route path="/techfest-iitbombay/problem-statement" element={<ProblemStatementPage />} />
-          <Route path="/participant-certifications" element={<ParticipantCertificationPage />} />
-          <Route path="/participant-certifications/" element={<ParticipantCertificationPage />} />
+          <Route path="/techfest/participant-certifications" element={<ParticipantCertificationPage />} />
+          <Route path="/techfest/participant-certifications/" element={<ParticipantCertificationPage />} />
+          <Route path="/participant-certifications" element={<Navigate to="/techfest/participant-certifications" replace />} />
+          <Route path="/participant-certifications/" element={<Navigate to="/techfest/participant-certifications" replace />} />
           <Route path="/techfest-iitbombay/roboracer-competition" element={<Navigate to="/techfest-iitbombay/robo-race-competition" replace />} />
           <Route path="/techfest-iitbombay/robosumo-competition" element={<Navigate to="/techfest-iitbombay/robo-sumo-competition" replace />} />
           <Route path="/school-offerings/robotics/iit-bombay-competitions" element={<Navigate to="/techfest" replace />} />

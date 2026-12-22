@@ -228,6 +228,22 @@ def _clean_text(value: str) -> str:
     return " ".join((value or "").strip().split())
 
 
+def _to_title_case(value: str) -> str:
+    """Format names/schools cleanly with first letter capitalized while preserving short acronyms."""
+    cleaned = _clean_text(value)
+    if not cleaned:
+        return ""
+    is_uniform_case = cleaned.islower() or cleaned.isupper()
+    words: list[str] = []
+    for word in cleaned.split():
+        if not is_uniform_case and len(word) <= 6 and word.isupper():
+            words.append(word)
+            continue
+        base = word.lower() if is_uniform_case else word
+        words.append(re.sub(r"(^|[.\-/(])([a-z])", lambda m: m.group(1) + m.group(2).upper(), base))
+    return " ".join(words)
+
+
 def _normalize_key(value: str) -> str:
     return _clean_text(value).lower()
 
@@ -316,8 +332,8 @@ def render_certificate_pdf_bytes(
     overlay_buf = BytesIO()
     c = canvas.Canvas(overlay_buf, pagesize=(width, height))
     values = {
-        "participant_name": _clean_text(participant_name).upper(),
-        "school_name": _clean_text(school_name).upper(),
+        "participant_name": _to_title_case(participant_name),
+        "school_name": _to_title_case(school_name),
     }
 
     for field_name, field_spec in spec["fields"].items():
@@ -551,8 +567,8 @@ def _validate_inputs(
     school_name: str,
     raw_competition: str,
 ) -> tuple[str, str, str, str]:
-    clean_name = _clean_text(participant_name).upper()
-    clean_school = _clean_text(school_name).upper()
+    clean_name = _to_title_case(participant_name)
+    clean_school = _to_title_case(school_name)
     comp_key = _normalize_competition(raw_competition) if certificate_type == "student" else ""
 
     if certificate_type == "student":
@@ -762,8 +778,8 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
             )
             raise HTTPException(status_code=403, detail=reason)
 
-        clean_name = _clean_text(matched_roster.get("participant_name") or "").upper()
-        clean_school = _clean_text(matched_roster.get("school_name") or "").upper()
+        clean_name = _to_title_case(matched_roster.get("participant_name") or "")
+        clean_school = _to_title_case(matched_roster.get("school_name") or "")
         if cert_type == "mentor":
             clean_school = ""
         elif cert_type == "school":
@@ -804,11 +820,11 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
                 )
                 raise HTTPException(status_code=403, detail=reason)
 
-            # Use canonical database spelling (uppercased) when matched in roster
+            # Use canonical database spelling formatted in Title Case when matched in roster
             if matched_roster.get("participant_name") and cert_type in ("student", "mentor"):
-                clean_name = _clean_text(matched_roster["participant_name"]).upper()
+                clean_name = _to_title_case(matched_roster["participant_name"])
             if matched_roster.get("school_name") and cert_type == "school":
-                clean_school = _clean_text(matched_roster["school_name"]).upper()
+                clean_school = _to_title_case(matched_roster["school_name"])
 
     now = _now_iso()
     record_id = str(uuid.uuid4())

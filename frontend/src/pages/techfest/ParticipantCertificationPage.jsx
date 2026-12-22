@@ -53,6 +53,15 @@ const DEFAULT_COMPETITIONS = [
 
 const DEFAULT_SUPPORT_PHONE = '9920188188';
 
+function toTitleCase(value) {
+  const str = String(value || '');
+  const trimmed = str.trim();
+  if (!trimmed) return str;
+  const isUniform = trimmed === trimmed.toLowerCase() || (trimmed.length > 3 && trimmed === trimmed.toUpperCase());
+  const normalized = isUniform ? str.toLowerCase() : str;
+  return normalized.replace(/(^|[\s.\-/(])([a-z])/g, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
+}
+
 async function extractErrorMessage(err) {
   const data = err?.response?.data;
   if (data instanceof Blob) {
@@ -473,14 +482,14 @@ export default function ParticipantCertificationPage() {
                           type="text"
                           value={participantName}
                           onChange={(e) => {
-                            setParticipantName(e.target.value.toUpperCase());
+                            setParticipantName(toTitleCase(e.target.value));
                             if (errorMsg) setErrorMsg('');
                           }}
                           placeholder="e.g. Aarav Sharma"
                           maxLength={140}
                           autoComplete="name"
                           disabled={submitting}
-                          className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                          className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                         />
                       </div>
 
@@ -498,13 +507,13 @@ export default function ParticipantCertificationPage() {
                           type="text"
                           value={schoolName}
                           onChange={(e) => {
-                            setSchoolName(e.target.value.toUpperCase());
+                            setSchoolName(toTitleCase(e.target.value));
                             if (errorMsg) setErrorMsg('');
                           }}
                           placeholder="e.g. Delhi Public School, R.K. Puram"
                           maxLength={180}
                           disabled={submitting}
-                          className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                          className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                         />
                       </div>
                     </>
@@ -524,7 +533,7 @@ export default function ParticipantCertificationPage() {
                         type="text"
                         value={participantName}
                         onChange={(e) => {
-                          setParticipantName(e.target.value.toUpperCase());
+                          setParticipantName(toTitleCase(e.target.value));
                           if (errorMsg) setErrorMsg('');
                         }}
                         placeholder="e.g. Rohan Mehta"
@@ -532,7 +541,7 @@ export default function ParticipantCertificationPage() {
                         autoComplete="name"
                         autoFocus
                         disabled={submitting}
-                        className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                        className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                       />
                     </div>
                   )}
@@ -551,14 +560,14 @@ export default function ParticipantCertificationPage() {
                         type="text"
                         value={schoolName}
                         onChange={(e) => {
-                          setSchoolName(e.target.value.toUpperCase());
+                          setSchoolName(toTitleCase(e.target.value));
                           if (errorMsg) setErrorMsg('');
                         }}
                         placeholder="e.g. St. Xavier's High School"
                         maxLength={180}
                         autoFocus
                         disabled={submitting}
-                        className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                        className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                       />
                     </div>
                   )}
