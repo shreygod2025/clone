@@ -4277,6 +4277,7 @@ from routes.team_reports_cron import router as team_reports_cron_router
 from routes.telecalling import router as telecalling_router
 from routes.file_management import router as file_management_router, public_media_router
 from routes.edupreneur_crm import router as edupreneur_crm_router
+from routes.techfest_certification import router as techfest_certification_router
 api_router.include_router(field_reports_router)
 api_router.include_router(live_dashboard_router)
 api_router.include_router(educator_reports_router)
@@ -4286,6 +4287,7 @@ api_router.include_router(telecalling_router)
 api_router.include_router(file_management_router)
 api_router.include_router(public_media_router)
 api_router.include_router(edupreneur_crm_router)
+api_router.include_router(techfest_certification_router)
 
 app.include_router(api_router)
 

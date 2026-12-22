@@ -194,6 +194,7 @@ const RoboSumoCompetitionPage = lazy(() => import('../pages/techfest/RoboSumoCom
 const RoboRacerCompetitionPage = lazy(() => import('../pages/techfest/RoboRacerCompetitionPage'));
 const RoboInnovationCompetitionPage = lazy(() => import('../pages/techfest/RoboInnovationCompetitionPage'));
 const ProblemStatementPage = lazy(() => import('../pages/techfest/ProblemStatementPage'));
+const ParticipantCertificationPage = lazy(() => import('../pages/techfest/ParticipantCertificationPage'));
 const AccessDenied = lazy(() => import('../pages/admin/AccessDenied'));
 
 // ProtectedRoute component
@@ -477,6 +478,8 @@ export const AppRoutes = () => {
           <Route path="/techfest-iitbombay/robo-race-competition" element={<RoboRacerCompetitionPage />} />
           <Route path="/techfest-iitbombay/robo-innovation-competition" element={<RoboInnovationCompetitionPage />} />
           <Route path="/techfest-iitbombay/problem-statement" element={<ProblemStatementPage />} />
+          <Route path="/participant-certifications" element={<ParticipantCertificationPage />} />
+          <Route path="/participant-certifications/" element={<ParticipantCertificationPage />} />
           <Route path="/techfest-iitbombay/roboracer-competition" element={<Navigate to="/techfest-iitbombay/robo-race-competition" replace />} />
           <Route path="/techfest-iitbombay/robosumo-competition" element={<Navigate to="/techfest-iitbombay/robo-sumo-competition" replace />} />
           <Route path="/school-offerings/robotics/iit-bombay-competitions" element={<Navigate to="/techfest" replace />} />
