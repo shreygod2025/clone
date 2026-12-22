@@ -71,6 +71,153 @@ def _is_admin(user: dict) -> bool:
     return (user.get("role") or "").lower() in ("admin", "super_admin")
 
 
+def _is_dummy_account(user: dict) -> bool:
+    if not user:
+        return False
+    return (user.get("email") or "").strip().lower() == "dummy@oll.co"
+
+
+_ADDED_BY_SOURCE_RE = re.compile(r"\(Added by:\s*([^)]+)\)", re.IGNORECASE)
+_WEBSITE_SOURCE_LABELS = {
+    "franchise_landing": "Website (Landing Page)",
+    "franchise_brochure": "Website (Brochure)",
+    "growth_partner_page": "Website (Growth Partner)",
+    "website": "Website",
+}
+
+
+async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
+    """Populate `added_by_display` on franchise lead dicts (only called for dummy account)."""
+    if not leads:
+        return
+
+    lead_ids = [str(ld.get("id") or "") for ld in leads if ld.get("id")]
+    partner_docs, gp_docs, tc_docs = await asyncio.gather(
+        db.partners.find(
+            {"id": {"$in": lead_ids}},
+            {"_id": 0, "id": 1, "added_by": 1, "added_by_name": 1, "created_by": 1, "created_by_name": 1, "source": 1},
+        ).to_list(len(lead_ids) or 1),
+        db.growth_partners.find(
+            {"id": {"$in": lead_ids}},
+            {"_id": 0, "id": 1, "added_by": 1, "added_by_name": 1, "created_by": 1, "created_by_name": 1, "source": 1},
+        ).to_list(len(lead_ids) or 1),
+        db.telecalling_contacts.find(
+            {"id": {"$in": lead_ids}},
+            {"_id": 0, "id": 1, "created_by": 1, "created_by_name": 1, "imported_by": 1, "imported_by_name": 1, "assigned_by": 1, "assigned_by_name": 1, "source": 1},
+        ).to_list(len(lead_ids) or 1),
+    )
+
+    partner_by_id = {str(d.get("id") or ""): d for d in partner_docs if d.get("id")}
+    gp_by_id = {str(d.get("id") or ""): d for d in gp_docs if d.get("id")}
+    tc_by_id = {str(d.get("id") or ""): d for d in tc_docs if d.get("id")}
+
+    candidate_uids = set()
+    for ld in leads:
+        for k in ("added_by", "created_by", "franchise_manager_id"):
+            val = str(ld.get(k) or "").strip()
+            if val:
+                candidate_uids.add(val)
+    for m in (partner_by_id, gp_by_id, tc_by_id):
+        for d in m.values():
+            for k in ("added_by", "created_by", "imported_by", "assigned_by"):
+                val = str(d.get(k) or "").strip()
+                if val:
+                    candidate_uids.add(val)
+
+    user_name_map: Dict[str, str] = {}
+    if candidate_uids:
+        uid_list = list(candidate_uids)
+        t_users, u_users = await asyncio.gather(
+            db.team_users.find({"id": {"$in": uid_list}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(len(uid_list)),
+            db.users.find({"id": {"$in": uid_list}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(len(uid_list)),
+        )
+        for u in (*u_users, *t_users):
+            uid = str(u.get("id") or "").strip()
+            nm = (u.get("name") or u.get("email") or "").strip()
+            if uid and nm:
+                user_name_map[uid] = nm
+
+    def _first_user_name(doc: Optional[Dict[str, Any]], name_keys: Tuple[str, ...], id_keys: Tuple[str, ...]) -> str:
+        if not doc:
+            return ""
+        for nk in name_keys:
+            v = str(doc.get(nk) or "").strip()
+            if v:
+                return v
+        for ik in id_keys:
+            uid = str(doc.get(ik) or "").strip()
+            if uid and uid in user_name_map:
+                return user_name_map[uid]
+        return ""
+
+    for ld in leads:
+        lid = str(ld.get("id") or "")
+        src = str(ld.get("source") or "").strip()
+        src_lower = src.lower()
+
+        added_by = _first_user_name(
+            ld,
+            ("added_by_name", "created_by_name"),
+            ("added_by", "created_by"),
+        )
+
+        if not added_by:
+            added_by = _first_user_name(
+                partner_by_id.get(lid),
+                ("added_by_name", "created_by_name"),
+                ("added_by", "created_by"),
+            ) or _first_user_name(
+                gp_by_id.get(lid),
+                ("added_by_name", "created_by_name"),
+                ("added_by", "created_by"),
+            ) or _first_user_name(
+                tc_by_id.get(lid),
+                ("created_by_name", "imported_by_name", "added_by_name"),
+                ("created_by", "imported_by"),
+            )
+
+        if not added_by and src:
+            m_src = _ADDED_BY_SOURCE_RE.search(src)
+            if m_src:
+                added_by = m_src.group(1).strip()
+
+        if not added_by and src_lower in _WEBSITE_SOURCE_LABELS:
+            added_by = _WEBSITE_SOURCE_LABELS[src_lower]
+
+        if not added_by:
+            fm_uid = str(ld.get("franchise_manager_id") or "").strip()
+            if fm_uid and fm_uid in user_name_map:
+                added_by = user_name_map[fm_uid]
+
+        if not added_by:
+            comments = ld.get("comments") or []
+            if comments and isinstance(comments[0], dict):
+                c0_user = str(comments[0].get("user_name") or "").strip()
+                c0_text = str(comments[0].get("text") or "").strip().lower()
+                if c0_user and c0_user.lower() != "system" and (
+                    c0_text.startswith("lead created")
+                    or c0_text.startswith("imported")
+                    or not src_lower.startswith("franchise_")
+                ):
+                    added_by = c0_user
+
+        if not added_by and src_lower not in _WEBSITE_SOURCE_LABELS:
+            added_by = (
+                str(ld.get("assigned_by_name") or "").strip()
+                or _first_user_name(tc_by_id.get(lid), ("assigned_by_name",), ("assigned_by",))
+            )
+
+        if not added_by:
+            if src_lower == "growth partner franchise":
+                added_by = "Website (Growth Partner)"
+            elif src:
+                added_by = src
+            else:
+                added_by = "System"
+
+        ld["added_by_display"] = added_by
+
+
 def _has_full_franchise_access(user: dict) -> bool:
     """Admins or users explicitly granted `franchise_crm.full_access` see all
     Franchise CRM leads, stats, and tracksheet entries (not scoped to own leads)."""
@@ -497,6 +644,10 @@ async def _sync_growth_partners_franchise_leads(force: bool = False) -> None:
                 "assigned_to_role": "",
                 "assigned_by": "",
                 "assigned_by_name": "",
+                "added_by": p.get("added_by") or p.get("created_by") or "",
+                "added_by_name": p.get("added_by_name") or p.get("created_by_name") or "",
+                "created_by": p.get("created_by") or p.get("added_by") or "",
+                "created_by_name": p.get("created_by_name") or p.get("added_by_name") or "",
                 "assigned_at": p.get("created_at") or now_iso,
                 "call_status": "none",
                 "scheduled_call_at": None,
@@ -555,6 +706,10 @@ async def _sync_growth_partners_franchise_leads(force: bool = False) -> None:
                 "assigned_to_role": "",
                 "assigned_by": "",
                 "assigned_by_name": "",
+                "added_by": tc.get("created_by") or tc.get("imported_by") or tc.get("added_by") or "",
+                "added_by_name": tc.get("created_by_name") or tc.get("imported_by_name") or tc.get("added_by_name") or "",
+                "created_by": tc.get("created_by") or tc.get("imported_by") or tc.get("added_by") or "",
+                "created_by_name": tc.get("created_by_name") or tc.get("imported_by_name") or tc.get("added_by_name") or "",
                 "assigned_at": tc.get("created_at") or now_iso,
                 "call_status": "completed" if tc.get("call_picked") == "yes" else "none",
                 "scheduled_call_at": None,
@@ -1135,6 +1290,10 @@ async def import_franchise_excel(
             "assigned_to_role":       assignee.get("role") or "" if assignee else "",
             "assigned_by":            str(user.get("id") or ""),
             "assigned_by_name":       user.get("name") or user.get("email") or "Admin",
+            "added_by":               str(user.get("id") or ""),
+            "added_by_name":          user.get("name") or user.get("email") or "Admin",
+            "created_by":             str(user.get("id") or ""),
+            "created_by_name":        user.get("name") or user.get("email") or "Admin",
             "assigned_at":            now_iso if assignee else None,
             "call_status":            "none",
             "scheduled_call_at":      None,
@@ -1351,6 +1510,12 @@ async def list_franchise_leads(
         "archived": status_counts.get("archived", 0),
     }
 
+    if _is_dummy_account(user):
+        await _enrich_added_by_for_dummy(leads)
+    else:
+        for ld in leads:
+            ld.pop("added_by_display", None)
+
     return {
         "leads": leads,
         "total": total_count,
@@ -1426,6 +1591,10 @@ async def create_franchise_lead(
         "assigned_to_role": assigned_role,
         "assigned_by": curr_uid,
         "assigned_by_name": user.get("name") or user.get("email", "Admin"),
+        "added_by": curr_uid,
+        "added_by_name": user.get("name") or user.get("email", "Admin"),
+        "created_by": curr_uid,
+        "created_by_name": user.get("name") or user.get("email", "Admin"),
         "assigned_at": now_iso if payload.assigned_to else None,
         "franchise_manager_id": curr_uid,
         "call_status": "none",

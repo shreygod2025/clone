@@ -152,6 +152,7 @@ const FranchiseNewLeadRow = React.memo(({
   lead,
   idx,
   isManager,
+  showAddedBy = false,
   assignees,
   selected,
   onToggleSelected,
@@ -282,6 +283,19 @@ const FranchiseNewLeadRow = React.memo(({
       <td className={`${CELL} text-slate-500 whitespace-nowrap min-w-[95px]`}>
         {createdAt}
       </td>
+
+      {/* Added By (dummy account only) */}
+      {showAddedBy && (
+        <td
+          className={`${CELL} text-slate-700 min-w-[140px] max-w-[180px]`}
+          data-testid={`franchise-new-added-by-${lead.id}`}
+          title={lead.added_by_display || lead.added_by_name || lead.created_by_name || '—'}
+        >
+          <span className="inline-block truncate max-w-[165px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium text-[11px]">
+            {lead.added_by_display || lead.added_by_name || lead.created_by_name || '—'}
+          </span>
+        </td>
+      )}
 
       {/* Status (inline editable dropdown) */}
       <td className={`${CELL} min-w-[130px]`}>
@@ -440,6 +454,7 @@ export default function FranchiseNewLeadsTable({
   leads,
   pageOffset = 0,
   isManager,
+  showAddedBy = false,
   assignees,
   selectedLeadIds,
   onToggleSelect,
@@ -478,6 +493,7 @@ export default function FranchiseNewLeadsTable({
               <th className={`${HEAD} min-w-[115px]`}>City</th>
               <th className={`${HEAD} min-w-[105px]`}>Budget</th>
               <th className={`${HEAD} min-w-[95px]`}>Date Added</th>
+              {showAddedBy && <th className={`${HEAD} min-w-[140px]`}>Added By</th>}
               <th className={`${HEAD} min-w-[130px]`}>Status</th>
               <th className={`${HEAD} min-w-[95px] text-center`}>Picked?</th>
               <th className={`${HEAD} min-w-[95px] text-center`}>Interested?</th>
@@ -494,6 +510,7 @@ export default function FranchiseNewLeadsTable({
                 lead={lead}
                 idx={pageOffset + idx}
                 isManager={isManager}
+                showAddedBy={showAddedBy}
                 assignees={assignees}
                 selected={selectedLeadIds.includes(lead.id)}
                 onToggleSelected={() => onToggleSelect(lead.id)}

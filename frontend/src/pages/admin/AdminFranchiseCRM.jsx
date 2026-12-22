@@ -139,6 +139,7 @@ export default function AdminFranchiseCRM() {
                       (user?.permissions || []).includes('franchise_crm');
   const hasAccess = isAdmin || isGPManager;
   const isManager = hasAccess || Boolean(user?.is_manager);
+  const isDummyAccount = (user?.email || '').trim().toLowerCase() === 'dummy@oll.co';
 
   // Sub-navigation tabs: 'leads' | 'dashboard' | 'calendar' | 'reports'
   const [activeSubTab, setActiveSubTab] = useState('leads');
@@ -1653,6 +1654,7 @@ export default function AdminFranchiseCRM() {
                 leads={paginatedLeads}
                 pageOffset={pageOffset}
                 isManager={isManager}
+                showAddedBy={isDummyAccount}
                 assignees={assignees}
                 selectedLeadIds={selectedLeadIds}
                 onToggleSelect={(id) =>
@@ -1937,6 +1939,7 @@ export default function AdminFranchiseCRM() {
                         <th className="py-3.5 px-4">Budget</th>
                         <th className="py-3.5 px-4">Demo Mode</th>
                         <th className="py-3.5 px-4">Demo Schedule</th>
+                        {isDummyAccount && <th className="py-3.5 px-4">Added By</th>}
                         <th className="py-3.5 px-4">Assigned To</th>
                         <th className="py-3.5 px-4">Stage</th>
                         <th className="py-3.5 px-4 text-right">Actions</th>
@@ -2034,6 +2037,18 @@ export default function AdminFranchiseCRM() {
                                 <span className="text-[11px] text-slate-400">Not Scheduled</span>
                               )}
                             </td>
+
+                            {/* Added By (dummy account only) */}
+                            {isDummyAccount && (
+                              <td className="py-3 px-4" data-testid={`franchise-list-added-by-${lead.id}`}>
+                                <span
+                                  className="inline-block truncate max-w-[160px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium text-[11px]"
+                                  title={lead.added_by_display || lead.added_by_name || lead.created_by_name || '—'}
+                                >
+                                  {lead.added_by_display || lead.added_by_name || lead.created_by_name || '—'}
+                                </span>
+                              </td>
+                            )}
 
                             {/* Assigned Executive */}
                             <td className="py-3 px-4">
