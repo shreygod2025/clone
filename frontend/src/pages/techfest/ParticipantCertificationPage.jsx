@@ -8,7 +8,6 @@ import {
   ExternalLink,
   GraduationCap,
   Loader2,
-  RefreshCw,
   AlertCircle,
   Sparkles,
   Trophy,
@@ -256,18 +255,6 @@ export default function ParticipantCertificationPage() {
       toast.error(message);
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleReset = () => {
-    setParticipantName('');
-    setSchoolName('');
-    setCompetition('');
-    setErrorMsg('');
-    setCompletedRecord(null);
-    if (pdfObjectUrl) {
-      window.URL.revokeObjectURL(pdfObjectUrl);
-      setPdfObjectUrl('');
     }
   };
 
@@ -549,16 +536,6 @@ export default function ParticipantCertificationPage() {
                           </Button>
                         </>
                       )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={handleReset}
-                        className="text-slate-300 hover:text-white hover:bg-white/10 rounded-lg"
-                      >
-                        <RefreshCw className="w-4 h-4 mr-1.5" />
-                        Generate Another
-                      </Button>
                     </div>
                   </div>
                 </div>
