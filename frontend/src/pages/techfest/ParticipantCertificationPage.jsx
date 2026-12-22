@@ -8,9 +8,12 @@ import {
   ExternalLink,
   GraduationCap,
   Loader2,
+  Mail,
+  Phone,
   AlertCircle,
   Sparkles,
   Trophy,
+  User,
   UserCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -48,6 +51,8 @@ const DEFAULT_COMPETITIONS = [
   { key: 'robo_innovation', label: 'Robotic Innovation Challenge' },
 ];
 
+const DEFAULT_SUPPORT_PHONE = '9920188188';
+
 async function extractErrorMessage(err) {
   const data = err?.response?.data;
   if (data instanceof Blob) {
@@ -64,11 +69,14 @@ async function extractErrorMessage(err) {
 
 export default function ParticipantCertificationPage() {
   const [certType, setCertType] = useState('student');
+  const [lookupMode, setLookupMode] = useState('name');
   const [competition, setCompetition] = useState('');
   const [participantName, setParticipantName] = useState('');
   const [schoolName, setSchoolName] = useState('');
+  const [emailInput, setEmailInput] = useState('');
   const [competitions, setCompetitions] = useState(DEFAULT_COMPETITIONS);
   const [enforceRoster, setEnforceRoster] = useState(false);
+  const [supportPhone, setSupportPhone] = useState(DEFAULT_SUPPORT_PHONE);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -78,6 +86,7 @@ export default function ParticipantCertificationPage() {
   const studentNameRef = useRef(null);
   const schoolNameRef = useRef(null);
   const mentorNameRef = useRef(null);
+  const emailRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -89,6 +98,9 @@ export default function ParticipantCertificationPage() {
           setCompetitions(res.data.competitions);
         }
         setEnforceRoster(Boolean(res.data.enforce_roster));
+        if (res.data.support_phone) {
+          setSupportPhone(String(res.data.support_phone));
+        }
       })
       .catch(() => {
         // Non-fatal; fallback defaults remain usable
@@ -135,8 +147,9 @@ export default function ParticipantCertificationPage() {
       } else {
         await fetchClient.post(`${API}/techfest/certifications/log-failure`, {
           certificate_type: certType,
-          participant_name: participantName.trim(),
-          school_name: schoolName.trim(),
+          participant_name: lookupMode === 'email' ? '' : participantName.trim(),
+          school_name: lookupMode === 'email' ? '' : schoolName.trim(),
+          email: lookupMode === 'email' ? emailInput.trim() : '',
           competition: certType === 'student' ? competition : '',
           failure_reason: reason,
         });
@@ -149,11 +162,20 @@ export default function ParticipantCertificationPage() {
   const validateClientForm = () => {
     const trimmedName = participantName.trim();
     const trimmedSchool = schoolName.trim();
+    const trimmedEmail = emailInput.trim();
+
+    if (certType === 'student' && !competition) {
+      return { message: 'Please select your assigned competition.', focusRef: null };
+    }
+
+    if (lookupMode === 'email') {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
+        return { message: 'Please enter a valid registered email address.', focusRef: emailRef };
+      }
+      return null;
+    }
 
     if (certType === 'student') {
-      if (!competition) {
-        return { message: 'Please select your assigned competition.', focusRef: null };
-      }
       if (trimmedName.length < 2) {
         return { message: 'Please enter the student full name (at least 2 characters).', focusRef: studentNameRef };
       }
@@ -202,12 +224,21 @@ export default function ParticipantCertificationPage() {
 
     let createdRecordId = null;
     try {
-      const payload = {
-        certificate_type: certType,
-        participant_name: certType === 'school' ? '' : participantName.trim(),
-        school_name: certType === 'mentor' ? '' : schoolName.trim(),
-        competition: certType === 'student' ? competition : '',
-      };
+      const payload =
+        lookupMode === 'email'
+          ? {
+              certificate_type: certType,
+              email: emailInput.trim(),
+              lookup_by: 'email',
+              competition: certType === 'student' ? competition : '',
+            }
+          : {
+              certificate_type: certType,
+              participant_name: certType === 'school' ? '' : participantName.trim(),
+              school_name: certType === 'mentor' ? '' : schoolName.trim(),
+              lookup_by: 'name',
+              competition: certType === 'student' ? competition : '',
+            };
 
       const initRes = await fetchClient.post(`${API}/techfest/certifications/initiate`, payload);
       const record = initRes?.data;
@@ -326,146 +357,226 @@ export default function ParticipantCertificationPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5">
+              {/* Verification Mode Toggle: By Name or By Email */}
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookupMode('name');
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
+                    lookupMode === 'name'
+                      ? 'bg-white/15 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <User className="w-4 h-4" />
+                  <span>Enter Name</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookupMode('email');
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
+                    lookupMode === 'email'
+                      ? 'bg-white/15 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Mail className="w-4 h-4" />
+                  <span>Enter Email</span>
+                </button>
+              </div>
+
               {certType === 'student' && (
-                <>
-                  {/* Input 1: Competition */}
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
-                      1. Assigned Competition <span className="text-red-400">*</span>
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {competitions.map((comp) => {
-                        const selected = competition === comp.key;
-                        return (
-                          <button
-                            key={comp.key}
-                            type="button"
-                            onClick={() => {
-                              setCompetition(comp.key);
-                              if (errorMsg) setErrorMsg('');
-                            }}
-                            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs sm:text-sm font-semibold transition-all text-center ${
-                              selected
-                                ? 'border-red-400 bg-gradient-to-r from-red-600/30 to-blue-600/30 text-white shadow-md'
-                                : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-                            }`}
-                          >
-                            <Trophy className={`w-4 h-4 shrink-0 ${selected ? 'text-amber-300' : 'text-slate-400'}`} />
-                            <span>{comp.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Input 2: Student Personal Name */}
-                  <div>
-                    <label
-                      htmlFor="student-name-input"
-                      className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
-                    >
-                      2. Student Full Name <span className="text-red-400">*</span>
-                    </label>
-                    <Input
-                      id="student-name-input"
-                      ref={studentNameRef}
-                      type="text"
-                      value={participantName}
-                      onChange={(e) => {
-                        setParticipantName(e.target.value.toUpperCase());
-                        if (errorMsg) setErrorMsg('');
-                      }}
-                      placeholder="e.g. Aarav Sharma"
-                      maxLength={140}
-                      autoComplete="name"
-                      disabled={submitting}
-                      className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
-                    />
-                  </div>
-
-                  {/* Input 3: School Name */}
-                  <div>
-                    <label
-                      htmlFor="student-school-input"
-                      className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
-                    >
-                      3. School Name <span className="text-red-400">*</span>
-                    </label>
-                    <Input
-                      id="student-school-input"
-                      ref={schoolNameRef}
-                      type="text"
-                      value={schoolName}
-                      onChange={(e) => {
-                        setSchoolName(e.target.value.toUpperCase());
-                        if (errorMsg) setErrorMsg('');
-                      }}
-                      placeholder="e.g. Delhi Public School, R.K. Puram"
-                      maxLength={180}
-                      disabled={submitting}
-                      className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
-                    />
-                  </div>
-                </>
-              )}
-
-              {certType === 'mentor' && (
                 <div>
-                  <label
-                    htmlFor="mentor-name-input"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
-                  >
-                    Mentor Full Name <span className="text-red-400">*</span>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                    1. Assigned Competition <span className="text-red-400">*</span>
                   </label>
-                  <Input
-                    id="mentor-name-input"
-                    ref={mentorNameRef}
-                    type="text"
-                    value={participantName}
-                    onChange={(e) => {
-                      setParticipantName(e.target.value.toUpperCase());
-                      if (errorMsg) setErrorMsg('');
-                    }}
-                    placeholder="e.g. Rohan Mehta"
-                    maxLength={140}
-                    autoComplete="name"
-                    autoFocus
-                    disabled={submitting}
-                    className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
-                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {competitions.map((comp) => {
+                      const selected = competition === comp.key;
+                      return (
+                        <button
+                          key={comp.key}
+                          type="button"
+                          onClick={() => {
+                            setCompetition(comp.key);
+                            if (errorMsg) setErrorMsg('');
+                          }}
+                          className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs sm:text-sm font-semibold transition-all text-center ${
+                            selected
+                              ? 'border-red-400 bg-gradient-to-r from-red-600/30 to-blue-600/30 text-white shadow-md'
+                              : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          <Trophy className={`w-4 h-4 shrink-0 ${selected ? 'text-amber-300' : 'text-slate-400'}`} />
+                          <span>{comp.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
-              {certType === 'school' && (
+              {lookupMode === 'email' ? (
                 <div>
                   <label
-                    htmlFor="school-only-input"
+                    htmlFor="cert-email-input"
                     className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
                   >
-                    School Name <span className="text-red-400">*</span>
+                    {certType === 'student'
+                      ? '2. Registered Email Address'
+                      : certType === 'mentor'
+                        ? 'Registered Mentor Email Address'
+                        : 'Registered School Contact Email Address'}{' '}
+                    <span className="text-red-400">*</span>
                   </label>
                   <Input
-                    id="school-only-input"
-                    ref={schoolNameRef}
-                    type="text"
-                    value={schoolName}
+                    id="cert-email-input"
+                    ref={emailRef}
+                    type="email"
+                    value={emailInput}
                     onChange={(e) => {
-                      setSchoolName(e.target.value.toUpperCase());
+                      setEmailInput(e.target.value);
                       if (errorMsg) setErrorMsg('');
                     }}
-                    placeholder="e.g. St. Xavier's High School"
+                    placeholder="e.g. name@school.com"
                     maxLength={180}
+                    autoComplete="email"
                     autoFocus
                     disabled={submitting}
-                    className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    We will automatically fetch your registered name from our Techfest records and generate your certificate.
+                  </p>
                 </div>
+              ) : (
+                <>
+                  {certType === 'student' && (
+                    <>
+                      {/* Input 2: Student Personal Name */}
+                      <div>
+                        <label
+                          htmlFor="student-name-input"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                        >
+                          2. Student Full Name <span className="text-red-400">*</span>
+                        </label>
+                        <Input
+                          id="student-name-input"
+                          ref={studentNameRef}
+                          type="text"
+                          value={participantName}
+                          onChange={(e) => {
+                            setParticipantName(e.target.value.toUpperCase());
+                            if (errorMsg) setErrorMsg('');
+                          }}
+                          placeholder="e.g. Aarav Sharma"
+                          maxLength={140}
+                          autoComplete="name"
+                          disabled={submitting}
+                          className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                        />
+                      </div>
+
+                      {/* Input 3: School Name */}
+                      <div>
+                        <label
+                          htmlFor="student-school-input"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                        >
+                          3. School Name <span className="text-red-400">*</span>
+                        </label>
+                        <Input
+                          id="student-school-input"
+                          ref={schoolNameRef}
+                          type="text"
+                          value={schoolName}
+                          onChange={(e) => {
+                            setSchoolName(e.target.value.toUpperCase());
+                            if (errorMsg) setErrorMsg('');
+                          }}
+                          placeholder="e.g. Delhi Public School, R.K. Puram"
+                          maxLength={180}
+                          disabled={submitting}
+                          className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {certType === 'mentor' && (
+                    <div>
+                      <label
+                        htmlFor="mentor-name-input"
+                        className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                      >
+                        Mentor Full Name <span className="text-red-400">*</span>
+                      </label>
+                      <Input
+                        id="mentor-name-input"
+                        ref={mentorNameRef}
+                        type="text"
+                        value={participantName}
+                        onChange={(e) => {
+                          setParticipantName(e.target.value.toUpperCase());
+                          if (errorMsg) setErrorMsg('');
+                        }}
+                        placeholder="e.g. Rohan Mehta"
+                        maxLength={140}
+                        autoComplete="name"
+                        autoFocus
+                        disabled={submitting}
+                        className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                      />
+                    </div>
+                  )}
+
+                  {certType === 'school' && (
+                    <div>
+                      <label
+                        htmlFor="school-only-input"
+                        className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                      >
+                        School Name <span className="text-red-400">*</span>
+                      </label>
+                      <Input
+                        id="school-only-input"
+                        ref={schoolNameRef}
+                        type="text"
+                        value={schoolName}
+                        onChange={(e) => {
+                          setSchoolName(e.target.value.toUpperCase());
+                          if (errorMsg) setErrorMsg('');
+                        }}
+                        placeholder="e.g. St. Xavier's High School"
+                        maxLength={180}
+                        autoFocus
+                        disabled={submitting}
+                        className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
               {errorMsg && (
                 <div className="flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
                   <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-400" />
-                  <span>{errorMsg}</span>
+                  <div className="space-y-1">
+                    <p>{errorMsg}</p>
+                    <p className="text-xs text-red-200/80">
+                      Still unable to get your certificate? Call/WhatsApp Support:{' '}
+                      <a href={`tel:${supportPhone}`} className="font-bold underline text-white">
+                        {supportPhone}
+                      </a>
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -541,6 +652,18 @@ export default function ParticipantCertificationPage() {
                 </div>
               </div>
             )}
+
+            {/* Support Helpline Banner */}
+            <div className="mt-7 pt-5 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs sm:text-sm text-slate-300">
+              <span>Didn&apos;t receive your certificate or details didn&apos;t match?</span>
+              <a
+                href={`tel:${supportPhone}`}
+                className="inline-flex items-center gap-1.5 font-semibold text-blue-300 hover:text-white transition-colors"
+              >
+                <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Support: {supportPhone}</span>
+              </a>
+            </div>
           </div>
         </div>
       </main>
