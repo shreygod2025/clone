@@ -275,9 +275,15 @@ export function installFetchFailover() {
     try {
       const response = await nativeFetchRef(input, init);
       if (isFailoverStatus(response.status) && hasDistinctBackup()) {
-        switchToBackupBackend(`HTTP ${response.status}`);
-        const backupUrl = rewriteToBackupUrl(rawUrl);
-        return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+        // Verify /health before failing over on 503 so an upstream 3rd-party error doesn't switch backends unnecessarily
+        const primaryStillHealthy = response.status === 503
+          ? await verifyPrimaryBeforeFailover(HEALTH_TIMEOUT_MS)
+          : false;
+        if (!primaryStillHealthy) {
+          switchToBackupBackend(`HTTP ${response.status}`);
+          const backupUrl = rewriteToBackupUrl(rawUrl);
+          return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
+        }
       }
       return response;
     } catch (err) {

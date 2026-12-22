@@ -1088,6 +1088,83 @@ async def delete_center_user(user_id: str, user: dict = Depends(get_current_user
     
     await db.center_users.delete_one({"id": user_id})
     return {"message": "Center user deleted"}
+def _is_usable_email(email: Optional[str]) -> bool:
+    e = (email or "").strip().lower()
+    if not e or "@" not in e or "." not in e.split("@", 1)[1]:
+        return False
+    if e.endswith("@student.oll") or e.endswith("@oll.local") or e.endswith("@example.com"):
+        return False
+    if e.startswith("discover+") and e.endswith("@oll.co"):
+        return False
+    if e.startswith(("noreply@", "no-reply@", "placeholder@")):
+        return False
+    return True
+
+
+def _mask_email(email: str) -> str:
+    e = (email or "").strip()
+    if "@" not in e:
+        return e
+    local, dom = e.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}***@{dom}" if local else f"***@{dom}"
+    return f"{local[:2]}***@{dom}"
+
+
+async def _lookup_email_for_phone(phone: str, user_type: str = "") -> str:
+    """Find a real (non-placeholder) email associated with `phone` in MongoDB."""
+    p10 = _normalize_phone(phone)
+    variants = [phone]
+    if len(p10) == 10 and p10.isdigit():
+        cond_phone = lambda f: {"$or": [{f: phone}, {f: {"$regex": f"{p10}$"}}]}
+    else:
+        cond_phone = lambda f: {f: phone}
+
+    if user_type == "educator":
+        sources = [
+            ("educators", "phone", "email"),
+            ("educator_applications", "phone", "email"),
+            ("users", "phone", "email"),
+        ]
+    elif user_type == "school":
+        sources = [
+            ("school_inquiries", "phone", "email"),
+            ("users", "phone", "email"),
+        ]
+    elif user_type == "school_student":
+        sources = [
+            ("school_student_payments", "phone", "email"),
+            ("student_inquiries", "phone", "email"),
+            ("users", "phone", "email"),
+        ]
+    elif user_type == "summer_camp":
+        sources = [
+            ("summer_camp_bookings", "parent_phone", "parent_email"),
+            ("summer_camp_bookings", "phone", "email"),
+            ("users", "phone", "email"),
+        ]
+    else:
+        sources = [
+            ("student_inquiries", "phone", "email"),
+            ("shop_orders", "customer_phone", "customer_email"),
+            ("shop_orders", "phone", "email"),
+            ("summer_camp_bookings", "parent_phone", "parent_email"),
+            ("school_student_payments", "phone", "email"),
+            ("users", "phone", "email"),
+        ]
+
+    for col, pfield, efield in sources:
+        try:
+            docs = await db[col].find(cond_phone(pfield), {"_id": 0, efield: 1}).sort("created_at", -1).limit(5).to_list(5)
+            for doc in docs:
+                cand = (doc.get(efield) or "").strip().lower()
+                if _is_usable_email(cand):
+                    return cand
+        except Exception:
+            continue
+    return ""
+
+
 @router.post("/auth/send-otp")
 async def send_otp(data: OTPRequest):
     import random
@@ -1113,19 +1190,25 @@ async def send_otp(data: OTPRequest):
                 status_code=400,
                 detail="No confirmed Summer Camp booking found for this phone number. Please ensure you have completed your booking.",
             )
-    
-    # Generate cryptographically random 4-digit OTP
+
+    # Generate cryptographically random 4-digit OTP (only persisted once a channel succeeds)
     otp = str(random.SystemRandom().randint(1000, 9999))
-    
-    # Store OTP with expiration and attempt counter
-    await otp_store_new(data.phone, otp)
-    
+
+    # Resolve real email (caller-supplied first, otherwise DB lookup by phone)
+    target_email = (data.email or "").strip().lower()
+    if not _is_usable_email(target_email):
+        target_email = await _lookup_email_for_phone(data.phone, data.user_type)
+
     # AiSensy WhatsApp API Integration
     AISENSY_API_KEY = os.environ.get("AISENSY_API_KEY", "")
-    
+
     if not AISENSY_API_KEY:
-        raise HTTPException(status_code=500, detail="WhatsApp OTP service not configured")
-    
+        if _is_usable_email(target_email) and await _send_otp_via_email(target_email, otp):
+            await otp_store_new(data.phone, otp)
+            masked = _mask_email(target_email)
+            return {"message": f"OTP sent to your email ({masked})", "sent": True, "channel": "email", "masked_email": masked}
+        raise HTTPException(status_code=422, detail="WhatsApp OTP is unavailable. Please enter your email address to receive the OTP.")
+
     try:
         # Format phone number for AiSensy (country code without '+', default 91 for 10-digit Indian numbers)
         raw_phone = str(data.phone or "").strip()
@@ -1138,10 +1221,9 @@ async def send_otp(data: OTPRequest):
             phone_number = f"91{digits[1:]}"
         else:
             phone_number = digits
-        
-        # AiSensy API endpoint
+
         aisensy_url = "https://backend.aisensy.com/campaign/t1/api/v2"
-        
+
         payload = {
             "apiKey": AISENSY_API_KEY,
             "campaignName": "otp",
@@ -1170,20 +1252,15 @@ async def send_otp(data: OTPRequest):
                 "FirstName": otp
             }
         }
-        
-        # For educators, dispatch via BOTH WhatsApp and email in parallel so
-        # they always get the code. For every OTHER user_type, we still fire
-        # the email in parallel as a defensive fallback whenever an email
-        # address is supplied — this saves the flow when the AiSensy "otp"
-        # campaign is exhausted, throttled or de-approved (which was the
-        # root cause of a "no OTP received" complaint on the educator apply
-        # form when a caller forgot to pass user_type="educator").
-        has_email = bool(data.email and "@" in (data.email or ""))
-        send_email_too = has_email  # was: data.user_type == "educator" and has_email
-        email_task = asyncio.create_task(_send_otp_via_email(data.email, otp)) if send_email_too else None
+
+        has_email = _is_usable_email(target_email)
+        # Dispatch email in parallel only when user explicitly passed an email;
+        # otherwise use looked-up email as fallback if AiSensy fails.
+        explicit_email = _is_usable_email(data.email)
+        email_task = asyncio.create_task(_send_otp_via_email(target_email, otp)) if explicit_email else None
 
         async with httpx.AsyncClient() as client:
-            response = await client.post(aisensy_url, json=payload, timeout=30.0)
+            response = await client.post(aisensy_url, json=payload, timeout=20.0)
             resp_body = {}
             try:
                 resp_body = response.json()
@@ -1202,41 +1279,52 @@ async def send_otp(data: OTPRequest):
                     email_ok = False
 
             if wa_ok and email_ok:
-                print(f"AiSensy + email OTP sent to {phone_number} / {data.email}")
-                return {"message": "OTP sent to your WhatsApp and email", "sent": True, "channel": "whatsapp+email"}
+                await otp_store_new(data.phone, otp)
+                masked = _mask_email(target_email)
+                print(f"AiSensy + email OTP sent to {phone_number} / {target_email}")
+                return {"message": f"OTP sent to your WhatsApp and email ({masked})", "sent": True, "channel": "whatsapp+email", "masked_email": masked}
             if wa_ok:
+                await otp_store_new(data.phone, otp)
                 print(f"AiSensy OTP sent successfully to {phone_number}")
                 return {"message": "OTP sent via WhatsApp", "sent": True, "channel": "whatsapp"}
 
-            # WhatsApp failed — at this point email_task already finished (or was None)
+            # WhatsApp failed — check email result or send via looked-up email fallback
             print(f"AiSensy API error: {response.status_code} - {response.text}")
             if email_ok:
-                return {"message": "OTP sent to your email", "sent": True, "channel": "email"}
+                await otp_store_new(data.phone, otp)
+                masked = _mask_email(target_email)
+                return {"message": f"WhatsApp OTP unavailable — OTP sent to your email ({masked})", "sent": True, "channel": "email", "masked_email": masked}
 
-            # Final attempt — try email if it wasn't requested initially
-            if not send_email_too:
-                sent_via_email = await _send_otp_via_email(data.email, otp)
+            if not explicit_email and has_email:
+                sent_via_email = await _send_otp_via_email(target_email, otp)
                 if sent_via_email:
-                    return {"message": "OTP sent to your email", "sent": True, "channel": "email"}
+                    await otp_store_new(data.phone, otp)
+                    masked = _mask_email(target_email)
+                    return {"message": f"WhatsApp OTP unavailable — OTP sent to your email ({masked})", "sent": True, "channel": "email", "masked_email": masked}
 
-            # Surface a helpful error
+            # Do NOT return 502/503 here — frontend BackendFailover treats 502/503 as a dead server.
             if "WhatsApp Conversation Credits" in str(resp_body) or resp_body.get("errorCode") == 402:
-                raise HTTPException(status_code=503, detail="WhatsApp OTP service is temporarily unavailable (credits exhausted). Please contact us at info@oll.co or try again later.")
+                raise HTTPException(
+                    status_code=422,
+                    detail="WhatsApp OTP is temporarily unavailable. Please enter your email address below to receive your OTP.",
+                )
             err_msg = resp_body.get("message") or resp_body.get("errorMessage") or resp_body.get("error")
             raise HTTPException(
-                status_code=502 if response.status_code >= 400 else 500,
-                detail=f"Failed to send OTP: {err_msg}" if err_msg else "Failed to send OTP. Please try again."
+                status_code=422,
+                detail=f"Failed to send WhatsApp OTP ({err_msg}). Please enter your email address to receive your OTP." if err_msg else "Failed to send OTP. Please enter your email address or try again.",
             )
 
     except HTTPException:
         raise
     except Exception as e:
         print(f"AiSensy error: {str(e)}")
-        # Last-ditch attempt: email fallback on exception path too
-        sent_via_email = await _send_otp_via_email(data.email, otp)
-        if sent_via_email:
-            return {"message": "OTP sent to your email", "sent": True, "channel": "email"}
-        raise HTTPException(status_code=500, detail="Failed to send OTP. Please try again.")
+        if _is_usable_email(target_email):
+            sent_via_email = await _send_otp_via_email(target_email, otp)
+            if sent_via_email:
+                await otp_store_new(data.phone, otp)
+                masked = _mask_email(target_email)
+                return {"message": f"OTP sent to your email ({masked})", "sent": True, "channel": "email", "masked_email": masked}
+        raise HTTPException(status_code=422, detail="Failed to send WhatsApp OTP. Please enter your email address to receive your OTP.")
 
 
 async def _send_otp_via_email(email: Optional[str], otp: str) -> bool:

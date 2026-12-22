@@ -298,14 +298,14 @@ const StudentFunnel = () => {
       const fullPhone = formData.countryCode === '+91' ? formData.phone : `${formData.countryCode}${formData.phone}`;
       const response = await fetchClient.post(`${API}/auth/send-otp`, {
         phone: fullPhone,
-        user_type: 'student'
+        user_type: 'student',
+        ...(formData.email ? { email: formData.email } : {}),
       });
       setOtpSent(true);
-      setOtpSentViaWhatsApp(response.data.sent === true);
+      setOtpSentViaWhatsApp(response.data.sent === true && response.data.channel !== 'email');
       // Show appropriate message based on whether OTP was actually sent
       if (response.data.sent) {
-        const via = response.data.channel === 'email' ? 'email' : 'WhatsApp';
-        toast.success(`OTP sent to your ${via}! Valid for 10 minutes.`);
+        toast.success(response.data?.message || `OTP sent! Valid for 10 minutes.`);
         return true;
       }
       toast.error(response.data?.message || 'Failed to send OTP. Please try again.');

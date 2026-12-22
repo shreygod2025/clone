@@ -15,9 +15,13 @@ const LoginPage = () => {
   const [loginType, setLoginType] = useState('student'); // student, educator
   const [phone, setPhone] = useState('');
   const [countryCode, setCountryCode] = useState('+91');
+  const [email, setEmail] = useState('');
+  const [showEmailFallback, setShowEmailFallback] = useState(false);
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [otpSentViaWhatsApp, setOtpSentViaWhatsApp] = useState(false);
+  const [otpChannel, setOtpChannel] = useState('whatsapp');
+  const [maskedEmail, setMaskedEmail] = useState('');
   const toastShownRef = useRef(false);
 
   const getFullPhone = () => countryCode === '+91' ? phone : `${countryCode}${phone}`;
@@ -27,20 +31,30 @@ const LoginPage = () => {
       toast.error('Please enter a valid phone number');
       return;
     }
+    if (showEmailFallback && (!email.trim() || !email.includes('@'))) {
+      toast.error('Please enter a valid email address to receive your OTP');
+      return;
+    }
     setLoading(true);
-    const result = await sendOTP(getFullPhone(), loginType);
+    const result = await sendOTP(getFullPhone(), loginType, email.trim() || null);
     setLoading(false);
     
     if (result.success) {
-      setOtpSentViaWhatsApp(result.sent === true);
+      setOtpSentViaWhatsApp(result.sent === true && result.channel !== 'email');
+      setOtpChannel(result.channel || 'whatsapp');
+      setMaskedEmail(result.maskedEmail || '');
       if (result.sent) {
-        toast.success('OTP sent to your WhatsApp!');
+        toast.success(result.message || (result.channel === 'email' ? 'OTP sent to your email!' : 'OTP sent to your WhatsApp!'));
+        setStep('otp');
       } else {
         toast.error('Failed to send OTP. Please try again.');
       }
-      setStep('otp');
     } else {
-      toast.error(result.message);
+      const msg = result.message || 'Failed to send OTP';
+      if (/email|credits|unavailable/i.test(msg)) {
+        setShowEmailFallback(true);
+      }
+      toast.error(msg);
     }
   };
 
@@ -77,6 +91,8 @@ const LoginPage = () => {
     } else if (step === 'phone') {
       setStep('type');
       setPhone('');
+      setEmail('');
+      setShowEmailFallback(false);
     } else {
       navigate('/');
     }
@@ -187,14 +203,38 @@ const LoginPage = () => {
                     data-testid="login-phone"
                   />
                 </div>
+                {showEmailFallback && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+                    <label className="block text-xs font-semibold text-amber-900">
+                      WhatsApp OTP is currently unavailable. Enter your email to receive the OTP:
+                    </label>
+                    <Input
+                      type="email"
+                      placeholder="name@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      data-testid="login-email-fallback"
+                      autoFocus
+                    />
+                  </div>
+                )}
                 <Button 
                   onClick={handleSendOTP}
                   disabled={loading || phone.length < 10}
                   className="w-full bg-[#D63031] hover:bg-[#b52828]"
                   data-testid="send-otp-btn"
                 >
-                  {loading ? 'Sending...' : 'Send OTP'}
+                  {loading ? 'Sending...' : showEmailFallback ? 'Send OTP via Email' : 'Send OTP'}
                 </Button>
+                {!showEmailFallback && (
+                  <button
+                    type="button"
+                    onClick={() => setShowEmailFallback(true)}
+                    className="w-full text-xs text-slate-500 hover:text-[#1E3A5F] underline"
+                  >
+                    Receive OTP via email instead
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -209,10 +249,13 @@ const LoginPage = () => {
                 Enter OTP
               </h1>
               <p className="text-slate-500 mb-6 text-center">
-                {otpSentViaWhatsApp 
-                  ? <>OTP sent via <span className="text-green-600 font-medium">WhatsApp</span> to {phone}</>
-                  : <>OTP sent to {phone}</>
-                }
+                {otpChannel === 'email' ? (
+                  <>OTP sent to your <span className="text-blue-600 font-medium">email</span>{maskedEmail ? ` (${maskedEmail})` : ''}</>
+                ) : otpSentViaWhatsApp ? (
+                  <>OTP sent via <span className="text-green-600 font-medium">WhatsApp</span> to {phone}</>
+                ) : (
+                  <>OTP sent to {phone}</>
+                )}
               </p>
 
               <div className="space-y-4">
@@ -227,7 +270,7 @@ const LoginPage = () => {
                     maxLength={4}
                     data-testid="login-otp"
                   />
-                  {!otpSentViaWhatsApp && (
+                  {otpChannel !== 'email' && !otpSentViaWhatsApp && (
                     <p className="text-xs text-slate-400 mt-2 text-center">
                       Check your WhatsApp for OTP
                     </p>

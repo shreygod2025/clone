@@ -27,9 +27,19 @@ export const UserAuthProvider = ({ children }) => {
   const sendOTP = async (phone, userType = 'student', email = null) => {
     try {
       const response = await fetchClient.post(`${API}/auth/send-otp`, { phone, user_type: userType, email });
-      return { success: true, message: response.data.message, sent: response.data.sent, channel: response.data.channel };
+      return {
+        success: true,
+        message: response.data.message,
+        sent: response.data.sent,
+        channel: response.data.channel,
+        maskedEmail: response.data.masked_email || '',
+      };
     } catch (error) {
-      return { success: false, message: error.response?.data?.detail || 'Failed to send OTP' };
+      return {
+        success: false,
+        status: error.response?.status,
+        message: error.response?.data?.detail || 'Failed to send OTP',
+      };
     }
   };
 
