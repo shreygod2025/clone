@@ -95,7 +95,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
             "school_name": {
                 "center_x": 442.0,
                 "top_baseline_y": 264.5,
-                "font_name": "Helvetica-Bold",
+                "font_name": "Helvetica-BoldOblique",
                 "start_size": 20.0,
                 "min_size": 10.0,
                 "max_width": 450.0,
@@ -118,7 +118,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
             "school_name": {
                 "center_x": 442.0,
                 "top_baseline_y": 264.5,
-                "font_name": "Helvetica-Bold",
+                "font_name": "Helvetica-BoldOblique",
                 "start_size": 20.0,
                 "min_size": 10.0,
                 "max_width": 450.0,
@@ -141,7 +141,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
             "school_name": {
                 "center_x": 442.0,
                 "top_baseline_y": 264.5,
-                "font_name": "Helvetica-Bold",
+                "font_name": "Helvetica-BoldOblique",
                 "start_size": 20.0,
                 "min_size": 10.0,
                 "max_width": 450.0,
@@ -412,6 +412,7 @@ async def _check_roster_by_email(
     certificate_type: str,
     email: str,
     competition_key: str,
+    school_name: str = "",
 ) -> Optional[dict]:
     clean_email = _clean_text(email).lower()
     if not clean_email:
@@ -419,14 +420,27 @@ async def _check_roster_by_email(
     email_regex = r"^\s*" + re.escape(clean_email) + r"\s*$"
 
     if certificate_type == "student":
-        query = {
-            "certificate_type": "student",
-            "competition": competition_key,
+        email_cond = {
             "$or": [
                 {"email": {"$regex": email_regex, "$options": "i"}},
                 {"emails": {"$regex": email_regex, "$options": "i"}},
                 {"student_email": {"$regex": email_regex, "$options": "i"}},
-            ],
+            ]
+        }
+        norm_school = _normalize_key(school_name)
+        alnum_school = _normalize_alnum_key(school_name)
+        school_regex = _build_ws_regex(school_name)
+        school_cond = {
+            "$or": [
+                {"normalized_school": norm_school},
+                {"alnum_school": alnum_school},
+                {"school_name": {"$regex": school_regex, "$options": "i"}},
+            ]
+        }
+        query = {
+            "certificate_type": "student",
+            "competition": competition_key,
+            "$and": [email_cond, school_cond],
         }
     elif certificate_type == "mentor":
         query = {
@@ -754,7 +768,7 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
             await _insert_failure_record(
                 certificate_type=cert_type,
                 participant_name="",
-                school_name="",
+                school_name=_to_title_case(payload.school_name) if cert_type == "student" else "",
                 email=clean_email,
                 competition_key=comp_key,
                 failure_reason=reason,
@@ -763,13 +777,33 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
             )
             raise HTTPException(status_code=400, detail=reason)
 
-        matched_roster = await _check_roster_by_email(cert_type, clean_email, comp_key)
+        entered_school = _to_title_case(payload.school_name)
+        if cert_type == "student" and len(entered_school) < 2:
+            reason = "Please enter the school name (at least 2 characters)."
+            await _insert_failure_record(
+                certificate_type=cert_type,
+                participant_name="",
+                school_name=entered_school,
+                email=clean_email,
+                competition_key=comp_key,
+                failure_reason=reason,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            raise HTTPException(status_code=400, detail=reason)
+
+        matched_roster = await _check_roster_by_email(
+            cert_type,
+            clean_email,
+            comp_key,
+            school_name=entered_school if cert_type == "student" else "",
+        )
         if not matched_roster:
             reason = _roster_mismatch_reason(cert_type, via_email=True)
             await _insert_failure_record(
                 certificate_type=cert_type,
                 participant_name="",
-                school_name="",
+                school_name=entered_school if cert_type == "student" else "",
                 email=clean_email,
                 competition_key=comp_key,
                 failure_reason=reason,

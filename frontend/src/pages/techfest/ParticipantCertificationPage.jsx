@@ -157,7 +157,7 @@ export default function ParticipantCertificationPage() {
         await fetchClient.post(`${API}/techfest/certifications/log-failure`, {
           certificate_type: certType,
           participant_name: lookupMode === 'email' ? '' : participantName.trim(),
-          school_name: lookupMode === 'email' ? '' : schoolName.trim(),
+          school_name: certType === 'student' || lookupMode !== 'email' ? schoolName.trim() : '',
           email: lookupMode === 'email' ? emailInput.trim() : '',
           competition: certType === 'student' ? competition : '',
           failure_reason: reason,
@@ -180,6 +180,9 @@ export default function ParticipantCertificationPage() {
     if (lookupMode === 'email') {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
         return { message: 'Please enter a valid registered email address.', focusRef: emailRef };
+      }
+      if (certType === 'student' && trimmedSchool.length < 2) {
+        return { message: 'Please enter your school name (at least 2 characters).', focusRef: schoolNameRef };
       }
       return null;
     }
@@ -238,6 +241,7 @@ export default function ParticipantCertificationPage() {
           ? {
               certificate_type: certType,
               email: emailInput.trim(),
+              school_name: certType === 'student' ? schoolName.trim() : '',
               lookup_by: 'email',
               competition: certType === 'student' ? competition : '',
             }
@@ -432,38 +436,65 @@ export default function ParticipantCertificationPage() {
               )}
 
               {lookupMode === 'email' ? (
-                <div>
-                  <label
-                    htmlFor="cert-email-input"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
-                  >
-                    {certType === 'student'
-                      ? '2. Registered Email Address'
-                      : certType === 'mentor'
-                        ? 'Registered Mentor Email Address'
-                        : 'Registered School Contact Email Address'}{' '}
-                    <span className="text-red-400">*</span>
-                  </label>
-                  <Input
-                    id="cert-email-input"
-                    ref={emailRef}
-                    type="email"
-                    value={emailInput}
-                    onChange={(e) => {
-                      setEmailInput(e.target.value);
-                      if (errorMsg) setErrorMsg('');
-                    }}
-                    placeholder="e.g. name@school.com"
-                    maxLength={180}
-                    autoComplete="email"
-                    autoFocus
-                    disabled={submitting}
-                    className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
-                  />
-                  <p className="mt-1.5 text-xs text-slate-400">
-                    We will automatically fetch your registered name from our Techfest records and generate your certificate.
-                  </p>
-                </div>
+                <>
+                  <div>
+                    <label
+                      htmlFor="cert-email-input"
+                      className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                    >
+                      {certType === 'student'
+                        ? '2. Registered Email Address'
+                        : certType === 'mentor'
+                          ? 'Registered Mentor Email Address'
+                          : 'Registered School Contact Email Address'}{' '}
+                      <span className="text-red-400">*</span>
+                    </label>
+                    <Input
+                      id="cert-email-input"
+                      ref={emailRef}
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => {
+                        setEmailInput(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder="e.g. name@school.com"
+                      maxLength={180}
+                      autoComplete="email"
+                      autoFocus
+                      disabled={submitting}
+                      className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    />
+                    <p className="mt-1.5 text-xs text-slate-400">
+                      We will automatically fetch your registered name from our Techfest records and generate your certificate.
+                    </p>
+                  </div>
+
+                  {certType === 'student' && (
+                    <div>
+                      <label
+                        htmlFor="student-email-school-input"
+                        className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                      >
+                        3. School Name <span className="text-red-400">*</span>
+                      </label>
+                      <Input
+                        id="student-email-school-input"
+                        ref={schoolNameRef}
+                        type="text"
+                        value={schoolName}
+                        onChange={(e) => {
+                          setSchoolName(toTitleCase(e.target.value));
+                          if (errorMsg) setErrorMsg('');
+                        }}
+                        placeholder="e.g. Delhi Public School, R.K. Puram"
+                        maxLength={180}
+                        disabled={submitting}
+                        className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                      />
+                    </div>
+                  )}
+                </>
               ) : (
                 <>
                   {certType === 'student' && (
