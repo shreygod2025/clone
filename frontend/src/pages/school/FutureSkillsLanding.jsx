@@ -36,8 +36,8 @@ const FS_HERO_IMG    = 'https://customer-assets-v7afamib.emergentagent.net/job_f
 const BROCHURE_PDFS  = {
   // 2026-09-26 · Updated to the new consolidated ICT/CS/AI CBSE Grade 1-8 brochure.
   // Same PDF serves ICSE — the curriculum is board-agnostic 4-in-1.
-  CBSE: '/brochure-future-skills-cbse-icse.pdf',
-  ICSE: '/brochure-future-skills-cbse-icse.pdf',
+  CBSE: `${process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co'}/api/public/media/brochure-future-skills-cbse-icse.pdf`,
+  ICSE: `${process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co'}/api/public/media/brochure-future-skills-cbse-icse.pdf`,
 };
 
 const KBC_IMG        = 'https://customer-assets.emergentagent.com/job_bd46440b-dd5c-4da0-88ea-ad65b8f91d70/artifacts/mkbfftaz_KBC%20Website%20%281%29.png';

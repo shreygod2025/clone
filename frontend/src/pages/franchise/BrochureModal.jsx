@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { CityCombobox } from './CityCombobox';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-export const BROCHURE_URL = '/franchise/oll-franchise-brochure.pdf';
+export const BROCHURE_URL = `${process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co'}/api/public/media/franchise/oll-franchise-brochure.pdf`;
 
 const triggerDownload = () => {
   const a = document.createElement('a');

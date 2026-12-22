@@ -232,7 +232,7 @@ const ZONES = [
   { name: 'Central Zone', accent: '#0EA5E9', cities: ['Indore'],    venue: 'Venue TBA',             date: 'Date TBA'    },
 ];
 
-const HERO_VIDEO = '/techfest/hero-video.mp4';
+const HERO_VIDEO = `${process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co'}/api/public/media/techfest/hero-video.mp4`;
 const API_BASE = process.env.REACT_APP_BACKEND_URL || '';
 
 const upsertMeta = (key, value, attr = 'name') => {

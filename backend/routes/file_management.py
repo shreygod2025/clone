@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
@@ -2110,7 +2110,10 @@ def _cleanup_r2_bucket_sync(active_keys: set[str], purge_all: bool = False) -> D
     for page in paginator.paginate(Bucket=bucket):
         for obj in page.get("Contents") or []:
             key = obj["Key"]
-            if purge_all or key not in active_keys:
+            if key.startswith("public-media/") and not purge_all:
+                remaining_objs += 1
+                remaining_bytes += int(obj.get("Size") or 0)
+            elif purge_all or key not in active_keys:
                 client.delete_object(Bucket=bucket, Key=key)
                 deleted_objs += 1
             else:
@@ -2145,3 +2148,50 @@ async def cleanup_r2_storage(
     if purge_all:
         await db.file_management_items.delete_many({"type": "file", "storage_backend": "cloudflare_r2"})
     return result
+
+
+# ── Public Media Redirect (Cloudflare R2 offload for heavy site videos/PDFs) ──
+public_media_router = APIRouter(tags=["Public Media"])
+
+_PUBLIC_MEDIA_R2_KEYS: Dict[str, str] = {
+    "techfest/hero-video.mp4": "public-media/techfest/hero-video.mp4",
+    "franchise/hero.mp4": "public-media/franchise/hero.mp4",
+    "brochure-future-skills-cbse-icse.pdf": "public-media/brochure-future-skills-cbse-icse.pdf",
+    "franchise/oll-franchise-brochure.pdf": "public-media/franchise/oll-franchise-brochure.pdf",
+}
+_PUBLIC_MEDIA_URL_CACHE: Dict[str, tuple[str, float]] = {}
+_PUBLIC_MEDIA_CACHE_TTL = 3600.0  # 1 hour cache for 12-hour presigned URLs
+
+
+@public_media_router.get("/public/media/{asset_key:path}")
+async def redirect_public_media(asset_key: str):
+    """302-redirect public videos/brochures directly to Cloudflare R2 presigned URLs."""
+    r2_key = _PUBLIC_MEDIA_R2_KEYS.get(asset_key.lstrip("/"))
+    if not r2_key:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+
+    now = time.monotonic()
+    cached = _PUBLIC_MEDIA_URL_CACHE.get(r2_key)
+    if cached and (now - cached[1]) < _PUBLIC_MEDIA_CACHE_TTL:
+        return RedirectResponse(
+            url=cached[0],
+            status_code=302,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    client = _get_r2_client()
+    if client is None:
+        raise HTTPException(status_code=503, detail="R2 storage not configured")
+
+    cfg = _r2_config()
+    presigned_url = client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": cfg["bucket"], "Key": r2_key},
+        ExpiresIn=43200,
+    )
+    _PUBLIC_MEDIA_URL_CACHE[r2_key] = (presigned_url, now)
+    return RedirectResponse(
+        url=presigned_url,
+        status_code=302,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )

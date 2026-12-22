@@ -1,0 +1,44 @@
+{
+  "redirects": [
+    {
+      "source": "/techfest/hero-video.mp4",
+      "destination": "https://api.oll.co/api/public/media/techfest/hero-video.mp4",
+      "permanent": false
+    },
+    {
+      "source": "/franchise/hero.mp4",
+      "destination": "https://api.oll.co/api/public/media/franchise/hero.mp4",
+      "permanent": false
+    },
+    {
+      "source": "/brochure-future-skills-cbse-icse.pdf",
+      "destination": "https://api.oll.co/api/public/media/brochure-future-skills-cbse-icse.pdf",
+      "permanent": false
+    },
+    {
+      "source": "/franchise/oll-franchise-brochure.pdf",
+      "destination": "https://api.oll.co/api/public/media/franchise/oll-franchise-brochure.pdf",
+      "permanent": false
+    }
+  ],
+  "headers": [
+    {
+      "source": "/static/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)\\.(png|jpg|jpeg|webp|svg|ico|gif|woff|woff2|ttf|pdf)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=2592000, s-maxage=2592000, stale-while-revalidate=86400"
+        }
+      ]
+    }
+  ]
+}

@@ -943,24 +943,20 @@ const LandingPage = () => {
               </div>
             </div>
 
-            {/* Right · Play-video poster */}
+            {/* Right · Play-video poster (click-to-stream from R2 so homepage visitors incur 0 video egress) */}
             <div className="tf-reveal tf-reveal-4">
               <button
                 type="button"
-                onClick={() => setMediaOpen({ type: 'video', src: '/techfest/hero-video.mp4', label: 'OLL Robotics Championship · Techfest IIT Bombay 2026', caption: 'The highlight reel — Grades 4–12 · 5 Zones · Grand Finale at IIT Bombay' })}
+                onClick={() => setMediaOpen({ type: 'video', src: `${process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co'}/api/public/media/techfest/hero-video.mp4`, label: 'OLL Robotics Championship · Techfest IIT Bombay 2026', caption: 'The highlight reel — Grades 4–12 · 5 Zones · Grand Finale at IIT Bombay' })}
                 aria-label="Play the OLL Robotics Championship at Techfest IIT Bombay trailer"
                 className="home-tf-play-wrap"
                 data-testid="home-tf-video-play"
               >
-                <video
-                  className="home-tf-poster-video"
-                  src="/techfest/hero-video.mp4"
-                  muted
-                  loop
-                  playsInline
-                  autoPlay
-                  preload="metadata"
-                  aria-hidden
+                <img
+                  className="home-tf-poster-video object-cover"
+                  src="/techfest/robo-sumo-kit.png"
+                  alt="OLL Robotics Championship at Techfest IIT Bombay"
+                  loading="lazy"
                 />
                 <span className="home-tf-play-overlay">
                   <span className="home-tf-play-glyph" aria-hidden>
