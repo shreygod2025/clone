@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Techfest Certification"])
 
 COLLECTION_NAME = "IIT_Techfest_Certification"
-ROSTER_COLLECTION = "IIT_Techfest_Certification_Roster"
+ROSTER_COLLECTION = "Techfest_participants"
 SETTINGS_COLLECTION = "settings"
 SETTINGS_DOC_ID = "iit_techfest_certification_settings"
 
@@ -228,6 +228,10 @@ def _normalize_key(value: str) -> str:
     return _clean_text(value).lower()
 
 
+def _normalize_alnum_key(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (value or "").lower())).strip()
+
+
 def _normalize_competition(raw: str) -> str:
     norm = _normalize_key(raw)
     if not norm:
@@ -238,6 +242,23 @@ def _normalize_competition(raw: str) -> str:
         if norm in cfg["aliases"] or any(alias in norm for alias in cfg["aliases"]):
             return comp_key
     return ""
+
+
+def _extract_competitions(raw: str) -> list[str]:
+    """Extract one or more normalized competition keys from strings like 'Robo Sumo + Robo Race'."""
+    norm = _normalize_key(raw)
+    if not norm:
+        return []
+    parts = [p.strip() for p in re.split(r"[+,/&]| and ", norm) if p.strip()]
+    found: list[str] = []
+    for part in parts:
+        comp = _normalize_competition(part)
+        if comp and comp not in found:
+            found.append(comp)
+    if found:
+        return found
+    single = _normalize_competition(norm)
+    return [single] if single else []
 
 
 def _resolve_template_key(certificate_type: str, competition_key: str) -> str:
@@ -323,8 +344,25 @@ def render_certificate_pdf_bytes(
 async def _get_cert_settings() -> dict:
     doc = await db[SETTINGS_COLLECTION].find_one({"id": SETTINGS_DOC_ID}, {"_id": 0})
     if not doc:
-        return {"id": SETTINGS_DOC_ID, "enforce_roster": False}
-    return {"id": SETTINGS_DOC_ID, "enforce_roster": bool(doc.get("enforce_roster", False))}
+        return {"id": SETTINGS_DOC_ID, "enforce_roster": True}
+    return {"id": SETTINGS_DOC_ID, "enforce_roster": bool(doc.get("enforce_roster", True))}
+
+
+def _roster_mismatch_reason(certificate_type: str) -> str:
+    if certificate_type == "student":
+        return (
+            "No matching student registration found for this name and competition. "
+            "Students can only download their registered Student Participation certificate."
+        )
+    if certificate_type == "mentor":
+        return (
+            "No matching mentor registration found for this name. "
+            "Only registered mentors can download the Mentor Certificate."
+        )
+    return (
+        "No matching school registration found for this school name. "
+        "Only registered schools can download the School Participation certificate."
+    )
 
 
 async def _check_roster_entry(
@@ -334,23 +372,25 @@ async def _check_roster_entry(
     competition_key: str,
 ) -> Optional[dict]:
     norm_name = _normalize_key(participant_name)
+    alnum_name = _normalize_alnum_key(participant_name)
     norm_school = _normalize_key(school_name)
+    alnum_school = _normalize_alnum_key(school_name)
 
     if certificate_type == "student":
         query = {
             "certificate_type": "student",
             "competition": competition_key,
-            "normalized_name": norm_name,
+            "$or": [{"normalized_name": norm_name}, {"alnum_name": alnum_name}],
         }
     elif certificate_type == "mentor":
         query = {
             "certificate_type": "mentor",
-            "normalized_name": norm_name,
+            "$or": [{"normalized_name": norm_name}, {"alnum_name": alnum_name}],
         }
     else:
         query = {
             "certificate_type": "school",
-            "normalized_school": norm_school,
+            "$or": [{"normalized_school": norm_school}, {"alnum_school": alnum_school}],
         }
 
     return await db[ROSTER_COLLECTION].find_one(query, {"_id": 0})
@@ -484,38 +524,51 @@ def _parse_roster_rows(filename: str, raw_bytes: bytes, default_type: str, defau
         name = _clean_text(
             row.get("participant_name")
             or row.get("student_name")
+            or row.get("student name")
             or row.get("mentor_name")
+            or row.get("mentor name")
             or row.get("name")
             or row.get("full_name")
             or ""
         )
         school = _clean_text(
-            row.get("school_name")
+            row.get("certificate name")
+            or row.get("school_name")
             or row.get("school")
             or row.get("institution")
             or (name if cert_type == "school" else "")
         )
-        raw_comp = row.get("competition") or row.get("competition_name") or row.get("category") or row.get("event") or default_comp
-        comp_key = _normalize_competition(raw_comp) if cert_type == "student" else ""
+        raw_comp = (
+            row.get("competition")
+            or row.get("competition_name")
+            or row.get("track")
+            or row.get("category")
+            or row.get("event")
+            or default_comp
+        )
+        comp_keys = _extract_competitions(raw_comp) if cert_type == "student" else [""]
 
-        if cert_type == "student" and (not name or not comp_key):
+        if cert_type == "student" and (not name or not comp_keys):
             continue
         if cert_type == "mentor" and not name:
             continue
         if cert_type == "school" and not school:
             continue
 
-        parsed.append(
-            {
-                "certificate_type": cert_type,
-                "participant_name": "" if cert_type == "school" else name,
-                "school_name": "" if cert_type == "mentor" else school,
-                "competition": comp_key,
-                "competition_label": COMPETITIONS.get(comp_key, {}).get("label", ""),
-                "normalized_name": _normalize_key("" if cert_type == "school" else name),
-                "normalized_school": _normalize_key("" if cert_type == "mentor" else school),
-            }
-        )
+        for comp_key in comp_keys:
+            parsed.append(
+                {
+                    "certificate_type": cert_type,
+                    "participant_name": "" if cert_type == "school" else name,
+                    "school_name": "" if cert_type == "mentor" else school,
+                    "competition": comp_key,
+                    "competition_label": COMPETITIONS.get(comp_key, {}).get("label", ""),
+                    "normalized_name": _normalize_key("" if cert_type == "school" else name),
+                    "alnum_name": _normalize_alnum_key("" if cert_type == "school" else name),
+                    "normalized_school": _normalize_key("" if cert_type == "mentor" else school),
+                    "alnum_school": _normalize_alnum_key("" if cert_type == "mentor" else school),
+                }
+            )
     return parsed
 
 
@@ -582,7 +635,7 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
     if settings["enforce_roster"]:
         matched_roster = await _check_roster_entry(cert_type, clean_name, clean_school, comp_key)
         if not matched_roster:
-            reason = "Name not found in the registered IIT Techfest certificate list for this category."
+            reason = _roster_mismatch_reason(cert_type)
             await _insert_failure_record(
                 certificate_type=cert_type,
                 participant_name=clean_name,
@@ -653,7 +706,7 @@ async def generate_participant_certification(record_id: str):
     if settings["enforce_roster"]:
         matched = await _check_roster_entry(cert_type, participant_name, school_name, competition_key)
         if not matched:
-            reason = "Name not found in the registered IIT Techfest certificate list for this category."
+            reason = _roster_mismatch_reason(cert_type)
             await db[COLLECTION_NAME].update_one(
                 {"id": record_id},
                 {
@@ -957,7 +1010,9 @@ async def bulk_upsert_certification_roster(
                 "competition": comp_key,
                 "competition_label": COMPETITIONS.get(comp_key, {}).get("label", ""),
                 "normalized_name": _normalize_key("" if item.certificate_type == "school" else name),
+                "alnum_name": _normalize_alnum_key("" if item.certificate_type == "school" else name),
                 "normalized_school": _normalize_key("" if item.certificate_type == "mentor" else school),
+                "alnum_school": _normalize_alnum_key("" if item.certificate_type == "mentor" else school),
             }
         )
 
