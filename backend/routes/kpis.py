@@ -1141,7 +1141,7 @@ async def _build_category_summaries(
 
     p_start = buckets[0]["start_iso"] if buckets else ""
     p_end = buckets[-1]["end_iso"] if buckets else ""
-    max_details = 8
+    max_details = 50
 
     def _fmt_pill_val(k_obj: dict) -> str:
         val = k_obj.get("display_value", k_obj.get("total", 0))

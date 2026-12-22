@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import {
   TrendingUp, TrendingDown, Clock, AlertTriangle,
-  ArrowLeft, Sparkles, Wallet, PiggyBank, FileDown, Loader2, MapPin,
+  ArrowLeft, Sparkles, Wallet, PiggyBank, FileDown, Loader2, MapPin, Pin, X,
 } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -449,41 +449,172 @@ const PILL_TONE = {
   slate:   'bg-slate-50 border-slate-200 text-slate-800',
 };
 
-// ── Rich hover tooltip showing counts + item-level breakdown (tasks, tickets, leads) ──
-const RichCategoryTooltip = ({ active, payload, label }) => {
-  if (!active || !payload || payload.length === 0) return null;
-  const row = payload[0]?.payload || {};
+const fmtPct = (num, den) => {
+  const n = Number(num || 0);
+  const d = Number(den || 0);
+  if (!d || d <= 0) return '0%';
+  const pct = (n / d) * 100;
+  return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(1)}%`;
+};
+
+const getBucketMetricMeta = (row, sc, seriesConfig, periodTotals) => {
+  const val = Number(row?.[sc.key] ?? 0);
+  const k = String(sc.key || '').toLowerCase();
+
+  // Paired denominators inside the same bucket
+  const assigned = Number(row?.assigned ?? row?.tasks_assigned ?? 0);
+  const leadsTotal = Number(row?.new_leads ?? 0) + Number(row?.existing_leads ?? 0);
+  const callsMade = Number(row?.calls_made ?? row?.made ?? 0);
+
+  if ((k === 'completed' || k === 'overdue' || k === 'resolved' || k === 'on_hold') && assigned > 0) {
+    return { count: val, pct: fmtPct(val, assigned), basis: 'of assigned' };
+  }
+  if ((k === 'new_leads' || k === 'existing_leads' || k === 'onboarded' || k === 'conversions' || k === 'closed') && leadsTotal > 0) {
+    return { count: val, pct: fmtPct(val, leadsTotal), basis: 'of leads' };
+  }
+  if ((k === 'calls_picked' || k === 'picked' || k === 'interested' || k === 'calls_interested') && callsMade > 0) {
+    return { count: val, pct: fmtPct(val, callsMade), basis: 'of calls' };
+  }
+
+  // Fallback: share of that metric's total across the whole period
+  const totalForKey = Number(periodTotals?.[sc.key] ?? 0);
+  if (totalForKey > 0) {
+    return { count: val, pct: fmtPct(val, totalForKey), basis: 'of total' };
+  }
+  const bucketSum = (seriesConfig || []).reduce((acc, s) => acc + Number(row?.[s.key] ?? 0), 0);
+  return { count: val, pct: bucketSum > 0 ? fmtPct(val, bucketSum) : '0%', basis: '' };
+};
+
+const getPillPctSuffix = (pill, pills, sup) => {
+  const rawVal = String(pill?.value ?? '');
+  if (!rawVal || rawVal.includes('%') || rawVal.includes('₹') || rawVal.includes('hrs') || rawVal.includes('d')) {
+    return '';
+  }
+  const numVal = Number(rawVal.replace(/,/g, ''));
+  if (!Number.isFinite(numVal)) return '';
+  const k = String(pill.key || '').toLowerCase();
+
+  const findPillNum = (...keys) => {
+    for (const targetKey of keys) {
+      const found = (pills || []).find((p) => p.key === targetKey);
+      if (found) {
+        const parsed = Number(String(found.value ?? '').replace(/,/g, ''));
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+    }
+    return 0;
+  };
+
+  if (k === 'tasks_completed' || k === 'tasks_overdue') {
+    const den = findPillNum('tasks_assigned');
+    return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
+  }
+  if (k === 'b2b_new_leads' || k === 'b2b_existing_leads' || k === 'b2b_schools_onboarded') {
+    const den = findPillNum('b2b_new_leads') + findPillNum('b2b_existing_leads');
+    return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
+  }
+  if (k === 'gp_new_leads' || k === 'gp_existing_leads' || k === 'gp_conversions') {
+    const den = findPillNum('gp_new_leads') + findPillNum('gp_existing_leads');
+    return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
+  }
+  if (k === 'b2c_new_leads' || k === 'b2c_existing_leads' || k === 'b2c_bookings_closed') {
+    const den = findPillNum('b2c_new_leads') + findPillNum('b2c_existing_leads');
+    return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
+  }
+  if (sup && k === 'support_overdue_queries' && (sup.total_assigned ?? 0) > 0) {
+    return ` (${fmtPct(numVal, sup.total_assigned)})`;
+  }
+  return '';
+};
+
+// ── Scrollable interactive popover showing counts + percentages + tasks/tickets/leads ──
+const InteractiveCategoryPopover = ({
+  point,
+  pinned,
+  seriesConfig,
+  periodTotals,
+  containerWidth,
+  onMouseEnter,
+  onMouseLeave,
+  onUnpin,
+}) => {
+  if (!point?.row) return null;
+  const row = point.row;
   const details = Array.isArray(row.details) ? row.details : [];
   const totalDetails = row.details_total ?? details.length;
 
+  // Position near hovered dot without escaping container; flip left if past midpoint
+  const rawX = Number(point.chartX ?? 160);
+  const flipLeft = containerWidth > 0 && rawX > containerWidth * 0.52;
+  const posStyle = flipLeft
+    ? { right: Math.max(8, (containerWidth - rawX) + 10), top: 6 }
+    : { left: Math.max(8, rawX + 10), top: 6 };
+
   return (
-    <div className="bg-white border border-slate-200 rounded-xl shadow-xl p-3 max-w-xs sm:max-w-sm text-xs z-50">
-      <div className="font-bold text-slate-900 mb-1.5 border-b border-slate-100 pb-1">
-        {row.sub || label}
+    <div
+      style={posStyle}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      data-testid="chart-interactive-popover"
+      className="absolute z-40 w-72 sm:w-80 bg-white border border-slate-200 rounded-xl shadow-2xl p-3 text-xs pointer-events-auto"
+    >
+      <div className="flex items-center justify-between gap-2 font-bold text-slate-900 mb-1.5 border-b border-slate-100 pb-1.5">
+        <span className="truncate">{row.sub || row.label}</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {pinned ? (
+            <button
+              type="button"
+              onClick={onUnpin}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-semibold"
+              title="Unpin details"
+            >
+              <Pin className="w-2.5 h-2.5" />
+              Pinned
+              <X className="w-2.5 h-2.5" />
+            </button>
+          ) : (
+            <span className="text-[10px] font-normal text-slate-400">Move here to scroll</span>
+          )}
+        </div>
       </div>
+
+      {/* Count + Percentage breakdown for every metric in this dot */}
       <div className="space-y-1 mb-2">
-        {payload.map((entry) => (
-          <div key={entry.dataKey || entry.name} className="flex items-center justify-between gap-4">
-            <span className="flex items-center gap-1.5 text-slate-700">
-              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: entry.color }} />
-              {entry.name}
-            </span>
-            <span className="font-bold text-slate-900">{entry.value ?? 0}</span>
-          </div>
-        ))}
+        {(seriesConfig || []).map((sc) => {
+          const meta = getBucketMetricMeta(row, sc, seriesConfig, periodTotals);
+          return (
+            <div key={sc.key} className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-1.5 text-slate-700 min-w-0 truncate">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: sc.color }} />
+                <span className="truncate">{sc.label}</span>
+              </span>
+              <span className="font-bold text-slate-900 whitespace-nowrap">
+                {meta.count}
+                <span className="ml-1 font-semibold text-slate-500">
+                  ({meta.pct}{meta.basis ? ` ${meta.basis}` : ''})
+                </span>
+              </span>
+            </div>
+          );
+        })}
       </div>
+
       {details.length > 0 && (
         <div className="border-t border-slate-100 pt-2 mt-1.5 space-y-1.5">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Details ({totalDetails})
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <span>Details ({totalDetails})</span>
+            {details.length > 3 && <span className="normal-case font-normal text-blue-600">Scroll ↓</span>}
           </div>
-          <div className="space-y-1 max-h-48 overflow-y-auto">
+          <div
+            className="space-y-1.5 max-h-44 overflow-y-auto overscroll-contain pr-1"
+            onWheel={(e) => e.stopPropagation()}
+          >
             {details.map((d, idx) => (
-              <div key={idx} className="bg-slate-50/80 rounded-md px-2 py-1.5 space-y-1">
+              <div key={idx} className="bg-slate-50/90 rounded-md px-2 py-1.5 space-y-1 border border-slate-100">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-slate-800 truncate max-w-[195px]">{d.title}</div>
-                    {d.meta && <div className="text-[10px] text-slate-500 truncate max-w-[195px]">{d.meta}</div>}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-slate-800 break-words leading-snug">{d.title}</div>
+                    {d.meta && <div className="text-[10px] text-slate-500 break-words">{d.meta}</div>}
                   </div>
                   {d.tag && (
                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${TAG_TONE[d.tag_tone] || TAG_TONE.slate}`}>
@@ -554,6 +685,47 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
   const onHoldTickets = sup?.on_hold_tickets || [];
   const onHoldCount = sup?.on_hold_count ?? onHoldTickets.length;
   const catSlug = cat.toLowerCase().replace(/\W+/g, '-');
+
+  const chartWrapRef = useRef(null);
+  const closeTimerRef = useRef(null);
+  const isPopoverHoveredRef = useRef(false);
+  const [hoverPoint, setHoverPoint] = useState(null);
+  const [pinnedPoint, setPinnedPoint] = useState(null);
+
+  useEffect(() => {
+    setHoverPoint(null);
+    setPinnedPoint(null);
+  }, [chartData]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const periodTotals = {};
+  for (const sc of seriesConfig) {
+    periodTotals[sc.key] = chartData.reduce((acc, r) => acc + Number(r?.[sc.key] ?? 0), 0);
+  }
+
+  const cancelClose = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const scheduleClose = () => {
+    cancelClose();
+    closeTimerRef.current = setTimeout(() => {
+      if (!isPopoverHoveredRef.current) {
+        setHoverPoint(null);
+      }
+    }, 180);
+  };
+
+  const activePoint = pinnedPoint || hoverPoint;
+  const containerWidth = chartWrapRef.current?.clientWidth || 640;
   const fmtIstShort = (iso) => {
     if (!iso) return '—';
     try {
@@ -578,7 +750,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
           </p>
           <h3 className="text-base font-bold text-slate-900">{effective.title}</h3>
           <p className="text-xs text-slate-500">
-            {effective.subtitle} across {scopeSub} · Hover on dots for details
+            {effective.subtitle} across {scopeSub} · Hover or click dots to view &amp; scroll details
           </p>
         </div>
 
@@ -588,11 +760,11 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
               Assigned: {sup.total_assigned ?? 0}
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 font-semibold" data-testid="support-summary-resolved">
-              Resolved: {sup.total_resolved ?? 0}
+              Resolved: {sup.total_resolved ?? 0} ({sup.total_assigned > 0 ? fmtPct(sup.total_resolved, sup.total_assigned) : '0%'})
             </span>
             {typeof sup.all_time_assigned === 'number' && (
               <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-800 font-semibold" data-testid="support-summary-alltime">
-                All-Time: {sup.all_time_resolved ?? 0}/{sup.all_time_assigned} Resolved
+                All-Time: {sup.all_time_resolved ?? 0}/{sup.all_time_assigned} Resolved ({fmtPct(sup.all_time_resolved, sup.all_time_assigned)})
               </span>
             )}
             <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 font-semibold" data-testid="support-summary-on-hold">
@@ -614,15 +786,18 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
           </div>
         ) : (
           <div className="flex items-center gap-2 flex-wrap text-xs">
-            {(effective.summary_pills || []).map((p) => (
-              <span
-                key={p.key}
-                className={`px-2.5 py-1 rounded-lg border font-semibold ${PILL_TONE[p.tone] || PILL_TONE.slate}`}
-                data-testid={`summary-pill-${p.key}`}
-              >
-                {p.label}: {p.value}
-              </span>
-            ))}
+            {(effective.summary_pills || []).map((p) => {
+              const pctSuffix = getPillPctSuffix(p, effective.summary_pills, sup);
+              return (
+                <span
+                  key={p.key}
+                  className={`px-2.5 py-1 rounded-lg border font-semibold ${PILL_TONE[p.tone] || PILL_TONE.slate}`}
+                  data-testid={`summary-pill-${p.key}`}
+                >
+                  {p.label}: {p.value}{pctSuffix}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
@@ -640,9 +815,38 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
         </div>
       )}
 
-      <div className="h-56" data-testid={`category-chart-${catSlug}`}>
+      <div
+        ref={chartWrapRef}
+        className="relative h-56"
+        data-testid={`category-chart-${catSlug}`}
+        onMouseLeave={scheduleClose}
+      >
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+          <AreaChart
+            data={chartData}
+            margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+            onMouseMove={(state) => {
+              if (isPopoverHoveredRef.current || pinnedPoint) return;
+              const row = state?.activePayload?.[0]?.payload;
+              if (!row) return;
+              cancelClose();
+              setHoverPoint({
+                row,
+                chartX: state?.activeCoordinate?.x ?? 160,
+                chartY: state?.activeCoordinate?.y ?? 40,
+              });
+            }}
+            onClick={(state) => {
+              const row = state?.activePayload?.[0]?.payload;
+              if (!row) return;
+              const clicked = {
+                row,
+                chartX: state?.activeCoordinate?.x ?? 160,
+                chartY: state?.activeCoordinate?.y ?? 40,
+              };
+              setPinnedPoint((prev) => (prev?.row?.label === row.label ? null : clicked));
+            }}
+          >
             <defs>
               {seriesConfig.map((sc) => (
                 <linearGradient key={`grad-${catSlug}-${sc.key}`} id={`grad-${catSlug}-${sc.key}`} x1="0" y1="0" x2="0" y2="1">
@@ -654,7 +858,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
             <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={34} />
-            <Tooltip content={<RichCategoryTooltip />} />
+            <Tooltip content={() => null} />
             <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
             {seriesConfig.map((sc) => (
               <Area
@@ -666,12 +870,35 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
                 strokeWidth={2.2}
                 fill={`url(#grad-${catSlug}-${sc.key})`}
                 stackId={sc.stackId || undefined}
-                dot={{ r: 4, fill: sc.color, strokeWidth: 1.5, stroke: '#ffffff' }}
-                activeDot={{ r: 6, fill: sc.color, strokeWidth: 2, stroke: '#ffffff' }}
+                dot={{ r: 4, fill: sc.color, strokeWidth: 1.5, stroke: '#ffffff', style: { cursor: 'pointer' } }}
+                activeDot={{ r: 6, fill: sc.color, strokeWidth: 2, stroke: '#ffffff', style: { cursor: 'pointer' } }}
               />
             ))}
           </AreaChart>
         </ResponsiveContainer>
+
+        {activePoint && (
+          <InteractiveCategoryPopover
+            point={activePoint}
+            pinned={Boolean(pinnedPoint)}
+            seriesConfig={seriesConfig}
+            periodTotals={periodTotals}
+            containerWidth={containerWidth}
+            onMouseEnter={() => {
+              cancelClose();
+              isPopoverHoveredRef.current = true;
+            }}
+            onMouseLeave={() => {
+              isPopoverHoveredRef.current = false;
+              scheduleClose();
+            }}
+            onUnpin={() => {
+              isPopoverHoveredRef.current = false;
+              setPinnedPoint(null);
+              setHoverPoint(null);
+            }}
+          />
+        )}
       </div>
 
       {/* Currently On Hold Queries List (Support Center only) */}
