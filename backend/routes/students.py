@@ -690,7 +690,7 @@ async def get_growth_partners(
     status: Optional[str] = None,
     user: dict = Depends(get_current_user)
 ):
-    query = {}
+    query: dict = {"source": {"$nin": ["franchise_landing", "franchise_brochure"]}}
     if status:
         query["status"] = status
     
