@@ -79,11 +79,23 @@ def _is_dummy_account(user: dict) -> bool:
 
 _ADDED_BY_SOURCE_RE = re.compile(r"\(Added by:\s*([^)]+)\)", re.IGNORECASE)
 _WEBSITE_SOURCE_LABELS = {
-    "franchise_landing": "Website (Landing Page)",
-    "franchise_brochure": "Website (Brochure)",
-    "growth_partner_page": "Website (Growth Partner)",
-    "website": "Website",
+    "franchise_landing": "Website (Franchise Landing Page)",
+    "franchise_brochure": "Website (Franchise Brochure)",
+    "growth_partner_page": "Website (Growth Partner Form)",
+    "website": "Website (Growth Partner)",
 }
+_GP_ONBOARDING_SOURCE_LABELS = {
+    "direct_add": "GP Onboarding (Direct Add)",
+    "growth_partner_page": "GP Onboarding (Growth Partner Page)",
+    "social_media": "GP Onboarding (Social Media)",
+    "referral": "GP Onboarding (Referral)",
+    "website": "GP Onboarding (Website)",
+}
+
+
+def _phone_tail10(val: Any) -> str:
+    digits = re.sub(r"\D", "", str(val or ""))
+    return digits[-10:] if len(digits) >= 7 else digits
 
 
 async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
@@ -92,15 +104,21 @@ async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
         return
 
     lead_ids = [str(ld.get("id") or "") for ld in leads if ld.get("id")]
+    phone_tails = sorted({_phone_tail10(ld.get("phone")) for ld in leads if _phone_tail10(ld.get("phone"))})
+    phone_regex = "|".join(re.escape(pt) for pt in phone_tails)
+
+    id_or_phone_q: Dict[str, Any] = (
+        {"$or": [{"id": {"$in": lead_ids}}, {"phone": {"$regex": phone_regex}}]}
+        if phone_regex
+        else {"id": {"$in": lead_ids}}
+    )
+    proj_gp = {
+        "_id": 0, "id": 1, "phone": 1, "added_by": 1, "added_by_name": 1,
+        "created_by": 1, "created_by_name": 1, "source": 1,
+    }
     partner_docs, gp_docs, tc_docs = await asyncio.gather(
-        db.partners.find(
-            {"id": {"$in": lead_ids}},
-            {"_id": 0, "id": 1, "added_by": 1, "added_by_name": 1, "created_by": 1, "created_by_name": 1, "source": 1},
-        ).to_list(len(lead_ids) or 1),
-        db.growth_partners.find(
-            {"id": {"$in": lead_ids}},
-            {"_id": 0, "id": 1, "added_by": 1, "added_by_name": 1, "created_by": 1, "created_by_name": 1, "source": 1},
-        ).to_list(len(lead_ids) or 1),
+        db.partners.find(id_or_phone_q, proj_gp).to_list(max(len(lead_ids) * 4, 20)),
+        db.growth_partners.find(id_or_phone_q, proj_gp).to_list(max(len(lead_ids) * 3, 20)),
         db.telecalling_contacts.find(
             {"id": {"$in": lead_ids}},
             {"_id": 0, "id": 1, "created_by": 1, "created_by_name": 1, "imported_by": 1, "imported_by_name": 1, "assigned_by": 1, "assigned_by_name": 1, "source": 1},
@@ -111,18 +129,23 @@ async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
     gp_by_id = {str(d.get("id") or ""): d for d in gp_docs if d.get("id")}
     tc_by_id = {str(d.get("id") or ""): d for d in tc_docs if d.get("id")}
 
+    siblings_by_phone: Dict[str, List[Dict[str, Any]]] = {}
+    for d in (*gp_docs, *partner_docs):
+        pt = _phone_tail10(d.get("phone"))
+        if pt:
+            siblings_by_phone.setdefault(pt, []).append(d)
+
     candidate_uids = set()
     for ld in leads:
         for k in ("added_by", "created_by", "franchise_manager_id"):
             val = str(ld.get(k) or "").strip()
             if val:
                 candidate_uids.add(val)
-    for m in (partner_by_id, gp_by_id, tc_by_id):
-        for d in m.values():
-            for k in ("added_by", "created_by", "imported_by", "assigned_by"):
-                val = str(d.get(k) or "").strip()
-                if val:
-                    candidate_uids.add(val)
+    for d in (*partner_docs, *gp_docs, *tc_docs):
+        for k in ("added_by", "created_by", "imported_by", "assigned_by"):
+            val = str(d.get(k) or "").strip()
+            if val:
+                candidate_uids.add(val)
 
     user_name_map: Dict[str, str] = {}
     if candidate_uids:
@@ -152,6 +175,7 @@ async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
 
     for ld in leads:
         lid = str(ld.get("id") or "")
+        pt = _phone_tail10(ld.get("phone"))
         src = str(ld.get("source") or "").strip()
         src_lower = src.lower()
 
@@ -175,6 +199,22 @@ async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
                 ("created_by_name", "imported_by_name", "added_by_name"),
                 ("created_by", "imported_by"),
             )
+
+        # Also check sibling partner / growth_partner records matched by phone number
+        if not added_by and pt and pt in siblings_by_phone:
+            for sib in siblings_by_phone[pt]:
+                added_by = _first_user_name(
+                    sib,
+                    ("added_by_name", "created_by_name"),
+                    ("added_by", "created_by"),
+                )
+                if not added_by:
+                    sib_src = str(sib.get("source") or "").strip()
+                    m_sib = _ADDED_BY_SOURCE_RE.search(sib_src)
+                    if m_sib:
+                        added_by = m_sib.group(1).strip()
+                if added_by:
+                    break
 
         if not added_by and src:
             m_src = _ADDED_BY_SOURCE_RE.search(src)
@@ -209,7 +249,17 @@ async def _enrich_added_by_for_dummy(leads: List[Dict[str, Any]]) -> None:
 
         if not added_by:
             if src_lower == "growth partner franchise":
-                added_by = "Website (Growth Partner)"
+                gp_label = ""
+                if pt and pt in siblings_by_phone:
+                    for sib in siblings_by_phone[pt]:
+                        sib_src_l = str(sib.get("source") or "").strip().lower()
+                        if sib_src_l in _GP_ONBOARDING_SOURCE_LABELS:
+                            gp_label = _GP_ONBOARDING_SOURCE_LABELS[sib_src_l]
+                            break
+                        if sib_src_l and sib_src_l != "growth partner franchise":
+                            gp_label = f"GP Onboarding ({sib.get('source')})"
+                            break
+                added_by = gp_label or "GP Onboarding (No Creator)"
             elif src:
                 added_by = src
             else:

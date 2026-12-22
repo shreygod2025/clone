@@ -252,6 +252,8 @@ async def direct_add_active_gp(
     now = datetime.now(timezone.utc).isoformat()
 
     # 1. Create growth_partner record (converted/active)
+    curr_uid = str(user.get("id") or user.get("_id") or "")
+    curr_uname = (user.get("name") or user.get("email") or "").strip()
     partner_doc = {
         "id": partner_id,
         "name": name,
@@ -261,6 +263,10 @@ async def direct_add_active_gp(
         "interest_type": interest_type,
         "status": "converted",
         "source": "direct_add",
+        "added_by": curr_uid,
+        "added_by_name": curr_uname,
+        "created_by": curr_uid,
+        "created_by_name": curr_uname,
         "onboarding_id": onboarding_id,
         "created_at": now,
         "updated_at": now,
