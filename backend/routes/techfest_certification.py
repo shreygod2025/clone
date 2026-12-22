@@ -1,313 +1,721 @@
-"""IIT Techfest Participant Certification generator & MongoDB logger.
+"""
+IIT Techfest Participant Certification routes.
 
-Stores every initiation, successful generation (`certificate_generated: True`),
-client download confirmation, and failure (`failed: True`, `failure_reason`)
-in the standalone MongoDB collection `IIT_Techfest_Certification`.
+Supports three certificate modes backed by the official 2026 PDF templates:
+1. Student Participation (`robo_sumo`, `robo_race`, `robo_innovation`) — Competition + Student Name + School Name
+2. Mentor Appreciation (`mentor`) — Mentor Name
+3. School Participation (`school`) — School Name
+
+Logs every attempt, success (`certificate_generated: true`), download, and failure
+(`certificate_generated: false`, `failed: true`, `failure_reason`) into `IIT_Techfest_Certification`.
+Includes registered roster verification (`IIT_Techfest_Certification_Roster`) and Excel/CSV import
+for when roster enforcement (`enforce_roster`) is enabled; kept open (`enforce_roster = False`) initially.
 """
 from __future__ import annotations
 
 import asyncio
-import json
+import csv
+import io
 import logging
 import re
 import uuid
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Optional
+from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import openpyxl
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from pypdf import PdfReader, PdfWriter
+from reportlab.lib.colors import HexColor
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfgen import canvas
 
-from .shared import db, get_current_user
+from .shared import db, require_admin_user
 
 logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["Techfest Certification"])
 
 COLLECTION_NAME = "IIT_Techfest_Certification"
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
-TEMPLATE_PDF_PATH = ASSETS_DIR / "techfest_certificate_template.pdf"
-TEMPLATE_CONFIG_PATH = ASSETS_DIR / "techfest_certificate_config.json"
+ROSTER_COLLECTION = "IIT_Techfest_Certification_Roster"
+SETTINGS_COLLECTION = "settings"
+SETTINGS_DOC_ID = "iit_techfest_certification_settings"
 
-_DEFAULT_TEMPLATE_CONFIG = {
-    "page_index": 0,
-    "name_y_ratio": 0.48,       # 0 = top of page, 1 = bottom of page (used by PyMuPDF)
-    "name_x_ratio": 0.50,       # 0.50 = horizontally centered
-    "font_size": 32,
-    "min_font_size": 16,
-    "max_width_ratio": 0.72,
-    "color_hex": "#0A1F44",
-    "font_name": "helv",
-    "bold": True,
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "techfest_certificates"
+
+CertificateType = Literal["student", "mentor", "school"]
+
+COMPETITIONS: dict[str, dict[str, Any]] = {
+    "robo_sumo": {
+        "key": "robo_sumo",
+        "label": "Robo Sumo",
+        "template_file": "student_robo_sumo.pdf",
+        "aliases": ("robo sumo", "robosumo", "robo_sumo", "robo-sumo", "sumo"),
+    },
+    "robo_race": {
+        "key": "robo_race",
+        "label": "Robo Race",
+        "template_file": "student_robo_race.pdf",
+        "aliases": ("robo race", "roborace", "robo_race", "robo-race", "race"),
+    },
+    "robo_innovation": {
+        "key": "robo_innovation",
+        "label": "Robotic Innovation Challenge",
+        "template_file": "student_robo_innovation.pdf",
+        "aliases": (
+            "robotic innovation",
+            "robotic innovation challenge",
+            "robotics innovation",
+            "robo innovation",
+            "robo_innovation",
+            "robo-innovation",
+            "innovation",
+        ),
+    },
+}
+
+# Measured PDF stamp coordinates in points (templates are landscape 841.89 x 595.28 pt; y measured from top).
+TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
+    "student_robo_sumo": {
+        "file": "student_robo_sumo.pdf",
+        "fields": {
+            "participant_name": {
+                "center_x": 421.0,
+                "top_baseline_y": 226.5,
+                "font_name": "Helvetica-BoldOblique",
+                "start_size": 28.0,
+                "min_size": 14.0,
+                "max_width": 480.0,
+                "color_hex": "#052252",
+            },
+            "school_name": {
+                "center_x": 442.0,
+                "top_baseline_y": 264.5,
+                "font_name": "Helvetica-Bold",
+                "start_size": 20.0,
+                "min_size": 12.0,
+                "max_width": 450.0,
+                "color_hex": "#052252",
+            },
+        },
+    },
+    "student_robo_race": {
+        "file": "student_robo_race.pdf",
+        "fields": {
+            "participant_name": {
+                "center_x": 421.0,
+                "top_baseline_y": 226.5,
+                "font_name": "Helvetica-BoldOblique",
+                "start_size": 28.0,
+                "min_size": 14.0,
+                "max_width": 480.0,
+                "color_hex": "#052252",
+            },
+            "school_name": {
+                "center_x": 442.0,
+                "top_baseline_y": 264.5,
+                "font_name": "Helvetica-Bold",
+                "start_size": 20.0,
+                "min_size": 12.0,
+                "max_width": 450.0,
+                "color_hex": "#052252",
+            },
+        },
+    },
+    "student_robo_innovation": {
+        "file": "student_robo_innovation.pdf",
+        "fields": {
+            "participant_name": {
+                "center_x": 421.0,
+                "top_baseline_y": 226.5,
+                "font_name": "Helvetica-BoldOblique",
+                "start_size": 28.0,
+                "min_size": 14.0,
+                "max_width": 480.0,
+                "color_hex": "#052252",
+            },
+            "school_name": {
+                "center_x": 442.0,
+                "top_baseline_y": 264.5,
+                "font_name": "Helvetica-Bold",
+                "start_size": 20.0,
+                "min_size": 12.0,
+                "max_width": 450.0,
+                "color_hex": "#052252",
+            },
+        },
+    },
+    "school": {
+        "file": "school_participation.pdf",
+        "fields": {
+            "school_name": {
+                "center_x": 421.0,
+                "top_baseline_y": 295.5,
+                "font_name": "Helvetica-BoldOblique",
+                "start_size": 30.0,
+                "min_size": 13.0,
+                "max_width": 480.0,
+                "color_hex": "#052252",
+            },
+        },
+    },
+    "mentor": {
+        "file": "mentor_certificate.pdf",
+        "fields": {
+            "participant_name": {
+                "center_x": 415.0,
+                "top_baseline_y": 342.0,
+                "font_name": "Helvetica-BoldOblique",
+                "start_size": 32.0,
+                "min_size": 14.0,
+                "max_width": 460.0,
+                "color_hex": "#052252",
+            },
+        },
+    },
 }
 
 
 class CertInitiateIn(BaseModel):
-    participant_name: str = Field(..., min_length=1, max_length=120)
+    certificate_type: CertificateType = "student"
+    participant_name: str = Field(default="", max_length=160)
+    school_name: str = Field(default="", max_length=200)
+    competition: str = Field(default="", max_length=80)
 
 
 class CertStatusIn(BaseModel):
-    status: str = Field(..., pattern=r"^(downloaded|failed)$")
-    failure_reason: Optional[str] = ""
+    status: str = Field(..., max_length=40)
+    failure_reason: Optional[str] = Field(default=None, max_length=500)
 
 
 class CertLogFailureIn(BaseModel):
-    participant_name: Optional[str] = ""
-    failure_reason: str = Field(..., min_length=1, max_length=1000)
+    certificate_type: str = Field(default="student", max_length=32)
+    participant_name: str = Field(default="", max_length=160)
+    school_name: str = Field(default="", max_length=200)
+    competition: str = Field(default="", max_length=80)
+    failure_reason: str = Field(..., max_length=500)
+    record_id: Optional[str] = Field(default=None, max_length=100)
 
 
-def _load_template_config() -> dict:
-    cfg = dict(_DEFAULT_TEMPLATE_CONFIG)
-    if TEMPLATE_CONFIG_PATH.exists():
-        try:
-            loaded = json.loads(TEMPLATE_CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                cfg.update(loaded)
-        except Exception as exc:
-            logger.warning("Failed to read techfest_certificate_config.json: %s", exc)
-    return cfg
+class CertSettingsUpdateIn(BaseModel):
+    enforce_roster: bool
 
 
-def _hex_to_rgb_float(hex_color: str) -> tuple[float, float, float]:
-    h = (hex_color or "#0A1F44").lstrip("#")
-    if len(h) != 6:
-        return (0.04, 0.12, 0.27)
-    try:
-        return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
-    except ValueError:
-        return (0.04, 0.12, 0.27)
+class RosterItemIn(BaseModel):
+    certificate_type: CertificateType = "student"
+    participant_name: str = Field(default="", max_length=160)
+    school_name: str = Field(default="", max_length=200)
+    competition: str = Field(default="", max_length=80)
 
 
-def _render_from_template_pdf(participant_name: str) -> bytes:
-    """Stamp participant_name cleanly onto `backend/assets/techfest_certificate_template.pdf`."""
-    import pymupdf  # PyMuPDF
-
-    cfg = _load_template_config()
-    doc = pymupdf.open(str(TEMPLATE_PDF_PATH))
-    try:
-        page_idx = int(cfg.get("page_index", 0))
-        if page_idx < 0 or page_idx >= len(doc):
-            page_idx = 0
-        page = doc[page_idx]
-        rect = page.rect
-
-        font_name = "hebo" if cfg.get("bold", True) and cfg.get("font_name", "helv") == "helv" else str(cfg.get("font_name", "hebo"))
-        font_size = float(cfg.get("font_size", 32))
-        min_font = float(cfg.get("min_font_size", 16))
-        max_text_width = rect.width * float(cfg.get("max_width_ratio", 0.72))
-
-        text_width = pymupdf.get_text_length(participant_name, fontname=font_name, fontsize=font_size)
-        while text_width > max_text_width and font_size > min_font:
-            font_size -= 1.0
-            text_width = pymupdf.get_text_length(participant_name, fontname=font_name, fontsize=font_size)
-
-        center_x = rect.x0 + rect.width * float(cfg.get("name_x_ratio", 0.50))
-        x = max(rect.x0 + 24.0, center_x - text_width / 2.0)
-        y = rect.y0 + rect.height * float(cfg.get("name_y_ratio", 0.48))
-        color = _hex_to_rgb_float(str(cfg.get("color_hex", "#0A1F44")))
-
-        page.insert_text(
-            pymupdf.Point(x, y),
-            participant_name,
-            fontname=font_name,
-            fontsize=font_size,
-            color=color,
-        )
-        return doc.tobytes(deflate=True)
-    finally:
-        doc.close()
+class RosterBulkImportIn(BaseModel):
+    items: list[RosterItemIn] = Field(default_factory=list)
+    replace_existing: bool = False
 
 
-def _render_fallback_certificate_pdf(participant_name: str, cert_id: str) -> bytes:
-    """Fallback OLL × Techfest IIT Bombay certificate when custom template PDF is not yet uploaded."""
-    from reportlab.lib.colors import HexColor, black, white
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.pdfgen import canvas
-
-    buf = BytesIO()
-    width, height = landscape(A4)
-    c = canvas.Canvas(buf, pagesize=(width, height))
-
-    navy = HexColor("#0A1F44")
-    crimson = HexColor("#DC2626")
-    slate = HexColor("#475569")
-
-    c.setFillColor(white)
-    c.rect(0, 0, width, height, fill=1)
-
-    c.setStrokeColor(navy)
-    c.setLineWidth(8)
-    c.rect(28, 28, width - 56, height - 56, stroke=1, fill=0)
-    c.setStrokeColor(crimson)
-    c.setLineWidth(2)
-    c.rect(40, 40, width - 80, height - 80, stroke=1, fill=0)
-
-    c.setFillColor(crimson)
-    c.setFont("Helvetica-Bold", 13)
-    c.drawCentredString(width / 2, height - 92, "OLL × TECHFEST IIT BOMBAY ROBOTICS CHAMPIONSHIP")
-
-    c.setFillColor(navy)
-    c.setFont("Helvetica-Bold", 34)
-    c.drawCentredString(width / 2, height - 145, "CERTIFICATE OF PARTICIPATION")
-
-    c.setFillColor(slate)
-    c.setFont("Helvetica", 15)
-    c.drawCentredString(width / 2, height - 195, "This certificate is proudly presented to")
-
-    font_size = 38
-    while c.stringWidth(participant_name, "Helvetica-Bold", font_size) > (width - 140) and font_size > 20:
-        font_size -= 2
-
-    c.setFillColor(black)
-    c.setFont("Helvetica-Bold", font_size)
-    c.drawCentredString(width / 2, height - 258, participant_name)
-
-    c.setStrokeColor(crimson)
-    c.setLineWidth(1.5)
-    c.line(width / 2 - 190, height - 275, width / 2 + 190, height - 275)
-
-    c.setFillColor(slate)
-    c.setFont("Helvetica", 14)
-    c.drawCentredString(
-        width / 2,
-        height - 315,
-        "for participating in the OLL Robotics Championship at Techfest, IIT Bombay.",
-    )
-
-    c.setFont("Helvetica", 11)
-    c.drawString(64, 64, f"Issued: {datetime.now(timezone.utc).strftime('%d %B %Y')}")
-    c.drawRightString(width - 64, 64, f"Certificate ID: {cert_id[:8].upper()}")
-
-    c.showPage()
-    c.save()
-    buf.seek(0)
-    return buf.read()
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
-def generate_techfest_certificate_bytes(participant_name: str, cert_id: str) -> tuple[bytes, str]:
-    clean_name = re.sub(r"\s+", " ", (participant_name or "").strip())
-    if not clean_name:
-        raise ValueError("Participant name is required")
-    if TEMPLATE_PDF_PATH.exists():
-        return _render_from_template_pdf(clean_name), "template_pdf"
-    return _render_fallback_certificate_pdf(clean_name, cert_id), "generated_default"
+def _clean_text(value: str) -> str:
+    return " ".join((value or "").strip().split())
+
+
+def _normalize_key(value: str) -> str:
+    return _clean_text(value).lower()
+
+
+def _normalize_competition(raw: str) -> str:
+    norm = _normalize_key(raw)
+    if not norm:
+        return ""
+    if norm in COMPETITIONS:
+        return norm
+    for comp_key, cfg in COMPETITIONS.items():
+        if norm in cfg["aliases"] or any(alias in norm for alias in cfg["aliases"]):
+            return comp_key
+    return ""
+
+
+def _resolve_template_key(certificate_type: str, competition_key: str) -> str:
+    if certificate_type == "mentor":
+        return "mentor"
+    if certificate_type == "school":
+        return "school"
+    if certificate_type == "student" and competition_key in COMPETITIONS:
+        return f"student_{competition_key}"
+    raise ValueError(f"Unsupported certificate template mapping: {certificate_type} / {competition_key}")
 
 
 def _client_ip(request: Request) -> str:
-    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    if fwd:
-        return fwd
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    if forwarded:
+        return forwarded.split(",")[0].strip()
     return request.client.host if request.client else ""
+
+
+def _fit_font_size(text: str, font_name: str, start_size: float, min_size: float, max_width: float) -> float:
+    size = float(start_size)
+    while size > min_size and pdfmetrics.stringWidth(text, font_name, size) > max_width:
+        size -= 0.5
+    return size
+
+
+def _safe_filename(display_name: str, cert_type: str, comp_key: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", display_name).strip("_")[:48] or "Participant"
+    suffix = comp_key if cert_type == "student" and comp_key else cert_type
+    return f"IIT_Techfest_2026_{suffix}_{slug}.pdf"
+
+
+def render_certificate_pdf_bytes(
+    certificate_type: str,
+    participant_name: str,
+    school_name: str,
+    competition_key: str,
+) -> tuple[bytes, str]:
+    """Overlay participant/school details onto the corresponding 2026 PDF template."""
+    template_key = _resolve_template_key(certificate_type, competition_key)
+    spec = TEMPLATE_STAMP_SPECS[template_key]
+    template_path = ASSETS_DIR / spec["file"]
+    if not template_path.exists():
+        raise FileNotFoundError(f"Certificate PDF template missing: {spec['file']}")
+
+    writer = PdfWriter(clone_from=str(template_path))
+    base_page = writer.pages[0]
+    width = float(base_page.mediabox.width)
+    height = float(base_page.mediabox.height)
+
+    overlay_buf = BytesIO()
+    c = canvas.Canvas(overlay_buf, pagesize=(width, height))
+    values = {
+        "participant_name": _clean_text(participant_name),
+        "school_name": _clean_text(school_name),
+    }
+
+    for field_name, field_spec in spec["fields"].items():
+        text_val = values.get(field_name, "")
+        if not text_val:
+            continue
+        font_size = _fit_font_size(
+            text_val,
+            field_spec["font_name"],
+            field_spec["start_size"],
+            field_spec["min_size"],
+            field_spec["max_width"],
+        )
+        c.setFont(field_spec["font_name"], font_size)
+        c.setFillColor(HexColor(field_spec["color_hex"]))
+        c.drawCentredString(field_spec["center_x"], height - field_spec["top_baseline_y"], text_val)
+
+    c.save()
+    overlay_buf.seek(0)
+    overlay_page = PdfReader(overlay_buf).pages[0]
+    base_page.merge_page(overlay_page)
+
+    out_buf = BytesIO()
+    writer.write(out_buf)
+    return out_buf.getvalue(), template_key
+
+
+async def _get_cert_settings() -> dict:
+    doc = await db[SETTINGS_COLLECTION].find_one({"id": SETTINGS_DOC_ID}, {"_id": 0})
+    if not doc:
+        return {"id": SETTINGS_DOC_ID, "enforce_roster": False}
+    return {"id": SETTINGS_DOC_ID, "enforce_roster": bool(doc.get("enforce_roster", False))}
+
+
+async def _check_roster_entry(
+    certificate_type: str,
+    participant_name: str,
+    school_name: str,
+    competition_key: str,
+) -> Optional[dict]:
+    norm_name = _normalize_key(participant_name)
+    norm_school = _normalize_key(school_name)
+
+    if certificate_type == "student":
+        query = {
+            "certificate_type": "student",
+            "competition": competition_key,
+            "normalized_name": norm_name,
+        }
+    elif certificate_type == "mentor":
+        query = {
+            "certificate_type": "mentor",
+            "normalized_name": norm_name,
+        }
+    else:
+        query = {
+            "certificate_type": "school",
+            "normalized_school": norm_school,
+        }
+
+    return await db[ROSTER_COLLECTION].find_one(query, {"_id": 0})
+
+
+async def _insert_failure_record(
+    *,
+    certificate_type: str,
+    participant_name: str,
+    school_name: str,
+    competition_key: str,
+    failure_reason: str,
+    ip_address: str,
+    user_agent: str,
+    existing_record_id: Optional[str] = None,
+) -> str:
+    now = _now_iso()
+    comp_label = COMPETITIONS.get(competition_key, {}).get("label", competition_key)
+    if existing_record_id:
+        existing = await db[COLLECTION_NAME].find_one({"id": existing_record_id}, {"_id": 0})
+        if existing:
+            await db[COLLECTION_NAME].update_one(
+                {"id": existing_record_id},
+                {
+                    "$set": {
+                        "certificate_generated": bool(existing.get("certificate_generated", False)),
+                        "failed": True,
+                        "status": "failed",
+                        "failure_reason": failure_reason,
+                        "updated_at": now,
+                    }
+                },
+            )
+            return existing_record_id
+
+    record_id = str(uuid.uuid4())
+    display_name = school_name if certificate_type == "school" else participant_name
+    await db[COLLECTION_NAME].insert_one(
+        {
+            "id": record_id,
+            "certificate_id": f"OLL-TF-{record_id[:8].upper()}",
+            "certificate_type": certificate_type,
+            "participant_name": participant_name,
+            "school_name": school_name,
+            "competition": competition_key,
+            "competition_label": comp_label,
+            "display_name": display_name,
+            "normalized_name": _normalize_key(display_name),
+            "certificate_generated": False,
+            "downloaded": False,
+            "failed": True,
+            "status": "failed",
+            "failure_reason": failure_reason,
+            "ip_address": ip_address,
+            "user_agent": user_agent,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    return record_id
+
+
+def _validate_inputs(
+    certificate_type: str,
+    participant_name: str,
+    school_name: str,
+    raw_competition: str,
+) -> tuple[str, str, str, str]:
+    clean_name = _clean_text(participant_name)
+    clean_school = _clean_text(school_name)
+    comp_key = _normalize_competition(raw_competition) if certificate_type == "student" else ""
+
+    if certificate_type == "student":
+        if not comp_key:
+            raise ValueError("Please select a valid competition (Robo Sumo, Robo Race, or Robotic Innovation Challenge).")
+        if len(clean_name) < 2:
+            raise ValueError("Please enter the student's full name (at least 2 characters).")
+        if len(clean_school) < 2:
+            raise ValueError("Please enter the school name (at least 2 characters).")
+        return certificate_type, clean_name, clean_school, comp_key
+
+    if certificate_type == "mentor":
+        if len(clean_name) < 2:
+            raise ValueError("Please enter the mentor's full name (at least 2 characters).")
+        return certificate_type, clean_name, "", ""
+
+    if certificate_type == "school":
+        if len(clean_school) < 2:
+            raise ValueError("Please enter the school name (at least 2 characters).")
+        return certificate_type, "", clean_school, ""
+
+    raise ValueError("Invalid certificate type. Must be student, mentor, or school.")
+
+
+def _parse_roster_rows(filename: str, raw_bytes: bytes, default_type: str, default_comp: str) -> list[dict]:
+    """Parse CSV or XLSX rows into normalized roster records."""
+    rows: list[dict[str, str]] = []
+    lower_name = (filename or "").lower()
+
+    if lower_name.endswith(".csv"):
+        text = raw_bytes.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text))
+        for r in reader:
+            rows.append({str(k or "").strip().lower(): str(v or "").strip() for k, v in (r or {}).items()})
+    elif lower_name.endswith(".xlsx") or lower_name.endswith(".xlsm"):
+        wb = openpyxl.load_workbook(BytesIO(raw_bytes), read_only=True, data_only=True)
+        ws = wb.active
+        header_row: list[str] = []
+        for idx, row in enumerate(ws.iter_rows(values_only=True)):
+            if idx == 0:
+                header_row = [str(c or "").strip().lower() for c in row]
+                continue
+            if not any(row):
+                continue
+            item = {}
+            for col_i, val in enumerate(row):
+                key = header_row[col_i] if col_i < len(header_row) else f"col_{col_i}"
+                item[key] = "" if val is None else str(val).strip()
+            rows.append(item)
+        wb.close()
+    else:
+        raise ValueError("Please upload a .xlsx or .csv file.")
+
+    parsed: list[dict] = []
+    for row in rows:
+        raw_type = row.get("certificate_type") or row.get("type") or row.get("role") or default_type
+        cert_type = _normalize_key(raw_type)
+        if cert_type not in ("student", "mentor", "school"):
+            cert_type = default_type
+
+        name = _clean_text(
+            row.get("participant_name")
+            or row.get("student_name")
+            or row.get("mentor_name")
+            or row.get("name")
+            or row.get("full_name")
+            or ""
+        )
+        school = _clean_text(
+            row.get("school_name")
+            or row.get("school")
+            or row.get("institution")
+            or (name if cert_type == "school" else "")
+        )
+        raw_comp = row.get("competition") or row.get("competition_name") or row.get("category") or row.get("event") or default_comp
+        comp_key = _normalize_competition(raw_comp) if cert_type == "student" else ""
+
+        if cert_type == "student" and (not name or not comp_key):
+            continue
+        if cert_type == "mentor" and not name:
+            continue
+        if cert_type == "school" and not school:
+            continue
+
+        parsed.append(
+            {
+                "certificate_type": cert_type,
+                "participant_name": "" if cert_type == "school" else name,
+                "school_name": "" if cert_type == "mentor" else school,
+                "competition": comp_key,
+                "competition_label": COMPETITIONS.get(comp_key, {}).get("label", ""),
+                "normalized_name": _normalize_key("" if cert_type == "school" else name),
+                "normalized_school": _normalize_key("" if cert_type == "mentor" else school),
+            }
+        )
+    return parsed
 
 
 @router.get("/techfest/certifications/meta")
 async def get_certification_meta():
+    settings, total_roster, student_roster, mentor_roster, school_roster = await asyncio.gather(
+        _get_cert_settings(),
+        db[ROSTER_COLLECTION].count_documents({}),
+        db[ROSTER_COLLECTION].count_documents({"certificate_type": "student"}),
+        db[ROSTER_COLLECTION].count_documents({"certificate_type": "mentor"}),
+        db[ROSTER_COLLECTION].count_documents({"certificate_type": "school"}),
+    )
+    templates_ready = all((ASSETS_DIR / spec["file"]).exists() for spec in TEMPLATE_STAMP_SPECS.values())
     return {
-        "template_ready": TEMPLATE_PDF_PATH.exists(),
         "collection": COLLECTION_NAME,
+        "roster_collection": ROSTER_COLLECTION,
+        "templates_ready": templates_ready,
+        "enforce_roster": settings["enforce_roster"],
+        "roster_counts": {
+            "total": total_roster,
+            "student": student_roster,
+            "mentor": mentor_roster,
+            "school": school_roster,
+        },
+        "certificate_types": [
+            {"key": "student", "label": "Student"},
+            {"key": "mentor", "label": "Mentor"},
+            {"key": "school", "label": "School"},
+        ],
+        "competitions": [
+            {"key": cfg["key"], "label": cfg["label"]}
+            for cfg in COMPETITIONS.values()
+        ],
     }
 
 
 @router.post("/techfest/certifications/initiate")
 async def initiate_participant_certification(payload: CertInitiateIn, request: Request):
-    clean_name = re.sub(r"\s+", " ", (payload.participant_name or "").strip())
-    if len(clean_name) < 2:
-        now_iso = datetime.now(timezone.utc).isoformat()
-        await db[COLLECTION_NAME].insert_one({
-            "id": str(uuid.uuid4()),
-            "participant_name": clean_name,
-            "certificate_generated": False,
-            "status": "failed",
-            "failed": True,
-            "failure_reason": "Participant name must be at least 2 characters",
-            "template_used": "none",
-            "ip_address": _client_ip(request),
-            "user_agent": (request.headers.get("user-agent") or "")[:300],
-            "created_at": now_iso,
-            "updated_at": now_iso,
-            "generated_at": None,
-            "downloaded_at": None,
-        })
-        raise HTTPException(status_code=400, detail="Please enter your full name (at least 2 characters).")
+    ip_addr = _client_ip(request)
+    ua = (request.headers.get("user-agent") or "")[:300]
 
+    try:
+        cert_type, clean_name, clean_school, comp_key = _validate_inputs(
+            payload.certificate_type,
+            payload.participant_name,
+            payload.school_name,
+            payload.competition,
+        )
+    except ValueError as val_err:
+        reason = str(val_err)
+        await _insert_failure_record(
+            certificate_type=payload.certificate_type,
+            participant_name=_clean_text(payload.participant_name),
+            school_name=_clean_text(payload.school_name),
+            competition_key=_normalize_competition(payload.competition),
+            failure_reason=reason,
+            ip_address=ip_addr,
+            user_agent=ua,
+        )
+        raise HTTPException(status_code=400, detail=reason) from val_err
+
+    settings = await _get_cert_settings()
+    matched_roster = None
+    if settings["enforce_roster"]:
+        matched_roster = await _check_roster_entry(cert_type, clean_name, clean_school, comp_key)
+        if not matched_roster:
+            reason = "Name not found in the registered IIT Techfest certificate list for this category."
+            await _insert_failure_record(
+                certificate_type=cert_type,
+                participant_name=clean_name,
+                school_name=clean_school,
+                competition_key=comp_key,
+                failure_reason=reason,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            raise HTTPException(status_code=403, detail=reason)
+
+    now = _now_iso()
     record_id = str(uuid.uuid4())
-    now_iso = datetime.now(timezone.utc).isoformat()
+    certificate_id = f"OLL-TF-{record_id[:8].upper()}"
+    display_name = clean_school if cert_type == "school" else clean_name
+    comp_label = COMPETITIONS.get(comp_key, {}).get("label", "")
+
     doc = {
         "id": record_id,
+        "certificate_id": certificate_id,
+        "certificate_type": cert_type,
         "participant_name": clean_name,
+        "school_name": clean_school,
+        "competition": comp_key,
+        "competition_label": comp_label,
+        "display_name": display_name,
+        "normalized_name": _normalize_key(display_name),
+        "normalized_school": _normalize_key(clean_school),
+        "roster_verified": bool(matched_roster),
+        "enforce_roster_active": settings["enforce_roster"],
         "certificate_generated": False,
-        "status": "initiated",
+        "downloaded": False,
         "failed": False,
-        "failure_reason": "",
-        "template_used": "template_pdf" if TEMPLATE_PDF_PATH.exists() else "generated_default",
-        "ip_address": _client_ip(request),
-        "user_agent": (request.headers.get("user-agent") or "")[:300],
-        "created_at": now_iso,
-        "updated_at": now_iso,
-        "generated_at": None,
-        "downloaded_at": None,
+        "status": "initiated",
+        "failure_reason": None,
+        "ip_address": ip_addr,
+        "user_agent": ua,
+        "created_at": now,
+        "updated_at": now,
     }
     await db[COLLECTION_NAME].insert_one(doc)
-    return {"ok": True, "id": record_id, "participant_name": clean_name}
+    return {
+        "id": record_id,
+        "certificate_id": certificate_id,
+        "certificate_type": cert_type,
+        "participant_name": clean_name,
+        "school_name": clean_school,
+        "competition": comp_key,
+        "competition_label": comp_label,
+        "display_name": display_name,
+        "filename": _safe_filename(display_name, cert_type, comp_key),
+    }
 
 
 @router.post("/techfest/certifications/{record_id}/generate")
 async def generate_participant_certification(record_id: str):
     doc = await db[COLLECTION_NAME].find_one({"id": record_id}, {"_id": 0})
     if not doc:
-        raise HTTPException(status_code=404, detail="Certification request not found")
+        raise HTTPException(status_code=404, detail="Certification request record not found.")
 
-    participant_name = (doc.get("participant_name") or "").strip()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    cert_type = doc.get("certificate_type") or "student"
+    participant_name = doc.get("participant_name") or ""
+    school_name = doc.get("school_name") or ""
+    competition_key = doc.get("competition") or ""
+    display_name = doc.get("display_name") or school_name or participant_name
+
+    settings = await _get_cert_settings()
+    if settings["enforce_roster"]:
+        matched = await _check_roster_entry(cert_type, participant_name, school_name, competition_key)
+        if not matched:
+            reason = "Name not found in the registered IIT Techfest certificate list for this category."
+            await db[COLLECTION_NAME].update_one(
+                {"id": record_id},
+                {
+                    "$set": {
+                        "certificate_generated": False,
+                        "failed": True,
+                        "status": "failed",
+                        "failure_reason": reason,
+                        "updated_at": _now_iso(),
+                    }
+                },
+            )
+            raise HTTPException(status_code=403, detail=reason)
+
     try:
-        pdf_bytes, template_used = await asyncio.to_thread(
-            generate_techfest_certificate_bytes,
+        pdf_bytes, template_key = await asyncio.to_thread(
+            render_certificate_pdf_bytes,
+            cert_type,
             participant_name,
-            record_id,
+            school_name,
+            competition_key,
         )
-        if not pdf_bytes or len(pdf_bytes) < 100:
-            raise ValueError("Generated PDF output was empty")
     except Exception as exc:
-        logger.exception("Certificate generation failed for %s (%s): %s", record_id, participant_name, exc)
+        logger.exception("Techfest certificate generation failed for %s", record_id)
         await db[COLLECTION_NAME].update_one(
             {"id": record_id},
             {
                 "$set": {
                     "certificate_generated": False,
-                    "status": "failed",
                     "failed": True,
-                    "failure_reason": str(exc)[:500],
-                    "updated_at": now_iso,
+                    "status": "failed",
+                    "failure_reason": f"PDF generation error: {str(exc)[:300]}",
+                    "updated_at": _now_iso(),
                 }
             },
         )
-        raise HTTPException(status_code=500, detail=f"Failed to generate certificate: {exc}")
+        raise HTTPException(status_code=500, detail="Could not generate certificate PDF.") from exc
 
+    now = _now_iso()
     await db[COLLECTION_NAME].update_one(
         {"id": record_id},
         {
             "$set": {
                 "certificate_generated": True,
-                "status": "generated",
                 "failed": False,
-                "failure_reason": "",
-                "template_used": template_used,
-                "generated_at": now_iso,
-                "updated_at": now_iso,
+                "status": "generated",
+                "template_mode": template_key,
+                "pdf_size_bytes": len(pdf_bytes),
+                "generated_at": now,
+                "updated_at": now,
             }
         },
     )
 
-    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", participant_name).strip("_") or "Participant"
-    filename = f"OLL_Techfest_Certificate_{safe_name}.pdf"
+    filename = _safe_filename(display_name, cert_type, competition_key)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Certificate-Id": record_id,
             "Cache-Control": "no-store",
+            "X-Certificate-Id": doc.get("certificate_id", ""),
         },
     )
 
@@ -316,72 +724,267 @@ async def generate_participant_certification(record_id: str):
 async def update_participant_certification_status(record_id: str, payload: CertStatusIn):
     doc = await db[COLLECTION_NAME].find_one({"id": record_id}, {"_id": 0})
     if not doc:
-        raise HTTPException(status_code=404, detail="Certification request not found")
+        raise HTTPException(status_code=404, detail="Certification request record not found.")
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    if payload.status == "downloaded":
-        updates = {
-            "certificate_generated": True,
-            "status": "downloaded",
-            "failed": False,
-            "failure_reason": "",
-            "downloaded_at": now_iso,
-            "updated_at": now_iso,
-        }
+    now = _now_iso()
+    status_val = (payload.status or "").strip().lower()
+    if status_val not in ("downloaded", "failed"):
+        raise HTTPException(status_code=400, detail="status must be 'downloaded' or 'failed'")
+
+    updates: dict[str, Any] = {"status": status_val, "updated_at": now}
+    if status_val == "downloaded":
+        updates["certificate_generated"] = True
+        updates["downloaded"] = True
+        updates["failed"] = False
+        updates["downloaded_at"] = now
     else:
-        updates = {
-            "certificate_generated": False,
-            "status": "failed",
-            "failed": True,
-            "failure_reason": (payload.failure_reason or "Download failed").strip()[:500],
-            "updated_at": now_iso,
-        }
+        updates["certificate_generated"] = bool(doc.get("certificate_generated", False))
+        updates["failed"] = True
+        updates["failure_reason"] = (payload.failure_reason or "Download failed in browser").strip()[:500]
 
     await db[COLLECTION_NAME].update_one({"id": record_id}, {"$set": updates})
-    return {"ok": True, "id": record_id, **updates}
+    return {"ok": True, "id": record_id, "status": status_val}
 
 
 @router.post("/techfest/certifications/log-failure")
 async def log_certification_failure(payload: CertLogFailureIn, request: Request):
-    now_iso = datetime.now(timezone.utc).isoformat()
-    record_id = str(uuid.uuid4())
-    clean_name = re.sub(r"\s+", " ", (payload.participant_name or "").strip())
-    await db[COLLECTION_NAME].insert_one({
-        "id": record_id,
-        "participant_name": clean_name,
-        "certificate_generated": False,
-        "status": "failed",
-        "failed": True,
-        "failure_reason": (payload.failure_reason or "Unknown client error").strip()[:500],
-        "template_used": "template_pdf" if TEMPLATE_PDF_PATH.exists() else "generated_default",
-        "ip_address": _client_ip(request),
-        "user_agent": (request.headers.get("user-agent") or "")[:300],
-        "created_at": now_iso,
-        "updated_at": now_iso,
-        "generated_at": None,
-        "downloaded_at": None,
-    })
+    cert_type = _normalize_key(payload.certificate_type)
+    if cert_type not in ("student", "mentor", "school"):
+        cert_type = "student"
+
+    record_id = await _insert_failure_record(
+        certificate_type=cert_type,
+        participant_name=_clean_text(payload.participant_name),
+        school_name=_clean_text(payload.school_name),
+        competition_key=_normalize_competition(payload.competition),
+        failure_reason=(payload.failure_reason or "Unknown generation failure").strip()[:500],
+        ip_address=_client_ip(request),
+        user_agent=(request.headers.get("user-agent") or "")[:300],
+        existing_record_id=payload.record_id,
+    )
     return {"ok": True, "id": record_id}
 
 
 @router.get("/admin/techfest/certifications")
 async def list_participant_certifications(
     limit: int = 200,
-    user: dict = Depends(get_current_user),
+    certificate_type: Optional[str] = None,
+    status: Optional[str] = None,
+    user: dict = Depends(require_admin_user),
 ):
-    role = (user.get("role") or "").lower()
-    if role not in ("admin", "super_admin"):
-        raise HTTPException(status_code=403, detail="Admin access required")
-    safe_limit = max(1, min(int(limit), 1000))
-    items, total, generated_count, failed_count = await asyncio.gather(
-        db[COLLECTION_NAME].find({}, {"_id": 0}).sort("created_at", -1).limit(safe_limit).to_list(safe_limit),
+    safe_limit = min(max(limit, 1), 1000)
+    query: dict[str, Any] = {}
+    if certificate_type and certificate_type in ("student", "mentor", "school"):
+        query["certificate_type"] = certificate_type
+    if status:
+        query["status"] = status
+
+    items, total, generated_count, failed_count, settings, roster_total = await asyncio.gather(
+        db[COLLECTION_NAME].find(query, {"_id": 0}).sort("created_at", -1).limit(safe_limit).to_list(safe_limit),
         db[COLLECTION_NAME].count_documents({}),
         db[COLLECTION_NAME].count_documents({"certificate_generated": True}),
         db[COLLECTION_NAME].count_documents({"failed": True}),
+        _get_cert_settings(),
+        db[ROSTER_COLLECTION].count_documents({}),
     )
     return {
         "items": items,
         "total": total,
         "generated_count": generated_count,
         "failed_count": failed_count,
+        "enforce_roster": settings["enforce_roster"],
+        "roster_total": roster_total,
     }
+
+
+@router.patch("/admin/techfest/certifications/settings")
+async def update_certification_settings(
+    payload: CertSettingsUpdateIn,
+    user: dict = Depends(require_admin_user),
+):
+    now = _now_iso()
+    await db[SETTINGS_COLLECTION].update_one(
+        {"id": SETTINGS_DOC_ID},
+        {
+            "$set": {
+                "id": SETTINGS_DOC_ID,
+                "enforce_roster": bool(payload.enforce_roster),
+                "updated_by": user.get("email") or user.get("id") or "admin",
+                "updated_at": now,
+            }
+        },
+        upsert=True,
+    )
+    return {"ok": True, "enforce_roster": bool(payload.enforce_roster)}
+
+
+@router.get("/admin/techfest/certifications/roster")
+async def list_certification_roster(
+    certificate_type: Optional[str] = None,
+    competition: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = 500,
+    user: dict = Depends(require_admin_user),
+):
+    safe_limit = min(max(limit, 1), 2000)
+    query: dict[str, Any] = {}
+    if certificate_type in ("student", "mentor", "school"):
+        query["certificate_type"] = certificate_type
+    if competition:
+        comp_key = _normalize_competition(competition)
+        if comp_key:
+            query["competition"] = comp_key
+    if search and search.strip():
+        escaped = re.escape(search.strip())
+        query["$or"] = [
+            {"participant_name": {"$regex": escaped, "$options": "i"}},
+            {"school_name": {"$regex": escaped, "$options": "i"}},
+        ]
+
+    items, total = await asyncio.gather(
+        db[ROSTER_COLLECTION].find(query, {"_id": 0}).sort("created_at", -1).limit(safe_limit).to_list(safe_limit),
+        db[ROSTER_COLLECTION].count_documents(query),
+    )
+    return {"items": items, "total": total}
+
+
+async def _upsert_roster_entries(entries: list[dict], actor: str) -> dict:
+    now = _now_iso()
+    inserted = 0
+    updated = 0
+    for entry in entries:
+        cert_type = entry["certificate_type"]
+        if cert_type == "student":
+            filter_q = {
+                "certificate_type": "student",
+                "competition": entry["competition"],
+                "normalized_name": entry["normalized_name"],
+            }
+        elif cert_type == "mentor":
+            filter_q = {
+                "certificate_type": "mentor",
+                "normalized_name": entry["normalized_name"],
+            }
+        else:
+            filter_q = {
+                "certificate_type": "school",
+                "normalized_school": entry["normalized_school"],
+            }
+
+        existing = await db[ROSTER_COLLECTION].find_one(filter_q, {"_id": 0, "id": 1})
+        if existing:
+            await db[ROSTER_COLLECTION].update_one(
+                {"id": existing["id"]},
+                {
+                    "$set": {
+                        **entry,
+                        "updated_by": actor,
+                        "updated_at": now,
+                    }
+                },
+            )
+            updated += 1
+        else:
+            await db[ROSTER_COLLECTION].insert_one(
+                {
+                    "id": str(uuid.uuid4()),
+                    **entry,
+                    "created_by": actor,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+            inserted += 1
+    return {"inserted": inserted, "updated": updated, "processed": len(entries)}
+
+
+@router.post("/admin/techfest/certifications/roster/import")
+async def import_certification_roster_file(
+    file: UploadFile = File(...),
+    default_certificate_type: CertificateType = Form("student"),
+    default_competition: str = Form(""),
+    replace_scope: bool = Form(False),
+    user: dict = Depends(require_admin_user),
+):
+    raw_bytes = await file.read()
+    norm_default_comp = _normalize_competition(default_competition)
+    try:
+        entries = await asyncio.to_thread(
+            _parse_roster_rows,
+            file.filename or "",
+            raw_bytes,
+            default_certificate_type,
+            norm_default_comp,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+
+    if not entries:
+        raise HTTPException(status_code=400, detail="No valid participant/mentor/school rows found in uploaded sheet.")
+
+    if replace_scope:
+        del_query: dict[str, Any] = {"certificate_type": default_certificate_type}
+        if default_certificate_type == "student" and norm_default_comp:
+            del_query["competition"] = norm_default_comp
+        await db[ROSTER_COLLECTION].delete_many(del_query)
+
+    actor = user.get("email") or user.get("id") or "admin"
+    stats = await _upsert_roster_entries(entries, actor)
+    return {"ok": True, **stats}
+
+
+@router.post("/admin/techfest/certifications/roster/bulk")
+async def bulk_upsert_certification_roster(
+    payload: RosterBulkImportIn,
+    user: dict = Depends(require_admin_user),
+):
+    entries: list[dict] = []
+    for item in payload.items:
+        comp_key = _normalize_competition(item.competition) if item.certificate_type == "student" else ""
+        name = _clean_text(item.participant_name)
+        school = _clean_text(item.school_name)
+        if item.certificate_type == "student" and (not name or not comp_key):
+            continue
+        if item.certificate_type == "mentor" and not name:
+            continue
+        if item.certificate_type == "school" and not school:
+            continue
+        entries.append(
+            {
+                "certificate_type": item.certificate_type,
+                "participant_name": "" if item.certificate_type == "school" else name,
+                "school_name": "" if item.certificate_type == "mentor" else school,
+                "competition": comp_key,
+                "competition_label": COMPETITIONS.get(comp_key, {}).get("label", ""),
+                "normalized_name": _normalize_key("" if item.certificate_type == "school" else name),
+                "normalized_school": _normalize_key("" if item.certificate_type == "mentor" else school),
+            }
+        )
+
+    if not entries:
+        raise HTTPException(status_code=400, detail="No valid roster items provided.")
+
+    if payload.replace_existing:
+        await db[ROSTER_COLLECTION].delete_many({})
+
+    actor = user.get("email") or user.get("id") or "admin"
+    stats = await _upsert_roster_entries(entries, actor)
+    return {"ok": True, **stats}
+
+
+@router.delete("/admin/techfest/certifications/roster")
+async def clear_certification_roster(
+    certificate_type: Optional[str] = None,
+    competition: Optional[str] = None,
+    user: dict = Depends(require_admin_user),
+):
+    query: dict[str, Any] = {}
+    if certificate_type in ("student", "mentor", "school"):
+        query["certificate_type"] = certificate_type
+    if competition:
+        comp_key = _normalize_competition(competition)
+        if comp_key:
+            query["competition"] = comp_key
+
+    res = await db[ROSTER_COLLECTION].delete_many(query)
+    return {"ok": True, "deleted": res.deleted_count}

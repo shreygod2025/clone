@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Award, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, AlertCircle, Sparkles } from 'lucide-react';
+import {
+  Award,
+  Building2,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  GraduationCap,
+  Loader2,
+  RefreshCw,
+  AlertCircle,
+  Sparkles,
+  Trophy,
+  UserCheck,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
 import { Input } from '../../components/ui/input';
@@ -8,34 +21,112 @@ import { Button } from '../../components/ui/button';
 import Footer from '../../components/Footer';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-const OLL_LOGO = 'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
-const TECHFEST_LOGO = '/techfest/techfest-iitb-logo.webp';
+
+const CERTIFICATE_TYPES = [
+  {
+    key: 'student',
+    label: 'Student',
+    subtitle: 'Participation in Robo Sumo, Robo Race or Robotic Innovation Challenge',
+    icon: GraduationCap,
+  },
+  {
+    key: 'mentor',
+    label: 'Mentor',
+    subtitle: 'Certificate of Appreciation for guiding young innovators',
+    icon: UserCheck,
+  },
+  {
+    key: 'school',
+    label: 'School',
+    subtitle: 'Certificate of Participation for supporting school teams',
+    icon: Building2,
+  },
+];
+
+const DEFAULT_COMPETITIONS = [
+  { key: 'robo_sumo', label: 'Robo Sumo' },
+  { key: 'robo_race', label: 'Robo Race' },
+  { key: 'robo_innovation', label: 'Robotic Innovation Challenge' },
+];
+
+async function extractErrorMessage(err) {
+  const data = err?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const text = await data.text();
+      const parsed = JSON.parse(text);
+      if (parsed?.detail) return parsed.detail;
+    } catch {
+      // Fall back to default message
+    }
+  }
+  return data?.detail || err?.message || 'Failed to generate certificate. Please try again.';
+}
 
 export default function ParticipantCertificationPage() {
-  const [name, setName] = useState('');
+  const [certType, setCertType] = useState('student');
+  const [competition, setCompetition] = useState('');
+  const [participantName, setParticipantName] = useState('');
+  const [schoolName, setSchoolName] = useState('');
+  const [competitions, setCompetitions] = useState(DEFAULT_COMPETITIONS);
+  const [enforceRoster, setEnforceRoster] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [certResult, setCertResult] = useState(null); // { id, name, blobUrl, filename }
-  const blobUrlRef = useRef(null);
+  const [completedRecord, setCompletedRecord] = useState(null);
+  const [pdfObjectUrl, setPdfObjectUrl] = useState('');
+
+  const studentNameRef = useRef(null);
+  const schoolNameRef = useRef(null);
+  const mentorNameRef = useRef(null);
 
   useEffect(() => {
+    let active = true;
+    fetchClient
+      .get(`${API}/techfest/certifications/meta`)
+      .then((res) => {
+        if (!active || !res?.data) return;
+        if (Array.isArray(res.data.competitions) && res.data.competitions.length > 0) {
+          setCompetitions(res.data.competitions);
+        }
+        setEnforceRoster(Boolean(res.data.enforce_roster));
+      })
+      .catch(() => {
+        // Non-fatal; fallback defaults remain usable
+      });
     return () => {
-      if (blobUrlRef.current) {
-        URL.revokeObjectURL(blobUrlRef.current);
-      }
+      active = false;
     };
   }, []);
 
-  const triggerDownload = (url, filename) => {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  useEffect(() => {
+    return () => {
+      if (pdfObjectUrl) {
+        window.URL.revokeObjectURL(pdfObjectUrl);
+      }
+    };
+  }, [pdfObjectUrl]);
+
+  const handleSelectType = (nextType) => {
+    setCertType(nextType);
+    setErrorMsg('');
+    setCompletedRecord(null);
+    if (pdfObjectUrl) {
+      window.URL.revokeObjectURL(pdfObjectUrl);
+      setPdfObjectUrl('');
+    }
   };
 
-  const logFailureBestEffort = async (participantName, reason, recordId = null) => {
+  const triggerBlobDownload = (url, filename) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const reportFailure = async (recordId, reason) => {
     try {
       if (recordId) {
         await fetchClient.post(`${API}/techfest/certifications/${recordId}/status`, {
@@ -44,240 +135,433 @@ export default function ParticipantCertificationPage() {
         });
       } else {
         await fetchClient.post(`${API}/techfest/certifications/log-failure`, {
-          participant_name: participantName,
+          certificate_type: certType,
+          participant_name: participantName.trim(),
+          school_name: schoolName.trim(),
+          competition: certType === 'student' ? competition : '',
           failure_reason: reason,
         });
       }
     } catch {
-      // ignore logging error
+      // Never mask the primary UI error if failure logging fails
     }
+  };
+
+  const validateClientForm = () => {
+    const trimmedName = participantName.trim();
+    const trimmedSchool = schoolName.trim();
+
+    if (certType === 'student') {
+      if (!competition) {
+        return { message: 'Please select your assigned competition.', focusRef: null };
+      }
+      if (trimmedName.length < 2) {
+        return { message: 'Please enter the student full name (at least 2 characters).', focusRef: studentNameRef };
+      }
+      if (trimmedSchool.length < 2) {
+        return { message: 'Please enter your school name (at least 2 characters).', focusRef: schoolNameRef };
+      }
+      return null;
+    }
+
+    if (certType === 'mentor') {
+      if (trimmedName.length < 2) {
+        return { message: 'Please enter the mentor full name (at least 2 characters).', focusRef: mentorNameRef };
+      }
+      return null;
+    }
+
+    if (certType === 'school') {
+      if (trimmedSchool.length < 2) {
+        return { message: 'Please enter the school name (at least 2 characters).', focusRef: schoolNameRef };
+      }
+      return null;
+    }
+
+    return { message: 'Please select a valid certificate category.', focusRef: null };
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const trimmed = name.replace(/\s+/g, ' ').trim();
-    if (trimmed.length < 2) {
-      const msg = 'Please enter your full name (at least 2 characters).';
-      setErrorMsg(msg);
-      toast.error(msg);
-      await logFailureBestEffort(trimmed, msg);
+    if (submitting) return;
+
+    const validation = validateClientForm();
+    if (validation) {
+      setErrorMsg(validation.message);
+      await reportFailure(null, validation.message);
+      validation.focusRef?.current?.focus();
       return;
     }
 
     setSubmitting(true);
     setErrorMsg('');
-    if (blobUrlRef.current) {
-      URL.revokeObjectURL(blobUrlRef.current);
-      blobUrlRef.current = null;
+    setCompletedRecord(null);
+    if (pdfObjectUrl) {
+      window.URL.revokeObjectURL(pdfObjectUrl);
+      setPdfObjectUrl('');
     }
-    setCertResult(null);
 
-    let recordId = null;
+    let createdRecordId = null;
     try {
-      // 1. Store participant name in IIT_Techfest_Certification immediately on submit / Enter
-      const initRes = await fetchClient.post(`${API}/techfest/certifications/initiate`, {
-        participant_name: trimmed,
-      });
-      recordId = initRes?.data?.id;
-      if (!recordId) {
-        throw new Error('Failed to create certification record.');
-      }
+      const payload = {
+        certificate_type: certType,
+        participant_name: certType === 'school' ? '' : participantName.trim(),
+        school_name: certType === 'mentor' ? '' : schoolName.trim(),
+        competition: certType === 'student' ? competition : '',
+      };
 
-      // 2. Generate certificate PDF (server marks certificate_generated = true upon creation)
+      const initRes = await fetchClient.post(`${API}/techfest/certifications/initiate`, payload);
+      const record = initRes?.data;
+      if (!record?.id) {
+        throw new Error('Could not initiate certificate generation.');
+      }
+      createdRecordId = record.id;
+
       const pdfRes = await fetchClient.post(
-        `${API}/techfest/certifications/${recordId}/generate`,
+        `${API}/techfest/certifications/${record.id}/generate`,
         {},
-        { responseType: 'blob', timeout: 60000 }
+        { responseType: 'blob' }
       );
 
-      const blob = pdfRes?.data instanceof Blob
-        ? pdfRes.data
-        : new Blob([pdfRes?.data], { type: 'application/pdf' });
-
-      if (!blob || blob.size < 100) {
-        throw new Error('Received empty certificate PDF.');
+      const blob = new Blob([pdfRes.data], { type: 'application/pdf' });
+      if (!blob || blob.size < 500) {
+        throw new Error('Generated PDF was empty.');
       }
 
-      const safeFile = trimmed.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Participant';
-      const filename = `OLL_Techfest_Certificate_${safeFile}.pdf`;
-      const objectUrl = URL.createObjectURL(blob);
-      blobUrlRef.current = objectUrl;
+      const url = window.URL.createObjectURL(blob);
+      const filename = record.filename || 'IIT_Techfest_2026_Certificate.pdf';
+      setPdfObjectUrl(url);
+      triggerBlobDownload(url, filename);
 
-      triggerDownload(objectUrl, filename);
-
-      // 3. Confirm downloaded status in IIT_Techfest_Certification
-      await fetchClient.post(`${API}/techfest/certifications/${recordId}/status`, {
+      await fetchClient.post(`${API}/techfest/certifications/${record.id}/status`, {
         status: 'downloaded',
-      }).catch(() => {});
+      });
 
-      setCertResult({ id: recordId, name: trimmed, blobUrl: objectUrl, filename });
-      toast.success('Certificate generated and downloaded!');
+      setCompletedRecord({
+        ...record,
+        filename,
+      });
+      toast.success('Your certificate has been generated and downloaded!');
     } catch (err) {
-      const reason = err?.response?.data?.detail || err?.message || 'Certificate generation failed.';
-      setErrorMsg(reason);
-      toast.error(reason);
-      await logFailureBestEffort(trimmed, reason, recordId);
+      const message = await extractErrorMessage(err);
+      setErrorMsg(message);
+      if (createdRecordId) {
+        await reportFailure(createdRecordId, message);
+      } else {
+        // Initiate already logs 400/403 server-side; only log network errors here
+        if (!err?.response) {
+          await reportFailure(null, message);
+        }
+      }
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleReset = () => {
-    if (blobUrlRef.current) {
-      URL.revokeObjectURL(blobUrlRef.current);
-      blobUrlRef.current = null;
-    }
-    setCertResult(null);
+    setParticipantName('');
+    setSchoolName('');
+    setCompetition('');
     setErrorMsg('');
-    setName('');
+    setCompletedRecord(null);
+    if (pdfObjectUrl) {
+      window.URL.revokeObjectURL(pdfObjectUrl);
+      setPdfObjectUrl('');
+    }
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-gradient-to-br from-[#071633] via-[#0A1F44] to-[#112A5C] text-white">
-      {/* Header */}
-      <header className="border-b border-white/10 bg-[#071633]/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link to="/" aria-label="OLL Home" className="flex items-center">
-              <img src={OLL_LOGO} alt="OLL" className="h-8 w-auto object-contain bg-white rounded-md px-2 py-1" />
-            </Link>
-            <span className="text-white/30">|</span>
-            <Link to="/techfest" className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-white/90 hover:text-white">
-              <img src={TECHFEST_LOGO} alt="Techfest IIT Bombay" className="h-7 w-auto object-contain" />
-              <span className="hidden sm:inline">Techfest IIT Bombay</span>
-            </Link>
-          </div>
-          <Link
-            to="/techfest"
-            className="text-xs font-semibold px-3 py-1.5 rounded-full border border-white/20 text-white/90 hover:bg-white/10 transition"
-          >
-            Back to Techfest
+    <div className="min-h-screen flex flex-col bg-[#060913] text-white selection:bg-blue-500/30">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#060913]/90 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <Link to="/" className="flex items-center gap-3 group">
+            <img src="/logo.png" alt="OLL Logo" className="h-9 w-auto object-contain" />
+            <div className="hidden sm:block">
+              <p className="text-xs uppercase tracking-[0.2em] text-blue-300 font-semibold">OLL × Techfest IIT Bombay</p>
+              <p className="text-sm font-bold text-white group-hover:text-blue-200 transition-colors">
+                National Robotics Championship 2026
+              </p>
+            </div>
           </Link>
+          <div className="flex items-center gap-2 text-xs text-slate-300 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>{enforceRoster ? 'Verified Participant Portal' : 'Official Certificate Portal'}</span>
+          </div>
         </div>
       </header>
 
-      {/* Main Card */}
-      <main className="flex-1 flex items-center justify-center px-4 py-12 sm:py-16">
-        <div className="w-full max-w-xl">
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-red-500/15 border border-red-400/30 text-red-200 text-xs font-semibold uppercase tracking-wider mb-4">
-              <Sparkles className="w-3.5 h-3.5 text-[#FCA5A5]" />
-              OLL Robotics Championship · IIT Bombay
+      {/* Main Content */}
+      <main className="flex-1 relative overflow-hidden flex items-center justify-center px-4 py-10 sm:py-14">
+        <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[760px] h-[380px] rounded-full bg-gradient-to-r from-red-600/20 via-blue-600/20 to-indigo-600/20 blur-3xl" />
+
+        <div className="relative w-full max-w-2xl">
+          <div className="rounded-3xl border border-white/15 bg-gradient-to-b from-slate-900/95 to-slate-950/95 shadow-2xl shadow-blue-950/40 p-6 sm:p-10">
+            {/* Header */}
+            <div className="text-center mb-7">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-200 text-xs font-semibold tracking-wider uppercase mb-4">
+                <Award className="w-4 h-4 text-amber-400" />
+                Techfest IIT Bombay · Dec 2026
+              </div>
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+                Download Your Certificate
+              </h1>
+              <p className="mt-2.5 text-sm sm:text-base text-slate-300 max-w-lg mx-auto">
+                Choose your category below, fill in the exact details to appear on the certificate, and press{' '}
+                <span className="text-white font-semibold">Enter</span> to download your PDF.
+              </p>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight" style={{ fontFamily: 'Manrope, sans-serif' }}>
-              Participant Certification
-            </h1>
-            <p className="mt-2 text-sm sm:text-base text-slate-300">
-              Enter your full name below and press <span className="font-semibold text-white">Enter</span> to generate and download your official certificate PDF.
-            </p>
-          </div>
 
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-white/20 p-6 sm:p-8">
-            {!certResult ? (
-              <form onSubmit={handleSubmit} className="space-y-5" data-testid="participant-certification-form">
-                <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-                  <div className="w-11 h-11 rounded-xl bg-[#0A1F44]/10 flex items-center justify-center text-[#0A1F44]">
-                    <Award className="w-6 h-6" />
-                  </div>
+            {/* Category Selector Tabs: Student / Mentor / School */}
+            <div className="grid grid-cols-3 gap-2.5 mb-7" role="tablist" aria-label="Certificate Category">
+              {CERTIFICATE_TYPES.map((item) => {
+                const Icon = item.icon;
+                const active = certType === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleSelectType(item.key)}
+                    className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3.5 text-center transition-all ${
+                      active
+                        ? 'border-blue-400 bg-gradient-to-b from-blue-600/30 to-indigo-600/20 text-white shadow-lg shadow-blue-900/30'
+                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07] hover:text-white'
+                    }`}
+                  >
+                    <Icon className={`w-5 h-5 ${active ? 'text-blue-300' : 'text-slate-400'}`} />
+                    <span className="text-sm font-bold">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-5">
+              {certType === 'student' && (
+                <>
+                  {/* Input 1: Competition */}
                   <div>
-                    <h2 className="font-bold text-[#0A1F44] text-lg">Download Your Certificate</h2>
-                    <p className="text-xs text-slate-500">Printed exactly as entered below</p>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                      1. Assigned Competition <span className="text-red-400">*</span>
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {competitions.map((comp) => {
+                        const selected = competition === comp.key;
+                        return (
+                          <button
+                            key={comp.key}
+                            type="button"
+                            onClick={() => {
+                              setCompetition(comp.key);
+                              if (errorMsg) setErrorMsg('');
+                            }}
+                            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs sm:text-sm font-semibold transition-all text-center ${
+                              selected
+                                ? 'border-red-400 bg-gradient-to-r from-red-600/30 to-blue-600/30 text-white shadow-md'
+                                : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            <Trophy className={`w-4 h-4 shrink-0 ${selected ? 'text-amber-300' : 'text-slate-400'}`} />
+                            <span>{comp.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
+                  {/* Input 2: Student Personal Name */}
+                  <div>
+                    <label
+                      htmlFor="student-name-input"
+                      className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                    >
+                      2. Student Full Name <span className="text-red-400">*</span>
+                    </label>
+                    <Input
+                      id="student-name-input"
+                      ref={studentNameRef}
+                      type="text"
+                      value={participantName}
+                      onChange={(e) => {
+                        setParticipantName(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder="e.g. Aarav Sharma"
+                      maxLength={140}
+                      autoComplete="name"
+                      disabled={submitting}
+                      className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    />
+                  </div>
+
+                  {/* Input 3: School Name */}
+                  <div>
+                    <label
+                      htmlFor="student-school-input"
+                      className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                    >
+                      3. School Name <span className="text-red-400">*</span>
+                    </label>
+                    <Input
+                      id="student-school-input"
+                      ref={schoolNameRef}
+                      type="text"
+                      value={schoolName}
+                      onChange={(e) => {
+                        setSchoolName(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder="e.g. Delhi Public School, R.K. Puram"
+                      maxLength={180}
+                      disabled={submitting}
+                      className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    />
+                  </div>
+                </>
+              )}
+
+              {certType === 'mentor' && (
                 <div>
-                  <label htmlFor="participant-name-input" className="block text-sm font-semibold text-slate-700 mb-2">
-                    Participant Full Name
+                  <label
+                    htmlFor="mentor-name-input"
+                    className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
+                  >
+                    Mentor Full Name <span className="text-red-400">*</span>
                   </label>
                   <Input
-                    id="participant-name-input"
+                    id="mentor-name-input"
+                    ref={mentorNameRef}
                     type="text"
-                    value={name}
+                    value={participantName}
                     onChange={(e) => {
-                      setName(e.target.value);
+                      setParticipantName(e.target.value);
                       if (errorMsg) setErrorMsg('');
                     }}
-                    placeholder="e.g. Aarav Sharma"
-                    maxLength={120}
+                    placeholder="e.g. Rohan Mehta"
+                    maxLength={140}
+                    autoComplete="name"
                     autoFocus
                     disabled={submitting}
-                    className="h-12 text-base font-medium border-slate-300 focus-visible:ring-[#0A1F44]"
-                    data-testid="participant-cert-name-input"
+                    className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
                 </div>
+              )}
 
-                {errorMsg && (
-                  <div className="flex items-start gap-2.5 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-700" data-testid="participant-cert-error">
-                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
-
-                <Button
-                  type="submit"
-                  disabled={submitting || !name.trim()}
-                  className="w-full h-12 text-base font-bold bg-[#DC2626] hover:bg-[#B91C1C] text-white"
-                  data-testid="participant-cert-submit-btn"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Generating Certificate...
-                    </>
-                  ) : (
-                    <>
-                      <Download className="w-4 h-4 mr-2" />
-                      Generate &amp; Download Certificate
-                    </>
-                  )}
-                </Button>
-              </form>
-            ) : (
-              <div className="space-y-5 text-center" data-testid="participant-cert-success">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-8 h-8" />
-                </div>
+              {certType === 'school' && (
                 <div>
-                  <h2 className="text-xl font-extrabold text-[#0A1F44]">Certificate Ready!</h2>
-                  <p className="text-sm text-slate-600 mt-1">
-                    Generated for <span className="font-bold text-slate-900">{certResult.name}</span>
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 font-mono">
-                    ID: {certResult.id.slice(0, 8).toUpperCase()}
-                  </p>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <Button
-                    type="button"
-                    onClick={() => triggerDownload(certResult.blobUrl, certResult.filename)}
-                    className="flex-1 h-11 bg-[#0A1F44] hover:bg-[#132F63] text-white font-semibold"
-                    data-testid="participant-cert-download-again-btn"
+                  <label
+                    htmlFor="school-only-input"
+                    className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2"
                   >
-                    <Download className="w-4 h-4 mr-2" />
-                    Download PDF
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => window.open(certResult.blobUrl, '_blank', 'noopener,noreferrer')}
-                    className="flex-1 h-11 border-slate-300 text-slate-700 font-semibold"
-                    data-testid="participant-cert-preview-btn"
-                  >
-                    <ExternalLink className="w-4 h-4 mr-2" />
-                    View PDF
-                  </Button>
+                    School Name <span className="text-red-400">*</span>
+                  </label>
+                  <Input
+                    id="school-only-input"
+                    ref={schoolNameRef}
+                    type="text"
+                    value={schoolName}
+                    onChange={(e) => {
+                      setSchoolName(e.target.value);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    placeholder="e.g. St. Xavier's High School"
+                    maxLength={180}
+                    autoFocus
+                    disabled={submitting}
+                    className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                  />
                 </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#DC2626] hover:underline pt-1"
-                  data-testid="participant-cert-reset-btn"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Generate for another name
-                </button>
+              {errorMsg && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="w-full h-13 rounded-xl text-base font-bold bg-gradient-to-r from-red-600 via-rose-600 to-blue-600 hover:from-red-500 hover:to-blue-500 text-white shadow-lg shadow-red-900/30 transition-all"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                    Generating Certificate PDF...
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-5 h-5 mr-2" />
+                    Generate &amp; Download Certificate
+                  </>
+                )}
+              </Button>
+            </form>
+
+            {/* Generated Success Card */}
+            {completedRecord && (
+              <div className="mt-7 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-emerald-200">
+                      Certificate generated for {completedRecord.display_name}
+                    </p>
+                    <p className="text-xs text-emerald-100/80 mt-1 space-x-2">
+                      <span>
+                        Category:{' '}
+                        <span className="font-semibold capitalize">{completedRecord.certificate_type}</span>
+                      </span>
+                      {completedRecord.competition_label && (
+                        <span>
+                          · Competition:{' '}
+                          <span className="font-semibold">{completedRecord.competition_label}</span>
+                        </span>
+                      )}
+                      <span>
+                        · ID: <span className="font-mono font-semibold">{completedRecord.certificate_id}</span>
+                      </span>
+                    </p>
+                    <div className="mt-4 flex flex-wrap gap-2.5">
+                      {pdfObjectUrl && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => triggerBlobDownload(pdfObjectUrl, completedRecord.filename)}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg"
+                          >
+                            <Download className="w-4 h-4 mr-1.5" />
+                            Download Again
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => window.open(pdfObjectUrl, '_blank', 'noopener,noreferrer')}
+                            className="border-emerald-400/40 text-emerald-100 hover:bg-emerald-500/20 rounded-lg bg-transparent"
+                          >
+                            <ExternalLink className="w-4 h-4 mr-1.5" />
+                            Open PDF
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={handleReset}
+                        className="text-slate-300 hover:text-white hover:bg-white/10 rounded-lg"
+                      >
+                        <RefreshCw className="w-4 h-4 mr-1.5" />
+                        Generate Another
+                      </Button>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
