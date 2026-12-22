@@ -372,14 +372,14 @@ export default function ParticipantCertificationPage() {
                       type="text"
                       value={participantName}
                       onChange={(e) => {
-                        setParticipantName(e.target.value);
+                        setParticipantName(e.target.value.toUpperCase());
                         if (errorMsg) setErrorMsg('');
                       }}
                       placeholder="e.g. Aarav Sharma"
                       maxLength={140}
                       autoComplete="name"
                       disabled={submitting}
-                      className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                      className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                     />
                   </div>
 
@@ -397,13 +397,13 @@ export default function ParticipantCertificationPage() {
                       type="text"
                       value={schoolName}
                       onChange={(e) => {
-                        setSchoolName(e.target.value);
+                        setSchoolName(e.target.value.toUpperCase());
                         if (errorMsg) setErrorMsg('');
                       }}
                       placeholder="e.g. Delhi Public School, R.K. Puram"
                       maxLength={180}
                       disabled={submitting}
-                      className="h-12 sm:h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                      className="h-12 sm:h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                     />
                   </div>
                 </>
@@ -423,7 +423,7 @@ export default function ParticipantCertificationPage() {
                     type="text"
                     value={participantName}
                     onChange={(e) => {
-                      setParticipantName(e.target.value);
+                      setParticipantName(e.target.value.toUpperCase());
                       if (errorMsg) setErrorMsg('');
                     }}
                     placeholder="e.g. Rohan Mehta"
@@ -431,7 +431,7 @@ export default function ParticipantCertificationPage() {
                     autoComplete="name"
                     autoFocus
                     disabled={submitting}
-                    className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
                 </div>
               )}
@@ -450,14 +450,14 @@ export default function ParticipantCertificationPage() {
                     type="text"
                     value={schoolName}
                     onChange={(e) => {
-                      setSchoolName(e.target.value);
+                      setSchoolName(e.target.value.toUpperCase());
                       if (errorMsg) setErrorMsg('');
                     }}
                     placeholder="e.g. St. Xavier's High School"
                     maxLength={180}
                     autoFocus
                     disabled={submitting}
-                    className="h-13 text-base sm:text-lg bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="h-13 text-base sm:text-lg uppercase placeholder:normal-case bg-white/5 border-white/20 text-white placeholder:text-slate-400 rounded-xl px-4 focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
                 </div>
               )}

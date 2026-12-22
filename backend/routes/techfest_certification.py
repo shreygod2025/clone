@@ -96,7 +96,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
                 "top_baseline_y": 264.5,
                 "font_name": "Helvetica-Bold",
                 "start_size": 20.0,
-                "min_size": 12.0,
+                "min_size": 10.0,
                 "max_width": 450.0,
                 "color_hex": "#052252",
             },
@@ -119,7 +119,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
                 "top_baseline_y": 264.5,
                 "font_name": "Helvetica-Bold",
                 "start_size": 20.0,
-                "min_size": 12.0,
+                "min_size": 10.0,
                 "max_width": 450.0,
                 "color_hex": "#052252",
             },
@@ -142,7 +142,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
                 "top_baseline_y": 264.5,
                 "font_name": "Helvetica-Bold",
                 "start_size": 20.0,
-                "min_size": 12.0,
+                "min_size": 10.0,
                 "max_width": 450.0,
                 "color_hex": "#052252",
             },
@@ -156,7 +156,7 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
                 "top_baseline_y": 295.5,
                 "font_name": "Helvetica-BoldOblique",
                 "start_size": 30.0,
-                "min_size": 13.0,
+                "min_size": 10.0,
                 "max_width": 480.0,
                 "color_hex": "#052252",
             },
@@ -312,8 +312,8 @@ def render_certificate_pdf_bytes(
     overlay_buf = BytesIO()
     c = canvas.Canvas(overlay_buf, pagesize=(width, height))
     values = {
-        "participant_name": _clean_text(participant_name),
-        "school_name": _clean_text(school_name),
+        "participant_name": _clean_text(participant_name).upper(),
+        "school_name": _clean_text(school_name).upper(),
     }
 
     for field_name, field_spec in spec["fields"].items():
@@ -365,6 +365,13 @@ def _roster_mismatch_reason(certificate_type: str) -> str:
     )
 
 
+def _build_ws_regex(value: str) -> str:
+    tokens = [re.escape(part) for part in _clean_text(value).split()]
+    if not tokens:
+        return r"^$"
+    return r"^\s*" + r"\s+".join(tokens) + r"\s*$"
+
+
 async def _check_roster_entry(
     certificate_type: str,
     participant_name: str,
@@ -375,22 +382,36 @@ async def _check_roster_entry(
     alnum_name = _normalize_alnum_key(participant_name)
     norm_school = _normalize_key(school_name)
     alnum_school = _normalize_alnum_key(school_name)
+    name_regex = _build_ws_regex(participant_name)
+    school_regex = _build_ws_regex(school_name)
 
     if certificate_type == "student":
         query = {
             "certificate_type": "student",
             "competition": competition_key,
-            "$or": [{"normalized_name": norm_name}, {"alnum_name": alnum_name}],
+            "$or": [
+                {"normalized_name": norm_name},
+                {"alnum_name": alnum_name},
+                {"participant_name": {"$regex": name_regex, "$options": "i"}},
+            ],
         }
     elif certificate_type == "mentor":
         query = {
             "certificate_type": "mentor",
-            "$or": [{"normalized_name": norm_name}, {"alnum_name": alnum_name}],
+            "$or": [
+                {"normalized_name": norm_name},
+                {"alnum_name": alnum_name},
+                {"participant_name": {"$regex": name_regex, "$options": "i"}},
+            ],
         }
     else:
         query = {
             "certificate_type": "school",
-            "$or": [{"normalized_school": norm_school}, {"alnum_school": alnum_school}],
+            "$or": [
+                {"normalized_school": norm_school},
+                {"alnum_school": alnum_school},
+                {"school_name": {"$regex": school_regex, "$options": "i"}},
+            ],
         }
 
     return await db[ROSTER_COLLECTION].find_one(query, {"_id": 0})
@@ -459,8 +480,8 @@ def _validate_inputs(
     school_name: str,
     raw_competition: str,
 ) -> tuple[str, str, str, str]:
-    clean_name = _clean_text(participant_name)
-    clean_school = _clean_text(school_name)
+    clean_name = _clean_text(participant_name).upper()
+    clean_school = _clean_text(school_name).upper()
     comp_key = _normalize_competition(raw_competition) if certificate_type == "student" else ""
 
     if certificate_type == "student":
