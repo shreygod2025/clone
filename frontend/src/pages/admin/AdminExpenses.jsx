@@ -334,6 +334,39 @@ const AdminExpenses = () => {
     setSearchParams(new URLSearchParams(), { replace: true });
   };
 
+  const lookupsLoadedRef = useRef(false);
+
+  const fetchLookups = useCallback(async (force = false) => {
+    if (lookupsLoadedRef.current && !force) return;
+    lookupsLoadedRef.current = true;
+    const headers = getAuthHeaders();
+    const reqOpts = force ? { headers, skipCache: true } : { headers };
+    try {
+      const [catRes, schoolsRes, projectsRes] = await Promise.all([
+        fetchClient.get(`${API}/school-expenses/categories`, reqOpts).catch(err => {
+          console.warn('Failed to fetch categories:', err);
+          return { data: [] };
+        }),
+        fetchClient.get(`${API}/schools/names`, reqOpts).catch(err => {
+          console.warn('Failed to fetch schools list:', err);
+          return { data: [] };
+        }),
+        fetchClient.get(`${API}/projects?slim=true`, reqOpts).catch(() => ({ data: [] })),
+      ]);
+      setCategories(Array.isArray(catRes.data) ? catRes.data : []);
+      const schoolsList = schoolsRes.data?.inquiries || schoolsRes.data || [];
+      setSchools(Array.isArray(schoolsList) ? schoolsList : []);
+      const projectsList = Array.isArray(projectsRes.data) ? projectsRes.data : [];
+      setProjects(projectsList);
+    } catch {
+      // handled per-request above
+    }
+  }, [getAuthHeaders]);
+
+  useEffect(() => {
+    fetchLookups(false);
+  }, [fetchLookups]);
+
   useEffect(() => {
     fetchData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -351,6 +384,9 @@ const AdminExpenses = () => {
 
   const fetchData = async (options = {}) => {
     const force = options?.force === true;
+    if (force) {
+      fetchLookups(true);
+    }
     try {
       // Build expense query params (paginated: 50 rows per page)
       const params = new URLSearchParams();
@@ -380,31 +416,14 @@ const AdminExpenses = () => {
       const headers = getAuthHeaders();
       const reqOpts = force ? { headers, skipCache: true } : { headers };
 
-      // Run all API calls in parallel for faster load with defense-in-depth fallbacks
-      const [catRes, schoolsRes, expRes, summaryRes, projectsRes] = await Promise.all([
-        fetchClient.get(`${API}/school-expenses/categories`, { headers }).catch(err => {
-          console.warn('Failed to fetch categories:', err);
-          return { data: [] };
-        }),
-        fetchClient.get(`${API}/schools/names`, { headers }).catch(err => {
-          console.warn('Failed to fetch schools list:', err);
-          return { data: [] };
-        }),
+      // Fetch only paginated expenses + matching summary here so table renders immediately
+      const [expRes, summaryRes] = await Promise.all([
         fetchClient.get(expUrl, reqOpts),
         fetchClient.get(`${API}/school-expenses/summary${summaryQuery}`, reqOpts).catch(err => {
           console.warn('Failed to fetch summary:', err);
           return { data: { grand_total: 0, schools: [] } };
         }),
-        fetchClient.get(`${API}/projects`, { headers }).catch(() => ({ data: [] })),
       ]);
-
-      setCategories(Array.isArray(catRes.data) ? catRes.data : []);
-
-      const schoolsList = schoolsRes.data?.inquiries || schoolsRes.data || [];
-      setSchools(Array.isArray(schoolsList) ? schoolsList : []);
-
-      const projectsList = Array.isArray(projectsRes.data) ? projectsRes.data : [];
-      setProjects(projectsList);
 
       const rawExp = expRes.data;
       const expenseData = Array.isArray(rawExp) ? rawExp : (rawExp?.items || rawExp?.expenses || []);

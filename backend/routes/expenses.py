@@ -13,6 +13,7 @@ import uuid
 import httpx
 import os
 import re
+import time
 import logging
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -43,6 +44,25 @@ EXPENSE_CATEGORIES = [
 ]
 
 router = APIRouter()
+_EXPENSE_INDEX_ENSURED = False
+_CHECKIN_COSTS_CACHE: Optional[dict] = None
+_CHECKIN_COSTS_CACHE_TS: float = 0.0
+_CHECKIN_COSTS_TTL_SECONDS = 300.0
+
+
+async def _ensure_expense_indexes() -> None:
+    global _EXPENSE_INDEX_ENSURED
+    if _EXPENSE_INDEX_ENSURED:
+        return
+    _EXPENSE_INDEX_ENSURED = True
+    try:
+        await db.school_expenses.create_index(
+            [("expense_date", -1), ("created_at", -1)],
+            background=True,
+        )
+    except Exception:
+        pass
+
 
 @router.get("/school-expenses/categories")
 async def get_school_expense_categories(user: dict = Depends(get_current_user)):
@@ -173,6 +193,7 @@ async def get_all_school_expenses(
     When `paginated=true` (or `page` is passed), returns `{items, total, page, limit, total_pages}`.
     Otherwise returns the plain list for backwards compatibility.
     """
+    await _ensure_expense_indexes()
     query = _build_expense_filter_query(school_id, project_id, category, start_date, end_date, search)
 
     use_pagination = paginated or page is not None
@@ -356,20 +377,29 @@ async def _compute_checkin_teacher_costs() -> dict:
         "educators":    int,
       }
 
-    All external calls are wrapped in try/except — if CheckIn is unreachable
-    or returns an error, we return an empty result so the P&L keeps working.
+    Cached for 5 minutes in memory so slow/unreachable CheckIn API calls never
+    block P&L page loads repeatedly.
     """
+    global _CHECKIN_COSTS_CACHE, _CHECKIN_COSTS_CACHE_TS
+    now_mono = time.monotonic()
+    if _CHECKIN_COSTS_CACHE is not None and (now_mono - _CHECKIN_COSTS_CACHE_TS) < _CHECKIN_COSTS_TTL_SECONDS:
+        return _CHECKIN_COSTS_CACHE
+
     from routes.checkin_api import _fetch_all_pages  # local import to avoid circular
     import httpx as _httpx
 
     result: dict = {"by_school_id": {}, "unmatched": [], "total": 0.0, "educators": 0}
     try:
-        async with _httpx.AsyncClient(timeout=25) as _client:
-            timetables = await _fetch_all_pages("/timetables", {}, per_page=500, hard_cap=2000, client=_client)
-            earnings   = await _fetch_all_pages("/earnings", {}, per_page=500, hard_cap=2000, client=_client)
-            educators  = await _fetch_all_pages("/educators", {}, per_page=500, hard_cap=2000, client=_client)
+        async with _httpx.AsyncClient(timeout=6) as _client:
+            timetables, earnings, educators = await asyncio.gather(
+                _fetch_all_pages("/timetables", {}, per_page=500, hard_cap=2000, client=_client),
+                _fetch_all_pages("/earnings", {}, per_page=500, hard_cap=2000, client=_client),
+                _fetch_all_pages("/educators", {}, per_page=500, hard_cap=2000, client=_client),
+            )
     except Exception as e:
         logger.warning("CheckIn teacher-cost sync failed: %s", e)
+        _CHECKIN_COSTS_CACHE = result
+        _CHECKIN_COSTS_CACHE_TS = now_mono - (_CHECKIN_COSTS_TTL_SECONDS - 120.0)
         return result
 
     # Build educator id -> name for reporting
@@ -493,6 +523,8 @@ async def _compute_checkin_teacher_costs() -> dict:
             })
 
     result["educators"] = len(seen_educators)
+    _CHECKIN_COSTS_CACHE = result
+    _CHECKIN_COSTS_CACHE_TS = time.monotonic()
     return result
 
 
@@ -535,23 +567,63 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
     ONLINE_LINK_METHODS = {"student", "online_link", "online", "cashfree", "student_online"}
     ONLINE_GATEWAY_PCT = 2.0  # Cashfree gateway fee % of gross received
 
-    # ── 0. Sync educator earnings from external CheckIn API (best-effort) ────
-    checkin_costs = await _compute_checkin_teacher_costs()
+    # ── 0. Fetch CheckIn costs, active schools, online student payments & expenses in parallel ──
+    ssp_pipeline = [
+        {"$match": {"school_id": {"$exists": True, "$nin": ["", None]}}},
+        {"$group": {
+            "_id": "$school_id",
+            "paid_amount": {"$sum": {
+                "$cond": [
+                    {"$in": [{"$toUpper": {"$ifNull": ["$status", ""]}}, ["PAID", "COMPLETED", "CLEARED", "SUCCESS"]]},
+                    {"$convert": {"input": "$amount", "to": "double", "onError": 0, "onNull": 0}},
+                    0,
+                ]
+            }},
+            "paid_count": {"$sum": {
+                "$cond": [
+                    {"$in": [{"$toUpper": {"$ifNull": ["$status", ""]}}, ["PAID", "COMPLETED", "CLEARED", "SUCCESS"]]},
+                    1,
+                    0,
+                ]
+            }},
+            "pending_count": {"$sum": {
+                "$cond": [
+                    {"$in": [{"$toUpper": {"$ifNull": ["$status", ""]}}, ["PAID", "COMPLETED", "CLEARED", "SUCCESS"]]},
+                    0,
+                    1,
+                ]
+            }},
+            "total_count": {"$sum": 1},
+        }},
+    ]
+    checkin_costs, schools, ssp_agg_rows, exp_docs = await asyncio.gather(
+        _compute_checkin_teacher_costs(),
+        db.school_inquiries.find(
+            {"status": {"$in": [
+                "converted", "active", "renewed", "onboarding", "in_progress",
+                "renewal_meeting", "meeting_done",
+            ]}},
+            {
+                "_id": 0,
+                "id": 1,
+                "school_name": 1,
+                "status": 1,
+                "payments": 1,
+                "onboarding_data.payment_tranches": 1,
+                "onboarding_data.gst_type": 1,
+                "onboarding_data.total_students": 1,
+                "onboarding_data.payment_method": 1,
+                "onboarding_data.payment_mode": 1,
+                "onboarding_data.total_amount": 1,
+            },
+        ).to_list(1000),
+        db.school_student_payments.aggregate(ssp_pipeline).to_list(5000),
+        db.school_expenses.find(
+            {"school_id": {"$exists": True, "$nin": ["", None]}},
+            {"_id": 0, "school_id": 1, "category": 1, "amount": 1},
+        ).to_list(10000),
+    )
     checkin_by_school: dict = checkin_costs.get("by_school_id") or {}
-
-    # ── 1. Build revenue from school_inquiries ────────────────────────────────
-    # Broadened from ["converted", "active", "renewed"] to also include
-    # onboarding/in_progress/renewal_meeting/meeting_done — schools mid-setup
-    # or up for renewal already have real kit_cost, logistics_cost, and
-    # school_share expenses. A narrower filter caused those costs to silently
-    # disappear from the P&L when the school hadn't been marked "active" yet.
-    schools = await db.school_inquiries.find(
-        {"status": {"$in": [
-            "converted", "active", "renewed", "onboarding", "in_progress",
-            "renewal_meeting", "meeting_done",
-        ]}},
-        {"_id": 0, "id": 1, "school_name": 1, "status": 1, "onboarding_data": 1, "payments": 1},
-    ).to_list(1000)
 
     school_rev: dict = {}
     for school in schools:
@@ -669,30 +741,11 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
     # amounts, and derive the 2 % gateway cost. This runs after the tranche
     # aggregation so it deterministically wins for online-link schools even
     # if there's a stale/empty `payments` array on the inquiry.
-    online_by_school: dict = {}
-    ssp_docs = await db.school_student_payments.find(
-        {"school_id": {"$exists": True, "$nin": ["", None]}},
-        {"_id": 0, "school_id": 1, "amount": 1, "status": 1}
-    ).to_list(10000)
-    for p in ssp_docs:
-        sid = p.get("school_id")
-        if not sid:
-            continue
-        row = online_by_school.setdefault(sid, {
-            "_id": sid,
-            "paid_amount": 0.0,
-            "paid_count": 0,
-            "pending_count": 0,
-            "total_count": 0
-        })
-        row["total_count"] += 1
-        st = str(p.get("status") or "").upper()
-        amt = float(p.get("amount") or 0.0)
-        if st in PAID_STATUSES:
-            row["paid_amount"] += amt
-            row["paid_count"] += 1
-        else:
-            row["pending_count"] += 1
+    online_by_school: dict = {
+        row["_id"]: row
+        for row in ssp_agg_rows
+        if row.get("_id")
+    }
 
     for sid, rev in school_rev.items():
         pmethod = (rev.get("payment_method") or "").lower()
@@ -738,7 +791,7 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
     if missing_online:
         extra = await db.school_inquiries.find(
             {"id": {"$in": missing_online}},
-            {"_id": 0, "id": 1, "school_name": 1, "onboarding_data": 1, "status": 1},
+            {"_id": 0, "id": 1, "school_name": 1, "status": 1, "onboarding_data.payment_method": 1},
         ).to_list(1000)
         by_id = {s["id"]: s for s in extra}
         for sid in missing_online:
@@ -768,7 +821,7 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
     if missing_checkin:
         extra_ck = await db.school_inquiries.find(
             {"id": {"$in": missing_checkin}},
-            {"_id": 0, "id": 1, "school_name": 1, "onboarding_data": 1, "status": 1},
+            {"_id": 0, "id": 1, "school_name": 1, "status": 1, "onboarding_data.total_students": 1, "onboarding_data.payment_method": 1, "onboarding_data.payment_mode": 1},
         ).to_list(1000)
         for s in extra_ck:
             sid = s.get("id")
@@ -787,14 +840,6 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
             })
 
     # ── 2. Aggregate expenses by school_id & category ─────────────────────────
-    # `$toLower` on category guards against legacy/imported rows that may have
-    # been written with mixed case ("Kit Cost", "KIT_COST", "kitCost") — those
-    # would otherwise be bucketed separately and disappear into Misc instead of
-    # rolling up under the canonical lowercase IDs in PNL_COST_KEYS.
-    exp_docs = await db.school_expenses.find(
-        {"school_id": {"$exists": True, "$nin": ["", None]}},
-        {"_id": 0, "school_id": 1, "category": 1, "amount": 1}
-    ).to_list(10000)
     exp_map: dict = {}
     for row in exp_docs:
         sid = row.get("school_id")
@@ -813,7 +858,7 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
     if missing_ids:
         extra_schools = await db.school_inquiries.find(
             {"id": {"$in": missing_ids}},
-            {"_id": 0, "id": 1, "school_name": 1, "onboarding_data": 1},
+            {"_id": 0, "id": 1, "school_name": 1, "onboarding_data.total_students": 1, "onboarding_data.payment_method": 1, "onboarding_data.payment_mode": 1},
         ).to_list(1000)
         for s in extra_schools:
             sid = s.get("id")

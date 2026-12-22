@@ -79,17 +79,17 @@ def _is_dummy_account(user: dict) -> bool:
 
 _ADDED_BY_SOURCE_RE = re.compile(r"\(Added by:\s*([^)]+)\)", re.IGNORECASE)
 _WEBSITE_SOURCE_LABELS = {
-    "franchise_landing": "Website (Franchise Landing Page)",
-    "franchise_brochure": "Website (Franchise Brochure)",
-    "growth_partner_page": "Website (Growth Partner Form)",
-    "website": "Website (Growth Partner)",
+    "franchise_landing": "Franchise Landing Form (Website)",
+    "franchise_brochure": "Franchise Brochure Form (Website)",
+    "growth_partner_page": "Become Partner Web Form",
+    "website": "Public Website Form",
 }
 _GP_ONBOARDING_SOURCE_LABELS = {
-    "direct_add": "GP Onboarding (Direct Add)",
-    "growth_partner_page": "GP Onboarding (Growth Partner Page)",
+    "direct_add": "GP Onboarding (Admin Direct Add)",
+    "growth_partner_page": "GP Onboarding (Become Partner Form)",
     "social_media": "GP Onboarding (Social Media)",
     "referral": "GP Onboarding (Referral)",
-    "website": "GP Onboarding (Website)",
+    "website": "GP Onboarding (Website Form)",
 }
 
 

@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timezone
+import asyncio
 import uuid
 
 from routes.shared import db, get_current_user
@@ -175,6 +176,7 @@ async def create_project(data: ProjectCreate, user: dict = Depends(get_current_u
 async def list_projects(
     status: Optional[str] = None,
     mine: bool = False,
+    slim: bool = False,
     user: dict = Depends(get_current_user),
 ):
     uid = _current_user_id(user)
@@ -190,8 +192,68 @@ async def list_projects(
             {"member_ids": uid},
             {"created_by": uid},
         ]
-    docs = await db.projects.find(query).sort("created_at", -1).to_list(500)
-    return [await _enrich_project(p, with_task_stats=True) for p in docs]
+    if slim:
+        return await db.projects.find(
+            query, {"_id": 0, "id": 1, "name": 1, "status": 1, "color": 1}
+        ).sort("created_at", -1).to_list(500)
+
+    docs = await db.projects.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
+    if not docs:
+        return []
+
+    # Batch-resolve lead_name, members, and task stats in 3 parallel queries
+    # instead of N*6 sequential queries per project.
+    user_ids: set = set()
+    proj_ids: List[str] = []
+    for p in docs:
+        if p.get("id"):
+            proj_ids.append(p["id"])
+        if p.get("lead_id"):
+            user_ids.add(p["lead_id"])
+        for mid in (p.get("member_ids") or []):
+            if mid:
+                user_ids.add(mid)
+
+    uid_list = list(user_ids)
+    tu_task = (
+        db.team_users.find({"id": {"$in": uid_list}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(500)
+        if uid_list else asyncio.sleep(0, result=[])
+    )
+    adm_task = (
+        db.admins.find({"id": {"$in": uid_list}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(500)
+        if uid_list else asyncio.sleep(0, result=[])
+    )
+    task_stats_task = (
+        db.tasks.aggregate([
+            {"$match": {"project_id": {"$in": proj_ids}}},
+            {"$group": {
+                "_id": "$project_id",
+                "task_count": {"$sum": 1},
+                "task_done": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}},
+            }},
+        ]).to_list(1000)
+        if proj_ids else asyncio.sleep(0, result=[])
+    )
+
+    tu_list, adm_list, task_stats_list = await asyncio.gather(tu_task, adm_task, task_stats_task)
+    users_by_id = {u["id"]: {"id": u["id"], "name": u.get("name", ""), "email": u.get("email", "")} for u in adm_list if u.get("id")}
+    for u in tu_list:
+        if u.get("id"):
+            users_by_id[u["id"]] = {"id": u["id"], "name": u.get("name", ""), "email": u.get("email", "")}
+    stats_by_proj = {row["_id"]: row for row in task_stats_list if row.get("_id")}
+
+    for p in docs:
+        lead_info = users_by_id.get(p.get("lead_id", ""), {"name": "", "email": ""})
+        p["lead_name"] = lead_info["name"]
+        members = []
+        for mid in (p.get("member_ids") or []):
+            if mid in users_by_id:
+                members.append(users_by_id[mid])
+        p["members"] = members
+        st = stats_by_proj.get(p.get("id"), {})
+        p["task_count"] = int(st.get("task_count", 0))
+        p["task_done"] = int(st.get("task_done", 0))
+    return docs
 
 
 @router.get("/{project_id}")
