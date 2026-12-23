@@ -33,6 +33,55 @@ function createInterceptorManager() {
 
 const DEFAULT_PROD_BACKEND = 'https://api.oll.co';
 
+// Render edge/Cloudflare throttles large parallel bursts (>4-5 simultaneous requests) with HTTP 429
+// without CORS headers. Serializing Render traffic through a small 3-slot queue + jittered backoff
+// for idempotent GET/HEAD requests prevents mount-time 429/CORS errors on Vercel/backup sessions.
+const BACKUP_MAX_CONCURRENT = 3;
+let backupActiveCount = 0;
+const backupWaitQueue = [];
+
+function isBackupTargetUrl(url) {
+  return Boolean(
+    isUsingBackupBackend() ||
+      (typeof url === 'string' && url.includes('.onrender.com'))
+  );
+}
+
+function acquireBackupSlot() {
+  if (backupActiveCount < BACKUP_MAX_CONCURRENT) {
+    backupActiveCount += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    backupWaitQueue.push(() => {
+      backupActiveCount += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseBackupSlot() {
+  backupActiveCount = Math.max(0, backupActiveCount - 1);
+  if (backupWaitQueue.length > 0 && backupActiveCount < BACKUP_MAX_CONCURRENT) {
+    const next = backupWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+async function runWithBackupThrottle(url, fn) {
+  if (!isBackupTargetUrl(url)) {
+    return fn();
+  }
+  await acquireBackupSlot();
+  try {
+    return await fn();
+  } finally {
+    releaseBackupSlot();
+  }
+}
+
+const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function getDefaultBackendOrigin() {
   const configured = (process.env.REACT_APP_BACKEND_URL || '').trim().replace(/\/+$/, '');
   if (configured) return configured;
@@ -265,13 +314,53 @@ export function createFetchClient(defaultConfig = {}) {
       }
 
       try {
-        const fetchResponse = await fetch(fullUrl, {
-          method,
-          headers,
-          body,
-          signal: controller.signal,
-          credentials: cfg.withCredentials ? 'include' : cfg.credentials || 'same-origin',
-        });
+        const isIdempotent = method === 'GET' || method === 'HEAD';
+        const maxRateLimitRetries = isIdempotent && !cfg._isRetry ? 2 : 0;
+        let fetchResponse;
+
+        for (let attempt = 0; attempt <= maxRateLimitRetries; attempt += 1) {
+          try {
+            fetchResponse = await runWithBackupThrottle(fullUrl, () =>
+              fetch(fullUrl, {
+                method,
+                headers,
+                body,
+                signal: controller.signal,
+                credentials: cfg.withCredentials ? 'include' : cfg.credentials || 'same-origin',
+              })
+            );
+          } catch (networkErr) {
+            const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+            const abortedByCaller = Boolean(
+              timedOut ||
+                externalSignal?.aborted ||
+                (networkErr && networkErr.name === 'AbortError')
+            );
+            // Render/Cloudflare 429 responses omit CORS headers, causing fetch() to reject with TypeError.
+            const canRetryBackupNetwork =
+              !abortedByCaller &&
+              isOnline &&
+              isBackupTargetUrl(fullUrl) &&
+              attempt < maxRateLimitRetries;
+            if (canRetryBackupNetwork) {
+              const backoffMs = (attempt + 1) * 700 + Math.floor(Math.random() * 250);
+              await waitMs(backoffMs);
+              continue;
+            }
+            throw networkErr;
+          }
+
+          if (fetchResponse.status === 429 && attempt < maxRateLimitRetries) {
+            const retryAfterSec = parseFloat(fetchResponse.headers?.get?.('retry-after') || '');
+            const backoffMs =
+              !Number.isNaN(retryAfterSec) && retryAfterSec > 0
+                ? Math.min(retryAfterSec * 1000, 5000)
+                : (attempt + 1) * 700 + Math.floor(Math.random() * 250);
+            await waitMs(backoffMs);
+            continue;
+          }
+          break;
+        }
 
         const responseHeaders = parseResponseHeaders(fetchResponse.headers);
         const data = await parseResponseBody(fetchResponse, cfg.responseType);

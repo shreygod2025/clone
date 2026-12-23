@@ -1512,12 +1512,18 @@ const AdminSchoolCRM = () => {
   useEffect(() => {
     const cachedAvailable = hasCachedData('/schools/inquiries');
     fetchInquiries({ background: cachedAvailable }); // if cached, revalidate silently in background!
+    // Load core metadata first, then secondary lookups to avoid Render 429 burst limits
     Promise.allSettled([
       fetchTeamUsers(),
       fetchOfferings(),
-      fetchRelationshipManagers(),
-      fetchLmsSyncStatus(),
-    ]);
+    ]).finally(() => {
+      setTimeout(() => {
+        Promise.allSettled([
+          fetchRelationshipManagers(),
+          fetchLmsSyncStatus(),
+        ]);
+      }, 150);
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1770,8 +1776,17 @@ const AdminSchoolCRM = () => {
   const fetchOfferings = async () => {
     try {
       const response = await fetchClient.get(`${API}/school-offerings`);
-      setOfferings(response.data || []);
+      const list = Array.isArray(response.data) ? response.data : [];
+      setOfferings(list);
+      try { sessionStorage.setItem('oll_school_offerings', JSON.stringify(list)); } catch { /* noop */ }
     } catch (error) {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem('oll_school_offerings') || '[]');
+        if (Array.isArray(cached) && cached.length > 0) {
+          setOfferings(cached);
+          return;
+        }
+      } catch { /* noop */ }
       console.error('Failed to fetch offerings:', error);
     }
   };
