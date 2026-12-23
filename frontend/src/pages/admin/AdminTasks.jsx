@@ -114,17 +114,32 @@ const AdminTasks = ({ embedded = false }) => {
   const [groupByStatus, setGroupByStatus] = useState(true);
   const [showAllFlat, setShowAllFlat] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [serverCounts, setServerCounts] = useState(null);
+  const [hasMoreCompleted, setHasMoreCompleted] = useState(false);
+  const [loadingCompleted, setLoadingCompleted] = useState(false);
+  const completedLoadedForRef = useRef('');
   const tasksCountRef = useRef(0);
   tasksCountRef.current = tasks.length;
 
-  const loadTasks = useCallback(async ({ background = false } = {}) => {
+  const getFeedUrls = useCallback(() => {
     const assigneeFilter = searchParams.get('assignee') || '';
-    const url = assigneeFilter
-      ? `${API}/tasks?filter=team&assignee=${assigneeFilter}`
-      : `${API}/tasks?filter=${filter}`;
-    const cached = getCachedData(url);
-    if (Array.isArray(cached)) {
-      setTasks(cached);
+    const scopeQs = assigneeFilter
+      ? `filter=team&assignee=${encodeURIComponent(assigneeFilter)}`
+      : `filter=${encodeURIComponent(filter)}`;
+    return {
+      scopeQs,
+      feedUrl: `${API}/tasks/feed?${scopeQs}&completed_limit=30`,
+      completedUrl: `${API}/tasks?${scopeQs}&status=completed`,
+    };
+  }, [filter, searchParams]);
+
+  const loadTasks = useCallback(async ({ background = false } = {}) => {
+    const { scopeQs, feedUrl } = getFeedUrls();
+    const cached = getCachedData(feedUrl);
+    if (cached && Array.isArray(cached.tasks)) {
+      setTasks(cached.tasks);
+      setServerCounts(cached.counts || null);
+      setHasMoreCompleted(Boolean(cached.has_more_completed));
       setLoading(false);
       setRefreshing(true);
     } else if (!background && tasksCountRef.current === 0) {
@@ -133,18 +148,77 @@ const AdminTasks = ({ embedded = false }) => {
       setRefreshing(true);
     }
     try {
-      const res = await fetchClient.get(url, { headers: getAuthHeaders() });
-      const data = res.data || [];
-      setTasks(data);
-      setCachedData(url, data);
+      const res = await fetchClient.get(feedUrl, { headers: getAuthHeaders() });
+      const payload = res.data || {};
+      const nextTasks = Array.isArray(payload) ? payload : (payload.tasks || []);
+      const nextCounts = Array.isArray(payload) ? null : (payload.counts || null);
+      const nextMoreCompleted = Array.isArray(payload) ? false : Boolean(payload.has_more_completed);
+      setTasks(nextTasks);
+      setServerCounts(nextCounts);
+      setHasMoreCompleted(nextMoreCompleted);
+      completedLoadedForRef.current = nextMoreCompleted ? '' : scopeQs;
+      setCachedData(feedUrl, {
+        tasks: nextTasks,
+        counts: nextCounts,
+        has_more_completed: nextMoreCompleted,
+      });
     } catch {
       if (!cached) toast.error('Failed to load tasks');
     }
     finally { setLoading(false); setRefreshing(false); }
-  }, [filter, getAuthHeaders, searchParams]);
+  }, [getAuthHeaders, getFeedUrls]);
 
-  useEffect(() => { loadTasks(); }, [loadTasks]);
+  const loadRemainingCompleted = useCallback(async () => {
+    const { scopeQs, completedUrl, feedUrl } = getFeedUrls();
+    if (loadingCompleted || completedLoadedForRef.current === scopeQs) return;
+    setLoadingCompleted(true);
+    try {
+      const res = await fetchClient.get(completedUrl, { headers: getAuthHeaders() });
+      const fullCompleted = res.data || [];
+      setTasks(prev => {
+        const nonCompleted = prev.filter(t => t.status !== 'completed');
+        const seen = new Set(nonCompleted.map(t => t.id));
+        const merged = [...nonCompleted];
+        fullCompleted.forEach(t => {
+          if (t?.id && !seen.has(t.id)) {
+            seen.add(t.id);
+            merged.push(t);
+          }
+        });
+        setCachedData(feedUrl, {
+          tasks: merged,
+          counts: null,
+          has_more_completed: false,
+        });
+        return merged;
+      });
+      completedLoadedForRef.current = scopeQs;
+      setHasMoreCompleted(false);
+    } catch {
+      toast.error('Failed to load completed tasks');
+    } finally {
+      setLoadingCompleted(false);
+    }
+  }, [getAuthHeaders, getFeedUrls, loadingCompleted]);
+
+  useEffect(() => {
+    completedLoadedForRef.current = '';
+    loadTasks();
+  }, [loadTasks]);
+
   useEffect(() => { setShowAllFlat(false); }, [filter, statusFilter, query, sortBy]);
+
+  // Load full completed history on demand only when user opens Completed tab, sorts by completion time, or searches
+  useEffect(() => {
+    const { scopeQs } = getFeedUrls();
+    if (
+      hasMoreCompleted &&
+      completedLoadedForRef.current !== scopeQs &&
+      (statusFilter === 'completed' || sortBy !== 'default' || query.trim().length >= 2)
+    ) {
+      loadRemainingCompleted();
+    }
+  }, [statusFilter, sortBy, query, hasMoreCompleted, getFeedUrls, loadRemainingCompleted]);
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -264,8 +338,11 @@ const AdminTasks = ({ embedded = false }) => {
   const counts = useMemo(() => {
     const c = { all: tasks.length };
     Object.keys(STATUS_META).forEach(k => { c[k] = tasks.filter(t => t.status === k).length; });
+    if (serverCounts && hasMoreCompleted) {
+      return { ...c, ...serverCounts };
+    }
     return c;
-  }, [tasks]);
+  }, [tasks, serverCounts, hasMoreCompleted]);
 
   const grouped = useMemo(() => {
     const order = ['pending_approval', 'in_progress', 'pending', 'rejected', 'completed'];
@@ -438,6 +515,10 @@ const AdminTasks = ({ embedded = false }) => {
             <div className="space-y-4">
               {grouped.map(({ key, tasks: gTasks }) => (
                 <StatusSection key={key} statusKey={key} tasks={gTasks}
+                  totalCount={!query.trim() && key === 'completed' ? counts.completed : gTasks.length}
+                  canLoadMore={key === 'completed' && hasMoreCompleted}
+                  loadingMore={loadingCompleted}
+                  onLoadMore={loadRemainingCompleted}
                   expandedIds={expandedIds}
                   onToggle={toggleExpand}
                   onOpen={setDetailTask}
@@ -542,11 +623,15 @@ const StatusChip = ({ label, count, active, onClick, dot, testid }) => (
 
 // ── Status section (grouped card container) ──────────────────────────────────
 const STATUS_RENDER_LIMIT = 60;
-const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDelete, onStatus, onAddSubtask, onEdit, getAuthHeaders, currentUserId, isAdmin }) => {
+const StatusSection = ({
+  statusKey, tasks, totalCount, canLoadMore, loadingMore, onLoadMore,
+  expandedIds, onToggle, onOpen, onDelete, onStatus, onAddSubtask, onEdit, getAuthHeaders, currentUserId, isAdmin,
+}) => {
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const S = STATUS_META[statusKey];
   const visibleTasks = showAll || tasks.length <= STATUS_RENDER_LIMIT ? tasks : tasks.slice(0, STATUS_RENDER_LIMIT);
+  const badgeCount = totalCount ?? tasks.length;
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl" data-testid={`section-${statusKey}`}>
@@ -557,7 +642,7 @@ const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDele
         <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
         <span className={`w-2 h-2 rounded-full ${S.dot}`} />
         <span className="text-sm font-semibold text-slate-800">{S.label}</span>
-        <span className="text-xs text-slate-400 font-medium">{tasks.length}</span>
+        <span className="text-xs text-slate-400 font-medium">{badgeCount}</span>
       </button>
       {!collapsed && (
         <div className="divide-y divide-slate-100">
@@ -568,7 +653,7 @@ const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDele
               expanded={expandedIds.has(t.id)}
               onToggle={() => onToggle(t.id)}
               onOpen={(target) => onOpen(target?.id ? target : t)}
-              onDelete={() => deleteTask(t)}
+              onDelete={() => onDelete(t)}
               onStatus={(s) => onStatus(t, s)}
               onAddSubtask={() => onAddSubtask(t)}
               onEdit={() => onEdit(t)}
@@ -585,6 +670,20 @@ const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDele
                 className="text-xs font-medium text-blue-600 hover:underline"
               >
                 Showing {STATUS_RENDER_LIMIT} of {tasks.length} {S.label.toLowerCase()} tasks — Show all {tasks.length}
+              </button>
+            </div>
+          )}
+          {canLoadMore && (
+            <div className="p-2.5 text-center bg-slate-50/60 rounded-b-2xl border-t border-slate-100">
+              <button
+                type="button"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+                className="text-xs font-medium text-blue-600 hover:underline disabled:opacity-60"
+              >
+                {loadingMore
+                  ? `Loading all ${badgeCount} completed tasks…`
+                  : `Showing latest ${tasks.length} of ${badgeCount} completed tasks — Load all ${badgeCount}`}
               </button>
             </div>
           )}

@@ -33,6 +33,49 @@ except Exception:
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
+_LIST_PROJECTION = {"_id": 0, "activity_log": 0, "status_history": 0}
+_task_indexes_ensured = False
+_materialize_last_run: dict = {}
+_MATERIALIZE_COOLDOWN_SEC = 60.0
+_OPEN_STATUSES = ["pending", "in_progress", "pending_approval", "rejected"]
+
+
+async def ensure_task_indexes():
+    """Ensure critical indexes exist on tasks/projects/comments/scheduled_tasks without failing startup."""
+    global _task_indexes_ensured
+    if _task_indexes_ensured:
+        return
+    _task_indexes_ensured = True
+
+    async def _safe(coll, keys, **kwargs):
+        try:
+            await coll.create_index(keys, **kwargs)
+        except Exception:
+            pass
+
+    await asyncio.gather(
+        _safe(db.tasks, "id", sparse=True),
+        _safe(db.tasks, "assigned_to"),
+        _safe(db.tasks, "assigned_by"),
+        _safe(db.tasks, "status"),
+        _safe(db.tasks, "due_date"),
+        _safe(db.tasks, "project_id"),
+        _safe(db.tasks, [("created_at", -1)]),
+        _safe(db.tasks, [("status", 1), ("created_at", -1)]),
+        _safe(db.tasks, [("status", 1), ("completed_at", -1)]),
+        _safe(db.tasks, [("assigned_to", 1), ("status", 1)]),
+        _safe(db.tasks, [("assigned_to", 1), ("created_at", -1)]),
+        _safe(db.tasks, [("assigned_by", 1), ("created_at", -1)]),
+        _safe(db.tasks, [("project_id", 1), ("created_at", -1)]),
+        _safe(db.tasks, "parent_task_id"),
+        _safe(db.tasks, [("parent_task_id", 1), ("status", 1)]),
+        _safe(db.tasks, [("scheduled_task_id", 1), ("status", 1), ("due_date", 1)]),
+        _safe(db.task_comments, "task_id"),
+        _safe(db.projects, "id", sparse=True),
+        _safe(db.projects, [("created_at", -1)]),
+        _safe(db.scheduled_tasks, [("assigned_to", 1), ("is_active", 1)]),
+    )
+
 
 # ── Models ────────────────────────────────────────────────────────────────────
 VALID_STATUSES = ["pending", "in_progress", "pending_approval", "completed", "rejected"]
@@ -524,23 +567,29 @@ async def create_tasks_bulk(payload: BulkTaskCreate, user: dict = Depends(get_cu
     return {"created": created, "errors": errors, "count": len(created)}
 
 
-@router.get("")
-async def list_tasks(
-    filter: str = Query("my", pattern="^(my|by_me|team|all)$"),
-    status: Optional[str] = None,
-    project_id: Optional[str] = None,
-    assignee: Optional[str] = None,
-    include_subtasks: bool = False,
-    parent_task_id: Optional[str] = None,
-    user: dict = Depends(get_current_user),
-):
+async def _build_task_query(
+    filter: str,
+    status: Optional[str],
+    project_id: Optional[str],
+    assignee: Optional[str],
+    user: dict,
+) -> dict:
+    """Resolve auth aliases & scoping rules and return the MongoDB filter dict."""
     uid = _current_user_id(user)
     is_admin = user.get("role") in ("admin", "super_admin")
+    needs_self = (not is_admin) or filter in ("my", "by_me")
     needs_managed = (not is_admin) and (filter in ("team", "all") or bool(assignee))
 
+    import time as _time
+    now_mono = _time.monotonic()
+    should_materialize = bool(run_materializer) and uid and (
+        now_mono - _materialize_last_run.get(uid, 0.0) >= _MATERIALIZE_COOLDOWN_SEC
+    )
+
     async def _safe_materialize():
-        if not run_materializer:
+        if not should_materialize:
             return 0
+        _materialize_last_run[uid] = now_mono
         try:
             return await run_materializer(uid)
         except Exception:
@@ -550,11 +599,13 @@ async def list_tasks(
         db.projects.find_one({"id": project_id}, {"_id": 0, "lead_id": 1, "member_ids": 1, "created_by": 1})
         if (project_id and not is_admin) else asyncio.sleep(0, result=None)
     )
+    self_coro = _user_id_aliases(user) if needs_self else asyncio.sleep(0, result=[uid] if uid else [])
     managed_coro = get_managed_user_ids(uid) if needs_managed else asyncio.sleep(0, result=[])
 
-    # Run independent pre-flight lookups in parallel instead of 4 sequential round-trips
-    self_ids, _, proj, managed_ids = await asyncio.gather(
-        _user_id_aliases(user),
+    # Run independent pre-flight lookups & one-time index guard in parallel
+    _, self_ids, _, proj, managed_ids = await asyncio.gather(
+        ensure_task_indexes(),
+        self_coro,
         _safe_materialize(),
         proj_coro,
         managed_coro,
@@ -572,21 +623,18 @@ async def list_tasks(
     # Exclude virtual task_comments / milestones stored in the physical `tasks` collection
     query: dict = {"_source_collection": {"$nin": ["task_comments", "milestones"]}}
     if project_scope_unlocked:
-        pass  # no per-user restriction — the project_id filter below does the scoping
+        pass
     elif filter == "my":
         query["assigned_to"] = {"$in": self_ids}
     elif filter == "by_me":
         query["assigned_by"] = {"$in": self_ids}
     elif filter == "team":
-        if is_admin:
-            pass
-        else:
+        if not is_admin:
             query["assigned_to"] = {"$in": allowed_ids}
     elif filter == "all":
         if not is_admin:
             query["$or"] = [{"assigned_to": {"$in": allowed_ids}}, {"assigned_by": {"$in": allowed_ids}}]
 
-    # Explicit assignee filter (admins & managers can drill into one user's tasks)
     if assignee:
         if is_admin or assignee in self_ids or assignee in managed_ids:
             query["assigned_to"] = assignee
@@ -598,18 +646,88 @@ async def list_tasks(
     if project_id:
         query["project_id"] = project_id
 
-    # Sub-task scoping:
-    # - When parent_task_id is set, return only subtasks of that parent.
-    # - Otherwise, return all top-level tasks PLUS any matching sub-task whose parent
-    #   is NOT in the returned top-level set (so assigned sub-tasks are never hidden
-    #   when the parent task belongs to someone else).
+    return query
+
+
+@router.get("/feed")
+async def get_task_feed(
+    filter: str = Query("my", pattern="^(my|by_me|team|all)$"),
+    project_id: Optional[str] = None,
+    assignee: Optional[str] = None,
+    completed_limit: int = Query(30, ge=0, le=2000),
+    user: dict = Depends(get_current_user),
+):
+    """Fast task feed returning all open tasks + recent completed tasks + server-computed status counts."""
+    base_query = await _build_task_query(filter, None, project_id, assignee, user)
+    top_level_filter = {"$or": [{"parent_task_id": None}, {"parent_task_id": ""}, {"parent_task_id": {"$exists": False}}]}
+
+    # 1. Server-side $group count for top-level tasks (~50ms vs transferring 3k docs)
+    top_match = {"$and": [base_query, top_level_filter]}
+    counts_coro = db.tasks.aggregate([
+        {"$match": top_match},
+        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
+    ]).to_list(20)
+
+    # 2. All active/open tasks using positive $in status filter for index efficiency
+    open_query = {**base_query, "status": {"$in": _OPEN_STATUSES}}
+    open_coro = db.tasks.find(open_query, _LIST_PROJECTION).sort("created_at", -1).to_list(2000)
+
+    # 3. Recent completed tasks (top-level first for fast preview)
+    completed_query = {"$and": [base_query, {"status": "completed"}, top_level_filter]}
+    completed_coro = (
+        db.tasks.find(completed_query, _LIST_PROJECTION).sort([("completed_at", -1), ("created_at", -1)]).limit(completed_limit).to_list(completed_limit)
+        if completed_limit > 0 else asyncio.sleep(0, result=[])
+    )
+
+    count_rows, open_docs, completed_docs = await asyncio.gather(counts_coro, open_coro, completed_coro)
+
+    counts = {s: 0 for s in VALID_STATUSES}
+    for row in count_rows:
+        st = row.get("_id")
+        if st in counts:
+            counts[st] = int(row.get("count", 0))
+    counts["all"] = sum(counts.values())
+
+    open_top_ids = {d.get("id") for d in open_docs if not d.get("parent_task_id")}
+    # Keep top-level open tasks + any open subtask whose parent is not already listed in open_docs
+    open_visible = [
+        d for d in open_docs
+        if not d.get("parent_task_id") or d.get("parent_task_id") not in open_top_ids
+    ]
+
+    combined = open_visible + completed_docs
+    enriched = await _batch_enrich_tasks(combined)
+    return {
+        "tasks": enriched,
+        "counts": counts,
+        "total_completed": counts.get("completed", 0),
+        "has_more_completed": counts.get("completed", 0) > len(completed_docs),
+    }
+
+
+@router.get("")
+async def list_tasks(
+    filter: str = Query("my", pattern="^(my|by_me|team|all)$"),
+    status: Optional[str] = None,
+    exclude_status: Optional[str] = None,
+    project_id: Optional[str] = None,
+    assignee: Optional[str] = None,
+    include_subtasks: bool = False,
+    parent_task_id: Optional[str] = None,
+    limit: int = Query(2000, ge=1, le=5000),
+    user: dict = Depends(get_current_user),
+):
+    query = await _build_task_query(filter, status, project_id, assignee, user)
+    if exclude_status and not status:
+        query["status"] = {"$ne": exclude_status}
+
     if parent_task_id:
         query["parent_task_id"] = parent_task_id
-        docs = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
+        docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
     elif include_subtasks:
-        docs = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
+        docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
     else:
-        all_docs = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
+        all_docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
         top_ids = {d.get("id") for d in all_docs if not d.get("parent_task_id")}
         docs = [d for d in all_docs if not d.get("parent_task_id") or d.get("parent_task_id") not in top_ids]
 
