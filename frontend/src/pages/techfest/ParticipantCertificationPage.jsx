@@ -367,19 +367,40 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
       }
       setPdfObjectUrl(url);
 
-      setCompletedRecord({
-        ...record,
-        filename,
-        edit_count: record.edit_count ?? (isRevising ? 1 : 0),
-        max_edits: record.max_edits ?? 1,
-        certificate_generated: isRevising ? true : Boolean(record.certificate_generated),
-      });
-      setIsEditing(false);
-      toast.success(
-        isRevising
-          ? 'Certificate updated! Your 1 allowed edit is now complete — download your PDF below.'
-          : 'Certificate preview ready! Review your details before downloading.'
-      );
+      if (adminOpenMode) {
+        triggerBlobDownload(url, filename);
+        setHasDownloaded(true);
+        try {
+          await fetchClient.post(`${API}/techfest/certifications/${record.id}/status`, {
+            status: 'downloaded',
+          });
+        } catch {
+          // Download already triggered in browser
+        }
+        setCompletedRecord({
+          ...record,
+          filename,
+          edit_count: 0,
+          max_edits: 0,
+          certificate_generated: true,
+        });
+        setIsEditing(false);
+        toast.success('Your certificate has been generated and downloaded!');
+      } else {
+        setCompletedRecord({
+          ...record,
+          filename,
+          edit_count: record.edit_count ?? (isRevising ? 1 : 0),
+          max_edits: record.max_edits ?? 1,
+          certificate_generated: isRevising ? true : Boolean(record.certificate_generated),
+        });
+        setIsEditing(false);
+        toast.success(
+          isRevising
+            ? 'Certificate updated! Your 1 allowed edit is now complete — download your PDF below.'
+            : 'Certificate preview ready! Review your details before downloading.'
+        );
+      }
     } catch (err) {
       const message = await extractErrorMessage(err);
       setErrorMsg(message);
@@ -395,7 +416,8 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
   };
 
   const canEditCertificate = Boolean(
-    completedRecord &&
+    !adminOpenMode &&
+      completedRecord &&
       (completedRecord.edit_count ?? 0) < 1 &&
       !hasDownloaded &&
       !completedRecord.certificate_generated
@@ -439,7 +461,7 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
       <main className="flex-1 relative overflow-hidden flex items-center justify-center px-4 py-10 sm:py-14">
         <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[760px] h-[380px] rounded-full bg-gradient-to-r from-red-600/20 via-blue-600/20 to-indigo-600/20 blur-3xl" />
 
-        <div className={`relative w-full ${completedRecord && !isEditing ? 'max-w-4xl' : 'max-w-2xl'}`}>
+        <div className={`relative w-full ${completedRecord && !isEditing && !adminOpenMode ? 'max-w-4xl' : 'max-w-2xl'}`}>
           <div className="rounded-3xl border border-white/15 bg-gradient-to-b from-slate-900/95 to-slate-950/95 shadow-2xl shadow-blue-950/40 p-6 sm:p-10">
             {/* Header */}
             <div className="text-center mb-7">
@@ -448,14 +470,22 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
                 Techfest IIT Bombay · Dec 2026
               </div>
               <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                {completedRecord && !isEditing
-                  ? 'Preview & Download Certificate'
-                  : completedRecord && isEditing
-                    ? 'Edit Certificate Details (Final Edit)'
-                    : 'Generate Your Certificate'}
+                {adminOpenMode
+                  ? completedRecord
+                    ? 'Certificate Downloaded'
+                    : 'Download Your Certificate'
+                  : completedRecord && !isEditing
+                    ? 'Preview & Download Certificate'
+                    : completedRecord && isEditing
+                      ? 'Edit Certificate Details (Final Edit)'
+                      : 'Generate Your Certificate'}
               </h1>
               <p className="mt-2.5 text-sm sm:text-base text-slate-300 max-w-lg mx-auto">
-                {completedRecord && !isEditing ? (
+                {adminOpenMode ? (
+                  completedRecord
+                    ? 'Your certificate PDF has been generated and downloaded.'
+                    : 'Choose your category below, fill in the exact details to appear on the certificate, and click to download your PDF directly.'
+                ) : completedRecord && !isEditing ? (
                   canEditCertificate
                     ? 'Verify your details on the certificate below. You can make 1 final edit if there is any error, then download your PDF.'
                     : 'Your final certificate is ready. Download your PDF below.'
@@ -797,7 +827,16 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
                   {submitting ? (
                     <>
                       <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                      {completedRecord && isEditing ? 'Updating Certificate Preview...' : 'Generating Certificate Preview...'}
+                      {adminOpenMode
+                        ? 'Generating & Downloading Certificate...'
+                        : completedRecord && isEditing
+                          ? 'Updating Certificate Preview...'
+                          : 'Generating Certificate Preview...'}
+                    </>
+                  ) : adminOpenMode ? (
+                    <>
+                      <Download className="w-5 h-5 mr-2" />
+                      Generate &amp; Download Certificate
                     </>
                   ) : completedRecord && isEditing ? (
                     <>
@@ -838,7 +877,7 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
                     <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <p className="text-base font-bold text-emerald-100">
-                        Certificate Preview — {completedRecord.display_name}
+                        {adminOpenMode ? 'Certificate Generated' : 'Certificate Preview'} — {completedRecord.display_name}
                       </p>
                       <p className="text-xs text-emerald-100/80 mt-1 flex flex-wrap gap-x-2 gap-y-1">
                         <span>
@@ -878,7 +917,7 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
                   </div>
                 </div>
 
-                {pdfObjectUrl && (
+                {pdfObjectUrl && !adminOpenMode && (
                   <div className="rounded-xl overflow-hidden border border-white/15 bg-slate-950/90">
                     <iframe
                       title="Certificate Preview"

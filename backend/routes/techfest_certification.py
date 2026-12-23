@@ -1085,6 +1085,7 @@ async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, op
         "normalized_name": _normalize_key(display_name),
         "normalized_school": _normalize_key(clean_school),
         "open_mode": open_mode,
+        **({"generate_by": "admin"} if open_mode else {}),
         "roster_record_id": roster_record_id,
         "roster_verified": False if open_mode else bool(resolved["matched_roster"]),
         "enforce_roster_active": False if open_mode else resolved["settings"]["enforce_roster"],
@@ -1094,7 +1095,7 @@ async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, op
         "downloaded": False,
         "failed": False,
         "edit_count": 0,
-        "max_edits": 1,
+        "max_edits": 0 if open_mode else 1,
         "status": "initiated",
         "failure_reason": None,
         "ip_address": resolved["ip_addr"],
@@ -1114,8 +1115,9 @@ async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, op
         "display_name": display_name,
         "filename": _safe_filename(display_name, cert_type, comp_key),
         "edit_count": 0,
-        "max_edits": 1,
+        "max_edits": 0 if open_mode else 1,
         "certificate_generated": False,
+        **({"generate_by": "admin"} if open_mode else {}),
     }
 
 
@@ -1126,6 +1128,9 @@ async def _revise_cert_record(
     *,
     open_mode: bool,
 ) -> dict[str, Any]:
+    if open_mode:
+        raise HTTPException(status_code=400, detail="Editing is not allowed on admin certification links.")
+
     doc = await db[COLLECTION_NAME].find_one({"id": record_id}, {"_id": 0})
     if not doc or bool(doc.get("open_mode")) != open_mode:
         raise HTTPException(status_code=404, detail="Certification request record not found.")
@@ -1278,7 +1283,7 @@ async def _generate_cert_pdf_response(record_id: str, *, open_mode: bool) -> Res
         raise HTTPException(status_code=500, detail="Could not generate certificate PDF.") from exc
 
     now = _now_iso()
-    finalized = edit_count >= 1
+    finalized = open_mode or (edit_count >= 1)
     await db[COLLECTION_NAME].update_one(
         {"id": record_id},
         {
