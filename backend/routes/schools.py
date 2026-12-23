@@ -3802,8 +3802,8 @@ async def upload_lms_students(school_id: str, data: dict, user: dict = Depends(g
 
 # Public tracking endpoint (no auth required)
 @router.post("/schools/{school_id}/po-preview")
-async def preview_po_products(school_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Preview the auto-computed PO products without submitting to vendor"""
+async def preview_po_products(school_id: str, data: dict = None, user: dict = Depends(get_current_user)):
+    """Preview the auto-computed individual PO products & Vendor Panel catalog without submitting"""
     school = await _get_authorized_school_for_action(school_id, user)
     od = school.get("onboarding_data") or {}
     course_type = od.get("course_type", "only_robotics")
@@ -3814,6 +3814,8 @@ async def preview_po_products(school_id: str, data: dict, user: dict = Depends(g
     products = []
     unmatched = []
     catalog = await fetch_vendor_products()
+    sku_by_id = {str(p.get("id")): (p.get("sku") or "") for p in (catalog or []) if p.get("id") is not None}
+
     if kit_type == "individual":
         for gp in grade_pricing:
             grade = gp.get("grade", "")
@@ -3822,19 +3824,47 @@ async def preview_po_products(school_id: str, data: dict, user: dict = Depends(g
                 continue
             pid, pname = match_vendor_product(catalog, grade, "kit", course_type)
             if pid:
-                products.append({"product_id": pid, "product_name": pname, "quantity": students})
+                products.append({
+                    "product_id": pid,
+                    "product_name": pname,
+                    "sku": sku_by_id.get(str(pid), ""),
+                    "item_type": "kit",
+                    "grade": str(grade),
+                    "quantity": students,
+                    "matched": True,
+                })
             else:
                 grade_num = int(grade) if str(grade).isdigit() else 0
                 fallback = "IOT Kit" if (course_type == "robotics_coding_ai" and grade_num >= 7) else "Robotics Kit"
-                products.append({"product_name": f"{fallback} - Grade {grade}", "quantity": students})
+                products.append({
+                    "product_name": f"{fallback} - Grade {grade}",
+                    "item_type": "kit",
+                    "grade": str(grade),
+                    "quantity": students,
+                    "matched": False,
+                })
                 unmatched.append(f"{fallback} Grade {grade}")
     elif kit_type == "lab_setup" and lab_kit_count > 0:
         pid, pname = match_vendor_product(catalog, "", "lab_kit", course_type)
         if pid:
-            products.append({"product_id": pid, "product_name": pname, "quantity": lab_kit_count})
+            products.append({
+                "product_id": pid,
+                "product_name": pname,
+                "sku": sku_by_id.get(str(pid), ""),
+                "item_type": "lab_kit",
+                "grade": "Lab",
+                "quantity": lab_kit_count,
+                "matched": True,
+            })
         else:
             fallback = "IOT Lab Kit" if course_type == "robotics_coding_ai" else "Robotics Lab Kit"
-            products.append({"product_name": fallback, "quantity": lab_kit_count})
+            products.append({
+                "product_name": fallback,
+                "item_type": "lab_kit",
+                "grade": "Lab",
+                "quantity": lab_kit_count,
+                "matched": False,
+            })
             unmatched.append(fallback)
     if book_type == "individual_books":
         for gp in grade_pricing:
@@ -3844,11 +3874,45 @@ async def preview_po_products(school_id: str, data: dict, user: dict = Depends(g
                 continue
             pid, pname = match_vendor_product(catalog, grade, "book", course_type)
             if pid:
-                products.append({"product_id": pid, "product_name": pname, "quantity": students})
+                products.append({
+                    "product_id": pid,
+                    "product_name": pname,
+                    "sku": sku_by_id.get(str(pid), ""),
+                    "item_type": "book",
+                    "grade": str(grade),
+                    "quantity": students,
+                    "matched": True,
+                })
             else:
-                products.append({"product_name": f"Book - Grade {grade}", "quantity": students})
+                products.append({
+                    "product_name": f"Book - Grade {grade}",
+                    "item_type": "book",
+                    "grade": str(grade),
+                    "quantity": students,
+                    "matched": False,
+                })
                 unmatched.append(f"Book Grade {grade}")
-    return {"products": products, "unmatched": unmatched}
+
+    vendor_catalog = [
+        {
+            "id": p.get("id"),
+            "name": p.get("name", ""),
+            "sku": p.get("sku", ""),
+            "category": p.get("category", ""),
+        }
+        for p in (catalog or [])
+        if isinstance(p, dict) and p.get("name")
+    ]
+    return {
+        "products": products,
+        "unmatched": unmatched,
+        "vendor_catalog": vendor_catalog,
+        "defaults": {
+            "delivery_address": (school.get("address") or od.get("school_address") or od.get("address") or school.get("location") or school.get("city") or "").strip(),
+            "contact_person": (school.get("contact_name") or school.get("school_name") or "").strip(),
+            "contact_number": (school.get("contact_phone") or school.get("phone") or "").strip(),
+        },
+    }
 
 
 @router.post("/schools/{school_id}/raise-po")
@@ -3870,9 +3934,21 @@ async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(g
     products = []
     unmatched = []
 
-    # Use products override if provided by frontend (post-preview edits)
-    if data.get("products"):
-        products = data["products"]
+    # Use products override if provided by frontend (post-preview individual product selection/edits)
+    if isinstance(data.get("products"), list) and len(data["products"]) > 0:
+        for p in data["products"]:
+            if not isinstance(p, dict):
+                continue
+            pname = str(p.get("product_name") or "").strip()
+            pqty = int(p.get("quantity") or 0)
+            if not pname or pqty <= 0:
+                continue
+            item = {"product_name": pname, "quantity": pqty}
+            if p.get("product_id"):
+                item["product_id"] = p["product_id"]
+            if p.get("item_type"):
+                item["item_type"] = p["item_type"]
+            products.append(item)
     else:
         # Fetch vendor product catalog for ID matching
         catalog = await fetch_vendor_products()
@@ -3920,9 +3996,10 @@ async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(g
         raise HTTPException(status_code=400, detail="No products could be determined from onboarding data. Check course type, kit type, and grade pricing.")
 
     school_name = school.get("school_name", "")
-    contact_name = school.get("contact_name", "")
-    contact_phone = school.get("contact_phone") or school.get("phone", "")
-    address = school.get("address") or od.get("address") or school.get("city", "")
+    contact_name = (data.get("contact_person") or school.get("contact_name") or "").strip()
+    contact_phone = (data.get("contact_number") or school.get("contact_phone") or school.get("phone") or "").strip()
+    address = (data.get("delivery_address") or school.get("address") or od.get("school_address") or od.get("address") or school.get("location") or school.get("city") or "").strip()
+    custom_notes = (data.get("notes") or "").strip()
 
     po_payload = {
         "requester_name": user.get("name") or user.get("email", "OLL System"),
@@ -3931,10 +4008,13 @@ async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(g
         "contact_person": contact_name or school_name,
         "contact_number": contact_phone or "",
         "school_name": school_name,
-        "city": school.get("city", ""),
-        "notes": f"Auto-generated PO for {school_name}. Course: {course_type}, Kit: {kit_type}, Book: {book_type}",
+        "city": school.get("city") or school.get("location") or "",
+        "notes": custom_notes or f"PO generated for {school_name}. Course: {course_type}, Kit: {kit_type}, Book: {book_type}",
         "source_system": "oll_admin",
-        "products": products,
+        "products": [
+            {k: v for k, v in p.items() if k in ("product_id", "product_name", "quantity") and v is not None}
+            for p in products
+        ],
     }
 
     # Call vendor panel API
@@ -3972,16 +4052,23 @@ async def raise_po_for_school(school_id: str, data: dict, user: dict = Depends(g
         {"$push": {"po_requests": po_info}}
     )
 
-    # Also update onboarding kit_delivery step
-    await db.school_inquiries.update_one(
-        {"id": school_id},
-        {"$set": {
-            "onboarding_workflow.steps.kit_delivery.data.po_number": po_result.get("po_number"),
-            "onboarding_workflow.steps.kit_delivery.data.po_status": po_result.get("status"),
-            "onboarding_workflow.steps.kit_delivery.data.delivery_date": delivery_date,
-            "onboarding_workflow.steps.kit_delivery.data.tracking_url": transform_tracking_url(po_result.get("tracking_url")),
-        }}
+    # Also update onboarding kit_delivery & book_delivery steps if present
+    step_updates = {
+        "onboarding_workflow.steps.kit_delivery.data.po_number": po_result.get("po_number"),
+        "onboarding_workflow.steps.kit_delivery.data.po_status": po_result.get("status"),
+        "onboarding_workflow.steps.kit_delivery.data.delivery_date": delivery_date,
+        "onboarding_workflow.steps.kit_delivery.data.tracking_url": transform_tracking_url(po_result.get("tracking_url")),
+    }
+    has_book_items = any(
+        p.get("item_type") == "book" or "book" in str(p.get("product_name", "")).lower()
+        for p in products
     )
+    wf_steps = (school.get("onboarding_workflow") or {}).get("steps") or {}
+    if has_book_items and "book_delivery" in wf_steps:
+        step_updates["onboarding_workflow.steps.book_delivery.data.delivery_date"] = delivery_date
+        if po_result.get("tracking_url"):
+            step_updates["onboarding_workflow.steps.book_delivery.data.tracking_link"] = transform_tracking_url(po_result.get("tracking_url"))
+    await db.school_inquiries.update_one({"id": school_id}, {"$set": step_updates})
 
     return {
         "success": True,

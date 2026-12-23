@@ -1232,11 +1232,14 @@ const AdminSchoolCRM = () => {
   const [loadingPoData, setLoadingPoData] = useState(false);
   const [syncingExpenses, setSyncingExpenses] = useState(false);
   const [showRaisePODialog, setShowRaisePODialog] = useState(false);
+  const [poTargetSchool, setPoTargetSchool] = useState(null);
   const [poPreviewProducts, setPoPreviewProducts] = useState([]);
+  const [poVendorCatalog, setPoVendorCatalog] = useState([]);
   const [loadingPoPreview, setLoadingPoPreview] = useState(false);
   const [poPreviewLoaded, setPoPreviewLoaded] = useState(false);
-  const [newPoProduct, setNewPoProduct] = useState({ product_name: '', quantity: '' });
+  const [newPoProduct, setNewPoProduct] = useState({ product_id: '', product_name: '', quantity: '' });
   const [poDeliveryDate, setPoDeliveryDate] = useState('');
+  const [poMeta, setPoMeta] = useState({ delivery_address: '', contact_person: '', contact_number: '', notes: '' });
   const [raisingPO, setRaisingPO] = useState(false);
   const [renewalConvertData, setRenewalConvertData] = useState({
     offering: '',
@@ -4672,13 +4675,54 @@ ${FOOTER}</div></body></html>`
     }
   };
 
-  // Raise PO Request to Vendor Panel
-  const handlePoPreview = async () => {
-    if (!poDeliveryDate) { toast.error('Please select a delivery date'); return; }
+  // Open Generate PO dialog for any Converted/Onboarding school and immediately load individual products
+  const openGeneratePOModal = async (school) => {
+    const target = school || showOnboardingWorkflowModal;
+    if (!target?.id) return;
+    const defaultDate = format(addDays(new Date(), 7), 'yyyy-MM-dd');
+    setPoTargetSchool(target);
+    setPoDeliveryDate(defaultDate);
+    setPoPreviewProducts([]);
+    setPoVendorCatalog([]);
+    setPoPreviewLoaded(false);
+    setNewPoProduct({ product_id: '', product_name: '', quantity: '' });
+    setPoMeta({
+      delivery_address: target.address || target.onboarding_data?.school_address || target.location || target.city || '',
+      contact_person: target.contact_name || target.school_name || '',
+      contact_number: target.phone || target.contact_phone || '',
+      notes: '',
+    });
+    setShowRaisePODialog(true);
     setLoadingPoPreview(true);
     try {
-      const res = await fetchClient.post(`${API}/schools/${showOnboardingWorkflowModal.id}/po-preview`, {}, { headers: getAuthHeaders() });
-      setPoPreviewProducts((res.data.products || []).map((p, i) => ({ ...p, _id: i })));
+      const res = await fetchClient.post(`${API}/schools/${target.id}/po-preview`, {}, { headers: getAuthHeaders() });
+      const items = (res.data?.products || []).map((p, i) => ({ ...p, selected: true, _id: i }));
+      setPoPreviewProducts(items);
+      setPoVendorCatalog(res.data?.vendor_catalog || []);
+      if (res.data?.defaults) {
+        setPoMeta(prev => ({
+          ...prev,
+          delivery_address: prev.delivery_address || res.data.defaults.delivery_address || '',
+          contact_person: prev.contact_person || res.data.defaults.contact_person || '',
+          contact_number: prev.contact_number || res.data.defaults.contact_number || '',
+        }));
+      }
+      setPoPreviewLoaded(true);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to load individual products');
+    } finally {
+      setLoadingPoPreview(false);
+    }
+  };
+
+  const handlePoPreview = async () => {
+    const targetId = (poTargetSchool || showOnboardingWorkflowModal)?.id;
+    if (!targetId) return;
+    setLoadingPoPreview(true);
+    try {
+      const res = await fetchClient.post(`${API}/schools/${targetId}/po-preview`, {}, { headers: getAuthHeaders() });
+      setPoPreviewProducts((res.data?.products || []).map((p, i) => ({ ...p, selected: true, _id: i })));
+      setPoVendorCatalog(res.data?.vendor_catalog || []);
       setPoPreviewLoaded(true);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to load product preview');
@@ -4688,36 +4732,56 @@ ${FOOTER}</div></body></html>`
   };
 
   const handleRaisePO = async () => {
+    const target = poTargetSchool || showOnboardingWorkflowModal;
+    if (!target?.id) return;
     if (!poDeliveryDate) {
       toast.error('Please select a delivery date');
       return;
     }
+    const selectedProducts = poPreviewProducts
+      .filter(p => p.selected !== false && (p.product_name || '').trim() && (parseInt(p.quantity, 10) || 0) > 0)
+      .map(({ product_id, product_name, quantity, item_type }) => ({
+        ...(product_id ? { product_id } : {}),
+        product_name: product_name.trim(),
+        quantity: parseInt(quantity, 10) || 1,
+        ...(item_type ? { item_type } : {}),
+      }));
+    if (poPreviewLoaded && selectedProducts.length === 0) {
+      toast.error('Select at least one product to send to the Vendor Panel');
+      return;
+    }
     setRaisingPO(true);
     try {
-      const res = await fetchClient.post(`${API}/schools/${showOnboardingWorkflowModal.id}/raise-po`, {
+      const res = await fetchClient.post(`${API}/schools/${target.id}/raise-po`, {
         delivery_date: poDeliveryDate,
-        products: poPreviewLoaded ? poPreviewProducts : undefined,
+        delivery_address: poMeta.delivery_address?.trim() || undefined,
+        contact_person: poMeta.contact_person?.trim() || undefined,
+        contact_number: poMeta.contact_number?.trim() || undefined,
+        notes: poMeta.notes?.trim() || undefined,
+        products: poPreviewLoaded ? selectedProducts : undefined,
       }, { headers: getAuthHeaders() });
-      toast.success(res.data.message || 'PO raised successfully!');
+      toast.success(res.data?.message || 'PO generated and sent to Vendor Panel!');
       setShowRaisePODialog(false);
+      setPoTargetSchool(null);
       setPoDeliveryDate('');
       setPoPreviewProducts([]);
+      setPoVendorCatalog([]);
       setPoPreviewLoaded(false);
-      setNewPoProduct({ product_name: '', quantity: '' });
-      // Refresh school data
+      setNewPoProduct({ product_id: '', product_name: '', quantity: '' });
       fetchInquiries();
-      // Refresh the modal data
-      const updated = await fetchClient.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding`, { headers: getAuthHeaders() });
-      if (updated.data) {
-        setShowOnboardingWorkflowModal(prev => ({
-          ...prev,
-          onboarding_workflow: updated.data.workflow,
-          po_requests: updated.data.po_requests || [],
-          onboarding_data: updated.data.onboarding_data || prev.onboarding_data,
-        }));
+      if (showOnboardingWorkflowModal?.id === target.id) {
+        const updated = await fetchClient.get(`${API}/schools/${target.id}/onboarding`, { headers: getAuthHeaders() });
+        if (updated.data) {
+          setShowOnboardingWorkflowModal(prev => ({
+            ...prev,
+            onboarding_workflow: updated.data.workflow,
+            po_requests: updated.data.po_requests || [],
+            onboarding_data: updated.data.onboarding_data || prev.onboarding_data,
+          }));
+        }
       }
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'Failed to raise PO');
+      toast.error(error.response?.data?.detail || 'Failed to generate PO');
     } finally {
       setRaisingPO(false);
     }
@@ -6257,6 +6321,15 @@ ${FOOTER}</div></body></html>`
               <UserPlus className="w-3 h-3" />
               {inquiry.relationship_manager_name ? 'Change RM' : 'Assign RM'}
             </button>
+            <button
+              onClick={() => openGeneratePOModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 flex items-center gap-1 font-medium"
+              title="Preview individual products and send PO to Vendor Panel"
+              data-testid={`generate-po-${inquiry.id}`}
+            >
+              <Package className="w-3 h-3" />
+              Generate PO
+            </button>
             {changeStageButton}
             {raiseTicketButton}
             {documentsButton}
@@ -6318,6 +6391,15 @@ ${FOOTER}</div></body></html>`
             >
               <UserPlus className="w-3 h-3" />
               {inquiry.relationship_manager_name ? 'Change RM' : 'Assign RM'}
+            </button>
+            <button
+              onClick={() => openGeneratePOModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 flex items-center gap-1 font-medium"
+              title="Preview individual products and send PO to Vendor Panel"
+              data-testid={`generate-po-${inquiry.id}`}
+            >
+              <Package className="w-3 h-3" />
+              Generate PO
             </button>
             <div className="relative group">
               <button
@@ -6429,6 +6511,15 @@ ${FOOTER}</div></body></html>`
             >
               <UserPlus className="w-3 h-3" />
               {inquiry.relationship_manager_name ? 'Change RM' : 'Assign RM'}
+            </button>
+            <button
+              onClick={() => openGeneratePOModal(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 flex items-center gap-1 font-medium"
+              title="Preview individual products and send PO to Vendor Panel"
+              data-testid={`generate-po-${inquiry.id}`}
+            >
+              <Package className="w-3 h-3" />
+              Generate PO
             </button>
             {changeStageButton}
             {raiseTicketButton}
@@ -14611,12 +14702,12 @@ ${FOOTER}</div></body></html>`
                                   </div>
                                 )}
                                 <button
-                                  onClick={() => { setShowRaisePODialog(true); setPoDeliveryDate(''); setPoPreviewProducts([]); setPoPreviewLoaded(false); setNewPoProduct({ product_name: '', quantity: '' }); }}
+                                  onClick={() => openGeneratePOModal(showOnboardingWorkflowModal)}
                                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-xs rounded-lg hover:bg-indigo-700 transition-colors font-medium"
                                   data-testid="raise-po-btn"
                                 >
                                   <Package className="w-3.5 h-3.5" />
-                                  Raise PO Request
+                                  Generate PO
                                 </button>
                               </div>
                             ) : null;
@@ -15968,172 +16059,340 @@ ${FOOTER}</div></body></html>`
         </DialogContent>
       </Dialog>
 
-      {/* Raise PO Delivery Date Dialog */}
+      {/* Generate PO — Individual Products to Vendor Panel Dialog */}
       <Dialog open={showRaisePODialog} onOpenChange={(open) => {
         setShowRaisePODialog(open);
-        if (!open) { setPoPreviewProducts([]); setPoPreviewLoaded(false); setNewPoProduct({ product_name: '', quantity: '' }); }
+        if (!open) {
+          setPoTargetSchool(null);
+          setPoPreviewProducts([]);
+          setPoVendorCatalog([]);
+          setPoPreviewLoaded(false);
+          setNewPoProduct({ product_id: '', product_name: '', quantity: '' });
+        }
       }}>
-        <DialogContent className={poPreviewLoaded ? 'max-w-2xl' : 'max-w-md'}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Package className="w-5 h-5 text-indigo-600" />
-              {poPreviewLoaded ? 'Review & Approve PO' : 'Raise PO Request'}
+              Generate PO — Send Individual Products to Vendor Panel
             </DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-4">
-            {/* School summary — always visible */}
-            <div className="bg-slate-50 p-3 rounded-lg text-sm">
-              <p className="font-medium text-slate-800">{showOnboardingWorkflowModal?.school_name}</p>
-              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-600">
-                <span>Course: {showOnboardingWorkflowModal?.onboarding_data?.course_type === 'robotics_coding_ai' ? 'Robotics, Coding & AI' : 'Only Robotics'}</span>
-                <span>Kit: {showOnboardingWorkflowModal?.onboarding_data?.kit_type === 'lab_setup' ? `Lab Setup (${showOnboardingWorkflowModal?.onboarding_data?.lab_kit_count || 0} kits)` : 'Individual'}</span>
-                <span>Books: {showOnboardingWorkflowModal?.onboarding_data?.book_type === 'individual_books' ? 'Individual Books' : 'No Books'}</span>
-                <span>Students: {showOnboardingWorkflowModal?.onboarding_data?.total_students || '-'}</span>
-              </div>
-            </div>
+          {(() => {
+            const activePoSchool = poTargetSchool || showOnboardingWorkflowModal;
+            const selectedCount = poPreviewProducts.filter(p => p.selected !== false && (p.product_name || '').trim()).length;
+            const allSelected = poPreviewProducts.length > 0 && selectedCount === poPreviewProducts.length;
+            const hasKits = poPreviewProducts.some(p => p.item_type === 'kit' || p.item_type === 'lab_kit');
+            const hasBooks = poPreviewProducts.some(p => p.item_type === 'book');
+            return (
+              <div className="space-y-4">
+                {/* School summary */}
+                <div className="bg-slate-50 p-3 rounded-lg text-sm">
+                  <p className="font-semibold text-slate-800">{activePoSchool?.school_name}</p>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-600">
+                    <span>Course: {activePoSchool?.onboarding_data?.course_type === 'robotics_coding_ai' ? 'Robotics, Coding & AI' : 'Only Robotics'}</span>
+                    <span>Kit: {activePoSchool?.onboarding_data?.kit_type === 'lab_setup' ? `Lab Setup (${activePoSchool?.onboarding_data?.lab_kit_count || 0} kits)` : 'Individual'}</span>
+                    <span>Books: {activePoSchool?.onboarding_data?.book_type === 'individual_books' ? 'Individual Books' : 'No Books'}</span>
+                    <span>Students: {activePoSchool?.onboarding_data?.total_students || activePoSchool?.total_students || '-'}</span>
+                  </div>
+                </div>
 
-            {/* Delivery date */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium text-slate-700">Delivery Date *</label>
-              <Input
-                type="date"
-                value={poDeliveryDate}
-                onChange={(e) => { setPoDeliveryDate(e.target.value); setPoPreviewLoaded(false); setPoPreviewProducts([]); }}
-                min={new Date().toISOString().split('T')[0]}
-                data-testid="po-delivery-date"
-              />
-            </div>
+                {/* Delivery details */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-medium text-slate-600">Delivery Date *</label>
+                    <Input
+                      type="date"
+                      value={poDeliveryDate}
+                      onChange={(e) => setPoDeliveryDate(e.target.value)}
+                      min={new Date().toISOString().split('T')[0]}
+                      className="h-9 mt-1"
+                      data-testid="po-delivery-date"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-600">Contact Person</label>
+                    <Input
+                      value={poMeta.contact_person}
+                      onChange={(e) => setPoMeta(prev => ({ ...prev, contact_person: e.target.value }))}
+                      placeholder="School contact name"
+                      className="h-9 mt-1"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-600">Contact Number</label>
+                    <Input
+                      value={poMeta.contact_number}
+                      onChange={(e) => setPoMeta(prev => ({ ...prev, contact_number: e.target.value }))}
+                      placeholder="Phone number"
+                      className="h-9 mt-1"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-600">Delivery Address</label>
+                    <Input
+                      value={poMeta.delivery_address}
+                      onChange={(e) => setPoMeta(prev => ({ ...prev, delivery_address: e.target.value }))}
+                      placeholder="Delivery address"
+                      className="h-9 mt-1"
+                    />
+                  </div>
+                </div>
 
-            {/* ── STEP 1: Preview Products button ── */}
-            {!poPreviewLoaded && (
-              <div className="flex gap-3 pt-1">
-                <Button variant="outline" onClick={() => setShowRaisePODialog(false)} className="flex-1">
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handlePoPreview}
-                  disabled={loadingPoPreview || !poDeliveryDate}
-                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white"
-                  data-testid="po-preview-btn"
-                >
-                  {loadingPoPreview ? (
-                    <><RefreshCw className="w-4 h-4 mr-1 animate-spin" /> Loading Products...</>
-                  ) : (
-                    <><Eye className="w-4 h-4 mr-1" /> Preview Products</>
-                  )}
-                </Button>
-              </div>
-            )}
-
-            {/* ── STEP 2: Editable product table ── */}
-            {poPreviewLoaded && (
-              <>
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-100 text-slate-700">
-                      <tr>
-                        <th className="text-left px-3 py-2 font-medium">Product Name</th>
-                        <th className="text-center px-3 py-2 font-medium w-24">Qty</th>
-                        <th className="w-12"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {poPreviewProducts.length === 0 && (
-                        <tr><td colSpan={3} className="text-center py-4 text-slate-400 text-xs">No products. Add items below.</td></tr>
-                      )}
-                      {poPreviewProducts.map((p, idx) => (
-                        <tr key={p._id ?? idx} className="border-t border-slate-100">
-                          <td className="px-3 py-1.5">
-                            <Input
-                              value={p.product_name}
-                              onChange={(e) => setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, product_name: e.target.value } : x))}
-                              className="h-8 text-sm"
-                              data-testid={`po-product-name-${idx}`}
-                            />
-                          </td>
-                          <td className="px-3 py-1.5">
-                            <Input
-                              type="number"
-                              min="1"
-                              value={p.quantity}
-                              onChange={(e) => setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, quantity: parseInt(e.target.value) || 1 } : x))}
-                              className="h-8 text-sm text-center"
-                              data-testid={`po-product-qty-${idx}`}
-                            />
-                          </td>
-                          <td className="px-2 py-1.5 text-center">
+                {/* Individual Products Table */}
+                {loadingPoPreview ? (
+                  <div className="py-8 text-center text-sm text-slate-500 flex items-center justify-center gap-2 border border-dashed rounded-lg">
+                    <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" /> Loading individual products &amp; Vendor Panel catalog...
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700">
+                          Individual Products to Send to Vendor Panel ({selectedCount}/{poPreviewProducts.length} selected)
+                        </p>
+                        <p className="text-[11px] text-slate-500">Select or adjust individual products and quantities before sending to Vendor Panel.</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {poPreviewProducts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPoPreviewProducts(prev => prev.map(p => ({ ...p, selected: !allSelected })))}
+                            className="text-[11px] px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 font-medium text-slate-700"
+                          >
+                            {allSelected ? 'Deselect All' : 'Select All'}
+                          </button>
+                        )}
+                        {hasKits && hasBooks && (
+                          <>
                             <button
-                              onClick={() => setPoPreviewProducts(prev => prev.filter((_, i) => i !== idx))}
-                              className="text-red-500 hover:text-red-700"
-                              data-testid={`po-delete-product-${idx}`}
+                              type="button"
+                              onClick={() => setPoPreviewProducts(prev => prev.map(p => ({ ...p, selected: p.item_type === 'kit' || p.item_type === 'lab_kit' })))}
+                              className="text-[11px] px-2 py-1 rounded border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 font-medium text-indigo-700"
                             >
-                              <X className="w-4 h-4" />
+                              Only Kits
                             </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                            <button
+                              type="button"
+                              onClick={() => setPoPreviewProducts(prev => prev.map(p => ({ ...p, selected: p.item_type === 'book' })))}
+                              className="text-[11px] px-2 py-1 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 font-medium text-emerald-700"
+                            >
+                              Only Books
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handlePoPreview}
+                          className="text-[11px] px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 font-medium text-slate-600"
+                        >
+                          Reload Auto-Items
+                        </button>
+                      </div>
+                    </div>
 
-                {/* Add product row */}
-                <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg p-2">
-                  <Input
-                    placeholder="Product name"
-                    value={newPoProduct.product_name}
-                    onChange={(e) => setNewPoProduct(prev => ({ ...prev, product_name: e.target.value }))}
-                    className="h-8 text-sm flex-1"
-                    data-testid="po-new-product-name"
-                  />
-                  <Input
-                    type="number"
-                    min="1"
-                    placeholder="Qty"
-                    value={newPoProduct.quantity}
-                    onChange={(e) => setNewPoProduct(prev => ({ ...prev, quantity: e.target.value }))}
-                    className="h-8 text-sm w-20 text-center"
-                    data-testid="po-new-product-qty"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 border-green-600 text-green-700 hover:bg-green-100 whitespace-nowrap"
-                    onClick={() => {
-                      if (!newPoProduct.product_name.trim() || !newPoProduct.quantity) return;
-                      setPoPreviewProducts(prev => [...prev, { product_name: newPoProduct.product_name.trim(), quantity: parseInt(newPoProduct.quantity) || 1, _id: Date.now() }]);
-                      setNewPoProduct({ product_name: '', quantity: '' });
-                    }}
-                    data-testid="po-add-product-btn"
-                  >
-                    <Plus className="w-3.5 h-3.5 mr-1" /> Add
-                  </Button>
-                </div>
+                    <div className="border border-slate-200 rounded-lg overflow-hidden">
+                      <table className="w-full text-sm">
+                        <thead className="bg-slate-100 text-slate-700 text-xs">
+                          <tr>
+                            <th className="w-10 px-2 py-2 text-center">Send</th>
+                            <th className="text-left px-3 py-2 font-medium">Individual Product</th>
+                            <th className="text-left px-2 py-2 font-medium w-28">Type</th>
+                            <th className="text-center px-3 py-2 font-medium w-24">Qty</th>
+                            <th className="w-10"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {poPreviewProducts.length === 0 && (
+                            <tr><td colSpan={5} className="text-center py-4 text-slate-400 text-xs">No auto-detected products from onboarding data. Add individual products below.</td></tr>
+                          )}
+                          {poPreviewProducts.map((p, idx) => (
+                            <tr key={p._id ?? idx} className={`border-t border-slate-100 ${p.selected === false ? 'opacity-50 bg-slate-50' : ''}`}>
+                              <td className="px-2 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={p.selected !== false}
+                                  onChange={(e) => setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, selected: e.target.checked } : x))}
+                                  className="h-4 w-4 rounded border-slate-300"
+                                  data-testid={`po-product-select-${idx}`}
+                                />
+                              </td>
+                              <td className="px-3 py-1.5 space-y-1">
+                                <Input
+                                  value={p.product_name}
+                                  onChange={(e) => setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, product_name: e.target.value } : x))}
+                                  className="h-8 text-sm"
+                                  data-testid={`po-product-name-${idx}`}
+                                />
+                                {poVendorCatalog.length > 0 && (
+                                  <select
+                                    value={p.product_id || ''}
+                                    onChange={(e) => {
+                                      const picked = poVendorCatalog.find(c => String(c.id) === e.target.value);
+                                      if (!picked) {
+                                        setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, product_id: undefined, matched: false } : x));
+                                      } else {
+                                        setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, product_id: picked.id, product_name: picked.name, sku: picked.sku || '', matched: true } : x));
+                                      }
+                                    }}
+                                    className="w-full h-7 px-2 rounded border border-slate-200 text-[11px] bg-white text-slate-600"
+                                  >
+                                    <option value="">{p.matched ? 'Vendor Panel Match' : 'Custom item — optionally link Vendor Catalog product...'}</option>
+                                    {poVendorCatalog.map(vc => (
+                                      <option key={vc.id} value={vc.id}>{vc.name}{vc.sku ? ` (${vc.sku})` : ''}</option>
+                                    ))}
+                                  </select>
+                                )}
+                              </td>
+                              <td className="px-2 py-1.5 text-xs">
+                                <div className="flex flex-col gap-0.5">
+                                  <span className={`inline-block w-fit px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                    p.item_type === 'book' ? 'bg-emerald-100 text-emerald-700' :
+                                    p.item_type === 'lab_kit' ? 'bg-amber-100 text-amber-700' :
+                                    p.item_type === 'kit' ? 'bg-indigo-100 text-indigo-700' :
+                                    'bg-slate-100 text-slate-600'
+                                  }`}>
+                                    {p.item_type === 'book' ? 'Book' : p.item_type === 'lab_kit' ? 'Lab Kit' : p.item_type === 'kit' ? 'Kit' : 'Custom'}
+                                    {p.grade ? ` · ${p.grade}` : ''}
+                                  </span>
+                                  <span className={`text-[10px] ${p.product_id ? 'text-green-600' : 'text-amber-600'}`}>
+                                    {p.product_id ? '✓ Vendor ID' : 'Custom name'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-3 py-1.5">
+                                <Input
+                                  type="number"
+                                  min="1"
+                                  value={p.quantity}
+                                  onChange={(e) => setPoPreviewProducts(prev => prev.map((x, i) => i === idx ? { ...x, quantity: parseInt(e.target.value, 10) || 1 } : x))}
+                                  className="h-8 text-sm text-center"
+                                  data-testid={`po-product-qty-${idx}`}
+                                />
+                              </td>
+                              <td className="px-2 py-1.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => setPoPreviewProducts(prev => prev.filter((_, i) => i !== idx))}
+                                  className="text-red-500 hover:text-red-700"
+                                  data-testid={`po-delete-product-${idx}`}
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
 
-                <div className="flex gap-3 pt-1">
-                  <Button
-                    variant="outline"
-                    onClick={() => { setPoPreviewLoaded(false); setPoPreviewProducts([]); }}
-                    className="flex-1"
-                  >
-                    Back
-                  </Button>
-                  <Button
-                    onClick={handleRaisePO}
-                    disabled={raisingPO || poPreviewProducts.length === 0}
-                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white"
-                    data-testid="confirm-raise-po"
-                  >
-                    {raisingPO ? (
-                      <><RefreshCw className="w-4 h-4 mr-1 animate-spin" /> Raising PO...</>
-                    ) : (
-                      <><CheckCircle2 className="w-4 h-4 mr-1" /> Approve and Raise PO</>
-                    )}
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
+                    {/* Add individual product from Vendor Panel catalog or custom */}
+                    <div className="bg-green-50 border border-green-200 rounded-lg p-2.5 space-y-2">
+                      {poVendorCatalog.length > 0 && (
+                        <select
+                          value={newPoProduct.product_id || ''}
+                          onChange={(e) => {
+                            const picked = poVendorCatalog.find(c => String(c.id) === e.target.value);
+                            if (picked) {
+                              setNewPoProduct(prev => ({
+                                ...prev,
+                                product_id: picked.id,
+                                product_name: picked.name,
+                              }));
+                            } else {
+                              setNewPoProduct(prev => ({ ...prev, product_id: '', product_name: '' }));
+                            }
+                          }}
+                          className="w-full h-8 px-2 rounded border border-green-200 bg-white text-xs text-slate-700"
+                          data-testid="po-vendor-catalog-select"
+                        >
+                          <option value="">+ Pick a product from Vendor Panel catalog (or type custom name below)...</option>
+                          {poVendorCatalog.map(vc => (
+                            <option key={vc.id} value={vc.id}>{vc.name}{vc.sku ? ` (${vc.sku})` : ''}</option>
+                          ))}
+                        </select>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <Input
+                          placeholder="Product name"
+                          value={newPoProduct.product_name}
+                          onChange={(e) => setNewPoProduct(prev => ({ ...prev, product_name: e.target.value }))}
+                          className="h-8 text-sm flex-1 bg-white"
+                          data-testid="po-new-product-name"
+                        />
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder="Qty"
+                          value={newPoProduct.quantity}
+                          onChange={(e) => setNewPoProduct(prev => ({ ...prev, quantity: e.target.value }))}
+                          className="h-8 text-sm w-20 text-center bg-white"
+                          data-testid="po-new-product-qty"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8 border-green-600 text-green-700 hover:bg-green-100 whitespace-nowrap bg-white"
+                          onClick={() => {
+                            if (!newPoProduct.product_name.trim() || !newPoProduct.quantity) return;
+                            const nameLow = newPoProduct.product_name.toLowerCase();
+                            const guessedType = nameLow.includes('book') ? 'book' : nameLow.includes('lab') ? 'lab_kit' : 'custom';
+                            setPoPreviewProducts(prev => [...prev, {
+                              ...(newPoProduct.product_id ? { product_id: newPoProduct.product_id, matched: true } : { matched: false }),
+                              product_name: newPoProduct.product_name.trim(),
+                              item_type: guessedType,
+                              quantity: parseInt(newPoProduct.quantity, 10) || 1,
+                              selected: true,
+                              _id: Date.now(),
+                            }]);
+                            setNewPoProduct({ product_id: '', product_name: '', quantity: '' });
+                          }}
+                          data-testid="po-add-product-btn"
+                        >
+                          <Plus className="w-3.5 h-3.5 mr-1" /> Add
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-medium text-slate-600">Notes for Vendor Panel (optional)</label>
+                      <Input
+                        value={poMeta.notes}
+                        onChange={(e) => setPoMeta(prev => ({ ...prev, notes: e.target.value }))}
+                        placeholder="Special instructions or packing notes..."
+                        className="h-8 text-xs mt-1"
+                      />
+                    </div>
+
+                    <div className="flex gap-3 pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setShowRaisePODialog(false)}
+                        className="flex-1"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={handleRaisePO}
+                        disabled={raisingPO || selectedCount === 0 || !poDeliveryDate}
+                        className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white"
+                        data-testid="confirm-raise-po"
+                      >
+                        {raisingPO ? (
+                          <><RefreshCw className="w-4 h-4 mr-1 animate-spin" /> Sending to Vendor Panel...</>
+                        ) : (
+                          <><Send className="w-4 h-4 mr-1" /> Send PO ({selectedCount} {selectedCount === 1 ? 'product' : 'products'}) to Vendor Panel</>
+                        )}
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
