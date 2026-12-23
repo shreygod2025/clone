@@ -96,10 +96,14 @@ class SchoolVisitIn(BaseModel):
     photo_url: Optional[str] = None       # mandatory selfie/photo of the visit
     got_entry: Optional[str] = Field(None, max_length=8)      # 'yes' | 'no' — did they meet anyone
     lead_interested: Optional[str] = Field(None, max_length=8)  # 'yes' | 'no'
+    lead_under_discussion: Optional[str] = Field(None, max_length=8)  # 'yes' | 'no'
     met_with: Optional[str] = Field(None, max_length=200)    # who did you meet (free text name)
     followup_mode: Optional[str] = Field(None, max_length=16)  # 'online' | 'offline'
     products_interested: List[str] = []   # OLL product ids/names
+    sample_given: Optional[str] = Field(None, max_length=8)     # 'yes' | 'no'
+    sample_product: Optional[str] = Field(None, max_length=200) # which product sample was given
     book_samples_given: Optional[str] = Field(None, max_length=8)  # 'yes' | 'no'
+    book_sample_name: Optional[str] = Field(None, max_length=200)  # which book sample was given
     book_samples_qty: Optional[int] = Field(None, ge=0, le=100000)
     notes: Optional[str] = Field(None, max_length=1000)
 
@@ -113,6 +117,18 @@ def _validate_visit_payload(payload: SchoolVisitIn) -> None:
         raise HTTPException(status_code=400, detail="Please specify whether the school has Robotics (Yes/No).")
     if (payload.lead_interested or "").lower() not in ("yes", "no"):
         raise HTTPException(status_code=400, detail="Please specify whether the lead is interested (Yes/No).")
+    if payload.lead_under_discussion:
+        lud = payload.lead_under_discussion.lower()
+        if lud not in ("yes", "no"):
+            raise HTTPException(status_code=400, detail="Please specify whether the lead is under discussion (Yes/No).")
+    if payload.sample_given:
+        sg = payload.sample_given.lower()
+        if sg not in ("yes", "no"):
+            raise HTTPException(status_code=400, detail="Please specify whether a sample was given (Yes/No).")
+        if sg == "yes" and not (payload.sample_product or "").strip():
+            raise HTTPException(status_code=400, detail="Please specify which product sample was given.")
+        if sg == "no":
+            payload.sample_product = None
     if payload.book_samples_given:
         bsg = payload.book_samples_given.lower()
         if bsg not in ("yes", "no"):
@@ -121,6 +137,7 @@ def _validate_visit_payload(payload: SchoolVisitIn) -> None:
             raise HTTPException(status_code=400, detail="Please specify how many book samples were given (at least 1).")
         if bsg == "no":
             payload.book_samples_qty = None
+            payload.book_sample_name = None
 
 
 class MeetingIn(BaseModel):
@@ -265,7 +282,11 @@ def _build_school_inquiry_fields(visit: dict, report: dict, user: dict, report_i
         "school_contacts": contacts,
         "selected_offerings": offerings,
         "programs_interested": offerings,
+        "lead_under_discussion": (visit.get("lead_under_discussion") or "").strip(),
+        "sample_given": (visit.get("sample_given") or "").strip(),
+        "sample_product": (visit.get("sample_product") or "").strip(),
         "book_samples_given": (visit.get("book_samples_given") or "").strip(),
+        "book_sample_name": (visit.get("book_sample_name") or "").strip(),
         "book_samples_qty": visit.get("book_samples_qty"),
         "notes": (visit.get("notes") or "").strip(),
         "field_report_id": report_id,

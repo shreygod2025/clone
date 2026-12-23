@@ -3866,6 +3866,19 @@ const CATEGORY_META = [
   { key: 'other',          label: 'Other',               color: '#64748B' },
 ];
 
+const REVENUE_CATEGORY_META = [
+  { key: 'b2c_batches',   label: 'B2C Batches',   color: '#16A34A', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  { key: 'workshops',     label: 'Workshops',     color: '#2563EB', badge: 'bg-blue-50 text-blue-700 border-blue-200' },
+  { key: 'camps',         label: 'Camps',         color: '#7C3AED', badge: 'bg-purple-50 text-purple-700 border-purple-200' },
+  { key: 'schools_b2b',   label: 'Schools / B2B', color: '#D97706', badge: 'bg-amber-50 text-amber-700 border-amber-200' },
+  { key: 'kits_books',    label: 'Kits & Books',  color: '#0891B2', badge: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+  { key: 'subscriptions', label: 'Subscriptions', color: '#059669', badge: 'bg-teal-50 text-teal-700 border-teal-200' },
+  { key: 'other',         label: 'Other',         color: '#64748B', badge: 'bg-slate-100 text-slate-700 border-slate-200' },
+];
+
+const getRevCategoryMeta = (catKey) =>
+  REVENUE_CATEGORY_META.find(c => c.key === (catKey || 'b2c_batches')) || REVENUE_CATEGORY_META[0];
+
 const EconField = ({ label, children }) => (
   <div>
     <Label>{label}</Label>
@@ -3885,6 +3898,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [revModal, setRevModal] = useState(null); // { type: 'add' | 'edit', entry?: ... }
   const [confirmDeleteRev, setConfirmDeleteRev] = useState(null);
+  const [revCategoryFilter, setRevCategoryFilter] = useState('all');
 
   useEffect(() => {
     if (isCenterOwner) return;
@@ -3936,8 +3950,12 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
 
   const { entries = [], bulk_revenue_entries = [], summary = {}, per_centre = [] } = data;
   const costByCat = summary.cost_by_category || {};
+  const revByCat = summary.revenue_by_category || {};
   const showPerCentre = !isCenterOwner && (centerId === 'all') && per_centre.length > 0;
-  const bulkTotals = bulk_revenue_entries.reduce(
+  const filteredRevenueEntries = revCategoryFilter === 'all'
+    ? bulk_revenue_entries
+    : bulk_revenue_entries.filter(r => (r.category || 'b2c_batches') === revCategoryFilter);
+  const bulkTotals = filteredRevenueEntries.reduce(
     (acc, r) => ({
       demo_count: acc.demo_count + (Number(r.demo_count) || 0),
       demo_revenue: acc.demo_revenue + (Number(r.demo_revenue) || 0),
@@ -3980,7 +3998,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
             onClick={() => setRevModal({ type: 'add' })}
             className="text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5"
             data-testid="add-bulk-revenue-btn">
-            <Upload className="w-3.5 h-3.5" /> Bulk Revenue
+            <Plus className="w-3.5 h-3.5" /> Add Revenue
           </button>
           <button
             onClick={() => setModal({ type: 'add' })}
@@ -3993,7 +4011,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
 
       {/* Summary cards: Revenue · Cost · Profit · Margin */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <RevenueCard label="Revenue" value={fmtMoney(summary.revenue || 0)} accent="#16A34A" icon={IndianRupee} sub={(summary.bulk_revenue || 0) > 0 ? `Subs: ${fmtMoney(summary.subscription_revenue || 0)} · Bulk: ${fmtMoney(summary.bulk_revenue || 0)}` : `${summary.paying_customers || 0} paying`} testid="econ-revenue" />
+        <RevenueCard label="Revenue" value={fmtMoney(summary.revenue || 0)} accent="#16A34A" icon={IndianRupee} sub={(summary.bulk_revenue || 0) > 0 ? `Subs: ${fmtMoney(summary.subscription_revenue || 0)} · Added Rev: ${fmtMoney(summary.bulk_revenue || 0)}` : `${summary.paying_customers || 0} paying`} testid="econ-revenue" />
         <RevenueCard label="Total Costs" value={fmtMoney(summary.cost || 0)} accent="#D63031" icon={TrendingUp} testid="econ-cost" />
         <RevenueCard label="Profit"
           value={fmtMoney(summary.profit || 0)}
@@ -4003,6 +4021,29 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
           value={`${summary.margin_pct ?? 0}%`}
           accent={(summary.margin_pct ?? 0) >= 0 ? '#16A34A' : '#D63031'}
           icon={TrendingUp} testid="econ-margin" />
+      </div>
+
+      {/* Revenue by category */}
+      <div className="bg-white rounded-2xl border border-slate-100 p-5">
+        <div className="text-[11px] uppercase tracking-widest text-slate-500 font-bold mb-3 flex items-center gap-1.5">
+          <IndianRupee className="w-3.5 h-3.5 text-emerald-600" /> Revenue by category
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+          {REVENUE_CATEGORY_META.map(cat => {
+            const c = revByCat[cat.key] || { label: cat.label, amount: 0 };
+            const pct = summary.revenue > 0 ? Math.round((c.amount / summary.revenue) * 100) : 0;
+            return (
+              <div key={cat.key} className="rounded-xl border border-slate-100 p-3" data-testid={`econ-rev-cat-${cat.key}`}>
+                <div className="text-xs font-black text-[#0F1E33]">{cat.label}</div>
+                <div className="text-lg font-black text-emerald-700 mt-1">{fmtMoney(c.amount)}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{pct}%</div>
+                <div className="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
+                  <div className="h-full" style={{ width: `${pct}%`, background: cat.color }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Cost by category */}
@@ -4061,25 +4102,36 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
         </div>
       )}
 
-      {/* Bulk Revenue entries table */}
+      {/* Revenue entries table */}
       <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden" data-testid="bulk-revenue-section">
         <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div className="font-black text-[#1E3A5F] flex items-center gap-2">
-            <IndianRupee className="w-4 h-4 text-emerald-600" /> Bulk Revenue Entries
+            <IndianRupee className="w-4 h-4 text-emerald-600" /> Revenue Entries
           </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-slate-500">{bulk_revenue_entries.length} entries · {fmtMoney(bulkTotals.total_revenue)}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={revCategoryFilter}
+              onChange={e => setRevCategoryFilter(e.target.value)}
+              className="text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700"
+              data-testid="revenue-category-filter"
+            >
+              <option value="all">All Categories</option>
+              {REVENUE_CATEGORY_META.map(c => (
+                <option key={c.key} value={c.key}>{c.label}</option>
+              ))}
+            </select>
+            <span className="text-xs text-slate-500">{filteredRevenueEntries.length} entries · {fmtMoney(bulkTotals.total_revenue)}</span>
             <button
               onClick={() => setRevModal({ type: 'add' })}
               className="text-[11px] px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 font-bold flex items-center gap-1"
               data-testid="bulk-revenue-quick-add">
-              <Upload className="w-3 h-3" /> Import / Add
+              <Plus className="w-3 h-3" /> Add Revenue
             </button>
           </div>
         </div>
-        {bulk_revenue_entries.length === 0 ? (
+        {filteredRevenueEntries.length === 0 ? (
           <div className="p-8 text-center text-slate-400 text-sm" data-testid="bulk-revenue-empty">
-            No bulk revenue entries yet. Click &quot;Bulk Revenue&quot; to upload your Excel / CSV sheet or add batch revenue manually.
+            No revenue entries yet. Click &quot;Add Revenue&quot; to add an individual revenue entry or upload a bulk Excel / CSV sheet.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -4087,6 +4139,7 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider">
                 <tr>
                   <Th>Month</Th>
+                  <Th>Category</Th>
                   <Th>Centre</Th>
                   <Th>Batch</Th>
                   <Th className="text-right">Demo</Th>
@@ -4099,9 +4152,17 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
                 </tr>
               </thead>
               <tbody>
-                {bulk_revenue_entries.map(r => (
+                {filteredRevenueEntries.map(r => {
+                  const revMeta = getRevCategoryMeta(r.category);
+                  const catLabel = r.category_label || revMeta.label;
+                  return (
                   <tr key={r.id} className="border-t border-slate-100" data-testid={`bulk-rev-row-${r.id}`}>
                     <td className="px-4 py-2.5 text-xs font-semibold text-indigo-700 whitespace-nowrap">{fmtMonth(r.month) || r.month}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${revMeta.badge}`}>
+                        {catLabel}
+                      </span>
+                    </td>
                     <td className="px-4 py-2.5 text-xs font-bold text-[#0F1E33]">{r.center_name || '—'}</td>
                     <td className="px-4 py-2.5 text-xs text-slate-700">{r.batch || '—'}</td>
                     <td className="px-4 py-2.5 text-xs text-right text-slate-700">{r.demo_count || 0}</td>
@@ -4125,11 +4186,12 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
               <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs font-black text-[#0F1E33]">
                 <tr>
-                  <td colSpan={3} className="px-4 py-2.5">Total ({bulk_revenue_entries.length} rows)</td>
+                  <td colSpan={4} className="px-4 py-2.5">Total ({filteredRevenueEntries.length} rows)</td>
                   <td className="px-4 py-2.5 text-right">{bulkTotals.demo_count}</td>
                   <td className="px-4 py-2.5 text-right">{fmtMoney(bulkTotals.demo_revenue)}</td>
                   <td className="px-4 py-2.5 text-right">{bulkTotals.regular_count}</td>
@@ -4557,7 +4619,8 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
 const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSaved, getAuthHeaders }) => {
   const isEdit = type === 'edit';
   const currentYear = new Date().getFullYear();
-  const [mode, setMode] = useState(isEdit ? 'manual' : 'upload'); // 'upload' | 'manual'
+  const [mode, setMode] = useState('manual'); // 'manual' (Add Individual Revenue) | 'upload' (Add Bulk Revenue)
+  const [revCategory, setRevCategory] = useState(entry?.category || 'b2c_batches');
   const [file, setFile] = useState(null);
   const [defaultCenter, setDefaultCenter] = useState(defaultCenterId || '');
   const [defaultYear, setDefaultYear] = useState(String(currentYear));
@@ -4567,6 +4630,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
 
   const [form, setForm] = useState({
     center_id: entry?.center_id || defaultCenterId || '',
+    category: entry?.category || 'b2c_batches',
     month: entry?.month || new Date().toISOString().slice(0, 7),
     batch: entry?.batch || '',
     demo_count: entry?.demo_count != null ? String(entry.demo_count) : '0',
@@ -4612,6 +4676,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
       const fd = new FormData();
       fd.append('file', file);
       if (defaultCenter) fd.append('default_center_id', defaultCenter);
+      fd.append('default_category', revCategory || 'b2c_batches');
       fd.append('default_year', String(Number(defaultYear) || currentYear));
       fd.append('upsert_existing', upsertExisting ? 'true' : 'false');
       const r = await fetchClient.post(`${API}/admin/future-skills/bulk-revenue/import`, fd, {
@@ -4644,6 +4709,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
     try {
       const payload = {
         center_id: form.center_id,
+        category: revCategory || form.category || 'b2c_batches',
         month: form.month,
         batch: form.batch,
         demo_count: Number(form.demo_count) || 0,
@@ -4656,10 +4722,10 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
       };
       if (isEdit) {
         await fetchClient.patch(`${API}/admin/future-skills/bulk-revenue/${entry.id}`, payload, { headers: getAuthHeaders() });
-        toast.success('Bulk revenue entry updated');
+        toast.success('Revenue entry updated');
       } else {
         await fetchClient.post(`${API}/admin/future-skills/bulk-revenue`, payload, { headers: getAuthHeaders() });
-        toast.success('Bulk revenue entry added');
+        toast.success('Revenue entry added');
       }
       onSaved();
     } catch (e) {
@@ -4668,18 +4734,36 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
   };
 
   return (
-    <Modal title={isEdit ? 'Edit Bulk Revenue Entry' : 'Bulk Revenue (Future Skills)'} onClose={onClose} testid="bulk-revenue-modal">
+    <Modal title={isEdit ? 'Edit Revenue Entry' : 'Add Revenue (Future Skills)'} onClose={onClose} testid="bulk-revenue-modal">
+      <div className="mb-4">
+        <EconField label="Revenue Category *">
+          <select
+            value={revCategory}
+            onChange={e => {
+              setRevCategory(e.target.value);
+              setForm(prev => ({ ...prev, category: e.target.value }));
+            }}
+            className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold text-[#0F1E33] focus:outline-none focus:ring-2 focus:ring-blue-200"
+            data-testid="bulk-rev-category"
+          >
+            {REVENUE_CATEGORY_META.map(c => (
+              <option key={c.key} value={c.key}>{c.label}</option>
+            ))}
+          </select>
+        </EconField>
+      </div>
+
       {!isEdit && (
         <div className="flex bg-slate-100 rounded-xl p-1 mb-4">
-          <button type="button" onClick={() => setMode('upload')}
-            className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${mode === 'upload' ? 'bg-white text-[#0F1E33] shadow-sm' : 'text-slate-600'}`}
-            data-testid="bulk-rev-tab-upload">
-            Upload Excel / CSV
-          </button>
           <button type="button" onClick={() => setMode('manual')}
             className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${mode === 'manual' ? 'bg-white text-[#0F1E33] shadow-sm' : 'text-slate-600'}`}
             data-testid="bulk-rev-tab-manual">
-            Single Batch Entry
+            Add Individual Revenue
+          </button>
+          <button type="button" onClick={() => setMode('upload')}
+            className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${mode === 'upload' ? 'bg-white text-[#0F1E33] shadow-sm' : 'text-slate-600'}`}
+            data-testid="bulk-rev-tab-upload">
+            Add Bulk Revenue
           </button>
         </div>
       )}
@@ -4687,7 +4771,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
       {mode === 'upload' && !isEdit ? (
         <div className="space-y-3">
           <p className="text-xs text-slate-600">
-            Upload your monthly centre/batch revenue Excel (<strong>.xlsx</strong>, <strong>.xls</strong>, or <strong>.csv</strong>). Supports both single consolidated sheets (with a <code className="bg-slate-100 px-1 rounded">CENTER</code> column) and multi-tab workbooks named by centre.
+            Upload your monthly centre/batch revenue Excel (<strong>.xlsx</strong>, <strong>.xls</strong>, or <strong>.csv</strong>). Supports both single consolidated sheets (with <code className="bg-slate-100 px-1 rounded">CENTER</code> and optional <code className="bg-slate-100 px-1 rounded">CATEGORY</code> columns) and multi-tab workbooks named by centre.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -4710,16 +4794,16 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
           <label className="flex items-center gap-2 text-xs text-slate-700 font-semibold cursor-pointer">
             <input type="checkbox" checked={upsertExisting} onChange={e => setUpsertExisting(e.target.checked)}
               className="rounded border-slate-300" data-testid="bulk-rev-upsert" />
-            Update existing entries matching same Centre + Month + Batch
+            Update existing entries matching same Centre + Category + Month + Batch
           </label>
 
           <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600">
             <div className="font-bold mb-1 text-[#0F1E33]">Supported Excel columns:</div>
             <div className="font-mono text-[11px] leading-relaxed">
-              CENTER, MONTH*, BATCH, DEMO, DEMO REV, REGULAR, CLASSES, REGULAR REV, TOTAL REV, NOTES
+              CENTER, CATEGORY, MONTH*, BATCH, DEMO, DEMO REV, REGULAR, CLASSES, REGULAR REV, TOTAL REV, NOTES
             </div>
             <div className="mt-1 text-[11px] text-slate-500">
-              * Required · TOTAL REV auto-calculates from DEMO REV + REGULAR REV if left blank
+              * Required · CATEGORY defaults to the Revenue Category selected above if omitted · TOTAL REV auto-calculates from DEMO REV + REGULAR REV
             </div>
           </div>
 

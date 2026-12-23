@@ -1182,6 +1182,9 @@ const AdminSchoolCRM = () => {
   const [showEditOnboardingModal, setShowEditOnboardingModal] = useState(null);
   const [showAddMeetingModal, setShowAddMeetingModal] = useState(null);
   const [showOnboardingWorkflowModal, setShowOnboardingWorkflowModal] = useState(null);
+  const [savingWorkflow, setSavingWorkflow] = useState(false);
+  const [hasUnsavedWorkflowChanges, setHasUnsavedWorkflowChanges] = useState(false);
+  const dirtyWorkflowStepsRef = useRef({});
   const [showMeetingDoneModal, setShowMeetingDoneModal] = useState(null);
   const [showLostReasonModal, setShowLostReasonModal] = useState(null);
   const [lostReason, setLostReason] = useState('');
@@ -1586,58 +1589,64 @@ const AdminSchoolCRM = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewInquiry?.id]);
 
-  // Auto-fetch PO data when onboarding workflow modal opens
+  // Auto-fetch full onboarding workflow & PO data when onboarding workflow modal opens
   useEffect(() => {
-    const autoFetchPoData = async () => {
+    const loadWorkflowAndPoData = async () => {
       if (!showOnboardingWorkflowModal?.id) {
         setSchoolPoData(null);
+        dirtyWorkflowStepsRef.current = {};
+        setHasUnsavedWorkflowChanges(false);
         return;
       }
-      // Auto-fetch PO data from ProcureWay
+      const schoolId = showOnboardingWorkflowModal.id;
+      dirtyWorkflowStepsRef.current = {};
+      setHasUnsavedWorkflowChanges(false);
       setLoadingPoData(true);
       try {
-        const response = await fetchClient.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding-po-info`, {
-          headers: getAuthHeaders()
-        });
-        setSchoolPoData(response.data);
-        
-        // If we have PO data with delivery info, auto-update the kit_delivery step
-        if (response.data?.has_po && (response.data?.delivery_date || response.data?.tracking_link)) {
-          const kitDeliveryStep = showOnboardingWorkflowModal?.onboarding_workflow?.steps?.kit_delivery;
-          // Only update if fields are empty (don't overwrite manual entries)
-          if (!kitDeliveryStep?.data?.po_number) {
-            await fetchClient.patch(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding-step/kit_delivery`, {
+        const [wfRes, poRes] = await Promise.all([
+          fetchClient.get(`${API}/schools/${schoolId}/onboarding`, { headers: getAuthHeaders() }),
+          fetchClient.get(`${API}/schools/${schoolId}/onboarding-po-info`, { headers: getAuthHeaders() }).catch(() => ({ data: null })),
+        ]);
+        const freshWorkflow = wfRes.data?.workflow;
+        const freshPo = poRes?.data;
+        setSchoolPoData(freshPo);
+
+        let latestWorkflow = freshWorkflow;
+        // If we have PO data with delivery info, auto-update the kit_delivery step if empty
+        if (freshPo?.has_po && (freshPo?.delivery_date || freshPo?.tracking_link)) {
+          const kitDeliveryStep = freshWorkflow?.steps?.kit_delivery;
+          if (kitDeliveryStep && !kitDeliveryStep?.data?.po_number) {
+            await fetchClient.patch(`${API}/schools/${schoolId}/onboarding-step/kit_delivery`, {
               data: {
-                delivery_date: response.data.delivery_date || kitDeliveryStep?.data?.delivery_date || '',
-                dispatch_date: response.data.dispatch_date || kitDeliveryStep?.data?.dispatch_date || '',
-                tracking_link: response.data.tracking_link || response.data.public_tracking_url || kitDeliveryStep?.data?.tracking_link || '',
-                po_number: response.data.po_number,
-                po_status: response.data.po_status,
-                vendor_name: response.data.vendor_name
+                delivery_date: freshPo.delivery_date || kitDeliveryStep?.data?.delivery_date || '',
+                dispatch_date: freshPo.dispatch_date || kitDeliveryStep?.data?.dispatch_date || '',
+                tracking_link: freshPo.tracking_link || freshPo.public_tracking_url || kitDeliveryStep?.data?.tracking_link || '',
+                po_number: freshPo.po_number,
+                po_status: freshPo.po_status,
+                vendor_name: freshPo.vendor_name
               }
-            }, {
-              headers: getAuthHeaders()
-            });
-            // Refresh modal data
-            const updatedResponse = await fetchClient.get(`${API}/schools/${showOnboardingWorkflowModal.id}/onboarding`, {
-              headers: getAuthHeaders()
-            });
-            setShowOnboardingWorkflowModal(prev => ({
-              ...prev,
-              onboarding_workflow: updatedResponse.data.workflow,
-              po_requests: updatedResponse.data.po_requests || [],
-              onboarding_data: updatedResponse.data.onboarding_data || prev.onboarding_data,
-            }));
+            }, { headers: getAuthHeaders() });
+            const refreshed = await fetchClient.get(`${API}/schools/${schoolId}/onboarding`, { headers: getAuthHeaders() });
+            latestWorkflow = refreshed.data?.workflow || freshWorkflow;
           }
         }
+
+        if (latestWorkflow) {
+          setShowOnboardingWorkflowModal(prev => (prev && prev.id === schoolId ? {
+            ...prev,
+            onboarding_workflow: latestWorkflow,
+            po_requests: wfRes.data?.po_requests || prev.po_requests || [],
+            onboarding_data: wfRes.data?.onboarding_data || prev.onboarding_data,
+          } : prev));
+        }
       } catch (error) {
-        console.error('Failed to fetch PO data:', error);
+        console.error('Failed to fetch onboarding workflow / PO data:', error);
         setSchoolPoData(null);
       } finally {
         setLoadingPoData(false);
       }
     };
-    autoFetchPoData();
+    loadWorkflowAndPoData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showOnboardingWorkflowModal?.id]);
 
@@ -4424,6 +4433,23 @@ ${FOOTER}</div></body></html>`
   // instantly and only hit the API 700 ms after the user stops typing.
   const stepDebounceTimersRef = useRef({});
 
+  const ONBOARDING_STEP_DEFAULTS = {
+    mou_signing: { title: 'MOU Signing', description: 'Memorandum of Understanding signed' },
+    payment_collection: { title: 'Payment Collection', description: 'Initial payment received from school' },
+    kit_delivery: { title: 'Kit Delivery & Tracking', description: 'Kits dispatched and delivered to school' },
+    distribution_checking: { title: 'Kit Distribution', description: 'Kits distributed to students and verified' },
+    lab_setup: { title: 'Lab Setup', description: 'School lab installed and configured' },
+    lab_refilling: { title: 'Kits Checking & Refilling', description: 'Existing lab kits inspected and refilled for renewal' },
+    technical_check: { title: 'Technical Check', description: 'All technical requirements verified' },
+    teacher_training: { title: 'Teacher Training', description: 'Teachers trained and certified' },
+    teacher_allocation: { title: 'Teacher Allocation', description: 'OLL educator allocated to the school for student training' },
+    teacher_approval: { title: 'Teacher Approval from School', description: 'School principal/contact approves the allocated educator' },
+    timetable_finalization: { title: 'Timetable Creation', description: 'Class timetable created and confirmed by school' },
+    calendar_making: { title: 'Calendar Making', description: 'Academic calendar finalized with all events' },
+    lms_setup: { title: 'LMS Setup', description: 'Student credentials uploaded to LMS' },
+    school_confirmation: { title: 'School Finalization', description: 'Final confirmation received from school' },
+  };
+
   const handleUpdateOnboardingStep = async (schoolId, stepKey, patch, { silent = false } = {}) => {
     try {
       await fetchClient.patch(`${API}/schools/${schoolId}/onboarding-step/${stepKey}`, patch, {
@@ -4431,9 +4457,6 @@ ${FOOTER}</div></body></html>`
       });
       if (!silent) {
         toast.success('Step updated');
-        // Only refresh the full inquiries list on explicit / non-typing updates
-        // (button clicks, checkbox toggles). Debounced text edits are silent
-        // because the modal already holds the optimistic value.
         fetchInquiries();
         const response = await fetchClient.get(`${API}/schools/${schoolId}/onboarding`, {
           headers: getAuthHeaders()
@@ -4448,11 +4471,9 @@ ${FOOTER}</div></body></html>`
     }
   };
 
-  // Merge a single field into the modal's step data optimistically, then
-  // debounce a silent PATCH so we don't hammer the server on every keystroke.
+  // Merge a single field into the modal's step data optimistically, mark step dirty,
+  // and debounce a silent PATCH while also allowing explicit Save Changes.
   const handleStepFieldChange = (schoolId, stepKey, field, value) => {
-    // 1. Optimistic UI — update the modal's local snapshot immediately so
-    //    the input keeps focus and shows the latest typed character.
     setShowOnboardingWorkflowModal(prev => {
       if (!prev?.onboarding_workflow?.steps?.[stepKey]) return prev;
       const nextSteps = { ...prev.onboarding_workflow.steps };
@@ -4466,15 +4487,72 @@ ${FOOTER}</div></body></html>`
       };
     });
 
-    // 2. Debounced silent PATCH — collapses rapid keystrokes into a single
-    //    server round-trip 700 ms after the user stops typing.
+    dirtyWorkflowStepsRef.current[stepKey] = true;
+    setHasUnsavedWorkflowChanges(true);
+
     const timerKey = `${schoolId}::${stepKey}::${field}`;
     if (stepDebounceTimersRef.current[timerKey]) {
       clearTimeout(stepDebounceTimersRef.current[timerKey]);
     }
-    stepDebounceTimersRef.current[timerKey] = setTimeout(() => {
-      handleUpdateOnboardingStep(schoolId, stepKey, { data: { [field]: value } }, { silent: true });
+    stepDebounceTimersRef.current[timerKey] = setTimeout(async () => {
+      await handleUpdateOnboardingStep(schoolId, stepKey, { data: { [field]: value } }, { silent: true });
+      delete stepDebounceTimersRef.current[timerKey];
+      // Clear dirty indicator once no timers are pending for this step
+      const stillPending = Object.keys(stepDebounceTimersRef.current).some(k => k.startsWith(`${schoolId}::`));
+      if (!stillPending) {
+        dirtyWorkflowStepsRef.current = {};
+        setHasUnsavedWorkflowChanges(false);
+      }
     }, 700);
+  };
+
+  // Explicit Save Changes action inside Converted Onboarding Workflow modal
+  const handleSaveOnboardingWorkflow = async () => {
+    const school = showOnboardingWorkflowModal;
+    if (!school?.id) return;
+    const schoolId = school.id;
+
+    // Clear all pending debounce timers for this school so we flush cleanly
+    Object.keys(stepDebounceTimersRef.current).forEach((timerKey) => {
+      if (timerKey.startsWith(`${schoolId}::`)) {
+        clearTimeout(stepDebounceTimersRef.current[timerKey]);
+        delete stepDebounceTimersRef.current[timerKey];
+      }
+    });
+
+    const steps = school.onboarding_workflow?.steps || {};
+    const dirtyKeys = Object.keys(dirtyWorkflowStepsRef.current).filter((k) => steps[k]);
+    const keysToSave = dirtyKeys.length > 0 ? dirtyKeys : Object.keys(steps).filter((k) => steps[k]?.data);
+
+    setSavingWorkflow(true);
+    try {
+      for (const stepKey of keysToSave) {
+        const stepObj = steps[stepKey];
+        if (!stepObj) continue;
+        await fetchClient.patch(
+          `${API}/schools/${schoolId}/onboarding-step/${stepKey}`,
+          { data: stepObj.data || {} },
+          { headers: getAuthHeaders() }
+        );
+      }
+      const response = await fetchClient.get(`${API}/schools/${schoolId}/onboarding`, {
+        headers: getAuthHeaders()
+      });
+      setShowOnboardingWorkflowModal(prev => (prev && prev.id === schoolId ? {
+        ...prev,
+        onboarding_workflow: response.data.workflow,
+        po_requests: response.data.po_requests || prev.po_requests || [],
+        onboarding_data: response.data.onboarding_data || prev.onboarding_data,
+      } : prev));
+      dirtyWorkflowStepsRef.current = {};
+      setHasUnsavedWorkflowChanges(false);
+      fetchInquiries();
+      toast.success('Onboarding changes saved!');
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to save onboarding changes');
+    } finally {
+      setSavingWorkflow(false);
+    }
   };
 
   const handleRegenerateWorkflow = async (schoolId) => {
@@ -14258,12 +14336,13 @@ ${FOOTER}</div></body></html>`
                   // For student_training schools, the teacher_training step is renamed
                   const trainingType = showOnboardingWorkflowModal.onboarding_data?.training_type;
                   const isStudentTraining = ['student_training', 'oll_teacher_training'].includes(trainingType);
+                  const stepDefault = ONBOARDING_STEP_DEFAULTS[key] || {};
                   const displayTitle = (key === 'teacher_training' && isStudentTraining)
                     ? 'Teacher Allocation and School Approval'
-                    : step.title;
+                    : (step.title || stepDefault.title || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
                   const displayDesc = (key === 'teacher_training' && isStudentTraining)
                     ? 'School allocates teachers and provides formal approval for program execution'
-                    : step.description;
+                    : (step.description || stepDefault.description || '');
                   return (
                   <div 
                     key={key}
@@ -14286,12 +14365,12 @@ ${FOOTER}</div></body></html>`
                           {step.completed && <CheckCircle2 className="w-4 h-4" />}
                         </button>
                         <div>
-                          <h4 className={`font-medium ${step.completed ? 'text-green-800' : 'text-slate-800'}`}>
+                          <h4 className={`font-semibold text-sm ${step.completed ? 'text-green-900' : 'text-slate-900'}`}>
                             {displayTitle}
                           </h4>
-                          <p className="text-sm text-slate-500">{displayDesc}</p>
+                          {displayDesc && <p className="text-sm text-slate-600">{displayDesc}</p>}
                           {step.completed_date && (
-                            <p className="text-xs text-green-600 mt-1">
+                            <p className="text-xs text-green-700 mt-1">
                               Completed: {format(new Date(step.completed_date), 'MMM d, yyyy h:mm a')}
                             </p>
                           )}
@@ -14303,7 +14382,7 @@ ${FOOTER}</div></body></html>`
                           mode: 'onboarding_step',
                           schoolId: showOnboardingWorkflowModal.id,
                           stepKey: key,
-                          stepTitle: step.title,
+                          stepTitle: displayTitle,
                           initialSubject: '',
                           initialBody: '',
                           recipients: (showOnboardingWorkflowModal.onboarding_data?.school_contacts || [])
@@ -15306,9 +15385,9 @@ ${FOOTER}</div></body></html>`
                       {/* MOU Signing */}
                       {key === 'mou_signing' && (
                         <div className="space-y-3">
-                          <div className="grid grid-cols-2 gap-3">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div>
-                              <label className="text-xs text-slate-500">MOU Date</label>
+                              <label className="text-xs text-slate-600 font-medium">MOU Date</label>
                               <Input
                                 type="date"
                                 value={step.data?.mou_date || ''}
@@ -15320,23 +15399,76 @@ ${FOOTER}</div></body></html>`
                               />
                             </div>
                             <div>
-                              <label className="text-xs text-slate-500">Document Link</label>
-                              <Input
-                                value={step.data?.document_link || ''}
-                                onChange={(e) => handleStepFieldChange(
-                                  showOnboardingWorkflowModal.id, key,
-                                  'document_link', e.target.value,
+                              <label className="text-xs text-slate-600 font-medium">Document Link</label>
+                              <div className="flex items-center gap-2">
+                                <Input
+                                  value={step.data?.document_link || showOnboardingWorkflowModal?.onboarding_data?.mou_url || ''}
+                                  onChange={(e) => handleStepFieldChange(
+                                    showOnboardingWorkflowModal.id, key,
+                                    'document_link', e.target.value,
+                                  )}
+                                  placeholder="MOU document URL"
+                                  className="h-9 flex-1"
+                                />
+                                {(step.data?.document_link || showOnboardingWorkflowModal?.onboarding_data?.mou_url) && (
+                                  <a
+                                    href={getProxyUrl(step.data?.document_link || showOnboardingWorkflowModal?.onboarding_data?.mou_url)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 h-9 inline-flex items-center rounded-md border border-blue-200 bg-blue-50 text-xs font-medium text-blue-700 hover:bg-blue-100 shrink-0"
+                                  >
+                                    View
+                                  </a>
                                 )}
-                                placeholder="MOU document URL"
-                                className="h-9"
-                              />
+                                <label className="px-2.5 h-9 inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer shrink-0">
+                                  <Upload className="w-3.5 h-3.5" /> Upload
+                                  <input
+                                    type="file"
+                                    accept=".pdf,.doc,.docx,image/*"
+                                    className="hidden"
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (!file) return;
+                                      const schoolId = showOnboardingWorkflowModal.id;
+                                      const formData = new FormData();
+                                      formData.append('file', file);
+                                      try {
+                                        const uploadRes = await fetchClient.post(`${API}/upload?type=mou`, formData, {
+                                          headers: getAuthHeaders(),
+                                        });
+                                        const url = uploadRes.data?.url;
+                                        if (!url) throw new Error('No URL returned');
+                                        await fetchClient.post(`${API}/schools/${schoolId}/add-document`, {
+                                          type: 'MOU',
+                                          url,
+                                          name: file.name,
+                                        }, { headers: getAuthHeaders() });
+                                        const today = new Date().toISOString().slice(0, 10);
+                                        await handleUpdateOnboardingStep(schoolId, 'mou_signing', {
+                                          completed: true,
+                                          data: {
+                                            document_link: url,
+                                            signed_by_school: true,
+                                            signed_by_oll: true,
+                                            mou_date: step.data?.mou_date || today,
+                                          },
+                                        });
+                                        toast.success('MOU uploaded & marked completed');
+                                      } catch (err) {
+                                        toast.error(err?.response?.data?.detail || err?.message || 'Failed to upload MOU');
+                                      }
+                                    }}
+                                  />
+                                </label>
+                              </div>
                             </div>
                           </div>
                           <div className="flex gap-4">
-                            <label className="flex items-center gap-2 text-sm cursor-pointer">
+                            <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
                               <input
                                 type="checkbox"
-                                checked={step.data?.signed_by_school}
+                                checked={!!step.data?.signed_by_school}
                                 onChange={(e) => handleUpdateOnboardingStep(
                                   showOnboardingWorkflowModal.id, key,
                                   { data: { signed_by_school: e.target.checked } }
@@ -15345,10 +15477,10 @@ ${FOOTER}</div></body></html>`
                               />
                               Signed by School
                             </label>
-                            <label className="flex items-center gap-2 text-sm cursor-pointer">
+                            <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
                               <input
                                 type="checkbox"
-                                checked={step.data?.signed_by_oll}
+                                checked={!!step.data?.signed_by_oll}
                                 onChange={(e) => handleUpdateOnboardingStep(
                                   showOnboardingWorkflowModal.id, key,
                                   { data: { signed_by_oll: e.target.checked } }
@@ -15476,6 +15608,36 @@ ${FOOTER}</div></body></html>`
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Sticky Footer with Save Changes */}
+              <div className="sticky bottom-0 bg-white border-t border-slate-200 pt-3 pb-1 flex items-center justify-between gap-3">
+                <span className="text-xs text-slate-500">
+                  {hasUnsavedWorkflowChanges ? 'Unsaved changes — click Save Changes to apply' : 'All changes synced'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowOnboardingWorkflowModal(null)}
+                    disabled={savingWorkflow}
+                  >
+                    Close
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={handleSaveOnboardingWorkflow}
+                    disabled={savingWorkflow}
+                    className="bg-[#1E3A5F] hover:bg-[#152c4a] text-white"
+                    data-testid="save-onboarding-workflow-btn"
+                  >
+                    {savingWorkflow ? (
+                      <><RefreshCw className="w-4 h-4 mr-1.5 animate-spin" /> Saving...</>
+                    ) : (
+                      <><Save className="w-4 h-4 mr-1.5" /> Save Changes</>
+                    )}
+                  </Button>
                 </div>
               </div>
             </div>

@@ -404,15 +404,26 @@ const MapPreview = ({ lat, lon }) => {
 };
 
 // ── School Visit modal ────────────────────────────────────────────
+const BOOK_SAMPLE_OPTIONS = [
+  'Future Skills - ICT Books',
+  'Robotics Foundations Book',
+  'Computational Thinking & AI Book',
+  'Coding & STEM Workbook',
+  'Grade 9 & 10 ICSE Book',
+];
+
 const emptyVisit = () => ({
   school_name: '', city: '', board: '', student_count: '', fees_range: '',
   has_robotics: '', robotics_provider: '',
   contacts: [{ name: '', phone: '', email: '', role: '' }],
   notes: '', met_with: '',
-  got_entry: '', lead_interested: '',
+  got_entry: '', lead_interested: '', lead_under_discussion: '',
   followup_mode: 'online',
   products_interested: [],
+  sample_given: '',
+  sample_product: '',
   book_samples_given: '',
+  book_sample_name: '',
   book_samples_qty: '',
   photo_url: null,
   latitude: null, longitude: null, location_label: '',
@@ -459,7 +470,11 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
     if (initialVisit) {
       setForm({ ...emptyVisit(), ...initialVisit,
         followup_mode: initialVisit.followup_mode || 'online',
+        lead_under_discussion: initialVisit.lead_under_discussion || '',
+        sample_given: initialVisit.sample_given || '',
+        sample_product: initialVisit.sample_product || '',
         book_samples_given: initialVisit.book_samples_given || '',
+        book_sample_name: initialVisit.book_sample_name || '',
         book_samples_qty: initialVisit.book_samples_qty ?? '',
         contacts: initialVisit.contacts?.length ? initialVisit.contacts : [{ name: '', phone: '', email: '', role: '' }] });
       setFollowupMode(initialVisit.followup_mode || 'online');
@@ -512,12 +527,23 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
     setFormError('');
     if (!reportId) { fail('No active check-in session found. Please Check In first and try again.'); return; }
     if (!form.school_name.trim()) { fail('School name is required'); return; }
+    if (!(form.city || '').trim()) { fail('Please select or enter the City'); return; }
     if (!form.photo_url && !editMode) { fail('Please click a photo of the visit'); return; }
     if (!['yes', 'no'].includes(form.got_entry)) { fail('Please select whether you got entry (Yes/No)'); return; }
     if (form.got_entry === 'yes' && !form.met_with.trim()) { fail('Please enter who you met since entry was completed'); return; }
     if (!['yes', 'no'].includes(form.has_robotics)) { fail('Please select whether the school has Robotics (Yes/No)'); return; }
     if (!['yes', 'no'].includes(form.lead_interested)) { fail('Please select whether the lead is interested (Yes/No)'); return; }
+    if (!['yes', 'no'].includes(form.lead_under_discussion)) { fail('Please select whether the lead is under discussion (Yes/No)'); return; }
+    if (!['yes', 'no'].includes(form.sample_given)) { fail('Please select whether a sample was given (Yes/No)'); return; }
+    if (form.sample_given === 'yes' && !(form.sample_product || '').trim()) {
+      fail('Please specify which product sample was given');
+      return;
+    }
     if (!['yes', 'no'].includes(form.book_samples_given)) { fail('Please select whether book samples were given (Yes/No)'); return; }
+    if (form.book_samples_given === 'yes' && !(form.book_sample_name || '').trim()) {
+      fail('Please specify which book sample was given');
+      return;
+    }
     if (form.book_samples_given === 'yes' && (!form.book_samples_qty || parseInt(form.book_samples_qty, 10) < 1)) {
       fail('Please enter how many book samples were given');
       return;
@@ -541,7 +567,10 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
         }));
       const payload = {
         ...form,
+        city: (form.city || '').trim(),
         followup_mode: followupMode,
+        sample_product: form.sample_given === 'yes' ? (form.sample_product || '').trim() : null,
+        book_sample_name: form.book_samples_given === 'yes' ? (form.book_sample_name || '').trim() : null,
         book_samples_qty: form.book_samples_given === 'yes' ? parseInt(form.book_samples_qty, 10) : null,
         contacts: cleanedContacts,
       };
@@ -656,7 +685,7 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
             {/* Basic details */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">City (Auto-filled, selectable/editable)</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">City * (Auto-filled, selectable/editable)</label>
                 <CitySearch
                   value={form.city || ''}
                   onChange={(city) => setForm({ ...form, city })}
@@ -733,10 +762,16 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
               )}
             </div>
 
-            {/* Lead Interested — moved below Has Robotics */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Lead Interested? *</label>
-              <YesNoToggle value={form.lead_interested} onChange={(v) => setForm({ ...form, lead_interested: v, products_interested: v === 'yes' ? form.products_interested : [] })} testid="visit-interested" />
+            {/* Lead Interested & Lead Under Discussion */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Lead Interested? *</label>
+                <YesNoToggle value={form.lead_interested} onChange={(v) => setForm({ ...form, lead_interested: v, products_interested: v === 'yes' ? form.products_interested : [] })} testid="visit-interested" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Lead Under Discussion? *</label>
+                <YesNoToggle value={form.lead_under_discussion} onChange={(v) => setForm({ ...form, lead_under_discussion: v })} testid="visit-under-discussion" />
+              </div>
             </div>
 
             {/* Products interested — only shown when lead_interested === 'yes' */}
@@ -757,27 +792,106 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
               </div>
             )}
 
-            {/* Book Samples Given */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Book Samples Given? *</label>
-                <YesNoToggle
-                  value={form.book_samples_given}
-                  onChange={(v) => setForm({ ...form, book_samples_given: v, book_samples_qty: v === 'yes' ? form.book_samples_qty : '' })}
-                  testid="visit-book-samples"
-                />
+            {/* Sample Given & Which Product Given */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Sample Given? *</label>
+                  <YesNoToggle
+                    value={form.sample_given}
+                    onChange={(v) => setForm({ ...form, sample_given: v, sample_product: v === 'yes' ? form.sample_product : '' })}
+                    testid="visit-sample-given"
+                  />
+                </div>
+                {form.sample_given === 'yes' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Which Product Given? *</label>
+                    <Input
+                      placeholder="Type or select product below..."
+                      value={form.sample_product || ''}
+                      onChange={(e) => setForm({ ...form, sample_product: e.target.value })}
+                      data-testid="visit-sample-product"
+                    />
+                  </div>
+                )}
+              </div>
+              {form.sample_given === 'yes' && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {OLL_PRODUCTS.slice(0, 7).map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setForm(f => ({ ...f, sample_product: p.label }))}
+                      className={`px-2 py-0.5 text-[11px] rounded-full border transition ${
+                        form.sample_product === p.label
+                          ? 'bg-purple-100 text-purple-800 border-purple-400 font-semibold'
+                          : 'bg-white border-slate-200 text-slate-600 hover:border-purple-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Book Samples Given & Which Book Sample + Qty */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Book Samples Given? *</label>
+                  <YesNoToggle
+                    value={form.book_samples_given}
+                    onChange={(v) => setForm({
+                      ...form,
+                      book_samples_given: v,
+                      book_sample_name: v === 'yes' ? form.book_sample_name : '',
+                      book_samples_qty: v === 'yes' ? form.book_samples_qty : '',
+                    })}
+                    testid="visit-book-samples"
+                  />
+                </div>
+                {form.book_samples_given === 'yes' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Which Book Sample? *</label>
+                      <Input
+                        placeholder="e.g. Future Skills ICT Book (Grade 5)"
+                        value={form.book_sample_name || ''}
+                        onChange={(e) => setForm({ ...form, book_sample_name: e.target.value })}
+                        data-testid="visit-book-sample-name"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Sample Quantity *</label>
+                      <Input
+                        type="number"
+                        min="1"
+                        placeholder="e.g. 5"
+                        value={form.book_samples_qty}
+                        onChange={(e) => setForm({ ...form, book_samples_qty: e.target.value })}
+                        data-testid="visit-book-samples-qty"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
               {form.book_samples_given === 'yes' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Sample Quantity *</label>
-                  <Input
-                    type="number"
-                    min="1"
-                    placeholder="e.g. 5"
-                    value={form.book_samples_qty}
-                    onChange={(e) => setForm({ ...form, book_samples_qty: e.target.value })}
-                    data-testid="visit-book-samples-qty"
-                  />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {BOOK_SAMPLE_OPTIONS.map(book => (
+                    <button
+                      key={book}
+                      type="button"
+                      onClick={() => setForm(f => ({ ...f, book_sample_name: book }))}
+                      className={`px-2 py-0.5 text-[11px] rounded-full border transition ${
+                        form.book_sample_name === book
+                          ? 'bg-blue-100 text-blue-800 border-blue-400 font-semibold'
+                          : 'bg-white border-slate-200 text-slate-600 hover:border-blue-300'
+                      }`}
+                    >
+                      {book}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -923,7 +1037,7 @@ const ViewVisitModal = ({ open, visit, onClose, onEdit }) => {
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-3 mt-2">
-          <div className="text-xs text-slate-500">{fmtDateTime(visit.at)} · {visit.location_label || 'No address'}</div>
+          <div className="text-xs text-slate-500">{fmtDateTime(visit.at)} · {visit.city ? `${visit.city} · ` : ''}{visit.location_label || 'No address'}</div>
           {visit.photo_url && <img src={visit.photo_url} alt="visit" className="w-full max-h-64 object-cover rounded-lg border border-slate-200" />}
           <VisitRow v={visit} />
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -973,7 +1087,7 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
       </div>
     </div>
     <div className="mt-1 text-xs text-slate-500 flex flex-wrap gap-1.5">
-      {v.city && <Chip tone="slate">{v.city}</Chip>}
+      {v.city && <Chip tone="slate"><MapPin className="w-2.5 h-2.5 inline mr-0.5" />{v.city}</Chip>}
       {v.board && <Chip tone="blue">{v.board}</Chip>}
       {v.student_count && <Chip tone="amber">{v.student_count} students</Chip>}
       {v.fees_range && <Chip tone="purple">{v.fees_range}</Chip>}
@@ -981,9 +1095,13 @@ const VisitRow = ({ v, onView = null, onEdit = null, onDelete = null }) => (
       {v.got_entry === 'no' && <Chip tone="rose">No entry</Chip>}
       {v.lead_interested === 'yes' && <Chip tone="emerald">Interested</Chip>}
       {v.lead_interested === 'no' && <Chip tone="rose">Not interested</Chip>}
+      {v.lead_under_discussion === 'yes' && <Chip tone="indigo">Under discussion: Yes</Chip>}
+      {v.lead_under_discussion === 'no' && <Chip tone="slate">Under discussion: No</Chip>}
       {v.has_robotics === 'yes' && <Chip tone="amber">Has robotics {v.robotics_provider ? `· ${v.robotics_provider}` : ''}</Chip>}
       {v.has_robotics === 'no' && <Chip tone="emerald">No robotics</Chip>}
-      {v.book_samples_given === 'yes' && <Chip tone="blue">Book samples: {v.book_samples_qty || 1}</Chip>}
+      {v.sample_given === 'yes' && <Chip tone="purple">Sample given{v.sample_product ? `: ${v.sample_product}` : ''}</Chip>}
+      {v.sample_given === 'no' && <Chip tone="slate">No sample given</Chip>}
+      {v.book_samples_given === 'yes' && <Chip tone="blue">Book sample{v.book_sample_name ? `: ${v.book_sample_name}` : ''}{v.book_samples_qty ? ` (Qty: ${v.book_samples_qty})` : ''}</Chip>}
       {v.book_samples_given === 'no' && <Chip tone="slate">No book samples</Chip>}
       {v.followup_mode && <Chip tone={v.followup_mode === 'online' ? 'blue' : 'amber'}>Follow-up: {v.followup_mode === 'online' ? 'Online' : 'Offline'}</Chip>}
     </div>

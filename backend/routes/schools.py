@@ -465,7 +465,12 @@ async def get_school_inquiries(
                                             "as": "st",
                                             "in": {
                                                 "k": "$$st.k",
-                                                "v": {"completed": {"$ifNull": ["$$st.v.completed", False]}},
+                                                "v": {
+                                                    "title": "$$st.v.title",
+                                                    "description": "$$st.v.description",
+                                                    "completed": {"$ifNull": ["$$st.v.completed", False]},
+                                                    "completed_date": "$$st.v.completed_date",
+                                                },
                                             },
                                         }
                                     }
@@ -773,6 +778,29 @@ async def update_school_inquiry(
                 })
                 workflow['timeline'] = timeline
                 update_data['onboarding_workflow'] = workflow
+
+    # Auto-mark MOU Signing step complete whenever an MOU URL/document is uploaded
+    merged_for_mou = {**current_inquiry, **update_data}
+    mou_url_found = _extract_mou_url(merged_for_mou)
+    if mou_url_found:
+        eff_onboard_data = dict(merged_for_mou.get("onboarding_data") or {})
+        if not (eff_onboard_data.get("mou_url") or "").strip():
+            eff_onboard_data["mou_url"] = mou_url_found
+            update_data["onboarding_data"] = eff_onboard_data
+        wf_candidate = update_data.get("onboarding_workflow") or current_inquiry.get("onboarding_workflow")
+        if isinstance(wf_candidate, dict) and wf_candidate.get("steps"):
+            updated_wf, mou_changed = _apply_mou_completion(
+                wf_candidate,
+                mou_url_found,
+                user.get("name", user.get("email", "Admin")),
+                update_data["updated_at"],
+            )
+            if mou_changed:
+                update_data["onboarding_workflow"] = updated_wf
+                all_done = all(s.get("completed", False) for s in updated_wf.get("steps", {}).values())
+                eff_status = update_data.get("status") or current_inquiry.get("status")
+                if all_done and eff_status in ["converted", "renewed"]:
+                    update_data["status"] = "active"
 
     await db.school_inquiries.update_one({"id": inquiry_id}, {"$set": update_data})
     
@@ -1420,6 +1448,22 @@ async def update_school_onboarding(onboarding_id: str, data: dict, user: dict = 
                     {"id": school_id},
                     {"$set": sync_update}
                 )
+            mou_url_in_body = (data.get("mou_url") or "").strip()
+            if mou_url_in_body:
+                inq_doc = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "onboarding_workflow": 1, "status": 1})
+                if inq_doc and isinstance(inq_doc.get("onboarding_workflow"), dict):
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    updated_wf, mou_changed = _apply_mou_completion(
+                        inq_doc["onboarding_workflow"],
+                        mou_url_in_body,
+                        user.get("name", user.get("email", "Admin")),
+                        now_iso,
+                    )
+                    if mou_changed:
+                        wf_patch = {"onboarding_workflow": updated_wf, "updated_at": now_iso}
+                        if all(s.get("completed", False) for s in updated_wf.get("steps", {}).values()) and inq_doc.get("status") in ["converted", "renewed"]:
+                            wf_patch["status"] = "active"
+                        await db.school_inquiries.update_one({"id": school_id}, {"$set": wf_patch})
     
     return {"message": "Onboarding updated successfully"}
 
@@ -2303,6 +2347,83 @@ DEFAULT_ONBOARDING_STEPS = {
     }
 }
 
+# ── MOU completion helpers ──────────────────────────────────────────────────
+def _extract_mou_url(inquiry_doc: dict) -> str:
+    """Return non-empty MOU URL from onboarding_data.mou_url or documents list."""
+    if not isinstance(inquiry_doc, dict):
+        return ""
+    onboard_url = str((inquiry_doc.get("onboarding_data") or {}).get("mou_url") or "").strip()
+    if onboard_url:
+        return onboard_url
+    for doc in (inquiry_doc.get("documents") or []):
+        if isinstance(doc, dict) and str(doc.get("type") or "").strip().lower() == "mou":
+            doc_url = str(doc.get("url") or "").strip()
+            if doc_url:
+                return doc_url
+    wf_steps = (inquiry_doc.get("onboarding_workflow") or {}).get("steps") or {}
+    mou_link = str(((wf_steps.get("mou_signing") or {}).get("data") or {}).get("document_link") or "").strip()
+    return mou_link
+
+
+def _apply_mou_completion(workflow: dict, mou_url: str, by_name: str, now_iso: str) -> tuple:
+    """Mark onboarding_workflow.steps.mou_signing complete when an MOU URL exists."""
+    if not isinstance(workflow, dict) or not mou_url:
+        return workflow, False
+    import copy
+    wf = copy.deepcopy(workflow)
+    steps = wf.get("steps")
+    if not isinstance(steps, dict) or "mou_signing" not in steps:
+        return workflow, False
+
+    step = dict(steps["mou_signing"] or {})
+    if not step.get("title"):
+        step["title"] = DEFAULT_ONBOARDING_STEPS["mou_signing"]["title"]
+    if not step.get("description"):
+        step["description"] = DEFAULT_ONBOARDING_STEPS["mou_signing"]["description"]
+    step_data = dict(step.get("data") or {})
+    changed = False
+
+    if not (step_data.get("document_link") or "").strip():
+        step_data["document_link"] = mou_url
+        changed = True
+    if not step_data.get("mou_date"):
+        step_data["mou_date"] = now_iso[:10]
+        changed = True
+    if not step_data.get("signed_by_school"):
+        step_data["signed_by_school"] = True
+        changed = True
+    if not step_data.get("signed_by_oll"):
+        step_data["signed_by_oll"] = True
+        changed = True
+    step["data"] = step_data
+
+    if not step.get("completed"):
+        step["completed"] = True
+        step["completed_date"] = now_iso
+        changed = True
+        timeline = list(wf.get("timeline") or [])
+        timeline.append({
+            "action": f"{step['title']} - Completed (MOU uploaded)",
+            "date": now_iso,
+            "by": by_name,
+            "step": "mou_signing",
+        })
+        wf["timeline"] = timeline
+
+    steps["mou_signing"] = step
+    wf["steps"] = steps
+
+    current_step = None
+    for sk in steps.keys():
+        if not steps.get(sk, {}).get("completed", False):
+            current_step = sk
+            break
+    wf["current_step"] = current_step
+    if current_step is None and not wf.get("completed_at"):
+        wf["completed_at"] = now_iso
+    return wf, changed
+
+
 # ── Ordered step keys per scenario ────────────────────────────────────────
 # Used to control rendering order in the UI
 
@@ -2376,12 +2497,13 @@ async def init_school_onboarding(school_id: str, data: dict = None, user: dict =
     onboarding_data_for_steps = school.get("onboarding_data") or {}
     steps = generate_dynamic_onboarding_steps(onboarding_data_for_steps, is_renewal=is_renewal)
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     action_label = "Renewal Started" if is_renewal else "Onboarding Started"
     mou_label = "Onboarding initiated — MOU signing pending" + (" (Renewal)" if is_renewal else "")
 
     onboarding_workflow = {
         "tracking_token": tracking_token,
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": now_iso,
         "completed_at": None,
         "current_step": "mou_signing",  # MOU signing is the first onboarding step
         "is_renewal": is_renewal,
@@ -2389,16 +2511,24 @@ async def init_school_onboarding(school_id: str, data: dict = None, user: dict =
         "timeline": [
             {
                 "action": mou_label,
-                "date": datetime.now(timezone.utc).isoformat(),
+                "date": now_iso,
                 "by": user.get("name", user.get("email", "Admin"))
             },
             {
                 "action": action_label,
-                "date": datetime.now(timezone.utc).isoformat(),
+                "date": now_iso,
                 "by": user.get("name", user.get("email", "Admin"))
             }
         ]
     }
+    existing_mou_url = _extract_mou_url(school)
+    if existing_mou_url:
+        onboarding_workflow, _ = _apply_mou_completion(
+            onboarding_workflow,
+            existing_mou_url,
+            user.get("name", user.get("email", "Admin")),
+            now_iso,
+        )
     
     await db.school_inquiries.update_one(
         {"id": school_id},
@@ -2627,6 +2757,16 @@ async def regenerate_onboarding_workflow(school_id: str, user: dict = Depends(ge
 
     workflow["steps"] = new_steps
     workflow["current_step"] = current_step
+
+    # Ensure uploaded MOU stays auto-checked after regeneration too
+    existing_mou_url = _extract_mou_url(school)
+    if existing_mou_url:
+        workflow, _ = _apply_mou_completion(
+            workflow,
+            existing_mou_url,
+            user.get("name", user.get("email", "Admin")),
+            datetime.now(timezone.utc).isoformat(),
+        )
 
     # Add timeline entry
     timeline = workflow.get("timeline", [])
@@ -3023,6 +3163,16 @@ async def update_onboarding_step(
     
     if "data" in data:
         step["data"] = {**step.get("data", {}), **data["data"]}
+        # Auto-mark MOU Signing completed when a document link is uploaded/saved (unless explicitly uncompleted)
+        if step_key == "mou_signing" and data.get("completed") is not False:
+            doc_link = str((step.get("data") or {}).get("document_link") or "").strip()
+            if doc_link and not step.get("completed"):
+                step["completed"] = True
+                step["completed_date"] = datetime.now(timezone.utc).isoformat()
+    if not step.get("title") and step_key in DEFAULT_ONBOARDING_STEPS:
+        step["title"] = DEFAULT_ONBOARDING_STEPS[step_key]["title"]
+    if not step.get("description") and step_key in DEFAULT_ONBOARDING_STEPS:
+        step["description"] = DEFAULT_ONBOARDING_STEPS[step_key]["description"]
     
     steps[step_key] = step
     
@@ -3402,6 +3552,29 @@ async def add_school_document(school_id: str, data: dict, user: dict = Depends(g
     )
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="School not found")
+
+    if (doc_entry.get("type") or "").strip().lower() == "mou":
+        school_doc = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "onboarding_workflow": 1, "onboarding_data": 1, "status": 1})
+        if school_doc:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            doc_patch = {"updated_at": now_iso}
+            onboard_data = dict(school_doc.get("onboarding_data") or {})
+            if not (onboard_data.get("mou_url") or "").strip():
+                onboard_data["mou_url"] = doc_entry["url"]
+                doc_patch["onboarding_data"] = onboard_data
+            if isinstance(school_doc.get("onboarding_workflow"), dict):
+                updated_wf, mou_changed = _apply_mou_completion(
+                    school_doc["onboarding_workflow"],
+                    doc_entry["url"],
+                    doc_entry.get("uploaded_by") or "Admin",
+                    now_iso,
+                )
+                if mou_changed:
+                    doc_patch["onboarding_workflow"] = updated_wf
+                    if all(s.get("completed", False) for s in updated_wf.get("steps", {}).values()) and school_doc.get("status") in ["converted", "renewed"]:
+                        doc_patch["status"] = "active"
+            await db.school_inquiries.update_one({"id": school_id}, {"$set": doc_patch})
+
     return {"success": True, "document": doc_entry}
 
 

@@ -4275,11 +4275,15 @@ async def admin_centre_economics_list(
     ).to_list(2000)
 
     bulk_revenue = 0.0
+    rev_totals = {k: 0.0 for k in FS_REVENUE_CATEGORIES.keys()}
+    rev_totals["subscriptions"] += subscription_revenue
     for be in bulk_entries:
         b_amt = float(be.get("total_revenue") or 0)
         if b_amt <= 0:
             b_amt = float(be.get("demo_revenue") or 0) + float(be.get("regular_revenue") or 0)
         bulk_revenue += b_amt
+        cat_key, _ = _normalize_rev_category(be.get("category"))
+        rev_totals[cat_key] = rev_totals.get(cat_key, 0.0) + b_amt
 
     revenue = subscription_revenue + bulk_revenue
     profit = revenue - total_cost
@@ -4368,6 +4372,10 @@ async def admin_centre_economics_list(
             "cost_by_category": {
                 k: {"label": v["label"], "amount": round(cost_totals[k], 2)}
                 for k, v in FS_ECONOMICS_CATEGORIES.items()
+            },
+            "revenue_by_category": {
+                k: {"label": label, "amount": round(rev_totals[k], 2)}
+                for k, label in FS_REVENUE_CATEGORIES.items()
             },
         },
         "per_centre": per_centre,
@@ -4598,8 +4606,36 @@ def _match_center_doc(raw_name: str, centers: list[dict]) -> Optional[dict]:
     return None
 
 
+FS_REVENUE_CATEGORIES = {
+    "b2c_batches": "B2C Batches",
+    "workshops": "Workshops",
+    "camps": "Camps",
+    "schools_b2b": "Schools / B2B",
+    "kits_books": "Kits & Books",
+    "subscriptions": "Subscriptions",
+    "other": "Other",
+}
+
+
+def _normalize_rev_category(raw: Optional[str]) -> tuple[str, str]:
+    val = str(raw or "").strip()
+    if not val:
+        return "b2c_batches", FS_REVENUE_CATEGORIES["b2c_batches"]
+    low = val.lower()
+    if low in FS_REVENUE_CATEGORIES:
+        return low, FS_REVENUE_CATEGORIES[low]
+    slug = re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+    if slug in FS_REVENUE_CATEGORIES:
+        return slug, FS_REVENUE_CATEGORIES[slug]
+    for k, label in FS_REVENUE_CATEGORIES.items():
+        if label.lower() == low or re.sub(r"[^a-z0-9]+", "", label.lower()) == re.sub(r"[^a-z0-9]+", "", low):
+            return k, label
+    return "other", val[:64]
+
+
 class BulkRevenueBody(BaseModel):
     center_id: str = Field(..., min_length=1, max_length=64)
+    category: Optional[str] = Field(default="b2c_batches", max_length=64)
     month: str = Field(..., min_length=3, max_length=24)
     batch: Optional[str] = Field(default="", max_length=120)
     demo_count: int = Field(default=0, ge=0)
@@ -4613,6 +4649,7 @@ class BulkRevenueBody(BaseModel):
 
 class BulkRevenueUpdate(BaseModel):
     center_id: Optional[str] = Field(default=None, max_length=64)
+    category: Optional[str] = Field(default=None, max_length=64)
     month: Optional[str] = Field(default=None, max_length=24)
     batch: Optional[str] = Field(default=None, max_length=120)
     demo_count: Optional[int] = Field(default=None, ge=0)
@@ -4626,18 +4663,18 @@ class BulkRevenueUpdate(BaseModel):
 
 @router.get("/admin/future-skills/bulk-revenue/sample")
 async def admin_bulk_revenue_sample(user: dict = Depends(get_current_user)):
-    """Download an Excel (.xlsx) template matching the Future Skills Bulk Revenue format."""
+    """Download an Excel (.xlsx) template matching the Future Skills Revenue import format."""
     _fs_econ_check_permission(user)
     import openpyxl
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Bulk Revenue"
-    headers = ["CENTER", "MONTH", "BATCH", "DEMO", "DEMO REV", "REGULAR", "CLASSES", "REGULAR REV", "TOTAL REV", "NOTES"]
+    ws.title = "Revenue"
+    headers = ["CENTER", "CATEGORY", "MONTH", "BATCH", "DEMO", "DEMO REV", "REGULAR", "CLASSES", "REGULAR REV", "TOTAL REV", "NOTES"]
     ws.append(headers)
-    ws.append(["Wings Salt Lake", "JULY", "1:00 - 2:00", 1, 500, 4, 4, 8000, 8500, ""])
-    ws.append(["Wings Salt Lake", "AUGUST", "1:00 - 2:00", 0, 0, 2, 4, 4000, 4000, ""])
-    ws.append(["Hello Ninos", "JULY", "4:00 - 5:00", 2, 1000, 6, 4, 12000, 13000, ""])
+    ws.append(["Wings Salt Lake", "B2C Batches", "JULY", "1:00 - 2:00", 1, 500, 4, 4, 8000, 8500, ""])
+    ws.append(["Wings Salt Lake", "Workshops", "AUGUST", "Weekend Robotics", 0, 0, 2, 4, 4000, 4000, ""])
+    ws.append(["Hello Ninos", "B2C Batches", "JULY", "4:00 - 5:00", 2, 1000, 6, 4, 12000, 13000, ""])
 
     buf = BytesIO()
     wb.save(buf)
@@ -4675,11 +4712,14 @@ async def admin_bulk_revenue_create(
 
     now = _now_iso()
     batch_str = (body.batch or "").strip()
+    cat_key, cat_label = _normalize_rev_category(body.category)
     doc = {
         "id": str(uuid.uuid4()),
         "program_key": PROGRAM_KEY,
         "center_id": centre["id"],
         "center_name": centre.get("name", ""),
+        "category": cat_key,
+        "category_label": cat_label,
         "month": norm_month,
         "month_label": _format_month_label(norm_month),
         "batch": batch_str,
@@ -4699,12 +4739,13 @@ async def admin_bulk_revenue_create(
     }
     await db.future_skills_bulk_revenue.insert_one(doc)
     doc.pop("_id", None)
-    return {"message": "Bulk revenue entry added", "entry": doc}
+    return {"message": "Revenue entry added", "entry": doc}
 
 
 _BULK_REV_HEADER_ALIASES = {
     "center": "center", "centre": "center", "centername": "center", "centrename": "center",
     "centerid": "center", "centreid": "center",
+    "category": "category", "revcategory": "category", "revenuecategory": "category", "type": "category",
     "month": "month", "paymentmonth": "month", "revmonth": "month", "revenuemonth": "month",
     "batch": "batch", "batchname": "batch", "batchtime": "batch", "time": "batch",
     "demo": "demo_count", "democount": "demo_count", "demos": "demo_count", "demostudents": "demo_count",
@@ -4758,6 +4799,7 @@ def _extract_rows_from_matrix(matrix: list[list], sheet_name: str) -> tuple[list
 async def admin_bulk_revenue_import(
     file: UploadFile = File(...),
     default_center_id: str = Form(""),
+    default_category: str = Form("b2c_batches"),
     default_year: int = Form(0),
     upsert_existing: bool = Form(True),
     user: dict = Depends(get_current_user),
@@ -4889,11 +4931,15 @@ async def admin_bulk_revenue_import(
             batch_str = str(rec.get("batch") or "").strip()
             batch_norm = batch_str.lower()
             notes_str = str(rec.get("notes") or "").strip()
+            raw_cat = str(rec.get("category") or "").strip() or default_category
+            cat_key, cat_label = _normalize_rev_category(raw_cat)
 
             payload_fields = {
                 "program_key": PROGRAM_KEY,
                 "center_id": matched_centre["id"],
                 "center_name": matched_centre.get("name", ""),
+                "category": cat_key,
+                "category_label": cat_label,
                 "month": norm_month,
                 "month_label": _format_month_label(norm_month),
                 "batch": batch_str,
@@ -4911,8 +4957,9 @@ async def admin_bulk_revenue_import(
 
             existing = None
             if upsert_existing:
+                cat_match = [{"category": cat_key}, {"category": {"$exists": False}}] if cat_key == "b2c_batches" else [{"category": cat_key}]
                 existing = await db.future_skills_bulk_revenue.find_one(
-                    {"center_id": matched_centre["id"], "month": norm_month, "batch_norm": batch_norm},
+                    {"center_id": matched_centre["id"], "month": norm_month, "batch_norm": batch_norm, "$or": cat_match},
                     {"_id": 0, "id": 1},
                 )
             if existing:
@@ -4970,6 +5017,10 @@ async def admin_bulk_revenue_update(
             raise HTTPException(status_code=400, detail="Invalid month format")
         update["month"] = norm_m
         update["month_label"] = _format_month_label(norm_m)
+    if body.category is not None:
+        cat_key, cat_label = _normalize_rev_category(body.category)
+        update["category"] = cat_key
+        update["category_label"] = cat_label
     if body.batch is not None:
         update["batch"] = body.batch.strip()
         update["batch_norm"] = body.batch.strip().lower()
