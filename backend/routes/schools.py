@@ -466,10 +466,7 @@ async def get_school_inquiries(
                                             "in": {
                                                 "k": "$$st.k",
                                                 "v": {
-                                                    "title": "$$st.v.title",
-                                                    "description": "$$st.v.description",
                                                     "completed": {"$ifNull": ["$$st.v.completed", False]},
-                                                    "completed_date": "$$st.v.completed_date",
                                                 },
                                             },
                                         }
@@ -484,7 +481,7 @@ async def get_school_inquiries(
             }
         }},
     ]
-    inquiries = await db.school_inquiries.aggregate(pipeline).to_list(1000)
+    inquiries = await db.school_inquiries.aggregate(pipeline, batchSize=1000).to_list(1000)
     
     # Add ownership flag for display purposes
     is_admin_or_mgr = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]
@@ -3517,10 +3514,69 @@ async def get_onboarding_tracker(
     else:
         status_filter = ["converted", "renewed"]
 
-    schools = await db.school_inquiries.find(
-        {"status": {"$in": status_filter}},
-        {"_id": 0},
-    ).sort("updated_at", -1).to_list(2000)
+    tracker_pipeline = [
+        {"$match": {"status": {"$in": status_filter}}},
+        {"$sort": {"updated_at": -1}},
+        {"$limit": 2000},
+        {"$project": {
+            "_id": 0,
+            "id": 1,
+            "school_name": 1,
+            "status": 1,
+            "assigned_to_name": 1,
+            "rm_name": 1,
+            "assigned_to": 1,
+            "assigned_to_email": 1,
+            "rm_email": 1,
+            "contact_name": 1,
+            "location": 1,
+            "city": 1,
+            "converted_at": 1,
+            "renewed_at": 1,
+            "promoted_to_active_at": 1,
+            "updated_at": 1,
+            "onboarding_data.rm": 1,
+            "onboarding_workflow": {
+                "$cond": [
+                    {"$eq": [{"$type": "$onboarding_workflow"}, "object"]},
+                    {
+                        "started_at": "$onboarding_workflow.started_at",
+                        "completed_at": "$onboarding_workflow.completed_at",
+                        "current_step": "$onboarding_workflow.current_step",
+                        "steps": {
+                            "$cond": [
+                                {"$eq": [{"$type": "$onboarding_workflow.steps"}, "object"]},
+                                {
+                                    "$arrayToObject": {
+                                        "$map": {
+                                            "input": {"$objectToArray": "$onboarding_workflow.steps"},
+                                            "as": "st",
+                                            "in": {
+                                                "k": "$$st.k",
+                                                "v": {
+                                                    "title": "$$st.v.title",
+                                                    "completed": {"$ifNull": ["$$st.v.completed", False]},
+                                                    "completed_date": "$$st.v.completed_date",
+                                                    "assignee": "$$st.v.assignee",
+                                                    "data": {
+                                                        "assignee": "$$st.v.data.assignee",
+                                                        "assigned_to": "$$st.v.data.assigned_to",
+                                                    },
+                                                },
+                                            },
+                                        }
+                                    }
+                                },
+                                {},
+                            ]
+                        },
+                    },
+                    {},
+                ]
+            },
+        }},
+    ]
+    schools = await db.school_inquiries.aggregate(tracker_pipeline, batchSize=500).to_list(2000)
 
     rows = []
     all_step_keys: List[str] = []

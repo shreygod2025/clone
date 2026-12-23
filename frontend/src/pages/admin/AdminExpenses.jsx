@@ -190,7 +190,7 @@ const AdminExpenses = () => {
   const canSeePnl = fullExpensesAccess || perms.includes('expenses.pnl');
   const defaultTab = canSeeExpensesList ? 'expenses' : (canSeePnl ? 'pnl' : 'expenses');
   const [activeTab, setActiveTab] = useState(defaultTab); // 'expenses' | 'pnl'
-  const [pnlData, setPnlData] = useState(null);
+  const [pnlData, setPnlData] = useState(() => getCachedData('/school-expenses/pnl-summary') || null);
   const [pnlLoading, setPnlLoading] = useState(false);
   const PAGE_SIZE = 50;
   const [page, setPage] = useState(1);
@@ -291,7 +291,7 @@ const AdminExpenses = () => {
 
   // Project mapping (2026-07-22): active projects fed into the form dropdown
   // and used to render the linked-project chip on each expense row.
-  const [projects, setProjects] = useState(() => getCachedData('/projects?status=active') || []);
+  const [projects, setProjects] = useState(() => getCachedData('/projects?slim=true') || getCachedData('/projects?status=active') || []);
 
   // Debounce search text before querying server-side pagination
   useEffect(() => {
@@ -470,10 +470,13 @@ const AdminExpenses = () => {
     }
   };
 
-  const fetchPnl = useCallback(async () => {
-    setPnlLoading(true);
+  const fetchPnl = useCallback(async (force = false) => {
+    if (!hasCachedData('/school-expenses/pnl-summary') || force) {
+      setPnlLoading(true);
+    }
     try {
-      const res = await fetchClient.get(`${API}/school-expenses/pnl-summary`, { headers: getAuthHeaders() });
+      const reqOpts = force ? { headers: getAuthHeaders(), skipCache: true } : { headers: getAuthHeaders() };
+      const res = await fetchClient.get(`${API}/school-expenses/pnl-summary`, reqOpts);
       setPnlData(res.data);
     } catch (e) {
       toast.error('Failed to load P&L data');
@@ -483,8 +486,8 @@ const AdminExpenses = () => {
   }, [getAuthHeaders]);
 
   useEffect(() => {
-    if (activeTab === 'pnl' && !pnlData) fetchPnl();
-  }, [activeTab, pnlData, fetchPnl]);
+    if (activeTab === 'pnl') fetchPnl(false);
+  }, [activeTab, fetchPnl]);
 
   const computeExpenseGst = (formObj = expenseForm) => {
     const rawAmt = parseFloat(formObj.amount) || 0;

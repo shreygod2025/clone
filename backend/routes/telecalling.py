@@ -83,6 +83,8 @@ async def ensure_telecalling_indexes() -> None:
                 tc.create_index([("assigned_to", 1), ("status", 1)]),
                 tc.create_index([("call_type", 1), ("created_at", -1)]),
                 tc.create_index([("city", 1)]),
+                tc.create_index([("meeting_at", 1)]),
+                tc.create_index([("followup_at", 1)]),
                 tc.create_index([("_source_collection", 1), ("created_at", -1)]),
                 ta.create_index([("day", 1), ("user_id", 1)]),
                 ta.create_index([("user_id", 1), ("created_at", -1)]),
@@ -1266,10 +1268,27 @@ async def list_contacts(
         conditions.append({"city": {"$regex": f"^{re.escape(city.strip())}$", "$options": "i"}})
 
     scope_q = {"$and": base_scope} if base_scope else {}
-    scope_meta = await _get_scope_city_state_meta(scope_q, base_scope)
-    state_to_raw_cities = scope_meta["state_to_raw_cities"]
 
-    if state and state.strip() and state.strip().lower() != "all":
+    def _build_kpi_pipeline(match_q: dict) -> list:
+        pipe = []
+        if match_q:
+            pipe.append({"$match": match_q})
+        pipe.append({
+            "$group": {
+                "_id": None,
+                "total": {"$sum": 1},
+                "made": {"$sum": {"$cond": [{"$in": ["$call_picked", ["yes", "no"]]}, 1, 0]}},
+                "picked": {"$sum": {"$cond": [{"$eq": ["$call_picked", "yes"]}, 1, 0]}},
+                "interested": {"$sum": {"$cond": [{"$eq": ["$lead_interested", "yes"]}, 1, 0]}},
+                "meetings": {"$sum": {"$cond": [{"$and": [{"$ne": ["$meeting_at", None]}, {"$ne": ["$meeting_at", ""]}]}, 1, 0]}},
+            }
+        })
+        return pipe
+
+    has_state_filter = bool(state and state.strip() and state.strip().lower() != "all")
+    if has_state_filter:
+        scope_meta = await _get_scope_city_state_meta(scope_q, base_scope)
+        state_to_raw_cities = scope_meta["state_to_raw_cities"]
         target_state = state.strip()
         matched_cities = state_to_raw_cities.get(target_state)
         if matched_cities is None:
@@ -1281,30 +1300,30 @@ async def list_contacts(
             conditions.append({"city": {"$in": matched_cities}})
         else:
             conditions.append({"city": "__no_matching_state__"})
-
-    q = {"$and": conditions} if conditions else {}
-    kpi_pipeline = []
-    if q:
-        kpi_pipeline.append({"$match": q})
-    kpi_pipeline.append({
-        "$group": {
-            "_id": None,
-            "total": {"$sum": 1},
-            "made": {"$sum": {"$cond": [{"$in": ["$call_picked", ["yes", "no"]]}, 1, 0]}},
-            "picked": {"$sum": {"$cond": [{"$eq": ["$call_picked", "yes"]}, 1, 0]}},
-            "interested": {"$sum": {"$cond": [{"$eq": ["$lead_interested", "yes"]}, 1, 0]}},
-            "meetings": {"$sum": {"$cond": [{"$and": [{"$ne": ["$meeting_at", None]}, {"$ne": ["$meeting_at", ""]}]}, 1, 0]}},
-        }
-    })
-
-    rows, kpi_rows = await asyncio.gather(
-        db.telecalling_contacts.find(q, {"_id": 0})
-        .sort("created_at", sort_order)
-        .skip(skip)
-        .limit(safe_limit)
-        .to_list(safe_limit),
-        db.telecalling_contacts.aggregate(kpi_pipeline).to_list(1),
-    )
+        q = {"$and": conditions} if conditions else {}
+        kpi_pipeline = _build_kpi_pipeline(q)
+        rows, kpi_rows = await asyncio.gather(
+            db.telecalling_contacts.find(q, {"_id": 0})
+            .sort("created_at", sort_order)
+            .skip(skip)
+            .limit(safe_limit)
+            .batch_size(500)
+            .to_list(safe_limit),
+            db.telecalling_contacts.aggregate(kpi_pipeline).to_list(1),
+        )
+    else:
+        q = {"$and": conditions} if conditions else {}
+        kpi_pipeline = _build_kpi_pipeline(q)
+        scope_meta, rows, kpi_rows = await asyncio.gather(
+            _get_scope_city_state_meta(scope_q, base_scope),
+            db.telecalling_contacts.find(q, {"_id": 0})
+            .sort("created_at", sort_order)
+            .skip(skip)
+            .limit(safe_limit)
+            .batch_size(500)
+            .to_list(safe_limit),
+            db.telecalling_contacts.aggregate(kpi_pipeline).to_list(1),
+        )
 
     stat = kpi_rows[0] if kpi_rows else {}
     filtered_total = int(stat.get("total") or 0)
@@ -2077,26 +2096,15 @@ async def telecalling_reports(
     if not _is_admin(user):
         q_act["user_id"] = _uid(user)
 
-    events = await db.telecalling_activity.find(q_act, {"_id": 0}).to_list(25000)
+    act_agg_pipeline = [
+        {"$match": q_act},
+        {"$group": {
+            "_id": {"user_id": "$user_id", "day": "$day", "event": "$event"},
+            "user_name": {"$first": "$user_name"},
+            "count": {"$sum": 1},
+        }},
+    ]
 
-    # 1. Aggregate activity per user
-    per_user: dict = {}
-    for ev in events:
-        uid = ev.get("user_id")
-        uname = ev.get("user_name") or uid or "—"
-        day = ev.get("day")
-        e = ev.get("event")
-        u = per_user.setdefault(uid, {
-            "user_id": uid,
-            "user_name": uname,
-            "totals": {"call_made": 0, "call_picked": 0, "lead_interested": 0, "meeting_booked": 0},
-            "days": {},
-        })
-        u["totals"][e] = u["totals"].get(e, 0) + 1
-        d = u["days"].setdefault(day, {"call_made": 0, "call_picked": 0, "lead_interested": 0, "meeting_booked": 0})
-        d[e] = d.get(e, 0) + 1
-
-    # 2. Get assigned contacts stats per user to enrich report
     q_contacts: dict = {}
     if not _is_admin(user):
         q_contacts["assigned_to"] = _uid(user)
@@ -2114,7 +2122,33 @@ async def telecalling_reports(
             "converted_inquiries": {"$sum": {"$cond": [{"$ne": ["$school_inquiry_id", None]}, 1, 0]}},
         }}
     ]
-    contact_stats = await db.telecalling_contacts.aggregate(contact_agg_pipeline).to_list(500)
+
+    act_rows, contact_stats = await asyncio.gather(
+        db.telecalling_activity.aggregate(act_agg_pipeline).to_list(10000),
+        db.telecalling_contacts.aggregate(contact_agg_pipeline).to_list(500),
+    )
+
+    # 1. Build per-user totals & day map from server-aggregated activity counts
+    per_user: dict = {}
+    for row in act_rows:
+        gid = row.get("_id") or {}
+        uid = gid.get("user_id")
+        day = gid.get("day")
+        e = gid.get("event")
+        cnt = int(row.get("count") or 0)
+        uname = row.get("user_name") or uid or "—"
+        u = per_user.setdefault(uid, {
+            "user_id": uid,
+            "user_name": uname,
+            "totals": {"call_made": 0, "call_picked": 0, "lead_interested": 0, "meeting_booked": 0},
+            "days": {},
+        })
+        if e:
+            u["totals"][e] = u["totals"].get(e, 0) + cnt
+        if day and e:
+            d = u["days"].setdefault(day, {"call_made": 0, "call_picked": 0, "lead_interested": 0, "meeting_booked": 0})
+            d[e] = d.get(e, 0) + cnt
+
     contact_stats_map = {c["_id"]: c for c in contact_stats if c["_id"]}
 
     for uid, c_info in contact_stats_map.items():
@@ -2222,7 +2256,55 @@ async def get_telecalling_calendar(
         clauses.append({"status": {"$nin": ["lost", "archived"]}})
 
     q = {"$and": clauses} if len(clauses) > 1 else clauses[0]
-    contacts = await db.telecalling_contacts.find(q, {"_id": 0}).limit(2000).to_list(2000)
+    tc_cal_proj = {
+        "_id": 0, "id": 1, "name": 1, "school_name": 1, "phone": 1, "alt_phone": 1,
+        "email": 1, "city": 1, "address": 1, "board": 1, "role": 1, "call_type": 1,
+        "notes": 1, "status": 1, "call_picked": 1, "lead_interested": 1,
+        "products_interested": 1, "followup_at": 1, "meeting_at": 1,
+        "meeting_mode": 1, "demo_type": 1, "meeting_link": 1, "meeting_address": 1,
+        "school_inquiry_id": 1, "franchise_lead_id": 1, "demo_status": 1,
+        "followup_status": 1, "assigned_to": 1, "assigned_to_name": 1,
+    }
+
+    sch_task = None
+    if not batch_id:
+        sch_clauses: List[dict] = [{
+            "$or": [
+                {"meeting_date": {"$nin": [None, ""]}},
+                {"followup_date": {"$nin": [None, ""]}},
+                {"renewal_meeting_date": {"$nin": [None, ""]}},
+            ]
+        }]
+        if not include_closed:
+            sch_clauses.append({"status": {"$nin": ["lost", "lost_lead", "lost_customer", "archived"]}})
+        if not _is_super_admin(user):
+            idents = list(get_user_identifiers(user))
+            sch_clauses.append({"assigned_to": {"$in": idents}})
+        elif assigned_to and assigned_to != "all":
+            if assigned_to == "unassigned":
+                sch_clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}]})
+            else:
+                sch_clauses.append({"assigned_to": assigned_to})
+
+        sch_q = {"$and": sch_clauses} if len(sch_clauses) > 1 else sch_clauses[0]
+        sch_cal_proj = {
+            "_id": 0, "id": 1, "telecalling_contact_id": 1, "school_name": 1,
+            "contact_name": 1, "phone": 1, "email": 1, "location": 1, "status": 1,
+            "demo_status": 1, "followup_status": 1, "assigned_to": 1, "assigned_to_name": 1,
+            "meeting_date": 1, "meeting_time": 1, "meeting_mode": 1, "meeting_type": 1,
+            "meeting_link": 1, "meeting_address": 1, "notes": 1,
+            "followup_date": 1, "followup_time": 1, "followup_comment": 1,
+        }
+        sch_task = db.school_inquiries.find(sch_q, sch_cal_proj).limit(1000).to_list(1000)
+
+    if sch_task is not None:
+        contacts, school_inqs = await asyncio.gather(
+            db.telecalling_contacts.find(q, tc_cal_proj).limit(2000).to_list(2000),
+            sch_task,
+        )
+    else:
+        contacts = await db.telecalling_contacts.find(q, tc_cal_proj).limit(2000).to_list(2000)
+        school_inqs = []
 
     events: List[Dict[str, Any]] = []
     covered_school_ids: set = set()
@@ -2285,27 +2367,7 @@ async def get_telecalling_calendar(
             })
 
     # Merge any unlinked School CRM inquiries with scheduled meetings / follow-ups (unless filtering to a non-b2b batch)
-    if not batch_id:
-        sch_clauses: List[dict] = [{
-            "$or": [
-                {"meeting_date": {"$nin": [None, ""]}},
-                {"followup_date": {"$nin": [None, ""]}},
-                {"renewal_meeting_date": {"$nin": [None, ""]}},
-            ]
-        }]
-        if not include_closed:
-            sch_clauses.append({"status": {"$nin": ["lost", "lost_lead", "lost_customer", "archived"]}})
-        if not _is_super_admin(user):
-            idents = list(get_user_identifiers(user))
-            sch_clauses.append({"assigned_to": {"$in": idents}})
-        elif assigned_to and assigned_to != "all":
-            if assigned_to == "unassigned":
-                sch_clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}]})
-            else:
-                sch_clauses.append({"assigned_to": assigned_to})
-
-        sch_q = {"$and": sch_clauses} if len(sch_clauses) > 1 else sch_clauses[0]
-        school_inqs = await db.school_inquiries.find(sch_q, {"_id": 0}).limit(1000).to_list(1000)
+    if school_inqs:
         for s in school_inqs:
             sid = s.get("id")
             if sid in covered_school_ids or (s.get("telecalling_contact_id") and s["telecalling_contact_id"] in covered_contact_ids):
@@ -2314,6 +2376,23 @@ async def get_telecalling_calendar(
             s_school = s.get("school_name") or s.get("contact_name") or "School Lead"
             s_demo_done = (s.get("demo_status") == "completed") or (s_status in ("meeting_done", "converted", "active", "renewed"))
             s_fu_done = (s.get("followup_status") == "completed") or (s_status in ("followup_done", "converted", "active", "renewed"))
+            m_date = (s.get("meeting_date") or "").strip()
+            m_time = (s.get("meeting_time") or "").strip()
+            f_date = (s.get("followup_date") or "").strip()
+            f_time = (s.get("followup_time") or "").strip()
+            compact_raw = {
+                "id": s.get("telecalling_contact_id") or None,
+                "school_inquiry_id": sid,
+                "name": s.get("contact_name") or s_school,
+                "school_name": s_school,
+                "phone": s.get("phone") or "",
+                "email": s.get("email") or "",
+                "city": s.get("location") or "",
+                "status": "demo_done" if s_status == "meeting_done" else ("converted" if s_status in ("converted", "active", "renewed") else s_status),
+                "followup_at": f"{f_date}T{f_time}" if (f_date and f_time) else f_date,
+                "meeting_at": f"{m_date}T{m_time}" if (m_date and m_time) else m_date,
+                "notes": s.get("followup_comment") or s.get("notes") or "",
+            }
             s_meta = {
                 "contact_id": s.get("telecalling_contact_id") or None,
                 "school_inquiry_id": sid,
@@ -2324,15 +2403,13 @@ async def get_telecalling_calendar(
                 "email": s.get("email") or "",
                 "city": s.get("location") or "",
                 "status": "demo_done" if s_status == "meeting_done" else ("converted" if s_status in ("converted", "active", "renewed") else s_status),
-                "demo_status": "completed" if s_demo_done else ("scheduled" if s.get("meeting_date") else "none"),
-                "followup_status": "completed" if s_fu_done else ("scheduled" if s.get("followup_date") else "none"),
+                "demo_status": "completed" if s_demo_done else ("scheduled" if m_date else "none"),
+                "followup_status": "completed" if s_fu_done else ("scheduled" if f_date else "none"),
                 "call_type": "b2b",
                 "assigned_to": s.get("assigned_to") or "",
                 "assigned_to_name": s.get("assigned_to_name") or "",
-                "raw": s,
+                "raw": compact_raw,
             }
-            m_date = (s.get("meeting_date") or "").strip()
-            m_time = (s.get("meeting_time") or "").strip()
             if m_date:
                 events.append({
                     **s_meta,
@@ -2346,8 +2423,6 @@ async def get_telecalling_calendar(
                     "notes": s.get("notes") or "",
                     "completed": s_demo_done,
                 })
-            f_date = (s.get("followup_date") or "").strip()
-            f_time = (s.get("followup_time") or "").strip()
             if f_date and f_date != m_date:
                 events.append({
                     **s_meta,

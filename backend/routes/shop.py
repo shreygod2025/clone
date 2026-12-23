@@ -1140,13 +1140,24 @@ async def admin_list_orders(
                 {"payment_method": {"$exists": False}},
             ]
     limit = max(1, min(limit, 5000))
-    cursor = db.shop_orders.find(q, {"_id": 0}).sort("created_at", -1).skip(offset).limit(limit)
-    orders = await cursor.to_list(limit)
+    orders, total = await asyncio.gather(
+        db.shop_orders.find(q, {"_id": 0}).sort("created_at", -1).skip(offset).limit(limit).to_list(limit),
+        db.shop_orders.count_documents(q),
+    )
+    all_po_ids = []
     for o in orders:
         o["payment_status"] = (o.get("payment_status") or "pending").lower()
         if not o.get("payment_method"):
             o["payment_method"] = "Cashfree"
-    total = await db.shop_orders.count_documents(q)
+        if o["payment_status"] == "paid" and o.get("purchase_orders"):
+            all_po_ids.extend(o["purchase_orders"])
+    if all_po_ids:
+        unique_po_ids = list(dict.fromkeys(all_po_ids))
+        po_docs = await db.shop_purchase_orders.find({"id": {"$in": unique_po_ids}}, {"_id": 0}).to_list(len(unique_po_ids))
+        po_map = {p["id"]: p for p in po_docs if p.get("id")}
+        for o in orders:
+            if o.get("purchase_orders"):
+                o["po_details"] = [po_map[pid] for pid in o["purchase_orders"] if pid in po_map]
     return {"orders": orders, "total": total}
 
 

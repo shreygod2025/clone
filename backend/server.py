@@ -4372,6 +4372,10 @@ async def _create_db_indexes():
         await _safe_idx(db.school_inquiries, [("assigned_to", 1), ("created_at", -1)])
         await _safe_idx(db.school_inquiries, [("relationship_manager_id", 1), ("created_at", -1)])
         await _safe_idx(db.school_inquiries, [("added_by", 1), ("created_at", -1)])
+        await _safe_idx(db.school_inquiries, [("status", 1), ("updated_at", -1)])
+        await _safe_idx(db.school_inquiries, "meeting_date")
+        await _safe_idx(db.school_inquiries, "followup_date")
+        await _safe_idx(db.school_inquiries, "renewal_meeting_date")
 
         # Student Inquiries indexes
         await _safe_idx(db.student_inquiries, "id", unique=True)
@@ -4483,13 +4487,22 @@ async def _create_db_indexes():
         await _safe_idx(db.expenses, [("status", 1), ("date", -1)])
         await _safe_idx(db.expenses, [("category", 1), ("date", -1)])
 
-        # Student & School Payments indexes
+        # Student, School Student, Invoices & Shop Payments indexes
         await _safe_idx(db.student_payments, "id", unique=True)
         await _safe_idx(db.student_payments, "school_id")
         await _safe_idx(db.student_payments, [("school_id", 1), ("created_at", -1)])
         await _safe_idx(db.school_payments, "id", unique=True)
         await _safe_idx(db.school_payments, "school_id")
         await _safe_idx(db.school_payments, [("school_id", 1), ("created_at", -1)])
+        await _safe_idx(db.school_student_payments, "school_id")
+        await _safe_idx(db.school_student_payments, [("_source_collection", 1), ("school_id", 1)])
+        await _safe_idx(db.school_student_payments, [("_source_collection", 1), ("status", 1), ("paid_at", -1)])
+        await _safe_idx(db.school_student_payments, [("status", 1), ("created_at", -1)])
+        await _safe_idx(db.invoices, "payment_id")
+        await _safe_idx(db.invoices, "school_id")
+        await _safe_idx(db.shop_orders, [("created_at", -1)])
+        await _safe_idx(db.shop_orders, [("payment_status", 1), ("created_at", -1)])
+        await _safe_idx(db.shop_purchase_orders, "id")
 
         # Franchise CRM indexes (critical for fast lead listing, stage counts & tracksheet)
         await _safe_idx(db.franchise_leads, "id", unique=True)
@@ -4527,6 +4540,7 @@ async def _create_db_indexes():
 
         # Summer Camp Bookings & Future Skills indexes
         await _safe_idx(db.summer_camp_bookings, "created_at")
+        await _safe_idx(db.summer_camp_bookings, [("_source_collection", 1), ("created_at", -1)])
         await _safe_idx(db.summer_camp_bookings, "payment_status")
         await _safe_idx(db.summer_camp_bookings, [("payment_status", 1), ("created_at", -1)])
         await _safe_idx(db.future_skills_subscriptions, "created_at")

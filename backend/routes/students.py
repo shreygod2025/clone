@@ -444,56 +444,111 @@ async def backfill_orders_from_converted_inquiries(user: dict = Depends(get_curr
 @router.get("/orders/school-student-payments")
 async def get_all_school_student_payments(user: dict = Depends(get_current_user)):
     """Get aggregated school student payments (online) for Orders page - school-wise summary"""
-    
-    # Get all schools with online student payment mode
-    schools = await db.school_inquiries.find({
-        "status": {"$in": ["converted", "active", "renewed"]},
-        "onboarding_data.payment_mode": "online",
-        "onboarding_data.payment_method": "student"
-    }, {"_id": 0}).to_list(1000)
-    
+    schools_proj = {
+        "_id": 0, "id": 1, "school_name": 1, "city": 1, "contact_name": 1,
+        "phone": 1, "skill": 1, "status": 1,
+        "onboarding_data.offering": 1, "onboarding_data.total_students": 1,
+        "onboarding_data.total_amount": 1, "onboarding_data.deadline_date": 1,
+    }
+    grade_agg_pipeline = [
+        {"$match": {"school_id": {"$exists": True, "$nin": ["", None]}}},
+        {"$group": {
+            "_id": {"school_id": "$school_id", "grade": {"$ifNull": ["$grade", "Unknown"]}},
+            "paid_count": {"$sum": {"$cond": [{"$eq": ["$status", "PAID"]}, 1, 0]}},
+            "paid_amount": {"$sum": {"$cond": [
+                {"$eq": ["$status", "PAID"]},
+                {"$convert": {"input": "$amount", "to": "double", "onError": 0, "onNull": 0}},
+                0,
+            ]}},
+            "pending_active_count": {"$sum": {"$cond": [{"$in": ["$status", ["PENDING", "ACTIVE"]]}, 1, 0]}},
+            "non_paid_count": {"$sum": {"$cond": [{"$ne": ["$status", "PAID"]}, 1, 0]}},
+        }},
+    ]
+    recent_agg_pipeline = [
+        {"$match": {"school_id": {"$exists": True, "$nin": ["", None]}, "status": "PAID"}},
+        {"$project": {
+            "_id": 0,
+            "school_id": 1,
+            "student_name": {"$ifNull": ["$student_name", ""]},
+            "grade": {"$ifNull": ["$grade", ""]},
+            "division": {"$ifNull": ["$division", ""]},
+            "amount": {"$ifNull": ["$amount", 0]},
+            "paid_at": {"$ifNull": ["$paid_at", {"$ifNull": ["$created_at", ""]}]},
+            "transaction_id": {"$ifNull": ["$transaction_id", ""]},
+        }},
+        {"$sort": {"paid_at": -1}},
+        {"$group": {
+            "_id": "$school_id",
+            "recent": {"$push": {
+                "student_name": "$student_name",
+                "grade": "$grade",
+                "division": "$division",
+                "amount": "$amount",
+                "paid_at": "$paid_at",
+                "transaction_id": "$transaction_id",
+            }},
+        }},
+        {"$project": {"recent": {"$slice": ["$recent", 5]}}},
+    ]
+
+    schools, grade_rows, recent_rows = await asyncio.gather(
+        db.school_inquiries.find({
+            "status": {"$in": ["converted", "active", "renewed"]},
+            "onboarding_data.payment_mode": "online",
+            "onboarding_data.payment_method": "student"
+        }, schools_proj).to_list(1000),
+        db.school_student_payments.aggregate(grade_agg_pipeline).to_list(5000),
+        db.school_student_payments.aggregate(recent_agg_pipeline).to_list(2000),
+    )
+
+    stats_by_school = {}
+    for row in grade_rows:
+        gid = row.get("_id") or {}
+        sid = gid.get("school_id")
+        if not sid:
+            continue
+        grade = gid.get("grade") or "Unknown"
+        bucket = stats_by_school.setdefault(sid, {
+            "total_collected": 0.0,
+            "paid_count": 0,
+            "pending_count": 0,
+            "grade_stats": {},
+        })
+        p_cnt = int(row.get("paid_count") or 0)
+        p_amt = float(row.get("paid_amount") or 0.0)
+        pend_active = int(row.get("pending_active_count") or 0)
+        non_paid = int(row.get("non_paid_count") or 0)
+        bucket["total_collected"] += p_amt
+        bucket["paid_count"] += p_cnt
+        bucket["pending_count"] += pend_active
+        bucket["grade_stats"][grade] = {
+            "paid": p_cnt,
+            "pending": non_paid,
+            "amount": round(p_amt, 2) if p_amt % 1 else int(p_amt),
+        }
+
+    recent_by_school = {
+        r["_id"]: (r.get("recent") or [])
+        for r in recent_rows
+        if r.get("_id")
+    }
+
     school_summaries = []
-    
     for school in schools:
         school_id = school.get("id")
         school_name = school.get("school_name", "Unknown School")
         onboarding_data = school.get("onboarding_data") or {}
-        
-        # Get all payments for this school
-        payments = await db.school_student_payments.find(
-            {"school_id": school_id}, 
-            {"_id": 0}
-        ).to_list(5000)
-        
-        paid_payments = [p for p in payments if p.get("status") == "PAID"]
-        pending_payments = [p for p in payments if p.get("status") in ["PENDING", "ACTIVE"]]
-        
-        total_collected = sum(p.get("amount", 0) for p in paid_payments)
-        paid_count = len(paid_payments)
-        pending_count = len(pending_payments)
-        
+
+        s_agg = stats_by_school.get(school_id) or {}
+        total_collected = s_agg.get("total_collected", 0)
+        paid_count = s_agg.get("paid_count", 0)
+        pending_count = s_agg.get("pending_count", 0)
+        grade_stats = s_agg.get("grade_stats") or {}
+        recent_payments = recent_by_school.get(school_id) or []
+
         total_students = onboarding_data.get("total_students", 0) or 0
         total_expected = onboarding_data.get("total_amount", 0) or 0
-        
-        # Grade-wise breakdown
-        grade_stats = {}
-        for p in payments:
-            g = p.get("grade", "Unknown")
-            if g not in grade_stats:
-                grade_stats[g] = {"paid": 0, "pending": 0, "amount": 0}
-            if p.get("status") == "PAID":
-                grade_stats[g]["paid"] += 1
-                grade_stats[g]["amount"] += p.get("amount", 0)
-            else:
-                grade_stats[g]["pending"] += 1
-        
-        # Get recent paid students (last 5)
-        recent_payments = sorted(
-            paid_payments, 
-            key=lambda x: x.get("paid_at", x.get("created_at", "")), 
-            reverse=True
-        )[:5]
-        
+
         school_summaries.append({
             "school_id": school_id,
             "school_name": school_name,
@@ -508,16 +563,7 @@ async def get_all_school_student_payments(user: dict = Depends(get_current_user)
             "total_students": total_students,
             "collection_percentage": round((total_collected / total_expected * 100), 1) if total_expected > 0 else 0,
             "grade_stats": grade_stats,
-            "recent_payments": [
-                {
-                    "student_name": p.get("student_name", ""),
-                    "grade": p.get("grade", ""),
-                    "division": p.get("division", ""),
-                    "amount": p.get("amount", 0),
-                    "paid_at": p.get("paid_at", p.get("created_at", "")),
-                    "transaction_id": p.get("transaction_id", "")
-                } for p in recent_payments
-            ],
+            "recent_payments": recent_payments,
             "payment_link": f"/school-pay/{school_id}",
             "tracker_link": f"/admin/school-payments/{school_id}",
             "public_tracker_link": f"/school-payment-tracker/{school_id}",

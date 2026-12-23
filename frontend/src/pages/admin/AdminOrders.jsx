@@ -368,6 +368,9 @@ const AdminOrders = () => {
   });
 
   useEffect(() => {
+    if (activeTab === 'robotics-shop') {
+      return;
+    }
     if (activeTab === 'school-students') {
       fetchSchoolStudentPayments();
     } else if (activeTab === 'student' && studentSubTab === 'summer_camp') {
@@ -382,11 +385,12 @@ const AdminOrders = () => {
 
   const fetchSummerCampPayments = async (options = {}) => {
     const force = options?.force === true;
+    const reqOpts = force ? { headers: getAuthHeaders(), skipCache: true } : { headers: getAuthHeaders() };
     if (!hasCachedData('/orders/summer-camp-payments') || force) {
       setLoading(true);
     }
     try {
-      const r = await fetchClient.get(`${API}/orders/summer-camp-payments`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/orders/summer-camp-payments`, reqOpts);
       setSummerCampPayments(r.data?.payments || []);
     } catch (e) {
       setSummerCampPayments([]);
@@ -397,11 +401,12 @@ const AdminOrders = () => {
 
   const fetchFutureSkillsPayments = async (options = {}) => {
     const force = options?.force === true;
+    const reqOpts = force ? { headers: getAuthHeaders(), skipCache: true } : { headers: getAuthHeaders() };
     if (!hasCachedData('/orders/future-skills-payments') || force) {
       setLoading(true);
     }
     try {
-      const r = await fetchClient.get(`${API}/orders/future-skills-payments`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(`${API}/orders/future-skills-payments`, reqOpts);
       setFutureSkillsPayments(r.data?.payments || []);
     } catch (e) {
       setFutureSkillsPayments([]);
@@ -413,31 +418,27 @@ const AdminOrders = () => {
   const fetchPayments = async (options = {}) => {
     const force = options?.force === true;
     const cacheKey = `/orders/${activeTab}-payments`;
+    const reqOpts = force ? { headers: getAuthHeaders(), skipCache: true } : { headers: getAuthHeaders() };
     if (!hasCachedData(cacheKey) || force) {
       setLoading(true);
     }
     try {
-      const response = await fetchClient.get(`${API}/orders/${activeTab}-payments`, {
-        headers: getAuthHeaders()
-      });
+      const response = await fetchClient.get(`${API}/orders/${activeTab}-payments`, reqOpts);
       const data = response.data;
       setPayments(data);
-      // Load saved invoice statuses for all school payments
+      // Read batched invoice statuses directly from payload (no N+1 HTTP calls)
       if (activeTab === 'school' && Array.isArray(data)) {
         const statusMap = {};
-        await Promise.all(data.map(async (p) => {
-          try {
-            const r = await fetchClient.get(`${API}/orders/${p.id}/invoice-status`, { headers: getAuthHeaders() });
-            if (r.data.exists) {
-              statusMap[p.id] = {
-                saved: true,
-                invoice_no: r.data.invoice_no,
-                sent_at: r.data.last_sent_at || null,
-                email_type: null,
-              };
-            }
-          } catch { /* ignore */ }
-        }));
+        data.forEach((p) => {
+          if (p.invoice_saved) {
+            statusMap[p.id] = {
+              saved: true,
+              invoice_no: p.invoice_no,
+              sent_at: p.invoice_sent_at || null,
+              email_type: null,
+            };
+          }
+        });
         if (Object.keys(statusMap).length > 0) {
           setInvoiceSentMap(prev => ({ ...prev, ...statusMap }));
         }
@@ -452,14 +453,13 @@ const AdminOrders = () => {
 
   const fetchSchoolStudentPayments = async (options = {}) => {
     const force = options?.force === true;
+    const reqOpts = force ? { headers: getAuthHeaders(), skipCache: true } : { headers: getAuthHeaders() };
     if (!hasCachedData('/orders/school-student-payments') || force) {
       setLoading(true);
     }
     try {
       // Use new aggregated endpoint
-      const response = await fetchClient.get(`${API}/orders/school-student-payments`, {
-        headers: getAuthHeaders()
-      });
+      const response = await fetchClient.get(`${API}/orders/school-student-payments`, reqOpts);
       
       const { schools, overall_stats } = response.data;
       

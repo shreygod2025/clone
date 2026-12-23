@@ -163,9 +163,12 @@ async def get_school_payments(
         {
             "_id": 0, "id": 1, "school_name": 1, "contact_name": 1,
             "accounts_reminders_enabled": 1, "created_at": 1,
-            "onboarding_data": 1, "payments": 1
+            "onboarding_data.payment_tranches": 1,
+            "onboarding_data.total_amount": 1,
+            "onboarding_data.gst_type": 1,
+            "payments": 1,
         }
-    ).to_list(length=None)
+    ).batch_size(500).to_list(length=None)
     
     for school in schools:
         onboarding_data = school.get("onboarding_data") or {}
@@ -219,6 +222,21 @@ async def get_school_payments(
                 "created_at": existing_payment.get("created_at") if existing_payment else school.get("created_at"),
             }
             payments.append(payment)
+
+    # Single batched invoice-status lookup to eliminate the N+1 frontend waterfall
+    payment_ids = [p["id"] for p in payments if p.get("id")]
+    if payment_ids:
+        inv_docs = await db.invoices.find(
+            {"payment_id": {"$in": payment_ids}},
+            {"_id": 0, "payment_id": 1, "invoice_no": 1, "last_sent_at": 1},
+        ).batch_size(500).to_list(len(payment_ids))
+        inv_map = {inv["payment_id"]: inv for inv in inv_docs if inv.get("payment_id")}
+        for p in payments:
+            inv = inv_map.get(p["id"])
+            if inv:
+                p["invoice_saved"] = True
+                p["invoice_no"] = inv.get("invoice_no")
+                p["invoice_sent_at"] = inv.get("last_sent_at")
     
     return payments
 
@@ -893,7 +911,8 @@ async def get_summer_camp_payments(user: dict = Depends(get_current_user)):
         "program": 1, "batch_week": 1, "mode": 1, "center_label": 1, "amount": 1,
         "payment_status": 1, "paid_at": 1, "updated_at": 1, "created_at": 1
     }
-    async for b in db.summer_camp_bookings.find({}, sc_proj).sort("created_at", -1):
+    sc_docs = await db.summer_camp_bookings.find({}, sc_proj).sort("created_at", -1).batch_size(2000).to_list(5000)
+    for b in sc_docs:
         payments.append({
             "id": b.get("id", str(b.get("_id"))),
             "student_id": b.get("id"),
@@ -925,7 +944,8 @@ async def get_future_skills_payments(user: dict = Depends(get_current_user)):
         "preferred_center": 1, "amount": 1, "payment_status": 1, "paid_at": 1,
         "updated_at": 1, "created_at": 1
     }
-    async for s in db.future_skills_subscriptions.find({}, fs_proj).sort("created_at", -1):
+    fs_docs = await db.future_skills_subscriptions.find({}, fs_proj).sort("created_at", -1).batch_size(1000).to_list(5000)
+    for s in fs_docs:
         payments.append({
             "id": s.get("id", str(s.get("_id"))),
             "student_id": s.get("id"),

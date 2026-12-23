@@ -50,18 +50,43 @@ _CHECKIN_COSTS_CACHE_TS: float = 0.0
 _CHECKIN_COSTS_TTL_SECONDS = 300.0
 
 
+_EXPENSE_INDEX_LOCK = asyncio.Lock()
+_CHECKIN_REFRESH_TASK: Optional[asyncio.Task] = None
+
+
 async def _ensure_expense_indexes() -> None:
     global _EXPENSE_INDEX_ENSURED
     if _EXPENSE_INDEX_ENSURED:
         return
-    _EXPENSE_INDEX_ENSURED = True
-    try:
-        await db.school_expenses.create_index(
-            [("expense_date", -1), ("created_at", -1)],
-            background=True,
-        )
-    except Exception:
-        pass
+    async with _EXPENSE_INDEX_LOCK:
+        if _EXPENSE_INDEX_ENSURED:
+            return
+        try:
+            await asyncio.gather(
+                db.school_expenses.create_index(
+                    [("expense_date", -1), ("created_at", -1)],
+                    background=True,
+                ),
+                db.school_expenses.create_index(
+                    [("_source_collection", 1), ("expense_date", -1), ("created_at", -1)],
+                    background=True,
+                ),
+                db.school_expenses.create_index(
+                    [("_source_collection", 1), ("school_id", 1), ("expense_date", -1), ("created_at", -1)],
+                    background=True,
+                ),
+                db.school_expenses.create_index(
+                    [("_source_collection", 1), ("project_id", 1), ("expense_date", -1), ("created_at", -1)],
+                    background=True,
+                ),
+                db.school_expenses.create_index(
+                    [("_source_collection", 1), ("category", 1), ("expense_date", -1), ("created_at", -1)],
+                    background=True,
+                ),
+            )
+        except Exception:
+            pass
+        _EXPENSE_INDEX_ENSURED = True
 
 
 @router.get("/school-expenses/categories")
@@ -364,33 +389,15 @@ async def get_single_school_expenses(school_id: str, user: dict = Depends(get_cu
     }
 
 
-async def _compute_checkin_teacher_costs() -> dict:
-    """Sync educator monthly earnings from the external CheckIn API and split
-    them across the schools each educator teaches at (proportional to the
-    number of active timetables per school for that educator).
-
-    Returns a dict:
-      {
-        "by_school_id": { school_inquiry_id: amount, ... },
-        "unmatched":    [ {educator_id, educator_name, school_name, amount}, ... ],
-        "total":        float,
-        "educators":    int,
-      }
-
-    Cached for 5 minutes in memory so slow/unreachable CheckIn API calls never
-    block P&L page loads repeatedly.
-    """
+async def _refresh_checkin_teacher_costs_cache() -> dict:
+    """Fetch CheckIn timetables/earnings/educators and recompute school allocations."""
     global _CHECKIN_COSTS_CACHE, _CHECKIN_COSTS_CACHE_TS
-    now_mono = time.monotonic()
-    if _CHECKIN_COSTS_CACHE is not None and (now_mono - _CHECKIN_COSTS_CACHE_TS) < _CHECKIN_COSTS_TTL_SECONDS:
-        return _CHECKIN_COSTS_CACHE
-
     from routes.checkin_api import _fetch_all_pages  # local import to avoid circular
     import httpx as _httpx
 
     result: dict = {"by_school_id": {}, "unmatched": [], "total": 0.0, "educators": 0}
     try:
-        async with _httpx.AsyncClient(timeout=6) as _client:
+        async with _httpx.AsyncClient(timeout=3.5) as _client:
             timetables, earnings, educators = await asyncio.gather(
                 _fetch_all_pages("/timetables", {}, per_page=500, hard_cap=2000, client=_client),
                 _fetch_all_pages("/earnings", {}, per_page=500, hard_cap=2000, client=_client),
@@ -398,9 +405,9 @@ async def _compute_checkin_teacher_costs() -> dict:
             )
     except Exception as e:
         logger.warning("CheckIn teacher-cost sync failed: %s", e)
-        _CHECKIN_COSTS_CACHE = result
-        _CHECKIN_COSTS_CACHE_TS = now_mono - (_CHECKIN_COSTS_TTL_SECONDS - 120.0)
-        return result
+        _CHECKIN_COSTS_CACHE = _CHECKIN_COSTS_CACHE or result
+        _CHECKIN_COSTS_CACHE_TS = time.monotonic() - (_CHECKIN_COSTS_TTL_SECONDS - 120.0)
+        return _CHECKIN_COSTS_CACHE
 
     # Build educator id -> name for reporting
     edu_names = {e.get("id"): (e.get("full_name") or e.get("email") or "") for e in educators if e.get("id")}
@@ -425,18 +432,10 @@ async def _compute_checkin_teacher_costs() -> dict:
         if legacy:
             tid_to_sid.setdefault(legacy, sid)
 
-    # Build educator_id -> {sid: weight (=number of timetables), "__unmatched__": {school_name: weight}}
-    #   * Priority: if timetable.id is linked to a school via checkin_timetable_ids -> use that sid
-    #   * Fallback: match by school_name (case-insensitive exact)
-    #   * Last resort: fuzzy — first school_inquiry whose lower name starts with
-    #     the same 15-char prefix as the checkin timetable school_name
-    #     (handles branch suffixes like "Green Lawns High School, Warden Road"
-    #     vs "Green Lawns High School").
     def _fuzzy_match(name_lc: str) -> Optional[str]:
         if not name_lc:
             return None
         head = re.sub(r"[^a-z0-9 ]", "", name_lc).strip()
-        # try progressively shorter prefixes down to 12 chars
         for cut in (30, 24, 20, 16, 12):
             if len(head) < cut:
                 continue
@@ -469,9 +468,6 @@ async def _compute_checkin_teacher_costs() -> dict:
         elif sname:
             slot["__unmatched__"][sname] = slot["__unmatched__"].get(sname, 0) + 1
 
-    # Aggregate earnings by educator (only "paid" or "approved" — skip "pending"
-    # so unrealised commitments don't inflate the P&L. Include all statuses if
-    # nothing is marked paid yet, so admins at least see the accrued cost.)
     ACCRUAL_STATUSES = {"paid", "approved", "issued", "final"}
     def _is_realised(row: dict) -> bool:
         st = (row.get("status") or "").lower()
@@ -526,6 +522,22 @@ async def _compute_checkin_teacher_costs() -> dict:
     _CHECKIN_COSTS_CACHE = result
     _CHECKIN_COSTS_CACHE_TS = time.monotonic()
     return result
+
+
+async def _compute_checkin_teacher_costs() -> dict:
+    """Sync educator monthly earnings from the external CheckIn API and split
+    them across the schools each educator teaches at. Uses stale-while-revalidate
+    when a warm cache entry exists so P&L loads never block on external network waits.
+    """
+    global _CHECKIN_REFRESH_TASK
+    now_mono = time.monotonic()
+    if _CHECKIN_COSTS_CACHE is not None:
+        if (now_mono - _CHECKIN_COSTS_CACHE_TS) < _CHECKIN_COSTS_TTL_SECONDS:
+            return _CHECKIN_COSTS_CACHE
+        if _CHECKIN_REFRESH_TASK is None or _CHECKIN_REFRESH_TASK.done():
+            _CHECKIN_REFRESH_TASK = asyncio.create_task(_refresh_checkin_teacher_costs_cache())
+        return _CHECKIN_COSTS_CACHE
+    return await _refresh_checkin_teacher_costs_cache()
 
 
 @router.get("/school-expenses/checkin-teacher-costs")
@@ -596,7 +608,18 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
             "total_count": {"$sum": 1},
         }},
     ]
-    checkin_costs, schools, ssp_agg_rows, exp_docs = await asyncio.gather(
+    exp_agg_pipeline = [
+        {"$match": {"school_id": {"$exists": True, "$nin": ["", None]}}},
+        {"$group": {
+            "_id": {
+                "school_id": "$school_id",
+                "category": {"$toLower": {"$ifNull": ["$category", ""]}},
+            },
+            "amount": {"$sum": {"$convert": {"input": "$amount", "to": "double", "onError": 0, "onNull": 0}}},
+        }},
+    ]
+    await _ensure_expense_indexes()
+    checkin_costs, schools, ssp_agg_rows, exp_agg_rows = await asyncio.gather(
         _compute_checkin_teacher_costs(),
         db.school_inquiries.find(
             {"status": {"$in": [
@@ -618,10 +641,7 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
             },
         ).to_list(1000),
         db.school_student_payments.aggregate(ssp_pipeline).to_list(5000),
-        db.school_expenses.find(
-            {"school_id": {"$exists": True, "$nin": ["", None]}},
-            {"_id": 0, "school_id": 1, "category": 1, "amount": 1},
-        ).to_list(10000),
+        db.school_expenses.aggregate(exp_agg_pipeline).to_list(5000),
     )
     checkin_by_school: dict = checkin_costs.get("by_school_id") or {}
 
@@ -839,13 +859,14 @@ async def get_pnl_summary(user: dict = Depends(get_current_user)):
                 "gateway_cost":      0.0,
             })
 
-    # ── 2. Aggregate expenses by school_id & category ─────────────────────────
+    # ── 2. Map pre-aggregated expenses by school_id & category ─────────────────
     exp_map: dict = {}
-    for row in exp_docs:
-        sid = row.get("school_id")
+    for row in exp_agg_rows:
+        gid = row.get("_id") or {}
+        sid = gid.get("school_id")
         if not sid:
             continue
-        cat = (row.get("category") or "").lower()
+        cat = (gid.get("category") or "").lower()
         amt = float(row.get("amount") or 0.0)
         school_cats = exp_map.setdefault(sid, {})
         school_cats[cat] = school_cats.get(cat, 0.0) + amt
@@ -1735,42 +1756,29 @@ async def educator_payments_summary(user: dict = Depends(get_current_user)):
     Records missing educator_id are grouped under a synthetic "unassigned"
     bucket so no payment silently disappears from the tab."""
 
-    docs = await db.school_expenses.find(
-        {"category": "teacher_cost"},
-        {
-            "_id": 0, "educator_id": 1, "school_id": 1, "educator_name": 1,
-            "school_name": 1, "amount": 1, "payment_status": 1, "expense_date": 1
-        }
-    ).to_list(5000)
-
-    groups: dict = {}
-    for d in docs:
-        eid = d.get("educator_id") or ""
-        sid = d.get("school_id") or ""
-        key = (eid, sid)
-        amt = float(d.get("amount") or 0.0)
-        p_status = str(d.get("payment_status") or "").lower()
-        paid_amt = amt if p_status == "paid" else 0.0
-        exp_date = str(d.get("expense_date") or "")
-
-        if key not in groups:
-            groups[key] = {
-                "_id": {"educator_id": eid, "school_id": sid},
-                "educator_name": d.get("educator_name") or "",
-                "school_name": d.get("school_name") or "",
-                "count": 0,
-                "total_amount": 0.0,
-                "paid_amount": 0.0,
-                "last_date": "",
-            }
-        g = groups[key]
-        g["count"] += 1
-        g["total_amount"] += amt
-        g["paid_amount"] += paid_amt
-        if exp_date and exp_date > g["last_date"]:
-            g["last_date"] = exp_date
-
-    grouped = list(groups.values())
+    await _ensure_expense_indexes()
+    pipeline = [
+        {"$match": {"category": "teacher_cost"}},
+        {"$group": {
+            "_id": {
+                "educator_id": {"$ifNull": ["$educator_id", ""]},
+                "school_id": {"$ifNull": ["$school_id", ""]},
+            },
+            "educator_name": {"$max": {"$ifNull": ["$educator_name", ""]}},
+            "school_name": {"$max": {"$ifNull": ["$school_name", ""]}},
+            "count": {"$sum": 1},
+            "total_amount": {"$sum": {"$convert": {"input": "$amount", "to": "double", "onError": 0, "onNull": 0}}},
+            "paid_amount": {"$sum": {
+                "$cond": [
+                    {"$eq": [{"$toLower": {"$ifNull": ["$payment_status", ""]}}, "paid"]},
+                    {"$convert": {"input": "$amount", "to": "double", "onError": 0, "onNull": 0}},
+                    0,
+                ]
+            }},
+            "last_date": {"$max": {"$ifNull": ["$expense_date", ""]}},
+        }},
+    ]
+    grouped = await db.school_expenses.aggregate(pipeline).to_list(2000)
 
     # Roll into per-educator rows with a nested schools[] array.
     by_educator: dict = {}

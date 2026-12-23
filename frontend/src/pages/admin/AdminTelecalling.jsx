@@ -33,6 +33,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import ScheduleCalendar from '../../components/ScheduleCalendar';
 import CitySearch from '../../components/CitySearch';
+import { getCachedData, hasCachedData } from '../../utils/apiCache';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -1404,24 +1405,30 @@ const ReportsTab = ({ onOpenCallerSheet }) => {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(() => getCachedData('/telecalling/reports?period=this_month') || null);
   const [loading, setLoading] = useState(false);
   const [expandedUser, setExpandedUser] = useState(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const params = new URLSearchParams();
+    params.set('period', period);
+    if (period === 'month') params.set('month', month);
+    if (period === 'custom' && dateFrom && dateTo) {
+      params.set('date_from', dateFrom);
+      params.set('date_to', dateTo);
+    }
+    const reqUrl = `${API}/telecalling/reports?${params}`;
+    const cached = getCachedData(reqUrl);
+    if (cached) {
+      setData(cached);
+    } else {
+      setLoading(true);
+    }
     try {
-      const params = new URLSearchParams();
-      params.set('period', period);
-      if (period === 'month') params.set('month', month);
-      if (period === 'custom' && dateFrom && dateTo) {
-        params.set('date_from', dateFrom);
-        params.set('date_to', dateTo);
-      }
-      const r = await fetchClient.get(`${API}/telecalling/reports?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(reqUrl, { headers: getAuthHeaders() });
       setData(r.data);
     } catch {
-      toast.error('Failed to load calling reports');
+      if (!cached) toast.error('Failed to load calling reports');
     } finally {
       setLoading(false);
     }
@@ -1827,30 +1834,38 @@ export default function AdminTelecalling() {
   const { user, getAuthHeaders } = useAuth();
   const isAdmin = isAdminOrManagerUser(user);
   const currentUserId = user?.id || user?.user_id || '';
+  const initialTcCache = getCachedData('/telecalling/contacts?page=1&limit=50&sort_dir=desc');
+  const initialCallersCache = getCachedData('/telecalling/callers');
+  const initialBatchesCache = getCachedData('/telecalling/batches');
+  const initialCalCache = getCachedData('/telecalling/calendar');
   const [tab, setTab] = useState('queue');
-  const [contacts, setContacts] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [callers, setCallers] = useState([]);
+  const [contacts, setContacts] = useState(() => initialTcCache?.contacts || []);
+  const [users, setUsers] = useState(() => {
+    const cached = getCachedData('/team-users?limit=200');
+    const list = Array.isArray(cached) ? cached : (cached?.users || cached?.data || []);
+    return list.filter(u => (u.status || 'active') !== 'inactive');
+  });
+  const [callers, setCallers] = useState(() => initialCallersCache?.callers || []);
   const [showAddClient, setShowAddClient] = useState(false);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
-  const [serverKpis, setServerKpis] = useState(null);
+  const [totalCount, setTotalCount] = useState(() => typeof initialTcCache?.total === 'number' ? initialTcCache.total : 0);
+  const [serverKpis, setServerKpis] = useState(() => initialTcCache?.kpis || null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
-  const [states, setStates] = useState([]);
-  const [cities, setCities] = useState([]);
-  const [cityStates, setCityStates] = useState({});
+  const [states, setStates] = useState(() => initialTcCache?.states || []);
+  const [cities, setCities] = useState(() => initialTcCache?.cities || []);
+  const [cityStates, setCityStates] = useState(() => initialTcCache?.city_states || {});
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [sortDesc, setSortDesc] = useState(true);   // Date Added sort direction
   const [showImport, setShowImport] = useState(false);
   const [interestedRow, setInterestedRow] = useState(null);
   // Batches (imported sheets → tabs)
-  const [batches, setBatches] = useState([]);
+  const [batches, setBatches] = useState(() => initialBatchesCache?.items || []);
   const [activeBatch, setActiveBatch] = useState('all');   // 'all' | batch_id
   const [renamingBatch, setRenamingBatch] = useState(null);
   const [renameValue, setRenameValue] = useState('');
@@ -1859,7 +1874,7 @@ export default function AdminTelecalling() {
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
   const [bulkAssignUser, setBulkAssignUser] = useState('');
   // Calendar state
-  const [calendarEvents, setCalendarEvents] = useState([]);
+  const [calendarEvents, setCalendarEvents] = useState(() => initialCalCache?.events || []);
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarAssignee, setCalendarAssignee] = useState('all');
   const [calFollowupContact, setCalFollowupContact] = useState(null);
@@ -1902,19 +1917,31 @@ export default function AdminTelecalling() {
     }
 
     const reqSeq = ++contactsReqSeqRef.current;
-    setLoading(true);
+    const params = new URLSearchParams();
+    params.set('page', String(effectivePage));
+    params.set('limit', String(pageSize === 'all' ? 2000 : pageSize));
+    params.set('sort_dir', sortDesc ? 'desc' : 'asc');
+    if (statusFilter !== 'all') params.set('status', statusFilter);
+    if (stateFilter !== 'all') params.set('state', stateFilter);
+    if (cityFilter !== 'all') params.set('city', cityFilter);
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
+    if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
+    const reqUrl = `${API}/telecalling/contacts?${params}`;
+    const cached = getCachedData(reqUrl);
+    if (cached) {
+      const cachedRows = cached.contacts || [];
+      setContacts(cachedRows);
+      setTotalCount(typeof cached.total === 'number' ? cached.total : cachedRows.length);
+      setServerKpis(cached.kpis && typeof cached.kpis === 'object' ? cached.kpis : null);
+      if (Array.isArray(cached.states)) setStates(cached.states);
+      if (cached.city_states && typeof cached.city_states === 'object') setCityStates(cached.city_states);
+      if (Array.isArray(cached.cities)) setCities(cached.cities);
+    } else if (contacts.length === 0) {
+      setLoading(true);
+    }
     try {
-      const params = new URLSearchParams();
-      params.set('page', String(effectivePage));
-      params.set('limit', String(pageSize === 'all' ? 2000 : pageSize));
-      params.set('sort_dir', sortDesc ? 'desc' : 'asc');
-      if (statusFilter !== 'all') params.set('status', statusFilter);
-      if (stateFilter !== 'all') params.set('state', stateFilter);
-      if (cityFilter !== 'all') params.set('city', cityFilter);
-      if (debouncedSearch) params.set('search', debouncedSearch);
-      if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
-      if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
-      const r = await fetchClient.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(reqUrl, { headers: getAuthHeaders() });
       if (reqSeq !== contactsReqSeqRef.current) return;
       const loaded = r.data.contacts || [];
       setContacts(loaded);
@@ -1929,7 +1956,7 @@ export default function AdminTelecalling() {
       }
       setSelected(new Set());   // clear selection whenever the list changes
     } catch {
-      if (reqSeq === contactsReqSeqRef.current) toast.error('Failed to load contacts');
+      if (reqSeq === contactsReqSeqRef.current && !cached) toast.error('Failed to load contacts');
     } finally {
       if (reqSeq === contactsReqSeqRef.current) setLoading(false);
     }
@@ -1957,15 +1984,22 @@ export default function AdminTelecalling() {
   }, [getAuthHeaders, isAdmin]);
 
   const loadCalendar = useCallback(async () => {
-    setCalendarLoading(true);
+    const params = new URLSearchParams();
+    if (isAdmin && calendarAssignee !== 'all') params.set('assigned_to', calendarAssignee);
+    if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
+    const qs = params.toString();
+    const calUrl = `${API}/telecalling/calendar${qs ? `?${qs}` : ''}`;
+    const cached = getCachedData(calUrl);
+    if (cached) {
+      setCalendarEvents(cached.events || []);
+    } else if (!hasCachedData(calUrl)) {
+      setCalendarLoading(true);
+    }
     try {
-      const params = new URLSearchParams();
-      if (isAdmin && calendarAssignee !== 'all') params.set('assigned_to', calendarAssignee);
-      if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
-      const r = await fetchClient.get(`${API}/telecalling/calendar?${params}`, { headers: getAuthHeaders() });
+      const r = await fetchClient.get(calUrl, { headers: getAuthHeaders() });
       setCalendarEvents(r.data?.events || []);
     } catch {
-      toast.error('Failed to load telecalling calendar');
+      if (!cached) toast.error('Failed to load telecalling calendar');
     } finally {
       setCalendarLoading(false);
     }

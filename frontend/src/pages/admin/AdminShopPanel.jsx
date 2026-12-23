@@ -88,35 +88,30 @@ const OrdersTab = ({ embedded = false }) => {
   };
 
   const load = async () => {
-    setLoading(true);
+    setLoading(orders.length === 0);
     try {
-      const res = await fetchClient.get(`${API}/admin/shop/orders`, {
-        headers: getAuthHeaders(),
-        params: {
-          status: statusFilter || undefined,
-          payment_method: paymentMethodFilter || undefined,
-          limit: 2000,
-        },
-      });
+      const [res, statsRes] = await Promise.all([
+        fetchClient.get(`${API}/admin/shop/orders`, {
+          headers: getAuthHeaders(),
+          params: {
+            status: statusFilter || undefined,
+            payment_method: paymentMethodFilter || undefined,
+            limit: 2000,
+          },
+        }),
+        fetchClient.get(`${API}/admin/shop/orders/stats`, { headers: getAuthHeaders() }).catch(() => ({ data: null })),
+      ]);
       const list = res.data?.orders || [];
       setOrders(list);
-      fetchClient.get(`${API}/admin/shop/orders/stats`, { headers: getAuthHeaders() })
-        .then((r) => setServerStats(r.data)).catch(() => setServerStats(null));
-      // Bulk-fetch POs for paid orders so the table can show tracking inline.
-      const paid = list.filter((o) => o.payment_status === 'paid' && (o.purchase_orders?.length || 0) > 0);
-      if (paid.length) {
-        const all = await Promise.all(
-          paid.map((o) =>
-            fetchClient
-              .get(`${API}/shop/order/${o.id}`, { headers: getAuthHeaders() })
-              .then((r) => [o.id, r.data?.purchase_orders || []])
-              .catch(() => [o.id, []])
-          )
-        );
-        setPosByOrderId(Object.fromEntries(all));
-      } else {
-        setPosByOrderId({});
-      }
+      setServerStats(statsRes?.data || null);
+      // Use server-bundled po_details directly to avoid an N+1 waterfall per order
+      const poEntries = {};
+      list.forEach((o) => {
+        if (Array.isArray(o.po_details) && o.po_details.length > 0) {
+          poEntries[o.id] = o.po_details;
+        }
+      });
+      setPosByOrderId(poEntries);
     } catch (e) {
       toast.error('Failed to load orders');
     } finally {

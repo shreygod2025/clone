@@ -1559,7 +1559,7 @@ async def list_franchise_leads(
     # Run count, leads fetch, and status stats concurrently in 1 round-trip window
     total_count, leads, status_counts_raw = await asyncio.gather(
         db.franchise_leads.count_documents(query),
-        db.franchise_leads.find(query, {"_id": 0}).sort([("created_at", -1), ("import_row_index", 1)]).skip(skip).limit(limit).to_list(limit),
+        db.franchise_leads.find(query, {"_id": 0}).sort([("created_at", -1), ("import_row_index", 1)]).skip(skip).limit(limit).batch_size(500).to_list(limit),
         db.franchise_leads.aggregate(stats_pipeline).to_list(50),
     )
 
@@ -2691,11 +2691,6 @@ async def get_franchise_tracksheet(
     if user_id and user_id != "all":
         activity_query["user_id"] = user_id
 
-    activities = await db.franchise_crm_activities.find(
-        activity_query,
-        {"_id": 0}
-    ).sort("timestamp", -1).to_list(2000)
-
     # Lead metrics query
     lead_clauses: List[Dict[str, Any]] = []
     curr_uid = str(user.get("id") or user.get("_id") or "")
@@ -2723,11 +2718,18 @@ async def get_franchise_tracksheet(
     elif len(lead_clauses) > 1:
         leads_query = {"$and": lead_clauses}
 
-    leads = await db.franchise_leads.find(leads_query, {"_id": 0}).to_list(10000)
-
-    # Also map user names and roles
-    team_users = await db.team_users.find({}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_id": 1}).to_list(200)
-    roles_list = await db.roles.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(100)
+    activities, leads, team_users, roles_list = await asyncio.gather(
+        db.franchise_crm_activities.find(
+            activity_query,
+            {"_id": 0, "user_id": 1, "user_name": 1, "user_email": 1, "action": 1, "details": 1, "timestamp": 1, "day": 1, "lead_id": 1, "lead_name": 1}
+        ).sort("timestamp", -1).batch_size(2000).to_list(2000),
+        db.franchise_leads.find(
+            leads_query,
+            {"_id": 0, "id": 1, "status": 1, "city": 1, "source": 1, "assigned_to": 1, "assigned_to_name": 1, "assigned_to_email": 1}
+        ).batch_size(2000).to_list(10000),
+        db.team_users.find({}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_id": 1}).to_list(200),
+        db.roles.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(100),
+    )
     role_map = {r["id"]: r.get("name") for r in roles_list if r.get("id")}
     user_meta = {}
     for u in team_users:
@@ -2914,7 +2916,16 @@ async def get_franchise_calendar(
         clauses.append({"status": {"$nin": ["lost", "lost_lead", "not_interested", "archived"]}})
 
     query = {"$and": clauses} if len(clauses) > 1 else clauses[0]
-    leads = await db.franchise_leads.find(query, {"_id": 0}).limit(2000).to_list(2000)
+    cal_proj = {
+        "_id": 0, "id": 1, "name": 1, "phone": 1, "email": 1, "city": 1, "state": 1,
+        "status": 1, "occupation": 1, "has_space": 1, "investment_budget": 1, "source": 1,
+        "notes": 1, "details": 1, "assigned_to": 1, "assigned_to_name": 1,
+        "scheduled_demo_at": 1, "last_demo_at": 1, "demo_status": 1, "demo_type": 1,
+        "demo_link": 1, "demo_notes": 1, "next_followup_at": 1, "last_followup_at": 1,
+        "followup_status": 1, "followup_notes": 1, "scheduled_call_at": 1, "call_status": 1,
+        "call_notes": 1, "created_at": 1,
+    }
+    leads = await db.franchise_leads.find(query, cal_proj).batch_size(500).limit(2000).to_list(2000)
 
     events: List[Dict[str, Any]] = []
     for lead in leads:

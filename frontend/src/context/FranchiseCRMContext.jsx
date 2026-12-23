@@ -218,19 +218,26 @@ export const FranchiseCRMProvider = ({ children }) => {
   }, [crmFetch]);
 
   const fetchTracksheet = useCallback(
-    async ({ dateFrom, dateTo, allTime = false, userId } = {}) => {
+    async ({ dateFrom, dateTo, allTime = false, userId, force = false } = {}) => {
+      const params = {
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
+        all_time: allTime ? true : undefined,
+        user_id: userId && userId !== 'all' ? userId : undefined,
+      };
+      const cached = !force ? getCachedData('/franchise-crm/reports', params) : null;
+      if (cached) {
+        setTracksheetData(cached);
+        return cached;
+      }
       setTracksheetLoading(true);
       try {
         const data = await crmFetch('/reports', {
           method: 'GET',
-          params: {
-            date_from: dateFrom || undefined,
-            date_to: dateTo || undefined,
-            all_time: allTime ? true : undefined,
-            user_id: userId && userId !== 'all' ? userId : undefined,
-          },
+          params,
         });
         setTracksheetData(data);
+        setCachedData('/franchise-crm/reports', data, LEADS_CACHE_TTL_MS, params);
         return data;
       } finally {
         setTracksheetLoading(false);
@@ -240,18 +247,26 @@ export const FranchiseCRMProvider = ({ children }) => {
   );
 
   const fetchCalendarEvents = useCallback(
-    async ({ assignedTo, includeClosed = false } = {}) => {
+    async ({ assignedTo, includeClosed = false, force = false } = {}) => {
+      const params = {
+        assigned_to: assignedTo && assignedTo !== 'all' ? assignedTo : undefined,
+        include_closed: includeClosed ? true : undefined,
+      };
+      const cached = !force ? getCachedData('/franchise-crm/calendar', params) : null;
+      if (cached) {
+        const cachedEvs = cached?.events || cached || [];
+        setCalendarEvents(cachedEvs);
+        return cachedEvs;
+      }
       setCalendarLoading(true);
       try {
         const data = await crmFetch('/calendar', {
           method: 'GET',
-          params: {
-            assigned_to: assignedTo && assignedTo !== 'all' ? assignedTo : undefined,
-            include_closed: includeClosed ? true : undefined,
-          },
+          params,
         });
         const evs = data?.events || [];
         setCalendarEvents(evs);
+        setCachedData('/franchise-crm/calendar', evs, LEADS_CACHE_TTL_MS, params);
         return evs;
       } finally {
         setCalendarLoading(false);
