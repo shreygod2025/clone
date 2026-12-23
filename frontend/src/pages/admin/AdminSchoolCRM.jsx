@@ -7891,7 +7891,7 @@ ${FOOTER}</div></body></html>`
             <div className="bg-slate-50 rounded-lg p-4">
               <p className="text-sm font-medium text-slate-700 mb-3">Upload New Document</p>
               <div className="grid grid-cols-2 gap-2">
-                {['Proposal', 'MOU', 'Parent Circular', 'Quote', 'Contract', 'Other'].map((docType) => (
+                {['Proposal', 'MOU', 'Brochure', 'Invoice', 'Parent Circular', 'Quote', 'Contract', 'Other'].map((docType) => (
                   <label key={docType} className="relative cursor-pointer">
                     <input
                       type="file"

@@ -567,26 +567,32 @@ HUB_INV_EXP_ID = "__hub__invoices_expenses"
 HUB_INVOICES_ID = "__hub__invoices"
 HUB_EXPENSES_ID = "__hub__expenses"
 HUB_PROPOSALS_ID = "__hub__proposals"
+HUB_MOUS_ID = "__hub__mous"
 HUB_BROCHURES_ID = "__hub__brochures"
+HUB_SCHOOL_DOCS_ID = "__hub__school_docs"
 
 HUB_PERM_STATE_ID = "file_management_hub_permissions"
 
 _HUB_FOLDER_META = {
-    HUB_ROOT_ID: ("Central Documents Hub", None, "Invoices, Proposals & Brochures"),
+    HUB_ROOT_ID: ("Central Documents Hub", None, "Invoices, Proposals, MOUs, Brochures & School Docs"),
     HUB_INV_EXP_ID: ("Invoices & Expenses", HUB_ROOT_ID, "Invoices, Orders & PO Bills"),
     HUB_INVOICES_ID: ("Invoices & Orders", HUB_INV_EXP_ID, "School, Custom & Project Invoices"),
     HUB_EXPENSES_ID: ("Expenses & PO Bills", HUB_INV_EXP_ID, "Cloudinary & Server Bills"),
-    HUB_PROPOSALS_ID: ("Proposals & MOUs", HUB_ROOT_ID, "School Proposals & MOUs"),
-    HUB_BROCHURES_ID: ("Brochures", HUB_ROOT_ID, "EC2 & Public Brochures"),
+    HUB_PROPOSALS_ID: ("Proposals & Quotes", HUB_ROOT_ID, "School Proposals & Quotes"),
+    HUB_MOUS_ID: ("MOUs & Contracts", HUB_ROOT_ID, "Signed & Generated MOUs & Contracts"),
+    HUB_BROCHURES_ID: ("Brochures", HUB_ROOT_ID, "EC2, Public & School Brochures"),
+    HUB_SCHOOL_DOCS_ID: ("School Documents", HUB_ROOT_ID, "Parent Circulars & Other Uploaded Docs"),
 }
 
 _HUB_CHILDREN = {
-    HUB_ROOT_ID: [HUB_INV_EXP_ID, HUB_PROPOSALS_ID, HUB_BROCHURES_ID],
+    HUB_ROOT_ID: [HUB_INV_EXP_ID, HUB_PROPOSALS_ID, HUB_MOUS_ID, HUB_BROCHURES_ID, HUB_SCHOOL_DOCS_ID],
     HUB_INV_EXP_ID: [HUB_INVOICES_ID, HUB_EXPENSES_ID],
     HUB_INVOICES_ID: [],
     HUB_EXPENSES_ID: [],
     HUB_PROPOSALS_ID: [],
+    HUB_MOUS_ID: [],
     HUB_BROCHURES_ID: [],
+    HUB_SCHOOL_DOCS_ID: [],
 }
 
 _HUB_BREADCRUMBS = {
@@ -607,11 +613,19 @@ _HUB_BREADCRUMBS = {
     ],
     HUB_PROPOSALS_ID: [
         {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
-        {"id": HUB_PROPOSALS_ID, "name": "Proposals & MOUs"},
+        {"id": HUB_PROPOSALS_ID, "name": "Proposals & Quotes"},
+    ],
+    HUB_MOUS_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_MOUS_ID, "name": "MOUs & Contracts"},
     ],
     HUB_BROCHURES_ID: [
         {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
         {"id": HUB_BROCHURES_ID, "name": "Brochures"},
+    ],
+    HUB_SCHOOL_DOCS_ID: [
+        {"id": HUB_ROOT_ID, "name": "Central Documents Hub"},
+        {"id": HUB_SCHOOL_DOCS_ID, "name": "School Documents"},
     ],
 }
 
@@ -637,6 +651,9 @@ def _has_hub_folder_access(folder_id: str, user: dict, perms_map: Dict[str, List
             return True
         meta = _HUB_FOLDER_META.get(curr)
         curr = meta[1] if meta else None
+    # Preserve access for non-admins granted legacy Proposals & MOUs access before MOUs split out
+    if folder_id == HUB_MOUS_ID and not perms_map.get(HUB_MOUS_ID):
+        return _has_direct_hub_access(HUB_PROPOSALS_ID, user, perms_map)
     return False
 
 
@@ -740,15 +757,14 @@ async def _gather_hub_invoices() -> List[dict]:
 
     # 1. School inquiry tranche & student payment invoices
     schools = await db.school_inquiries.find(
-        {"$or": [
-            {"onboarding_data.payments": {"$exists": True, "$ne": []}},
-            {"onboarding_data.student_payments": {"$exists": True, "$ne": []}},
-        ]},
+        {},
         {"_id": 0, "id": 1, "school_name": 1, "updated_at": 1, "created_at": 1, "onboarding_data.payments": 1, "onboarding_data.student_payments": 1},
-    ).to_list(1000)
+    ).to_list(2000)
     for sc in schools:
         sname = (sc.get("school_name") or "School").strip()
         ob = sc.get("onboarding_data") or {}
+        if not ob.get("payments") and not ob.get("student_payments"):
+            continue
         for idx, p in enumerate(ob.get("payments") or []):
             url = (p or {}).get("invoice_url") or ""
             if _is_valid_redirect_url(url):
@@ -759,6 +775,14 @@ async def _gather_hub_invoices() -> List[dict]:
             if _is_valid_redirect_url(url):
                 label = sp.get("invoice_number") or sp.get("student_name") or f"Student {idx + 1}"
                 _add(f"__hub__inv_sp_{sc['id']}_{idx}", f"Student Invoice · {sname} ({label})", url, f"Student Payment · {sname}", sp.get("date") or sc.get("updated_at"))
+
+    # 1b. Invoices uploaded via School CRM Docs
+    crm_buckets = await _gather_school_crm_docs_by_bucket(target_folders={HUB_INVOICES_ID})
+    for it in crm_buckets.get(HUB_INVOICES_ID, []):
+        u = (it.get("external_url") or "").strip()
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            items.append(it)
 
     # 2. Custom Invoices (stored in MongoDB; streamed inline via EC2 endpoint)
     custom_invs = await db.custom_invoices.find(
@@ -883,6 +907,13 @@ async def _gather_hub_expenses() -> List[dict]:
                 lbl = att.get("name") or att.get("original_name") or att.get("type") or "Attachment"
                 _add(f"__hub__exp_att_{idx_e}_{idx_a}", f"{lbl} · {party}{ref_tag}", u, meta, ts)
 
+    crm_buckets = await _gather_school_crm_docs_by_bucket(target_folders={HUB_EXPENSES_ID})
+    for it in crm_buckets.get(HUB_EXPENSES_ID, []):
+        u = (it.get("external_url") or "").strip()
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            items.append(it)
+
     return items
 
 
@@ -919,25 +950,51 @@ async def _resolve_legacy_local_urls(urls: List[Any]) -> Dict[str, Optional[str]
     return resolved
 
 
-async def _gather_hub_proposals() -> List[dict]:
+def _classify_crm_doc_folder(doc_type: str, doc_name: str) -> str:
+    """Route a School CRM Docs upload into its respective Central Hub folder."""
+    t_low = (doc_type or "").strip().lower()
+    n_low = (doc_name or "").strip().lower()
+    combined = f"{t_low} {n_low}"
+
+    if "brochure" in combined or "brocher" in combined:
+        return HUB_BROCHURES_ID
+    if "invoice" in combined or "receipt" in combined or ("bill" in t_low):
+        return HUB_INVOICES_ID
+    if "expense" in t_low or t_low == "po" or "po " in t_low:
+        return HUB_EXPENSES_ID
+    if "mou" in t_low or "contract" in t_low or "agreement" in t_low:
+        return HUB_MOUS_ID
+    if "proposal" in t_low or "quote" in t_low:
+        return HUB_PROPOSALS_ID
+    if "mou" in n_low:
+        return HUB_MOUS_ID
+    if "proposal" in n_low or "quote" in n_low:
+        return HUB_PROPOSALS_ID
+    return HUB_SCHOOL_DOCS_ID
+
+
+async def _gather_school_crm_docs_by_bucket(target_folders: Optional[set] = None) -> Dict[str, List[dict]]:
+    """Gather all School CRM Docs uploads, MOUs, and generated proposals sorted into respective folders."""
     from routes.proposal_pdf import _sig_for
 
-    items: List[dict] = []
-    seen_urls = set()
+    all_buckets: Dict[str, List[dict]] = {
+        HUB_PROPOSALS_ID: [],
+        HUB_MOUS_ID: [],
+        HUB_BROCHURES_ID: [],
+        HUB_INVOICES_ID: [],
+        HUB_EXPENSES_ID: [],
+        HUB_SCHOOL_DOCS_ID: [],
+    }
+    seen_per_folder: Dict[str, set] = {k: set() for k in all_buckets}
 
     schools = await db.school_inquiries.find(
-        {"$or": [
-            {"documents.0": {"$exists": True}},
-            {"onboarding_data.mou_url": {"$exists": True, "$nin": ["", None]}},
-            {"proposal_data": {"$exists": True, "$ne": None}},
-            {"quoted_price": {"$exists": True, "$nin": ["", None, 0]}},
-        ]},
+        {},
         {
             "_id": 0, "id": 1, "school_name": 1, "documents": 1,
             "onboarding_data.mou_url": 1, "proposal_data": 1, "quoted_price": 1,
             "updated_at": 1, "created_at": 1,
         },
-    ).sort("updated_at", -1).to_list(1000)
+    ).sort("updated_at", -1).to_list(2000)
 
     candidate_urls: List[Any] = []
     for sc in schools:
@@ -979,16 +1036,18 @@ async def _gather_hub_proposals() -> List[dict]:
                 continue
         return False
 
-    def _add(lid: str, name: str, url: str, owner_label: str, ts: Any) -> bool:
+    def _add(folder_id: str, lid: str, name: str, url: str, owner_label: str, ts: Any) -> bool:
+        if target_folders is not None and folder_id not in target_folders:
+            return False
         if not isinstance(url, str):
             return False
         clean = url.strip()
         if clean in legacy_resolved:
             clean = legacy_resolved[clean] or ""
-        if not _is_valid_redirect_url(clean) or clean in seen_urls:
+        if not _is_valid_redirect_url(clean) or clean in seen_per_folder[folder_id]:
             return False
-        seen_urls.add(clean)
-        items.append(_make_hub_link(lid, name, clean, HUB_PROPOSALS_ID, owner_label, ts))
+        seen_per_folder[folder_id].add(clean)
+        all_buckets[folder_id].append(_make_hub_link(lid, name, clean, folder_id, owner_label, ts))
         return True
 
     for sc in schools:
@@ -1001,18 +1060,29 @@ async def _gather_hub_proposals() -> List[dict]:
             if not isinstance(d, dict):
                 continue
             url = d.get("path") or d.get("url") or ""
-            dtype = (d.get("title") or d.get("type") or "Document").replace("_", " ").title()
-            added = _add(f"__hub__prop_doc_{sid}_{idx_d}", f"{dtype} · {sname}", url, f"School CRM · {dtype}", d.get("uploaded_at") or ts)
-            if added and "proposal" in dtype.lower():
+            raw_type = d.get("title") or d.get("type") or "Document"
+            dtype = raw_type.replace("_", " ").strip()
+            dtype_label = dtype.title() if dtype.islower() else dtype
+            doc_name = (d.get("name") or "").strip()
+            folder_id = _classify_crm_doc_folder(raw_type, doc_name)
+
+            uploader = (d.get("uploaded_by") or "").strip()
+            owner_meta = f"School CRM · {dtype_label}" + (f" · {uploader}" if uploader else "")
+            display_title = f"{dtype_label} · {sname}" + (f" ({doc_name})" if doc_name else "")
+
+            if "proposal" in dtype_label.lower() and _is_valid_redirect_url(legacy_resolved.get(url.strip(), url.strip()) or ""):
                 has_uploaded_proposal = True
+
+            _add(folder_id, f"__hub__doc_{sid}_{idx_d}", display_title, url, owner_meta, d.get("uploaded_at") or ts)
 
         mou_url = (sc.get("onboarding_data") or {}).get("mou_url") or ""
         if mou_url:
-            _add(f"__hub__prop_mou_{sid}", f"MOU · {sname}", mou_url, "School CRM · MOU", ts)
+            _add(HUB_MOUS_ID, f"__hub__mou_{sid}", f"MOU · {sname}", mou_url, "School CRM · MOU", ts)
 
         if not has_uploaded_proposal and _has_meaningful_proposal(sc):
             sig = _sig_for(sid)
             _add(
+                HUB_PROPOSALS_ID,
                 f"__hub__prop_pdf_{sid}",
                 f"Proposal PDF · {sname}",
                 f"/api/public/proposals/{sid}.pdf?sig={sig}",
@@ -1020,7 +1090,7 @@ async def _gather_hub_proposals() -> List[dict]:
                 ts,
             )
 
-    return items
+    return all_buckets
 
 
 async def _gather_hub_brochures() -> List[dict]:
@@ -1058,7 +1128,16 @@ async def _gather_hub_brochures() -> List[dict]:
     ed_settings = await db.edupreneur_settings.find_one({"id": "default"}, {"_id": 0, "future_skills_brochure_url": 1})
     ed_url = (ed_settings or {}).get("future_skills_brochure_url") or ""
     if _is_valid_redirect_url(ed_url) and ed_url.strip() not in seen_urls:
+        seen_urls.add(ed_url.strip())
         items.append(_make_hub_link("__hub__br_edupreneur", "Edupreneur Future Skills Brochure", ed_url, HUB_BROCHURES_ID, "Edupreneur CRM"))
+
+    # Include any brochures uploaded via School CRM Docs
+    crm_buckets = await _gather_school_crm_docs_by_bucket(target_folders={HUB_BROCHURES_ID})
+    for it in crm_buckets.get(HUB_BROCHURES_ID, []):
+        u = (it.get("external_url") or "").strip()
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            items.append(it)
 
     return items
 
@@ -1092,8 +1171,9 @@ async def _list_hub_items(
         items = await _gather_hub_invoices()
     elif folder_id == HUB_EXPENSES_ID:
         items = await _gather_hub_expenses()
-    elif folder_id == HUB_PROPOSALS_ID:
-        items = await _gather_hub_proposals()
+    elif folder_id in (HUB_PROPOSALS_ID, HUB_MOUS_ID, HUB_SCHOOL_DOCS_ID):
+        buckets = await _gather_school_crm_docs_by_bucket(target_folders={folder_id})
+        items = buckets.get(folder_id, [])
     elif folder_id == HUB_BROCHURES_ID:
         items = await _gather_hub_brochures()
     else:
@@ -1240,7 +1320,7 @@ async def list_items(
         if search and search.strip():
             q = search.strip()
             hub_matches = []
-            for fid in (HUB_INVOICES_ID, HUB_EXPENSES_ID, HUB_PROPOSALS_ID, HUB_BROCHURES_ID):
+            for fid in (HUB_INVOICES_ID, HUB_EXPENSES_ID, HUB_PROPOSALS_ID, HUB_MOUS_ID, HUB_BROCHURES_ID, HUB_SCHOOL_DOCS_ID):
                 if admin or _has_hub_folder_access(fid, user, perms_map):
                     hub_matches.extend(await _list_hub_items(fid, user, perms_map, q))
             visible = hub_matches + visible

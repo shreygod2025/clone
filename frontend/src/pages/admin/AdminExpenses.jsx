@@ -7,7 +7,7 @@ import {
   DollarSign, TrendingUp, BarChart3, RefreshCw, CheckSquare,
   Upload, Paperclip, ChevronRight, TrendingDown, BookOpen,
   Package, Truck, Award, Users, BarChart2, Briefcase, Handshake,
-  IndianRupee, Layers, CreditCard,
+  IndianRupee, Layers, CreditCard, Loader2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -201,6 +201,10 @@ const AdminExpenses = () => {
     ? initialExpensesCache
     : (initialExpensesCache?.items || initialExpensesCache?.expenses || []);
   const [loading, setLoading] = useState(!initialExpensesCache);
+  const [tableFetching, setTableFetching] = useState(false);
+  const hasLoadedOnceRef = useRef(Boolean(initialExpensesCache));
+  const fetchAbortRef = useRef(null);
+  const searchMountedRef = useRef(false);
   const [expenses, setExpenses] = useState(initialExpensesList);
   const [totalExpenses, setTotalExpenses] = useState(
     initialExpensesCache?.total ?? initialExpensesList.length
@@ -291,10 +295,14 @@ const AdminExpenses = () => {
 
   // Debounce search text before querying server-side pagination
   useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
     const t = setTimeout(() => {
       setDebouncedSearch(searchQuery.trim());
       setPage(1);
-    }, 300);
+    }, 350);
     return () => clearTimeout(t);
   }, [searchQuery]);
 
@@ -387,6 +395,10 @@ const AdminExpenses = () => {
     if (force) {
       fetchLookups(true);
     }
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+
     try {
       // Build expense query params (paginated: 50 rows per page)
       const params = new URLSearchParams();
@@ -409,21 +421,30 @@ const AdminExpenses = () => {
       if (debouncedSearch) summaryParams.append('search', debouncedSearch);
       const summaryQuery = summaryParams.toString() ? `?${summaryParams.toString()}` : '';
 
-      // Only show full blocking loading spinner if no cached data exists for this page or explicit refresh was forced
-      if (!hasCachedData(expUrl) || force) {
+      // Only show full-page blocking spinner on initial empty load; keep filters/table mounted while searching
+      if (!hasLoadedOnceRef.current && (!hasCachedData(expUrl) || force)) {
         setLoading(true);
+      } else {
+        setTableFetching(true);
       }
       const headers = getAuthHeaders();
-      const reqOpts = force ? { headers, skipCache: true } : { headers };
+      const reqOpts = force
+        ? { headers, skipCache: true, signal: controller.signal }
+        : { headers, signal: controller.signal };
 
       // Fetch only paginated expenses + matching summary here so table renders immediately
       const [expRes, summaryRes] = await Promise.all([
         fetchClient.get(expUrl, reqOpts),
         fetchClient.get(`${API}/school-expenses/summary${summaryQuery}`, reqOpts).catch(err => {
+          if (fetchClient.isCancel(err) || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+            throw err;
+          }
           console.warn('Failed to fetch summary:', err);
           return { data: { grand_total: 0, schools: [] } };
         }),
       ]);
+
+      if (controller.signal.aborted) return;
 
       const rawExp = expRes.data;
       const expenseData = Array.isArray(rawExp) ? rawExp : (rawExp?.items || rawExp?.expenses || []);
@@ -431,15 +452,21 @@ const AdminExpenses = () => {
       setTotalExpenses(Array.isArray(rawExp) ? expenseData.length : (rawExp?.total ?? expenseData.length));
       setTotalPages(Array.isArray(rawExp) ? 1 : (rawExp?.total_pages ?? 1));
       setSelectedIds([]);
-
       setSummary(summaryRes.data || { grand_total: 0, schools: [] });
+      hasLoadedOnceRef.current = true;
 
     } catch (error) {
+      if (fetchClient.isCancel(error) || error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
+        return;
+      }
       console.error('Failed to fetch expenses:', error);
       const detail = error.response?.data?.detail || error.message || '';
       toast.error(detail ? `Failed to load expenses: ${detail}` : 'Failed to load expenses');
     } finally {
-      setLoading(false);
+      if (fetchAbortRef.current === controller) {
+        setLoading(false);
+        setTableFetching(false);
+      }
     }
   };
 
@@ -1322,6 +1349,12 @@ const AdminExpenses = () => {
             All Expense Entries
           </h2>
           <div className="flex items-center gap-3">
+            {tableFetching && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Searching...
+              </span>
+            )}
             {selectedIds.length > 0 && (
               <button
                 onClick={handleBulkDelete}
@@ -1344,7 +1377,7 @@ const AdminExpenses = () => {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page <= 1 || loading}
+                disabled={page <= 1 || loading || tableFetching}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 data-testid="expenses-top-prev-page"
               >
@@ -1356,7 +1389,7 @@ const AdminExpenses = () => {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page >= totalPages || loading}
+                disabled={page >= totalPages || loading || tableFetching}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 data-testid="expenses-top-next-page"
               >
@@ -1366,7 +1399,7 @@ const AdminExpenses = () => {
           </div>
         )}
         
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto ${tableFetching ? 'opacity-60 transition-opacity' : 'transition-opacity'}`}>
           <table className="w-full min-w-[900px]">
             <thead className="bg-slate-50 border-b">
               <tr>
@@ -1583,7 +1616,7 @@ const AdminExpenses = () => {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page <= 1 || loading}
+                disabled={page <= 1 || loading || tableFetching}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 data-testid="expenses-prev-page"
               >
@@ -1595,7 +1628,7 @@ const AdminExpenses = () => {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page >= totalPages || loading}
+                disabled={page >= totalPages || loading || tableFetching}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 data-testid="expenses-next-page"
               >
