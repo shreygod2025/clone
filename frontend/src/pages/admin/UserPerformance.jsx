@@ -724,6 +724,41 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
     }, 180);
   };
 
+  // Recharts v3 emits activeTooltipIndex / activeLabel / activeCoordinate in chart mouse handlers (activePayload was removed in v3).
+  const resolveChartPoint = (state) => {
+    if (!state || !Array.isArray(chartData) || chartData.length === 0) return null;
+    let row = state?.activePayload?.[0]?.payload || null;
+    let rowIndex = row ? chartData.indexOf(row) : -1;
+
+    if (!row) {
+      const rawIdx = state?.activeTooltipIndex ?? state?.activeIndex;
+      const parsedIdx = typeof rawIdx === 'number' ? rawIdx : (rawIdx != null && rawIdx !== '' ? Number(rawIdx) : NaN);
+      if (Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx < chartData.length) {
+        row = chartData[parsedIdx];
+        rowIndex = parsedIdx;
+      } else if (state?.activeLabel != null) {
+        rowIndex = chartData.findIndex(
+          (r) => String(r?.label ?? '') === String(state.activeLabel) || String(r?.sub ?? '') === String(state.activeLabel)
+        );
+        if (rowIndex >= 0) row = chartData[rowIndex];
+      }
+    }
+
+    if (!row) return null;
+    const width = chartWrapRef.current?.clientWidth || 640;
+    const fallbackX =
+      rowIndex >= 0 && chartData.length > 1
+        ? 44 + (rowIndex / (chartData.length - 1)) * Math.max(120, width - 64)
+        : width * 0.45;
+    const coordX = state?.activeCoordinate?.x != null ? Number(state.activeCoordinate.x) : NaN;
+    const coordY = state?.activeCoordinate?.y != null ? Number(state.activeCoordinate.y) : NaN;
+    return {
+      row,
+      chartX: Number.isFinite(coordX) ? coordX : fallbackX,
+      chartY: Number.isFinite(coordY) ? coordY : 40,
+    };
+  };
+
   const activePoint = pinnedPoint || hoverPoint;
   const containerWidth = chartWrapRef.current?.clientWidth || 640;
   const fmtIstShort = (iso) => {
@@ -827,24 +862,22 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
             onMouseMove={(state) => {
               if (isPopoverHoveredRef.current || pinnedPoint) return;
-              const row = state?.activePayload?.[0]?.payload;
-              if (!row) return;
+              if (state?.isTooltipActive === false) {
+                scheduleClose();
+                return;
+              }
+              const pt = resolveChartPoint(state);
+              if (!pt) {
+                scheduleClose();
+                return;
+              }
               cancelClose();
-              setHoverPoint({
-                row,
-                chartX: state?.activeCoordinate?.x ?? 160,
-                chartY: state?.activeCoordinate?.y ?? 40,
-              });
+              setHoverPoint(pt);
             }}
             onClick={(state) => {
-              const row = state?.activePayload?.[0]?.payload;
-              if (!row) return;
-              const clicked = {
-                row,
-                chartX: state?.activeCoordinate?.x ?? 160,
-                chartY: state?.activeCoordinate?.y ?? 40,
-              };
-              setPinnedPoint((prev) => (prev?.row?.label === row.label ? null : clicked));
+              const pt = resolveChartPoint(state);
+              if (!pt) return;
+              setPinnedPoint((prev) => (prev?.row?.label === pt.row.label ? null : pt));
             }}
           >
             <defs>
@@ -858,7 +891,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
             <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={34} />
-            <Tooltip content={() => null} />
+            <Tooltip content={() => null} cursor={{ stroke: '#cbd5e1', strokeWidth: 1, strokeDasharray: '3 3' }} />
             <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
             {seriesConfig.map((sc) => (
               <Area
