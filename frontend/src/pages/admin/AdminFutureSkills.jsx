@@ -4640,7 +4640,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
     total_revenue: '',
     notes: '',
   });
-  const [bulkRows, setBulkRows] = useState([emptyBulkRow(), emptyBulkRow()]);
+  const [bulkRows, setBulkRows] = useState([emptyBulkRow()]);
 
   const [form, setForm] = useState({
     center_id: entry?.center_id || defaultCenterId || '',
