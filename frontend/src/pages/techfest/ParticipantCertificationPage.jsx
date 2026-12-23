@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   Award,
   Building2,
   CheckCircle2,
   Download,
+  Edit3,
   ExternalLink,
+  Eye,
   GraduationCap,
   Loader2,
+  Lock,
   Mail,
   Phone,
   AlertCircle,
@@ -52,6 +54,8 @@ const DEFAULT_COMPETITIONS = [
 ];
 
 const DEFAULT_SUPPORT_PHONE = '9920188188';
+const OLL_WHITE_LOGO_URL =
+  'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/rugags0w_OLL-horizontal-logo-white.png';
 
 function toTitleCase(value) {
   const str = String(value || '');
@@ -92,6 +96,8 @@ export default function ParticipantCertificationPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [completedRecord, setCompletedRecord] = useState(null);
   const [pdfObjectUrl, setPdfObjectUrl] = useState('');
+  const [isEditing, setIsEditing] = useState(true);
+  const [hasDownloaded, setHasDownloaded] = useState(false);
 
   const studentNameRef = useRef(null);
   const schoolNameRef = useRef(null);
@@ -132,11 +138,50 @@ export default function ParticipantCertificationPage() {
     setCertType(nextType);
     setErrorMsg('');
     setNeedsFullNameInfo(null);
-    setCompletedRecord(null);
-    if (pdfObjectUrl) {
-      window.URL.revokeObjectURL(pdfObjectUrl);
-      setPdfObjectUrl('');
+    if (!completedRecord) {
+      setHasDownloaded(false);
+      setIsEditing(true);
+      if (pdfObjectUrl) {
+        window.URL.revokeObjectURL(pdfObjectUrl);
+        setPdfObjectUrl('');
+      }
     }
+  };
+
+  const handleStartEdit = () => {
+    if (!completedRecord || (completedRecord.edit_count ?? 0) >= 1 || hasDownloaded) {
+      return;
+    }
+    if (completedRecord.certificate_type) {
+      setCertType(completedRecord.certificate_type);
+    }
+    if (completedRecord.competition) {
+      setCompetition(completedRecord.competition);
+    }
+    if (completedRecord.participant_name) {
+      setParticipantName(completedRecord.participant_name);
+    }
+    if (completedRecord.school_name) {
+      setSchoolName(completedRecord.school_name);
+    }
+    setErrorMsg('');
+    setIsEditing(true);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!pdfObjectUrl || !completedRecord?.id) return;
+    triggerBlobDownload(pdfObjectUrl, completedRecord.filename);
+    if (!hasDownloaded) {
+      setHasDownloaded(true);
+      try {
+        await fetchClient.post(`${API}/techfest/certifications/${completedRecord.id}/status`, {
+          status: 'downloaded',
+        });
+      } catch {
+        // Download already triggered in browser
+      }
+    }
+    toast.success('Your certificate PDF is downloading!');
   };
 
   const triggerBlobDownload = (url, filename) => {
@@ -223,6 +268,14 @@ export default function ParticipantCertificationPage() {
     e.preventDefault();
     if (submitting) return;
 
+    const isRevising = Boolean(completedRecord?.id && isEditing);
+    if (isRevising && ((completedRecord?.edit_count ?? 0) >= 1 || hasDownloaded)) {
+      const lockMsg = 'Only one edit is allowed per certificate.';
+      setErrorMsg(lockMsg);
+      setIsEditing(false);
+      return;
+    }
+
     const validation = validateClientForm();
     if (validation) {
       setErrorMsg(validation.message);
@@ -233,13 +286,16 @@ export default function ParticipantCertificationPage() {
 
     setSubmitting(true);
     setErrorMsg('');
-    setCompletedRecord(null);
-    if (pdfObjectUrl) {
-      window.URL.revokeObjectURL(pdfObjectUrl);
-      setPdfObjectUrl('');
+    if (!isRevising) {
+      setCompletedRecord(null);
+      setHasDownloaded(false);
+      if (pdfObjectUrl) {
+        window.URL.revokeObjectURL(pdfObjectUrl);
+        setPdfObjectUrl('');
+      }
     }
 
-    let createdRecordId = null;
+    let createdRecordId = isRevising ? completedRecord.id : null;
     try {
       const payload =
         lookupMode === 'email'
@@ -259,7 +315,10 @@ export default function ParticipantCertificationPage() {
               competition: certType === 'student' ? competition : '',
             };
 
-      const initRes = await fetchClient.post(`${API}/techfest/certifications/initiate`, payload);
+      const endpoint = isRevising
+        ? `${API}/techfest/certifications/${completedRecord.id}/revise`
+        : `${API}/techfest/certifications/initiate`;
+      const initRes = await fetchClient.post(endpoint, payload);
       const record = initRes?.data;
       if (record?.requires_full_name) {
         setNeedsFullNameInfo(record);
@@ -288,28 +347,30 @@ export default function ParticipantCertificationPage() {
 
       const url = window.URL.createObjectURL(blob);
       const filename = record.filename || 'IIT_Techfest_2026_Certificate.pdf';
+      if (pdfObjectUrl) {
+        window.URL.revokeObjectURL(pdfObjectUrl);
+      }
       setPdfObjectUrl(url);
-      triggerBlobDownload(url, filename);
-
-      await fetchClient.post(`${API}/techfest/certifications/${record.id}/status`, {
-        status: 'downloaded',
-      });
 
       setCompletedRecord({
         ...record,
         filename,
+        edit_count: record.edit_count ?? (isRevising ? 1 : 0),
+        max_edits: record.max_edits ?? 1,
       });
-      toast.success('Your certificate has been generated and downloaded!');
+      setIsEditing(false);
+      toast.success(
+        isRevising
+          ? 'Certificate updated! Your 1 allowed edit is now complete — download your PDF below.'
+          : 'Certificate preview ready! Review your details before downloading.'
+      );
     } catch (err) {
       const message = await extractErrorMessage(err);
       setErrorMsg(message);
-      if (createdRecordId) {
+      if (createdRecordId && !isRevising) {
         await reportFailure(createdRecordId, message);
-      } else {
-        // Initiate already logs 400/403 server-side; only log network errors here
-        if (!err?.response) {
-          await reportFailure(null, message);
-        }
+      } else if (!err?.response) {
+        await reportFailure(null, message);
       }
       toast.error(message);
     } finally {
@@ -317,21 +378,30 @@ export default function ParticipantCertificationPage() {
     }
   };
 
+  const canEditCertificate = Boolean(completedRecord && (completedRecord.edit_count ?? 0) < 1 && !hasDownloaded);
+  const showForm = !completedRecord || isEditing;
+
   return (
     <div className="min-h-screen flex flex-col bg-[#060913] text-white selection:bg-blue-500/30">
-      {/* Top Navbar */}
+      {/* Top Navbar (non-clickable branding) */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#060913]/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-3 group">
-            <img src="/logo.png" alt="OLL Logo" className="h-9 w-auto object-contain" />
-            <div className="hidden sm:block">
-              <p className="text-xs uppercase tracking-[0.2em] text-blue-300 font-semibold">OLL × Techfest IIT Bombay</p>
-              <p className="text-sm font-bold text-white group-hover:text-blue-200 transition-colors">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 min-h-[68px] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 select-none">
+            <img
+              src={OLL_WHITE_LOGO_URL}
+              alt="OLL Logo"
+              className="h-8 sm:h-10 w-auto object-contain shrink-0"
+            />
+            <div className="border-l border-white/15 pl-3.5">
+              <p className="text-base sm:text-xl font-extrabold tracking-tight text-white leading-tight">
+                OLL × Techfest IIT Bombay
+              </p>
+              <p className="text-[11px] sm:text-xs font-medium text-blue-300 leading-tight mt-0.5">
                 National Robotics Championship 2026
               </p>
             </div>
-          </Link>
-          <div className="flex items-center gap-2 text-xs text-slate-300 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full">
+          </div>
+          <div className="hidden md:flex items-center gap-2 text-xs text-slate-300 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full shrink-0">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
             <span>{enforceRoster ? 'Verified Participant Portal' : 'Official Certificate Portal'}</span>
           </div>
@@ -342,7 +412,7 @@ export default function ParticipantCertificationPage() {
       <main className="flex-1 relative overflow-hidden flex items-center justify-center px-4 py-10 sm:py-14">
         <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[760px] h-[380px] rounded-full bg-gradient-to-r from-red-600/20 via-blue-600/20 to-indigo-600/20 blur-3xl" />
 
-        <div className="relative w-full max-w-2xl">
+        <div className={`relative w-full ${completedRecord && !isEditing ? 'max-w-4xl' : 'max-w-2xl'}`}>
           <div className="rounded-3xl border border-white/15 bg-gradient-to-b from-slate-900/95 to-slate-950/95 shadow-2xl shadow-blue-950/40 p-6 sm:p-10">
             {/* Header */}
             <div className="text-center mb-7">
@@ -351,16 +421,38 @@ export default function ParticipantCertificationPage() {
                 Techfest IIT Bombay · Dec 2026
               </div>
               <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                Download Your Certificate
+                {completedRecord && !isEditing
+                  ? 'Preview & Download Certificate'
+                  : completedRecord && isEditing
+                    ? 'Edit Certificate Details (Final Edit)'
+                    : 'Generate Your Certificate'}
               </h1>
               <p className="mt-2.5 text-sm sm:text-base text-slate-300 max-w-lg mx-auto">
-                Choose your category below, fill in the exact details to appear on the certificate, and press{' '}
-                <span className="text-white font-semibold">Enter</span> to download your PDF.
+                {completedRecord && !isEditing ? (
+                  canEditCertificate
+                    ? 'Verify your details on the certificate below. You can make 1 final edit if there is any error, then download your PDF.'
+                    : 'Your final certificate is ready. Download your PDF below.'
+                ) : (
+                  <>
+                    Choose your category below, fill in the exact details to appear on the certificate, and preview before downloading.
+                  </>
+                )}
               </p>
             </div>
 
-            {/* Category Selector Tabs: Student / Mentor / School */}
-            <div className="grid grid-cols-3 gap-2.5 mb-7" role="tablist" aria-label="Certificate Category">
+            {showForm && (
+              <>
+                {completedRecord && isEditing && (
+                  <div className="mb-6 flex items-start gap-2.5 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-100">
+                    <Edit3 className="w-4 h-4 mt-0.5 shrink-0 text-amber-300" />
+                    <p>
+                      <span className="font-bold text-amber-200">One-time edit mode:</span> You can update your details once to fix any error. After saving this edit, further changes will be locked.
+                    </p>
+                  </div>
+                )}
+
+                {/* Category Selector Tabs: Student / Mentor / School */}
+                <div className="grid grid-cols-3 gap-2.5 mb-7" role="tablist" aria-label="Certificate Category">
               {CERTIFICATE_TYPES.map((item) => {
                 const Icon = item.icon;
                 const active = certType === item.key;
@@ -667,75 +759,137 @@ export default function ParticipantCertificationPage() {
                 </div>
               )}
 
-              <Button
-                type="submit"
-                disabled={submitting}
-                className="w-full h-13 rounded-xl text-base font-bold bg-gradient-to-r from-red-600 via-rose-600 to-blue-600 hover:from-red-500 hover:to-blue-500 text-white shadow-lg shadow-red-900/30 transition-all"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                    Generating Certificate PDF...
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-5 h-5 mr-2" />
-                    Generate &amp; Download Certificate
-                  </>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 h-13 rounded-xl text-base font-bold bg-gradient-to-r from-red-600 via-rose-600 to-blue-600 hover:from-red-500 hover:to-blue-500 text-white shadow-lg shadow-red-900/30 transition-all"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                      {completedRecord && isEditing ? 'Updating Certificate Preview...' : 'Generating Certificate Preview...'}
+                    </>
+                  ) : completedRecord && isEditing ? (
+                    <>
+                      <Eye className="w-5 h-5 mr-2" />
+                      Save Edit &amp; Update Preview
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-5 h-5 mr-2" />
+                      Generate Certificate Preview
+                    </>
+                  )}
+                </Button>
+                {completedRecord && isEditing && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={submitting}
+                    onClick={() => {
+                      setErrorMsg('');
+                      setIsEditing(false);
+                    }}
+                    className="h-13 px-5 rounded-xl border-white/20 text-slate-200 hover:bg-white/10 bg-transparent"
+                  >
+                    Cancel Edit
+                  </Button>
                 )}
-              </Button>
+              </div>
             </form>
+              </>
+            )}
 
-            {/* Generated Success Card */}
-            {completedRecord && (
-              <div className="mt-7 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-emerald-200">
-                      Certificate generated for {completedRecord.display_name}
-                    </p>
-                    <p className="text-xs text-emerald-100/80 mt-1 space-x-2">
-                      <span>
-                        Category:{' '}
-                        <span className="font-semibold capitalize">{completedRecord.certificate_type}</span>
-                      </span>
-                      {completedRecord.competition_label && (
+            {/* Generated Preview & Download Card */}
+            {completedRecord && !isEditing && (
+              <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-base font-bold text-emerald-100">
+                        Certificate Preview — {completedRecord.display_name}
+                      </p>
+                      <p className="text-xs text-emerald-100/80 mt-1 flex flex-wrap gap-x-2 gap-y-1">
                         <span>
-                          · Competition:{' '}
-                          <span className="font-semibold">{completedRecord.competition_label}</span>
+                          Category:{' '}
+                          <span className="font-semibold capitalize">{completedRecord.certificate_type}</span>
                         </span>
-                      )}
-                      <span>
-                        · ID: <span className="font-mono font-semibold">{completedRecord.certificate_id}</span>
-                      </span>
-                    </p>
-                    <div className="mt-4 flex flex-wrap gap-2.5">
-                      {pdfObjectUrl && (
-                        <>
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => triggerBlobDownload(pdfObjectUrl, completedRecord.filename)}
-                            className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg"
-                          >
-                            <Download className="w-4 h-4 mr-1.5" />
-                            Download Again
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => window.open(pdfObjectUrl, '_blank', 'noopener,noreferrer')}
-                            className="border-emerald-400/40 text-emerald-100 hover:bg-emerald-500/20 rounded-lg bg-transparent"
-                          >
-                            <ExternalLink className="w-4 h-4 mr-1.5" />
-                            Open PDF
-                          </Button>
-                        </>
-                      )}
+                        {completedRecord.school_name && completedRecord.certificate_type === 'student' && (
+                          <span>
+                            · School: <span className="font-semibold">{completedRecord.school_name}</span>
+                          </span>
+                        )}
+                        {completedRecord.competition_label && (
+                          <span>
+                            · Competition:{' '}
+                            <span className="font-semibold">{completedRecord.competition_label}</span>
+                          </span>
+                        )}
+                        <span>
+                          · ID: <span className="font-mono font-semibold">{completedRecord.certificate_id}</span>
+                        </span>
+                      </p>
                     </div>
                   </div>
+                  <div className="shrink-0">
+                    {canEditCertificate ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-xs font-semibold text-amber-200">
+                        <Edit3 className="w-3.5 h-3.5" />1 Edit Available
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-xs font-semibold text-slate-200">
+                        <Lock className="w-3.5 h-3.5 text-slate-300" />
+                        {hasDownloaded ? 'Downloaded · Locked' : '1/1 Edit Used · Locked'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {pdfObjectUrl && (
+                  <div className="rounded-xl overflow-hidden border border-white/15 bg-slate-950/90">
+                    <iframe
+                      title="Certificate Preview"
+                      src={`${pdfObjectUrl}#toolbar=0&navpanes=0&view=FitH`}
+                      className="w-full h-[360px] sm:h-[520px] bg-white"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {pdfObjectUrl && (
+                    <>
+                      <Button
+                        type="button"
+                        onClick={handleDownloadPdf}
+                        className="h-11 px-5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-950/40"
+                      >
+                        <Download className="w-4 h-4 mr-2" />
+                        {hasDownloaded ? 'Download Certificate PDF Again' : 'Download Certificate PDF'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => window.open(pdfObjectUrl, '_blank', 'noopener,noreferrer')}
+                        className="h-11 px-4 border-emerald-400/40 text-emerald-100 hover:bg-emerald-500/20 rounded-xl bg-transparent"
+                      >
+                        <ExternalLink className="w-4 h-4 mr-2" />
+                        Open Fullscreen
+                      </Button>
+                    </>
+                  )}
+                  {canEditCertificate && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleStartEdit}
+                      className="h-11 px-4 border-amber-400/50 text-amber-200 hover:bg-amber-500/20 rounded-xl bg-transparent"
+                    >
+                      <Edit3 className="w-4 h-4 mr-2" />
+                      Edit Details (1 Edit Left)
+                    </Button>
+                  )}
                 </div>
               </div>
             )}

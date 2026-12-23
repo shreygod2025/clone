@@ -770,8 +770,7 @@ async def get_certification_meta():
     }
 
 
-@router.post("/techfest/certifications/initiate")
-async def initiate_participant_certification(payload: CertInitiateIn, request: Request):
+async def _resolve_certification_request(payload: CertInitiateIn, request: Request) -> dict[str, Any]:
     ip_addr = _client_ip(request)
     ua = (request.headers.get("user-agent") or "")[:300]
 
@@ -865,15 +864,17 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
             if len(supplied_name) < 2:
                 first_disp = _to_title_case(matched_roster.get("participant_name") or "")
                 return {
-                    "requires_full_name": True,
-                    "first_name": first_disp,
-                    "school_name": clean_school,
-                    "name_missing": bool(matched_roster.get("name_missing")),
-                    "message": (
-                        f"Only your first name ({first_disp}) is recorded for this registration. Please enter your full name with surname."
-                        if first_disp
-                        else "Please enter your full name as you want it printed on your certificate."
-                    ),
+                    "early_response": {
+                        "requires_full_name": True,
+                        "first_name": first_disp,
+                        "school_name": clean_school,
+                        "name_missing": bool(matched_roster.get("name_missing")),
+                        "message": (
+                            f"Only your first name ({first_disp}) is recorded for this registration. Please enter your full name with surname."
+                            if first_disp
+                            else "Please enter your full name as you want it printed on your certificate."
+                        ),
+                    }
                 }
             if not matched_roster.get("name_missing") and matched_roster.get("first_word"):
                 sup_first = (_normalize_key(_strip_honorific(supplied_name)).split() or [""])[0]
@@ -939,11 +940,39 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
                 if matched_roster.get("school_name") and cert_type in ("student", "school"):
                     clean_school = _to_title_case(matched_roster["school_name"])
 
+    display_name = clean_school if cert_type == "school" else clean_name
+    comp_label = COMPETITIONS.get(comp_key, {}).get("label", "")
+    return {
+        "cert_type": cert_type,
+        "clean_name": clean_name,
+        "clean_school": clean_school,
+        "clean_email": clean_email,
+        "comp_key": comp_key,
+        "comp_label": comp_label,
+        "display_name": display_name,
+        "use_email_lookup": use_email_lookup,
+        "matched_roster": matched_roster,
+        "settings": settings,
+        "ip_addr": ip_addr,
+        "ua": ua,
+    }
+
+
+@router.post("/techfest/certifications/initiate")
+async def initiate_participant_certification(payload: CertInitiateIn, request: Request):
+    resolved = await _resolve_certification_request(payload, request)
+    if "early_response" in resolved:
+        return resolved["early_response"]
+
     now = _now_iso()
     record_id = str(uuid.uuid4())
     certificate_id = f"OLL-TF-{record_id[:8].upper()}"
-    display_name = clean_school if cert_type == "school" else clean_name
-    comp_label = COMPETITIONS.get(comp_key, {}).get("label", "")
+    cert_type = resolved["cert_type"]
+    clean_name = resolved["clean_name"]
+    clean_school = resolved["clean_school"]
+    comp_key = resolved["comp_key"]
+    comp_label = resolved["comp_label"]
+    display_name = resolved["display_name"]
 
     doc = {
         "id": record_id,
@@ -951,22 +980,24 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
         "certificate_type": cert_type,
         "participant_name": clean_name,
         "school_name": clean_school,
-        "email": clean_email,
-        "lookup_by": "email" if use_email_lookup else "name",
+        "email": resolved["clean_email"],
+        "lookup_by": "email" if resolved["use_email_lookup"] else "name",
         "competition": comp_key,
         "competition_label": comp_label,
         "display_name": display_name,
         "normalized_name": _normalize_key(display_name),
         "normalized_school": _normalize_key(clean_school),
-        "roster_verified": bool(matched_roster),
-        "enforce_roster_active": settings["enforce_roster"],
+        "roster_verified": bool(resolved["matched_roster"]),
+        "enforce_roster_active": resolved["settings"]["enforce_roster"],
         "certificate_generated": False,
         "downloaded": False,
         "failed": False,
+        "edit_count": 0,
+        "max_edits": 1,
         "status": "initiated",
         "failure_reason": None,
-        "ip_address": ip_addr,
-        "user_agent": ua,
+        "ip_address": resolved["ip_addr"],
+        "user_agent": resolved["ua"],
         "created_at": now,
         "updated_at": now,
     }
@@ -981,6 +1012,76 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
         "competition_label": comp_label,
         "display_name": display_name,
         "filename": _safe_filename(display_name, cert_type, comp_key),
+        "edit_count": 0,
+        "max_edits": 1,
+    }
+
+
+@router.post("/techfest/certifications/{record_id}/revise")
+async def revise_participant_certification(record_id: str, payload: CertInitiateIn, request: Request):
+    doc = await db[COLLECTION_NAME].find_one({"id": record_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Certification request record not found.")
+
+    if doc.get("downloaded"):
+        raise HTTPException(status_code=400, detail="Certificate has already been downloaded and cannot be edited.")
+    if int(doc.get("edit_count") or 0) >= 1:
+        raise HTTPException(status_code=400, detail="Only one edit is allowed per certificate.")
+
+    resolved = await _resolve_certification_request(payload, request)
+    if "early_response" in resolved:
+        return resolved["early_response"]
+
+    now = _now_iso()
+    cert_type = resolved["cert_type"]
+    clean_name = resolved["clean_name"]
+    clean_school = resolved["clean_school"]
+    comp_key = resolved["comp_key"]
+    comp_label = resolved["comp_label"]
+    display_name = resolved["display_name"]
+
+    update_result = await db[COLLECTION_NAME].update_one(
+        {"id": record_id, "downloaded": {"$ne": True}, "edit_count": {"$lt": 1}},
+        {
+            "$set": {
+                "certificate_type": cert_type,
+                "participant_name": clean_name,
+                "school_name": clean_school,
+                "email": resolved["clean_email"],
+                "lookup_by": "email" if resolved["use_email_lookup"] else "name",
+                "competition": comp_key,
+                "competition_label": comp_label,
+                "display_name": display_name,
+                "normalized_name": _normalize_key(display_name),
+                "normalized_school": _normalize_key(clean_school),
+                "roster_verified": bool(resolved["matched_roster"]),
+                "enforce_roster_active": resolved["settings"]["enforce_roster"],
+                "certificate_generated": False,
+                "failed": False,
+                "failure_reason": None,
+                "edit_count": 1,
+                "max_edits": 1,
+                "status": "revised",
+                "edited_at": now,
+                "updated_at": now,
+            }
+        },
+    )
+    if update_result.matched_count == 0:
+        raise HTTPException(status_code=400, detail="Only one edit is allowed per certificate.")
+
+    return {
+        "id": record_id,
+        "certificate_id": doc.get("certificate_id", f"OLL-TF-{record_id[:8].upper()}"),
+        "certificate_type": cert_type,
+        "participant_name": clean_name,
+        "school_name": clean_school,
+        "competition": comp_key,
+        "competition_label": comp_label,
+        "display_name": display_name,
+        "filename": _safe_filename(display_name, cert_type, comp_key),
+        "edit_count": 1,
+        "max_edits": 1,
     }
 
 

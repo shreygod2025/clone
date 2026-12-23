@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Trophy, Flag, Zap, Cpu, Users, MapPin, ShieldCheck,
-  ArrowRight, Sparkles, Target, CircleDot, Layers, ChevronDown, Play, Upload,
+  ArrowRight, Sparkles, Target, CircleDot, Layers, ChevronDown, Play, Upload, Award,
 } from 'lucide-react';
 import Footer from '../components/Footer';
 
@@ -434,6 +434,13 @@ export default function TechfestPage() {
           <div className="tf-pillnav-ctas">
             <button onClick={scrollToKits} className="tf-btn ghost-dark" data-testid="techfest-nav-buy-kits">
               <ShieldCheck className="w-3.5 h-3.5" /> <span className="tf-hide-sm">Buy </span>Kits
+            </button>
+            <button
+              onClick={() => navigate('/techfest/participant-certifications')}
+              className="tf-btn ghost-dark"
+              data-testid="techfest-nav-certificate"
+            >
+              <Award className="w-3.5 h-3.5" /> <span className="tf-hide-sm">Generate </span>Certificate
             </button>
             <button
               onClick={() => navigate('/techfest/submit')}
