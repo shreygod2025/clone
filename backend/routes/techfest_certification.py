@@ -18,6 +18,7 @@ import csv
 import io
 import logging
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from io import BytesIO
@@ -46,6 +47,11 @@ SETTINGS_DOC_ID = "iit_techfest_certification_settings"
 SUPPORT_PHONE = "9920188188"
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "techfest_certificates"
+
+_TEMPLATE_BYTES_CACHE: dict[str, bytes] = {}
+_TEMPLATE_CACHE_LOCK = threading.Lock()
+_INDEXES_ENSURED = False
+_INDEX_LOCK = asyncio.Lock()
 
 CertificateType = Literal["student", "mentor", "school"]
 
@@ -311,6 +317,53 @@ def _safe_filename(display_name: str, cert_type: str, comp_key: str) -> str:
     return f"IIT_Techfest_2026_{suffix}_{slug}.pdf"
 
 
+def _get_template_bytes(filename: str) -> bytes:
+    """Cache raw certificate template PDF bytes in RAM to avoid repeated 2+ MB disk reads under load."""
+    cached = _TEMPLATE_BYTES_CACHE.get(filename)
+    if cached is not None:
+        return cached
+    template_path = ASSETS_DIR / filename
+    if not template_path.exists():
+        raise FileNotFoundError(f"Certificate PDF template missing: {filename}")
+    raw = template_path.read_bytes()
+    with _TEMPLATE_CACHE_LOCK:
+        _TEMPLATE_BYTES_CACHE.setdefault(filename, raw)
+        return _TEMPLATE_BYTES_CACHE[filename]
+
+
+async def ensure_techfest_cert_indexes() -> None:
+    """Idempotently create MongoDB indexes for Techfest certification lookups and audit logs."""
+    global _INDEXES_ENSURED
+    if _INDEXES_ENSURED:
+        return
+    async with _INDEX_LOCK:
+        if _INDEXES_ENSURED:
+            return
+        try:
+            cert_col = db[COLLECTION_NAME]
+            roster_col = db[ROSTER_COLLECTION]
+            await asyncio.gather(
+                cert_col.create_index("id", unique=True),
+                cert_col.create_index([("certificate_generated", 1), ("open_mode", 1), ("roster_record_id", 1)]),
+                cert_col.create_index([("certificate_generated", 1), ("certificate_type", 1), ("competition", 1), ("normalized_name", 1)]),
+                cert_col.create_index([("certificate_generated", 1), ("certificate_type", 1), ("normalized_school", 1)]),
+                cert_col.create_index([("created_at", -1)]),
+                roster_col.create_index("id"),
+                roster_col.create_index([("certificate_type", 1), ("competition", 1), ("normalized_name", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("competition", 1), ("alnum_name", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("competition", 1), ("stripped_name", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("competition", 1), ("first_word", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("normalized_school", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("alnum_school", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("email", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("contact_email", 1)]),
+                roster_col.create_index([("certificate_type", 1), ("student_email", 1)]),
+            )
+            _INDEXES_ENSURED = True
+        except Exception as exc:
+            logger.warning("Could not create all Techfest certification indexes: %s", exc)
+
+
 def render_certificate_pdf_bytes(
     certificate_type: str,
     participant_name: str,
@@ -320,11 +373,9 @@ def render_certificate_pdf_bytes(
     """Overlay participant/school details onto the corresponding 2026 PDF template."""
     template_key = _resolve_template_key(certificate_type, competition_key)
     spec = TEMPLATE_STAMP_SPECS[template_key]
-    template_path = ASSETS_DIR / spec["file"]
-    if not template_path.exists():
-        raise FileNotFoundError(f"Certificate PDF template missing: {spec['file']}")
+    template_bytes = _get_template_bytes(spec["file"])
 
-    writer = PdfWriter(clone_from=str(template_path))
+    writer = PdfWriter(clone_from=BytesIO(template_bytes))
     base_page = writer.pages[0]
     width = float(base_page.mediabox.width)
     height = float(base_page.mediabox.height)
@@ -1056,6 +1107,7 @@ async def _resolve_certification_request(
 
 
 async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, open_mode: bool) -> dict[str, Any]:
+    await ensure_techfest_cert_indexes()
     resolved = await _resolve_certification_request(payload, request, skip_roster=open_mode)
     if "early_response" in resolved:
         return resolved["early_response"]

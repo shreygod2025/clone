@@ -4536,6 +4536,10 @@ async def _create_db_indexes():
         await db.edupreneur_leads.create_index("seminar_payment_token")
         await db.edupreneur_leads.create_index("onboarding_payment_token")
 
+        # Techfest Certifications & Roster indexes
+        from routes.techfest_certification import ensure_techfest_cert_indexes
+        await ensure_techfest_cert_indexes()
+
         print("[STARTUP] Database indexes created successfully")
     except Exception as e:
         print(f"[STARTUP] Warning: Could not create some indexes: {e}")
