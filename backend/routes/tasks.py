@@ -135,16 +135,13 @@ async def _user_exists(user_id: str) -> bool:
 
 
 async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str) -> None:
-    """Send a WhatsApp message to the assignee.
+    """Send a WhatsApp message to the assignee using the dedicated `"New Task"` campaign.
 
-    Different AiSensy campaigns per event — each with its own parameter shape:
-
-    • task_assigned          → "New Task" campaign, 7 params in this order:
-        {{1}} task title       {{2}} priority     {{3}} user type (role)
-        {{4}} related-to       {{5}} details      {{6}} assigned by     {{7}} due date
-
-    • task_reassigned        → falls back to `support_ticket_added` (5 params)
-    • task_due_date_updated  → falls back to `support_ticket_added` (5 params)
+    All task events (`task_assigned`, `task_reassigned`, `task_due_date_updated`) use the
+    7-param `"New Task"` template shape (never `support_ticket_added`):
+        {{1}} task title (prefixed for reassign / due-date update)
+        {{2}} priority     {{3}} user type (role)
+        {{4}} related-to   {{5}} details      {{6}} assigned by     {{7}} due date
 
     Silently no-ops for self-assignment or when the assignee has no phone.
     """
@@ -152,71 +149,50 @@ async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str)
         assignee_id = task.get("assigned_to") or ""
         if not assignee_id or assignee_id == assigner_id:
             return
-        assignee = await _find_user_display(assignee_id)
-        assignee_phone = (assignee.get("phone") or "").strip()
+
+        pid = task.get("project_id")
+        tu_role_coro = db.team_users.find_one({"id": assignee_id}, {"_id": 0, "role": 1, "department": 1, "name": 1, "phone": 1})
+        adm_role_coro = db.admins.find_one({"id": assignee_id}, {"_id": 0, "role": 1, "name": 1, "phone": 1})
+        assigner_coro = _find_user_display(assigner_id) if assigner_id else asyncio.sleep(0, result={"name": "OLL Admin"})
+        proj_coro = db.projects.find_one({"id": pid}, {"_id": 0, "name": 1}) if pid else asyncio.sleep(0, result=None)
+
+        tu, adm, assigner, proj = await asyncio.gather(tu_role_coro, adm_role_coro, assigner_coro, proj_coro)
+        assignee_doc = tu or adm or {}
+        assignee_phone = (assignee_doc.get("phone") or "").strip()
         if not assignee_phone or assignee_phone.lower() in ("none", "null"):
             return
-        assigner = await _find_user_display(assigner_id) if assigner_id else {"name": "OLL Admin"}
+
         base_url = os.environ.get("FRONTEND_URL", "https://oll.co").rstrip("/")
         task_link = f"{base_url}/admin/tasks?open={task.get('id')}"
 
-        title = task.get("title") or "New Task"
+        raw_title = task.get("title") or "New Task"
+        if template_key == "task_reassigned":
+            display_title = f"Reassigned: {raw_title}"
+        elif template_key == "task_due_date_updated":
+            display_title = f"Due date updated: {raw_title}"
+        else:
+            display_title = raw_title
+
         priority = (task.get("priority") or "medium").upper()
         due = task.get("due_date") or "no deadline"
-        by = assigner.get("name") or "OLL Admin"
+        by = (assigner or {}).get("name") or "OLL Admin"
+        project_name = (proj or {}).get("name") or "General"
 
-        # Resolve project name (Ticket Related To)
-        project_name = "General"
-        pid = task.get("project_id")
-        if pid:
-            proj = await db.projects.find_one({"id": pid}, {"_id": 0, "name": 1})
-            if proj and proj.get("name"):
-                project_name = proj["name"]
-
-        # Resolve user type (assignee's role)
-        user_type = "Team Member"
-        assignee_role = None
-        tu = await db.team_users.find_one({"id": assignee_id}, {"_id": 0, "role": 1, "department": 1})
-        if tu:
-            assignee_role = tu.get("role") or tu.get("department")
-        if not assignee_role:
-            adm = await db.admins.find_one({"id": assignee_id}, {"_id": 0, "role": 1})
-            if adm:
-                assignee_role = adm.get("role")
-        if assignee_role:
-            user_type = str(assignee_role).replace("_", " ").title()
+        assignee_role = (tu.get("role") or tu.get("department")) if tu else ((adm or {}).get("role"))
+        user_type = str(assignee_role).replace("_", " ").title() if assignee_role else "Team Member"
 
         details = (task.get("description") or "").strip() or f"Open the task to see full details: {task_link}"
-        # AiSensy sometimes trims very long params; keep description ≤ 250 chars.
         if len(details) > 250:
             details = details[:247] + "…"
 
-        if template_key == "task_assigned":
-            # Matches the "New Task" campaign body: 7 vars
-            # {{1}} title, {{2}} priority, {{3}} user type, {{4}} related-to,
-            # {{5}} details, {{6}} assigned by, {{7}} due date
-            params = [title, priority, user_type, project_name, details, by, due]
-        else:
-            # `support_ticket_added` fallback (5 vars) for reassign / due-date change
-            # Template order: [{{1}} ID, {{2}} Priority, {{3}} User_type, {{4}} Ticket related to, {{5}} Details]
-            intro = "Reassigned" if template_key == "task_reassigned" else "Due date updated"
-            task_code = task.get("code") or (f"TASK-{task.get('id','')[:6].upper()}")
-            fallback_details = f"{title} | Due {due} | by {by} | {task_link}"
-            if len(fallback_details) > 220:
-                fallback_details = fallback_details[:217] + "..."
-            params = [
-                task_code,                                  # {{1}} ID
-                priority,                                   # {{2}} Priority
-                user_type,                                  # {{3}} User_type
-                f"{intro}: {project_name}",                 # {{4}} Ticket related to
-                fallback_details,                           # {{5}} Details
-            ]
+        # Matches the "New Task" campaign body (7 vars) across all task events
+        params = [display_title, priority, user_type, project_name, details, by, due]
 
         result = await send_whatsapp_notification(
             phone=assignee_phone,
-            template_key=template_key,   # resolved via WHATSAPP_TEMPLATES → real AiSensy campaign
+            template_key=template_key,   # resolved via WHATSAPP_TEMPLATES → "New Task"
             params=params,
-            user_name=assignee.get("name") or "Team",
+            user_name=assignee_doc.get("name") or "Team",
         )
         if not result.get("success"):
             print(f"[TASKS-WA] {template_key} → {assignee_phone} failed: {result.get('message')}")
@@ -771,7 +747,7 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
             await create_notification(
                 user_id=data.assigned_to,
                 type_="task_reassigned",
-                title=f"Reassigned: {t.get('title')}",
+                title=f"Task reassigned: {t.get('title')}",
                 message=f"Reassigned by {user.get('name') or user.get('email','')}",
                 task_id=task_id,
                 actor_id=uid,
@@ -797,7 +773,7 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
         await create_notification(
             user_id=t.get("assigned_to"),
             type_="task_due_date_updated",
-            title=f"Due date updated: {t.get('title')}",
+            title=f"Task due date updated: {t.get('title')}",
             message=f"New due date: {data.due_date or 'no deadline'}",
             task_id=task_id,
             actor_id=uid,

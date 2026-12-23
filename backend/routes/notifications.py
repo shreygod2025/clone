@@ -64,11 +64,10 @@ WHATSAPP_TEMPLATES = {
     "educator_applicant_demo_reminder": "educator_applicant_demo_reminder",
     "educator_applicant_demo_reminder_hr": "educator_applicant_demo_reminder_hr",
 
-    # Tasks module — dedicated AiSensy campaigns per event
-    # (falls back to `support_ticket_added` for un-migrated events)
+    # Tasks module — dedicated AiSensy campaign for all task events (never fall back to support_ticket_added)
     "task_assigned": "New Task",
-    "task_reassigned": "support_ticket_added",
-    "task_due_date_updated": "support_ticket_added",
+    "task_reassigned": "New Task",
+    "task_due_date_updated": "New Task",
 
     # Future Skills — parent-facing trial funnel campaigns
     "fs_trial_booked_confirmation": "free trial booking confirmation",

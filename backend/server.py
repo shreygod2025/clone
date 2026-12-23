@@ -271,10 +271,10 @@ WHATSAPP_TEMPLATES = {
     "educator_applicant_demo_reminder": "educator_applicant_demo_reminder",
     "educator_applicant_demo_reminder_hr": "educator_applicant_demo_reminder_hr",
 
-    # Tasks module — dedicated campaigns per event
+    # Tasks module — dedicated campaign for all task events (never fall back to support_ticket_added)
     "task_assigned": "New Task",
-    "task_reassigned": "support_ticket_added",
-    "task_due_date_updated": "support_ticket_added",
+    "task_reassigned": "New Task",
+    "task_due_date_updated": "New Task",
 
     # Techfest project submission confirmation (participants)
     "techfest_submission_confirmed": "techfest_submission_confirmed",
