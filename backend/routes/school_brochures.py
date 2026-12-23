@@ -35,6 +35,7 @@ from reportlab.pdfgen import canvas
 from config import SENDER_EMAIL
 from database import db
 from routes.admin_keys import get_current_user, get_resend_api_key
+from routes.shared import get_school_assignee_reply_to
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -1609,7 +1610,7 @@ async def send_brochure_email(
     recipients = [e.strip() for e in ([to_email] + (data.get("additional_to") or [])) if e and e.strip()]
     cc_list = [e.strip() for e in (data.get("cc") or []) if e and e.strip()]
     bcc_list = [e.strip() for e in (data.get("bcc") or []) if e and e.strip()]
-    reply_to = (data.get("reply_to") or "").strip() or DEFAULT_REPLY_TO
+    reply_to = (data.get("reply_to") or "").strip() or await get_school_assignee_reply_to(school, user)
 
     if is_preview:
         preview_links = (

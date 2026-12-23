@@ -1225,7 +1225,7 @@ async def faq_chat_raise_ticket(payload: dict, request: Request):
     }
     await db.support_queries.insert_one(doc)
 
-    # Always send customer ticket acknowledgement from SENDER_EMAIL (OLL Team <welcome@oll.co>)
+    # Always send customer ticket acknowledgement from SENDER_EMAIL (OLL Team <no-reply@oll.co>)
     try:
         if await ensure_resend_api_key():
             safe_name = _html.escape(name or "there")
@@ -1251,7 +1251,7 @@ async def faq_chat_raise_ticket(payload: dict, request: Request):
             await asyncio.to_thread(resend.Emails.send, {
                 "from": SENDER_EMAIL,
                 "to": [email],
-                "reply_to": ["welcome@oll.co"],
+                "reply_to": ["info@oll.co"],
                 "subject": f"Re: [Ticket #{ticket_number}] {subject}",
                 "html": ack_html,
             })

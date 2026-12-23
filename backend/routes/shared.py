@@ -778,7 +778,24 @@ async def ensure_resend_api_key() -> bool:
 # ── Email Templates & Sending ────────────────────────────────────────────────
 import resend as _resend_mod
 
-SENDER_EMAIL = "OLL Team <welcome@oll.co>"
+SENDER_EMAIL = "OLL Team <no-reply@oll.co>"
+
+
+async def get_school_assignee_reply_to(school: dict, fallback_user: dict = None) -> str:
+    """Resolve Reply-To email to the person assigned to the school (assigned_to -> RM -> initiator -> info@oll.co)."""
+    if isinstance(school, dict):
+        for id_field in ("assigned_to", "relationship_manager_id"):
+            uid = (school.get(id_field) or "").strip()
+            if uid:
+                assignee = await db.team_users.find_one({"id": uid}, {"_id": 0, "email": 1})
+                email = ((assignee or {}).get("email") or "").strip()
+                if email and "@" in email and email.lower() not in ("welcome@oll.co", "no-reply@oll.co"):
+                    return email
+    if isinstance(fallback_user, dict):
+        fb_email = (fallback_user.get("email") or "").strip()
+        if fb_email and "@" in fb_email and fb_email.lower() not in ("welcome@oll.co", "no-reply@oll.co"):
+            return fb_email
+    return "info@oll.co"
 
 EMAIL_TEMPLATES = {
     "application_received": {

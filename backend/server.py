@@ -767,7 +767,7 @@ from email.mime.multipart import MIMEMultipart
 GMAIL_EMAIL = os.environ.get("GMAIL_EMAIL", "clonefutura@gmail.com")
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "")  # App Password, not regular password
 # Email sender - always use verified oll.co domain
-SENDER_EMAIL = "OLL Team <welcome@oll.co>"
+SENDER_EMAIL = "OLL Team <no-reply@oll.co>"
 
 # Legacy Resend support (fallback)
 resend.api_key = os.environ.get("RESEND_API_KEY", "")

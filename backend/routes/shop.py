@@ -871,7 +871,7 @@ async def _send_order_confirmation_email(order: dict, pos: List[dict]):
         await asyncio.to_thread(
             resend.Emails.send,
             {
-                "from": "OLL Shop <welcome@oll.co>",
+                "from": "OLL Shop <no-reply@oll.co>",
                 "to": [shipping["email"]],
                 "bcc": ["info@oll.co"],
                 "subject": f"Order Confirmed · {order['order_no']} · OLL Robotics Shop",

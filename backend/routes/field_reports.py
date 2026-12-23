@@ -574,7 +574,7 @@ async def send_email(payload: EmailIn, user: dict = Depends(get_current_user)):
     """Best-effort send via Resend. Records an outbox row regardless."""
     import os, httpx as _httpx
     resend_key = os.environ.get("RESEND_API_KEY", "")
-    sender = os.environ.get("SENDER_EMAIL", "OLL Team <welcome@oll.co>")
+    sender = os.environ.get("SENDER_EMAIL", "OLL Team <no-reply@oll.co>")
     outbox = {
         "id": str(uuid.uuid4()),
         "to": payload.to,

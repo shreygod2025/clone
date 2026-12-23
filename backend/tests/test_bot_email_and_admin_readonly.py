@@ -170,9 +170,9 @@ def test_faq_bot_raise_ticket_sends_email_only_via_welcome_sender():
         assert body["ticket_number"] == 404
 
     assert len(sent_payloads) == 1
-    assert sent_payloads[0]["from"] == SENDER_EMAIL == "OLL Team <welcome@oll.co>"
+    assert sent_payloads[0]["from"] == SENDER_EMAIL == "OLL Team <no-reply@oll.co>"
     assert sent_payloads[0]["to"] == ["priya@example.com"]
-    assert sent_payloads[0]["reply_to"] == ["welcome@oll.co"]
+    assert sent_payloads[0]["reply_to"] == ["info@oll.co"]
 
 
 def test_gmail_bot_auto_ack_sends_only_via_welcome_sender(monkeypatch):
@@ -228,8 +228,8 @@ def test_gmail_bot_auto_ack_sends_only_via_welcome_sender(monkeypatch):
     assert summary["created"] == 1
     assert gmail_reply_spy.await_count == 0
     assert len(sent_payloads) == 1
-    assert sent_payloads[0]["from"] == SENDER_EMAIL == "OLL Team <welcome@oll.co>"
+    assert sent_payloads[0]["from"] == SENDER_EMAIL == "OLL Team <no-reply@oll.co>"
     assert sent_payloads[0]["to"] == ["aarav@example.com"]
-    assert sent_payloads[0]["reply_to"] == ["welcome@oll.co"]
+    assert sent_payloads[0]["reply_to"] == ["info@oll.co"]
     assert sent_payloads[0]["headers"]["In-Reply-To"] == "<msg-1@example.com>"
 

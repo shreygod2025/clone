@@ -102,15 +102,15 @@ logger = logging.getLogger("auth")
 
 def get_reset_sender_email() -> str:
     """Return the verified sender email for password reset emails."""
-    sender = os.environ.get("SENDER_EMAIL") or "OLL Support <welcome@oll.co>"
+    sender = os.environ.get("SENDER_EMAIL") or "OLL Support <no-reply@oll.co>"
     # Ensure sender uses the verified oll.co domain
     if "resend.dev" in sender:
-        sender = "OLL Support <welcome@oll.co>"
+        sender = "OLL Support <no-reply@oll.co>"
     return sender
 
 async def send_password_reset_email(recipient_email: str, recipient_name: str, otp: str) -> dict:
     """
-    Send 6-digit OTP email using Resend (verified oll.co domain: welcome@oll.co),
+    Send 6-digit OTP email using Resend (verified oll.co domain: no-reply@oll.co),
     with fallback to Gmail SMTP.
     """
     subject = f"🔒 {otp} is your OLL password reset code"
@@ -157,14 +157,14 @@ async def send_password_reset_email(recipient_email: str, recipient_name: str, o
     
     <div style="border-top: 1px solid #e2e8f0; padding: 16px 24px; background: #f8fafc; text-align: center;">
       <p style="font-size: 11px; color: #94a3b8; margin: 0;">
-        © {current_year} OLL (Online Live Learning). Sent from welcome@oll.co.
+        © {current_year} OLL (Online Live Learning). Sent from no-reply@oll.co.
       </p>
     </div>
   </div>
 </body>
 </html>"""
 
-    # 1. Try Resend via verified domain (welcome@oll.co)
+    # 1. Try Resend via verified domain (no-reply@oll.co)
     sender = get_reset_sender_email()
     has_resend = await ensure_resend_api_key()
     if has_resend:
@@ -216,10 +216,10 @@ async def send_password_reset_success_email(recipient_email: str, recipient_name
         Your OLL account password was successfully reset on <strong>{now_str}</strong>.
       </p>
       <p style="font-size: 13px; line-height: 1.6; color: #dc2626; margin: 0 0 20px 0;">
-        If you did not make this change, please contact our IT security team immediately at <a href="mailto:welcome@oll.co" style="color: #2563eb;">welcome@oll.co</a>.
+        If you did not make this change, please contact our IT security team immediately at <a href="mailto:info@oll.co" style="color: #2563eb;">info@oll.co</a>.
       </p>
       <p style="font-size: 12px; color: #94a3b8; margin: 24px 0 0 0;">
-        © {current_year} OLL (Online Live Learning). Sent from welcome@oll.co.
+        © {current_year} OLL (Online Live Learning). Sent from no-reply@oll.co.
       </p>
     </div>
   </div>

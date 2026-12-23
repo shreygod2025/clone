@@ -31,7 +31,7 @@ CASHFREE_API_VERSION = "2023-08-01"
 
 # ── Email ─────────────────────────────────────────────────────────────────
 RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
-SENDER_EMAIL = "OLL Team <welcome@oll.co>"
+SENDER_EMAIL = "OLL Team <no-reply@oll.co>"
 REPLY_TO_EMAIL = "info@oll.co"
 
 # ── Cloudinary ────────────────────────────────────────────────────────────

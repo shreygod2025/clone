@@ -1352,7 +1352,7 @@ async def _send_otp_via_email(email: Optional[str], otp: str) -> bool:
         </div>
         """
         params = {
-            "from": "OLL Team <welcome@oll.co>",
+            "from": "OLL Team <no-reply@oll.co>",
             "to": [email.strip().lower()],
             "subject": f"Your OLL verification code: {otp}",
             "html": html,

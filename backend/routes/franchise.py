@@ -61,7 +61,7 @@ async def _notify(d: dict) -> None:
         (os.environ["FRANCHISE_ALERT_EMAIL"], f"New franchise enquiry — {d['name']} ({d['city_state']})", _alert_html(d)),
     ]:
         try:
-            await _dispatch_email(to, subject, html, from_addr="OLL Franchise <welcome@oll.co>", reply_to="welcome@oll.co")
+            await _dispatch_email(to, subject, html, from_addr="OLL Franchise <no-reply@oll.co>", reply_to="info@oll.co")
         except Exception as exc:  # noqa: BLE001
             logger.warning("franchise email to %s failed: %s", to, exc)
 

@@ -42,7 +42,7 @@ from routes.team_reports import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/cron", tags=["cron"])
 
-SENDER_EMAIL = "OLL Team <welcome@oll.co>"
+SENDER_EMAIL = "OLL Team <no-reply@oll.co>"
 
 
 def _auth_ok(auth_header: Optional[str]) -> bool:

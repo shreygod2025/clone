@@ -164,7 +164,7 @@ const AiFoundationsSuccessPage = () => {
               <AlertCircle className="w-14 h-14 mx-auto mb-4 text-rose-500" />
               <h1 className="text-2xl font-black text-[#0F1E33]">We couldn{`'`}t verify your payment</h1>
               <p className="text-slate-600 mt-2">{error || 'Something went wrong'}</p>
-              <p className="text-slate-500 mt-2 text-sm">If money was debited, ping us at welcome@oll.co with your booking ID — we{`'`}ll fix it instantly.</p>
+              <p className="text-slate-500 mt-2 text-sm">If money was debited, ping us at info@oll.co with your booking ID — we{`'`}ll fix it instantly.</p>
               <Link to="/ai-foundations" className="inline-flex items-center gap-2 mt-6 px-5 py-2.5 rounded-full bg-[#1E3A5F] text-white font-bold hover:bg-[#0F1E33]">
                 Back to AI Foundations <ArrowRight className="w-4 h-4" />
               </Link>

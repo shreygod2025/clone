@@ -20,21 +20,24 @@ from fpdf import FPDF
 
 from database import db
 from routes.admin_keys import get_current_user, get_resend_api_key
+from routes.shared import get_school_assignee_reply_to
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-FROM_EMAIL = "OLL Accounts <support@oll.co>"
+FROM_EMAIL = "OLL Accounts <no-reply@oll.co>"
 
 # ─── Resend helper ───────────────────────────────────────────────────────────
 
-async def _send_email(to: str | list, subject: str, html: str, attachments: list | None = None):
+async def _send_email(to: str | list, subject: str, html: str, attachments: list | None = None, reply_to: str | None = None):
     api_key = await get_resend_api_key()
     if not api_key:
         raise HTTPException(status_code=500, detail="Email service not configured")
     resend.api_key = api_key
     params = {"from": FROM_EMAIL, "to": to if isinstance(to, list) else [to],
               "subject": subject, "html": html}
+    if reply_to:
+        params["reply_to"] = reply_to
     if attachments:
         params["attachments"] = attachments
     return await asyncio.to_thread(resend.Emails.send, params)
@@ -203,6 +206,7 @@ async def send_meeting_followup(school_id: str, data: dict, user: dict = Depends
 
     next_step_section = f'<div style="background:#ecfdf5;border-radius:8px;padding:14px;margin:18px 0"><p style="margin:0;font-size:13px;color:#059669;font-weight:600">Next Steps</p><p style="margin:6px 0 0;color:#065f46;font-size:14px;white-space:pre-line">{next_steps}</p></div>' if next_steps else ""
 
+    reply_to = (data.get("reply_to") or "").strip() or await get_school_assignee_reply_to(school, user)
     sent_to = []
     errors = []
     for c in email_contacts:
@@ -212,7 +216,7 @@ async def send_meeting_followup(school_id: str, data: dict, user: dict = Depends
             "{next_step_section}", next_step_section
         )
         try:
-            await _send_email(c["email"], custom_subject, html)
+            await _send_email(c["email"], custom_subject, html, reply_to=reply_to)
             sent_to.append(c["email"])
         except Exception as e:
             errors.append(str(e))
@@ -331,12 +335,13 @@ async def send_onboarding_step_email(school_id: str, data: dict, user: dict = De
     if not email_contacts:
         raise HTTPException(status_code=400, detail="No email addresses found for this school")
 
+    reply_to = (data.get("reply_to") or "").strip() or await get_school_assignee_reply_to(school, user)
     sent_to = []
     for c in email_contacts:
         html = BASE_EMAIL_WRAP.replace("{title}", step_title).replace(
             "{contact_name}", c.get("name") or "there").replace("{body}", base_body)
         try:
-            await _send_email(c["email"], subject, html)
+            await _send_email(c["email"], subject, html, reply_to=reply_to)
             sent_to.append(c["email"])
         except Exception as e:
             logger.error(f"Step email error: {e}")
@@ -428,13 +433,14 @@ async def send_payment_email(school_id: str, data: dict, user: dict = Depends(ge
         </div>
         <p style="color:#475569;font-size:14px">Please process the payment at your earliest convenience or contact us to discuss a payment plan. Unresolved dues may impact program continuity.</p>"""
 
+    reply_to = (data.get("reply_to") or "").strip() or await get_school_assignee_reply_to(school, user)
     sent_to = []
     for c in to_emails:
         html = BASE_EMAIL_WRAP.replace(
             "{title}", subject.split(" | ")[0]
         ).replace("{contact_name}", c.get("name") or "there").replace("{body}", email_body)
         try:
-            await _send_email(c["email"], subject, html, attachments if email_type == "invoice" else None)
+            await _send_email(c["email"], subject, html, attachments if email_type == "invoice" else None, reply_to=reply_to)
             sent_to.append(c["email"])
         except Exception as e:
             logger.error(f"Payment email error to {c['email']}: {e}")
@@ -646,6 +652,7 @@ async def send_order_invoice_email(data: dict, user: dict = Depends(get_current_
                     "content": base64.b64encode(pdf_bytes).decode()}]
 
     # ── Send emails ──────────────────────────────────────────────────────────
+    reply_to = (data.get("reply_to") or "").strip() or await get_school_assignee_reply_to(school, user)
     sent_to = []
     for c in to_contacts:
         name = c.get("name") or "there"
@@ -653,7 +660,7 @@ async def send_order_invoice_email(data: dict, user: dict = Depends(get_current_
                               .replace("{contact_name}", name) \
                               .replace("{body}", email_body)
         try:
-            await _send_email(c["email"], subject, html, attachments)
+            await _send_email(c["email"], subject, html, attachments, reply_to=reply_to)
             sent_to.append(c["email"])
         except Exception as e:
             logger.error(f"Order invoice email error to {c['email']}: {e}")

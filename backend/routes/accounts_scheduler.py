@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 IST_OFFSET = timedelta(hours=5, minutes=30)
 
 # Accounts emails are sent from a dedicated mailbox so they're easy to triage
-# and reply to. This overrides the global SENDER_EMAIL ("OLL Team <welcome@oll.co>")
+# and reply to. This overrides the global SENDER_EMAIL ("OLL Team <no-reply@oll.co>")
 # for this scheduler only.
 ACCOUNTS_FROM_EMAIL = "Anjali, OLL Accounts <support@oll.co>"
 

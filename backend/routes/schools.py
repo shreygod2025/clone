@@ -22,7 +22,7 @@ from .shared import (
     ensure_resend_api_key, EMAIL_TEMPLATES, send_educator_email, SENDER_EMAIL,
     get_next_ticket_number, has_school_permission, can_access_school,
     get_authorized_school_query, can_manage_user, has_permission,
-    is_school_admin_or_manager
+    is_school_admin_or_manager, get_school_assignee_reply_to
 )
 from .notifications import send_whatsapp_notification
 from .expenses import transform_tracking_url, fetch_po_data, fetch_vendor_products, match_vendor_product, VENDOR_PUBLIC_API
@@ -2822,17 +2822,20 @@ async def init_school_onboarding(school_id: str, data: dict = None, user: dict =
             </div>
             """
             
-            # Send email using Resend SDK directly
+            # Send email using Resend SDK directly with Reply-To set to the person assigned to this school
+            reply_to_email = await get_school_assignee_reply_to(school, user)
+            await ensure_resend_api_key()
             for email in school_emails:
                 try:
                     email_params = {
-                        "from": "OLL Team <welcome@oll.co>",
+                        "from": SENDER_EMAIL,
                         "to": [email],
+                        "reply_to": reply_to_email,
                         "subject": email_subject,
                         "html": email_html
                     }
                     await asyncio.to_thread(resend.Emails.send, email_params)
-                    print(f"Welcome email sent to {email}")
+                    print(f"Welcome email sent to {email} (reply-to: {reply_to_email})")
                 except Exception as email_err:
                     print(f"Failed to send welcome email to {email}: {email_err}")
                     

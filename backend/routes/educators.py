@@ -2419,7 +2419,7 @@ async def _send_teacher_training_email(recipient_email: str, template_data: dict
             subject,
             html_content,
             from_addr=SENDER_EMAIL,
-            reply_to="welcome@oll.co",
+            reply_to="info@oll.co",
         )
         if res.get("success"):
             return res
@@ -3769,7 +3769,7 @@ async def notify_educators_new_requirement(requirement: dict, override_emails: O
                 """
 
                 params = {
-                    "from": "OLL Team <welcome@oll.co>",
+                    "from": "OLL Team <no-reply@oll.co>",
                     "to": [email],
                     "subject": f"New Opening: {requirement.get('title', 'Teaching Opportunity')} — Refer or Apply",
                     "html": html,

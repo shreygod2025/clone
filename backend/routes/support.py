@@ -731,9 +731,9 @@ async def _send_customer_status_email(ticket: dict, new_status: str, hold_reason
                 "headline": "This ticket is now closed",
                 "body_html": "<p>This ticket has been closed. Thank you for reaching out to OLL.</p>"
                              "<p>Need help with something new? Just reply to this email or write to "
-                             "<a href='mailto:welcome@oll.co'>welcome@oll.co</a> and we'll open a fresh ticket.</p>",
+                             "<a href='mailto:info@oll.co'>info@oll.co</a> and we'll open a fresh ticket.</p>",
                 "body_text": "This ticket has been closed. Thank you for reaching out to OLL.\n"
-                             "Need help with something new? Just reply to this email or write to welcome@oll.co and we'll open a fresh ticket.",
+                             "Need help with something new? Just reply to this email or write to info@oll.co and we'll open a fresh ticket.",
                 "accent": "#475569",
             },
         }[new_status]
@@ -765,7 +765,7 @@ async def _send_customer_status_email(ticket: dict, new_status: str, hold_reason
             "subject": copy["subject"],
             "html": html_body,
             "text": plain_body,
-            "reply_to": ["welcome@oll.co"],
+            "reply_to": ["info@oll.co"],
             "headers": {"List-Unsubscribe": "<mailto:unsubscribe@oll.co>"},
         })
         # Persist the last status-update notification on the ticket for audit
@@ -1706,7 +1706,7 @@ async def create_admin_support_query(data: dict, user: dict = Depends(get_curren
                     "subject": f"We've received your query — Ticket #{ticket_no} | OLL Support",
                     "html": html_body,
                     "text": plain_body,
-                    "reply_to": ["welcome@oll.co"],
+                    "reply_to": ["info@oll.co"],
                     "headers": {"List-Unsubscribe": "<mailto:unsubscribe@oll.co>"},
                 }
                 await asyncio.to_thread(resend.Emails.send, email_params)

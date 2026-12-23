@@ -1242,7 +1242,7 @@ async def _sync_account(acc_doc: dict, max_messages: int = 150) -> dict:
                     email_payload = {
                         "from": SENDER_EMAIL,
                         "to": [sender_email],
-                        "reply_to": ["welcome@oll.co"],
+                        "reply_to": ["info@oll.co"],
                         "subject": re_subject,
                         "html": ack_html,
                         "text": ack_text,
