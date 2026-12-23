@@ -15,7 +15,7 @@ import { useAuth } from '../../context/AuthContext';
 import fetchClient from '@/utils/fetchClient';
 import { MaintenanceBannerControl } from '../../components/MaintenanceBanner';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
-import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
+import { getCachedData, hasCachedData, setCachedData, invalidateCache } from '../../utils/apiCache';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -573,11 +573,21 @@ const TodaysTasksWidget = () => {
   const [detailTask, setDetailTask] = useState(null);
 
   const reload = () => {
-    fetchClient.get(`${API}/tasks/today`, { headers: getAuthHeaders() })
+    const cacheUrl = `${API}/tasks/today`;
+    const cached = getCachedData(cacheUrl);
+    if (cached) {
+      setToday(cached.today || []);
+      setThisWeek(cached.this_week || []);
+      setOverdue(cached.overdue || []);
+      setLoading(false);
+    }
+    fetchClient.get(cacheUrl, { headers: getAuthHeaders() })
       .then(r => {
-        setToday(r.data?.today || []);
-        setThisWeek(r.data?.this_week || []);
-        setOverdue(r.data?.overdue || []);
+        const data = r.data || {};
+        setToday(data.today || []);
+        setThisWeek(data.this_week || []);
+        setOverdue(data.overdue || []);
+        setCachedData(cacheUrl, data);
       })
       .catch(() => {})
       .finally(() => setLoading(false));

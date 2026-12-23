@@ -231,32 +231,56 @@ async def _tasks_due_for_reminder(window_hours: int, already_sent_field: str, pr
 
 
 async def _send_reminder_batch(tasks: list[dict], stage: str) -> dict:
-    """Send 6h or 24h reminder for each task; mark the task so we don't
-    double-send. Returns a summary dict."""
+    """Send 6h or 24h reminder for each task; mark sent tasks in one batch update.
+    Returns a summary dict."""
     sent, failed, skipped = 0, 0, 0
     now_iso = datetime.now(timezone.utc).isoformat()
+    field = "reminder_6h_sent_at" if stage == "6h" else "reminder_24h_sent_at"
+
+    # Pre-fetch all assignees & assigners in 2 parallel queries instead of 2N sequential lookups
+    user_ids = list({
+        uid for t in tasks
+        for uid in (t.get("assigned_to", ""), t.get("assigned_by", ""))
+        if uid
+    })
+    user_map: dict[str, dict] = {}
+    if user_ids:
+        tu_docs, adm_docs = await asyncio.gather(
+            db.team_users.find({"id": {"$in": user_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(len(user_ids) + 10),
+            db.admins.find({"id": {"$in": user_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(len(user_ids) + 10),
+        )
+        for a in adm_docs:
+            if a.get("id"):
+                user_map[a["id"]] = a
+        for u in tu_docs:
+            if u.get("id"):
+                user_map[u["id"]] = u
+
+    sent_ids: list[str] = []
     for t in tasks:
-        assignee = await _lookup_user(t.get("assigned_to", ""))
+        assignee = user_map.get(t.get("assigned_to", ""), {})
         assignee_email = (assignee.get("email") or "").strip()
         if not assignee_email:
             skipped += 1
             continue
-        assigner = await _lookup_user(t.get("assigned_by", ""))
+        assigner = user_map.get(t.get("assigned_by", ""), {})
         assigner_name = assigner.get("name") or assigner.get("email", "")
         if stage == "6h":
             subject = f"Nudge: {t.get('title','your task')} is still open"
             html = _render_shell("6-hour reminder", t.get("title", ""), _6h_body_html(t, assigner_name))
-            field = "reminder_6h_sent_at"
         else:
             subject = f"Still open after 24h: {t.get('title','your task')}"
             html = _render_shell("24-hour reminder", t.get("title", ""), _24h_body_html(t, assigner_name))
-            field = "reminder_24h_sent_at"
         ok = await _send_email(assignee_email, subject, html)
         if ok:
             sent += 1
-            await db.tasks.update_one({"id": t["id"]}, {"$set": {field: now_iso}})
+            if t.get("id"):
+                sent_ids.append(t["id"])
         else:
             failed += 1
+
+    if sent_ids:
+        await db.tasks.update_many({"id": {"$in": sent_ids}}, {"$set": {field: now_iso}})
     return {"sent": sent, "failed": failed, "skipped": skipped, "total": len(tasks)}
 
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
@@ -142,6 +142,7 @@ const AdminProjectDetail = () => {
 
   const [project, setProject] = useState(null);
   const [loading, setLoading] = useState(true);
+  const loadCountRef = useRef(false);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [detailTask, setDetailTask] = useState(null);
@@ -161,8 +162,8 @@ const AdminProjectDetail = () => {
     setSearchParams(next, { replace: true });
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ background = false } = {}) => {
+    if (!background && !loadCountRef.current) setLoading(true);
     try {
       const [p, t, ms, k, ex] = await Promise.all([
         fetchClient.get(`${API}/projects/${id}`, { headers: getAuthHeaders() }),
@@ -178,12 +179,13 @@ const AdminProjectDetail = () => {
       setMilestones(ms.data || []);
       setKb(k.data || []);
       setExpenses(ex.data || { count: 0, total: 0, expenses: [] });
+      loadCountRef.current = true;
     } catch (e) {
       toast.error(e?.response?.data?.detail || 'Failed to load project');
     } finally { setLoading(false); }
   }, [id, getAuthHeaders]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadCountRef.current = false; load(); }, [load]);
 
   const deleteTaskFn = async (task) => {
     if (!window.confirm(`Delete task "${task.title}"?`)) return;

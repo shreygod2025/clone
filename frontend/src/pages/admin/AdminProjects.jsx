@@ -4,6 +4,7 @@ import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import fetchClient from '@/utils/fetchClient';
+import { getCachedData, setCachedData, invalidateCache } from '../../utils/apiCache';
 import { toast } from 'sonner';
 import { Card } from '../../components/ui/card';
 import {
@@ -34,13 +35,21 @@ const AdminProjects = ({ embedded = false }) => {
     lead_id: '', member_ids: [], start_date: '', end_date: '',
   });
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ background = false } = {}) => {
+    const cacheUrl = `${API}/projects`;
+    const cached = getCachedData(cacheUrl);
+    if (Array.isArray(cached)) {
+      setProjects(cached);
+      setLoading(false);
+    } else if (!background) {
+      setLoading(true);
+    }
     try {
-      const res = await fetchClient.get(`${API}/projects`, { headers: getAuthHeaders() });
+      const res = await fetchClient.get(cacheUrl, { headers: getAuthHeaders() });
       setProjects(res.data || []);
+      setCachedData(cacheUrl, res.data || []);
     } catch {
-      toast.error('Failed to load projects');
+      if (!cached) toast.error('Failed to load projects');
     } finally { setLoading(false); }
   }, [getAuthHeaders]);
 

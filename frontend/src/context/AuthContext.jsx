@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import fetchClient from '@/utils/fetchClient';
 import { clearCache } from '../utils/apiCache';
 
@@ -149,30 +149,33 @@ export const AuthProvider = ({ children }) => {
     return userData;
   };
 
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem('oll_token');
     localStorage.removeItem('oll_user');
     clearCache();
     setUser(null);
     setIsAuthenticated(false);
     verifyAttempted.current = false;
-  };
+  }, []);
 
-  const getAuthHeaders = () => {
+  const getAuthHeaders = useCallback(() => {
     const token = localStorage.getItem('oll_token');
     return token ? { Authorization: `Bearer ${token}` } : {};
-  };
+  }, []);
+
+  const contextValue = useMemo(() => ({
+    user,
+    loading,
+    isAuthenticated,
+    login,
+    register,
+    logout,
+    getAuthHeaders,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [user, loading, isAuthenticated, logout, getAuthHeaders]);
 
   return (
-    <AuthContext.Provider value={{ 
-      user, 
-      loading, 
-      isAuthenticated, 
-      login, 
-      register, 
-      logout,
-      getAuthHeaders 
-    }}>
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

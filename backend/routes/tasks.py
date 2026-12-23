@@ -87,23 +87,26 @@ async def _user_id_aliases(user: dict) -> List[str]:
     email = (user.get("email") or "").strip()
     if email:
         rx = {"$regex": f"^{re.escape(email)}$", "$options": "i"}
-        for coll in (db.team_users, db.admins):
-            async for doc in coll.find({"email": rx}, {"_id": 0, "id": 1}):
-                did = doc.get("id")
-                if did and did not in aliases:
-                    aliases.append(did)
+        tu_docs, adm_docs = await asyncio.gather(
+            db.team_users.find({"email": rx}, {"_id": 0, "id": 1}).to_list(20),
+            db.admins.find({"email": rx}, {"_id": 0, "id": 1}).to_list(20),
+        )
+        for doc in tu_docs + adm_docs:
+            did = doc.get("id")
+            if did and did not in aliases:
+                aliases.append(did)
     return aliases
 
 
-async def _next_task_code() -> str:
+async def _next_task_code(count: int = 1) -> str:
     """TSK-0001, TSK-0002, ..."""
     doc = await db.counters.find_one_and_update(
         {"_id": "tasks"},
-        {"$inc": {"seq": 1}},
+        {"$inc": {"seq": count}},
         upsert=True,
         return_document=True,  # type: ignore
     )
-    seq = (doc or {}).get("seq", 1)
+    seq = (doc or {}).get("seq", count)
     return f"TSK-{seq:04d}"
 
 
@@ -111,23 +114,24 @@ async def _find_user_display(user_id: str) -> dict:
     """Look up a user by id in team_users OR admins collection and return {name, email, phone}."""
     if not user_id:
         return {"name": "", "email": "", "phone": ""}
-    u = await db.team_users.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1, "phone": 1})
-    if u:
-        return {"name": u.get("name", ""), "email": u.get("email", ""), "phone": u.get("phone", "")}
-    a = await db.admins.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1, "phone": 1})
-    if a:
-        return {"name": a.get("name", ""), "email": a.get("email", ""), "phone": a.get("phone", "")}
+    u, a = await asyncio.gather(
+        db.team_users.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1, "phone": 1}),
+        db.admins.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1, "phone": 1}),
+    )
+    doc = u or a
+    if doc:
+        return {"name": doc.get("name", ""), "email": doc.get("email", ""), "phone": doc.get("phone", "")}
     return {"name": "", "email": "", "phone": ""}
 
 
 async def _user_exists(user_id: str) -> bool:
     if not user_id:
         return False
-    if await db.team_users.find_one({"id": user_id}, {"_id": 0, "id": 1}):
-        return True
-    if await db.admins.find_one({"id": user_id}, {"_id": 0, "id": 1}):
-        return True
-    return False
+    u, a = await asyncio.gather(
+        db.team_users.find_one({"id": user_id}, {"_id": 0, "id": 1}),
+        db.admins.find_one({"id": user_id}, {"_id": 0, "id": 1}),
+    )
+    return bool(u or a)
 
 
 async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str) -> None:
@@ -237,53 +241,16 @@ def _attach_lifecycle_dates(t: dict) -> None:
 
 
 async def _enrich_task(t: dict) -> dict:
-    """Attach assignee & assigner display names for the UI."""
-    t.pop("_id", None)
-    _attach_lifecycle_dates(t)
-    for key, out in (("assigned_to", "assigned_to_name"), ("assigned_by", "assigned_by_name")):
-        info = await _find_user_display(t.get(key) or "")
-        t[out] = info["name"]
-
-    # Sub-task stats
-    tid = t.get("id")
-    if tid and not t.get("parent_task_id"):  # only compute for top-level
-        t["subtask_total"] = await db.tasks.count_documents({"parent_task_id": tid})
-        t["subtask_done"] = await db.tasks.count_documents({"parent_task_id": tid, "status": "completed"})
-    else:
-        t["subtask_total"] = 0
-        t["subtask_done"] = 0
-
-    # Comment count
-    if tid:
-        t["comment_count"] = await db.task_comments.count_documents({"task_id": tid})
-    else:
-        t["comment_count"] = 0
-
-    # Project name/color (for display in task card)
-    pid = t.get("project_id")
-    if pid:
-        proj = await db.projects.find_one({"id": pid}, {"_id": 0, "name": 1, "color": 1})
-        t["project_name"] = (proj or {}).get("name")
-        t["project_color"] = (proj or {}).get("color")
-    else:
-        t["project_name"] = None
-        t["project_color"] = None
-
-    return t
+    """Attach assignee, assigner, project & count metadata using the batched parallel path."""
+    enriched = await _batch_enrich_tasks([t])
+    return enriched[0]
 
 
 async def _batch_enrich_tasks(tasks: List[dict]) -> List[dict]:
-    """Enrich many tasks in ~7 total DB queries instead of ~6-per-task.
+    """Enrich many tasks in ~5 parallel DB queries instead of sequential round-trips.
 
-    The old per-task `_enrich_task` fires 5-7 round-trips (assignee lookup,
-    assigner lookup, subtask totals, comment count, project name). For a
-    1000-task list that meant ~6000 sequential queries and multi-second
-    /api/tasks load times. This variant batches every lookup:
-      - one query on team_users for all user ids
-      - one query on admins for the leftover ids
-      - one aggregate on tasks for parent → {total, done} sub-task counts
-      - one aggregate on task_comments for parent → count
-      - one query on projects
+    Runs user lookups (team_users + admins), project lookup, subtask counts,
+    and comment counts concurrently via `asyncio.gather`.
     """
     if not tasks:
         return []
@@ -295,7 +262,7 @@ async def _batch_enrich_tasks(tasks: List[dict]) -> List[dict]:
     user_ids: set = set()
     project_ids: set = set()
     parent_ids: set = set()          # top-level tasks that need subtask counts
-    top_level_task_ids: set = set()  # for comment counts (bottom-level too, actually)
+    top_level_task_ids: set = set()  # for comment counts
     for t in tasks:
         for k in ("assigned_to", "assigned_by"):
             v = t.get(k)
@@ -310,54 +277,58 @@ async def _batch_enrich_tasks(tasks: List[dict]) -> List[dict]:
                 parent_ids.add(tid)
             top_level_task_ids.add(tid)
 
-    # ── User names in two queries (team_users + admins fallback) ──
-    user_map: dict = {}
-    if user_ids:
-        async for u in db.team_users.find(
-            {"id": {"$in": list(user_ids)}}, {"_id": 0, "id": 1, "name": 1}
-        ):
-            user_map[u["id"]] = u.get("name", "")
-        missing = [uid for uid in user_ids if uid not in user_map]
-        if missing:
-            async for a in db.admins.find(
-                {"id": {"$in": missing}}, {"_id": 0, "id": 1, "name": 1}
-            ):
-                user_map[a["id"]] = a.get("name", "")
-
-    # ── Project names in one query ──
-    project_map: dict = {}
-    if project_ids:
-        async for p in db.projects.find(
-            {"id": {"$in": list(project_ids)}},
-            {"_id": 0, "id": 1, "name": 1, "color": 1},
-        ):
-            project_map[p["id"]] = {"name": p.get("name"), "color": p.get("color")}
-
-    # ── Sub-task totals per parent (one aggregate) ──
-    subtask_totals: dict = {}
-    subtask_done:   dict = {}
-    if parent_ids:
-        pipeline = [
-            {"$match": {"parent_task_id": {"$in": list(parent_ids)}}},
+    uid_list = list(user_ids)
+    pid_list = list(project_ids)
+    parent_list = list(parent_ids)
+    comment_task_list = list(top_level_task_ids)
+    tu_coro = (
+        db.team_users.find({"id": {"$in": uid_list}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(uid_list) + 20)
+        if uid_list else asyncio.sleep(0, result=[])
+    )
+    adm_coro = (
+        db.admins.find({"id": {"$in": uid_list}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(uid_list) + 20)
+        if uid_list else asyncio.sleep(0, result=[])
+    )
+    proj_coro = (
+        db.projects.find({"id": {"$in": pid_list}}, {"_id": 0, "id": 1, "name": 1, "color": 1}).to_list(len(pid_list) + 20)
+        if pid_list else asyncio.sleep(0, result=[])
+    )
+    subtask_coro = (
+        db.tasks.aggregate([
+            {"$match": {"parent_task_id": {"$in": parent_list}}},
             {"$group": {
                 "_id": "$parent_task_id",
                 "total": {"$sum": 1},
-                "done":  {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}},
+                "done": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}},
             }},
-        ]
-        async for row in db.tasks.aggregate(pipeline):
-            subtask_totals[row["_id"]] = row.get("total", 0)
-            subtask_done[row["_id"]]   = row.get("done", 0)
-
-    # ── Comment counts per task (one aggregate) ──
-    comment_map: dict = {}
-    if top_level_task_ids:
-        pipeline = [
-            {"$match": {"task_id": {"$in": list(top_level_task_ids)}}},
+        ]).to_list(len(parent_list) + 20)
+        if parent_list else asyncio.sleep(0, result=[])
+    )
+    comment_coro = (
+        db.task_comments.aggregate([
+            {"$match": {"task_id": {"$in": comment_task_list}}},
             {"$group": {"_id": "$task_id", "count": {"$sum": 1}}},
-        ]
-        async for row in db.task_comments.aggregate(pipeline):
-            comment_map[row["_id"]] = row.get("count", 0)
+        ]).to_list(len(comment_task_list) + 20)
+        if comment_task_list else asyncio.sleep(0, result=[])
+    )
+
+    tu_docs, adm_docs, proj_docs, subtask_rows, comment_rows = await asyncio.gather(
+        tu_coro, adm_coro, proj_coro, subtask_coro, comment_coro
+    )
+
+    # Prefer team_users name over legacy admins fallback if ID exists in both
+    user_map: dict = {a["id"]: a.get("name", "") for a in adm_docs if a.get("id")}
+    for u in tu_docs:
+        if u.get("id"):
+            user_map[u["id"]] = u.get("name", "")
+
+    project_map: dict = {
+        p["id"]: {"name": p.get("name"), "color": p.get("color")}
+        for p in proj_docs if p.get("id")
+    }
+    subtask_totals: dict = {r["_id"]: r.get("total", 0) for r in subtask_rows if r.get("_id")}
+    subtask_done: dict = {r["_id"]: r.get("done", 0) for r in subtask_rows if r.get("_id")}
+    comment_map: dict = {r["_id"]: r.get("count", 0) for r in comment_rows if r.get("_id")}
 
     # ── Stitch everything back onto the task documents ──
     for t in tasks:
@@ -366,17 +337,17 @@ async def _batch_enrich_tasks(tasks: List[dict]) -> List[dict]:
         tid = t.get("id")
         if tid and not t.get("parent_task_id"):
             t["subtask_total"] = subtask_totals.get(tid, 0)
-            t["subtask_done"]  = subtask_done.get(tid, 0)
+            t["subtask_done"] = subtask_done.get(tid, 0)
         else:
             t["subtask_total"] = 0
-            t["subtask_done"]  = 0
+            t["subtask_done"] = 0
         t["comment_count"] = comment_map.get(tid, 0) if tid else 0
         pid = t.get("project_id")
         if pid and pid in project_map:
-            t["project_name"]  = project_map[pid]["name"]
+            t["project_name"] = project_map[pid]["name"]
             t["project_color"] = project_map[pid]["color"]
         else:
-            t["project_name"]  = None
+            t["project_name"] = None
             t["project_color"] = None
     return tasks
 
@@ -466,48 +437,73 @@ class BulkTaskCreate(BaseModel):
 
 @router.post("/bulk")
 async def create_tasks_bulk(payload: BulkTaskCreate, user: dict = Depends(get_current_user)):
-    """Create many tasks in one call. Shared fields (assignee/priority/due-date/etc)
-    can be repeated across rows; each row can also override its own values.
+    """Create many tasks in one call with batched user/project validation & enrichment.
 
-    Returns a summary `{created: [<enriched task>], errors: [{index, detail}]}`.
-    Non-fatal validation errors on individual rows don't abort the batch — the
-    caller sees exactly which rows failed and why.
+    Returns a summary `{created: [<enriched task>], errors: [{index, detail}], count}`.
+    Non-fatal validation errors on individual rows don't abort the batch.
     """
     if not payload.tasks:
         raise HTTPException(status_code=400, detail="At least one task is required")
     if len(payload.tasks) > 50:
         raise HTTPException(status_code=400, detail="Bulk create is limited to 50 tasks per request")
 
-    created: list[dict] = []
     errors: list[dict] = []
     actor_id = _current_user_id(user)
     actor_display = user.get("name") or user.get("email", "")
 
-    for idx, row in enumerate(payload.tasks):
-        try:
-            if not row.title.strip():
-                errors.append({"index": idx, "detail": "Title is required"})
-                continue
-            if not row.assigned_to:
-                errors.append({"index": idx, "detail": "assigned_to is required"})
-                continue
-            if row.status not in VALID_STATUSES:
-                errors.append({"index": idx, "detail": f"Invalid status: {row.status}"})
-                continue
-            if row.priority not in VALID_PRIORITIES:
-                errors.append({"index": idx, "detail": f"Invalid priority: {row.priority}"})
-                continue
-            if not await _user_exists(row.assigned_to):
-                errors.append({"index": idx, "detail": "Assignee not found"})
-                continue
-            if row.project_id and not await db.projects.find_one({"id": row.project_id}, {"_id": 0, "id": 1}):
-                errors.append({"index": idx, "detail": "Project not found"})
-                continue
+    # Pre-validate referenced users & projects in 3 parallel batch queries
+    req_assignees = list({r.assigned_to for r in payload.tasks if r.assigned_to})
+    req_projects = list({r.project_id for r in payload.tasks if r.project_id})
+    tu_docs, adm_docs, proj_docs = await asyncio.gather(
+        db.team_users.find({"id": {"$in": req_assignees}}, {"_id": 0, "id": 1}).to_list(len(req_assignees) + 10)
+        if req_assignees else asyncio.sleep(0, result=[]),
+        db.admins.find({"id": {"$in": req_assignees}}, {"_id": 0, "id": 1}).to_list(len(req_assignees) + 10)
+        if req_assignees else asyncio.sleep(0, result=[]),
+        db.projects.find({"id": {"$in": req_projects}}, {"_id": 0, "id": 1}).to_list(len(req_projects) + 10)
+        if req_projects else asyncio.sleep(0, result=[]),
+    )
+    valid_users = {d["id"] for d in (tu_docs + adm_docs) if d.get("id")}
+    valid_projects = {d["id"] for d in proj_docs if d.get("id")}
 
-            now_iso = datetime.now(timezone.utc).isoformat()
-            task = {
+    valid_rows: list[TaskCreate] = []
+    for idx, row in enumerate(payload.tasks):
+        if not row.title.strip():
+            errors.append({"index": idx, "detail": "Title is required"})
+            continue
+        if not row.assigned_to:
+            errors.append({"index": idx, "detail": "assigned_to is required"})
+            continue
+        if row.status not in VALID_STATUSES:
+            errors.append({"index": idx, "detail": f"Invalid status: {row.status}"})
+            continue
+        if row.priority not in VALID_PRIORITIES:
+            errors.append({"index": idx, "detail": f"Invalid priority: {row.priority}"})
+            continue
+        if row.assigned_to not in valid_users:
+            errors.append({"index": idx, "detail": "Assignee not found"})
+            continue
+        if row.project_id and row.project_id not in valid_projects:
+            errors.append({"index": idx, "detail": "Project not found"})
+            continue
+        valid_rows.append(row)
+
+    created_raw: list[dict] = []
+    if valid_rows:
+        counter = await db.counters.find_one_and_update(
+            {"_id": "tasks"},
+            {"$inc": {"seq": len(valid_rows)}},
+            upsert=True,
+            return_document=True,  # type: ignore
+        )
+        end_seq = (counter or {}).get("seq", len(valid_rows))
+        start_seq = end_seq - len(valid_rows) + 1
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        for offset, row in enumerate(valid_rows):
+            seq = start_seq + offset
+            created_raw.append({
                 "id": str(uuid.uuid4()),
-                "code": await _next_task_code(),
+                "code": f"TSK-{seq:04d}",
                 "title": row.title.strip(),
                 "description": row.description,
                 "status": row.status,
@@ -530,27 +526,25 @@ async def create_tasks_bulk(payload: BulkTaskCreate, user: dict = Depends(get_cu
                 "status_updated_at": now_iso,
                 "status_history": [{"status": row.status, "at": now_iso, "by": actor_id}],
                 "rejection_reason": None,
-            }
-            await db.tasks.insert_one(task)
+            })
 
-            # Notifications (fire-and-forget; if this fails the task is still created)
-            try:
-                await create_notification(
-                    user_id=row.assigned_to,
-                    type_="task_assigned",
-                    title=f"New task: {task['title']}",
-                    message=f"Assigned by {actor_display}",
-                    task_id=task["id"],
-                    actor_id=actor_id,
-                )
-                await _notify_task_whatsapp(task, "task_assigned", actor_id)
-            except Exception:  # pragma: no cover — notification failures are non-fatal
-                pass
+        await db.tasks.insert_many(created_raw)
 
-            created.append(await _enrich_task(task))
-        except Exception as e:  # pragma: no cover — surface as row-level error
-            errors.append({"index": idx, "detail": str(e)})
+        # Fire-and-forget in-app + WhatsApp notifications concurrently
+        async def _notify_one(t_doc: dict):
+            await create_notification(
+                user_id=t_doc["assigned_to"],
+                type_="task_assigned",
+                title=f"New task: {t_doc['title']}",
+                message=f"Assigned by {actor_display}",
+                task_id=t_doc["id"],
+                actor_id=actor_id,
+            )
+            await _notify_task_whatsapp(t_doc, "task_assigned", actor_id)
 
+        await asyncio.gather(*[_notify_one(t) for t in created_raw], return_exceptions=True)
+
+    created = await _batch_enrich_tasks(created_raw)
     return {"created": created, "errors": errors, "count": len(created)}
 
 
@@ -565,29 +559,38 @@ async def list_tasks(
     user: dict = Depends(get_current_user),
 ):
     uid = _current_user_id(user)
-    self_ids = await _user_id_aliases(user)
     is_admin = user.get("role") in ("admin", "super_admin")
+    needs_managed = (not is_admin) and (filter in ("team", "all") or bool(assignee))
 
-    # Materialize any due recurring tasks for this user before listing
-    if run_materializer:
+    async def _safe_materialize():
+        if not run_materializer:
+            return 0
         try:
-            await run_materializer(uid)
+            return await run_materializer(uid)
         except Exception:
-            pass
+            return 0
 
-    # When browsing tasks *inside a specific project*, non-admin project members
-    # should see EVERY task in that project (not just ones assigned to/by them).
-    # This lets the project detail page show the full team's work.
+    proj_coro = (
+        db.projects.find_one({"id": project_id}, {"_id": 0, "lead_id": 1, "member_ids": 1, "created_by": 1})
+        if (project_id and not is_admin) else asyncio.sleep(0, result=None)
+    )
+    managed_coro = get_managed_user_ids(uid) if needs_managed else asyncio.sleep(0, result=[])
+
+    # Run independent pre-flight lookups in parallel instead of 4 sequential round-trips
+    self_ids, _, proj, managed_ids = await asyncio.gather(
+        _user_id_aliases(user),
+        _safe_materialize(),
+        proj_coro,
+        managed_coro,
+    )
+
     project_scope_unlocked = False
-    if project_id and not is_admin:
-        proj = await db.projects.find_one({"id": project_id}, {"_id": 0, "lead_id": 1, "member_ids": 1, "created_by": 1})
-        if proj and (
-            any(s in (proj.get("lead_id"), proj.get("created_by")) for s in self_ids)
-            or any(s in (proj.get("member_ids") or []) for s in self_ids)
-        ):
-            project_scope_unlocked = True
+    if proj and (
+        any(s in (proj.get("lead_id"), proj.get("created_by")) for s in self_ids)
+        or any(s in (proj.get("member_ids") or []) for s in self_ids)
+    ):
+        project_scope_unlocked = True
 
-    managed_ids = await get_managed_user_ids(uid)
     allowed_ids = list(set(self_ids + managed_ids))
 
     # Exclude virtual task_comments / milestones stored in the physical `tasks` collection
@@ -626,11 +629,11 @@ async def list_tasks(
     #   when the parent task belongs to someone else).
     if parent_task_id:
         query["parent_task_id"] = parent_task_id
-        docs = await db.tasks.find(query).sort("created_at", -1).to_list(2000)
+        docs = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
     elif include_subtasks:
-        docs = await db.tasks.find(query).sort("created_at", -1).to_list(2000)
+        docs = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
     else:
-        all_docs = await db.tasks.find(query).sort("created_at", -1).to_list(2000)
+        all_docs = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
         top_ids = {d.get("id") for d in all_docs if not d.get("parent_task_id")}
         docs = [d for d in all_docs if not d.get("parent_task_id") or d.get("parent_task_id") not in top_ids]
 
@@ -838,8 +841,8 @@ async def list_subtasks(task_id: str, user: dict = Depends(get_current_user)):
     parent = await db.tasks.find_one({"id": task_id}, {"_id": 0, "id": 1})
     if not parent:
         raise HTTPException(status_code=404, detail="Task not found")
-    docs = await db.tasks.find({"parent_task_id": task_id}).sort("created_at", 1).to_list(500)
-    return [await _enrich_task(t) for t in docs]
+    docs = await db.tasks.find({"parent_task_id": task_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    return await _batch_enrich_tasks(docs)
 
 
 # ── Approval flow ─────────────────────────────────────────────────────────────

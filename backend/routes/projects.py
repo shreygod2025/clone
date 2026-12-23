@@ -96,52 +96,65 @@ def _current_user_id(user: dict) -> str:
 async def _find_user_display(user_id: str) -> dict:
     if not user_id:
         return {"name": "", "email": ""}
-    u = await db.team_users.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1})
-    if u:
-        return {"name": u.get("name", ""), "email": u.get("email", "")}
-    a = await db.admins.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1})
-    if a:
-        return {"name": a.get("name", ""), "email": a.get("email", "")}
+    u, a = await asyncio.gather(
+        db.team_users.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1}),
+        db.admins.find_one({"id": user_id}, {"_id": 0, "name": 1, "email": 1}),
+    )
+    doc = u or a
+    if doc:
+        return {"name": doc.get("name", ""), "email": doc.get("email", "")}
     return {"name": "", "email": ""}
 
 
 async def _user_exists(user_id: str) -> bool:
     if not user_id:
         return False
-    if await db.team_users.find_one({"id": user_id}, {"_id": 0, "id": 1}):
-        return True
-    if await db.admins.find_one({"id": user_id}, {"_id": 0, "id": 1}):
-        return True
-    return False
+    u, a = await asyncio.gather(
+        db.team_users.find_one({"id": user_id}, {"_id": 0, "id": 1}),
+        db.admins.find_one({"id": user_id}, {"_id": 0, "id": 1}),
+    )
+    return bool(u or a)
 
 
 async def _enrich_project(p: dict, with_task_stats: bool = False) -> dict:
     p.pop("_id", None)
-    lead_info = await _find_user_display(p.get("lead_id", ""))
-    p["lead_name"] = lead_info["name"]
+    lead_id = p.get("lead_id", "")
+    m_ids = list(p.get("member_ids") or [])
+    lookup_ids = list({x for x in ([lead_id] + m_ids) if x})
 
-    m_ids = p.get("member_ids") or []
-    members: list = []
-    if m_ids:
-        # Prefer team_users; fall back to admins for the rest
-        tu = await db.team_users.find(
-            {"id": {"$in": m_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1}
-        ).to_list(500)
-        seen = {m["id"] for m in tu}
-        for m in tu:
-            members.append(m)
-        remaining = [x for x in m_ids if x not in seen]
-        if remaining:
-            adm = await db.admins.find(
-                {"id": {"$in": remaining}}, {"_id": 0, "id": 1, "name": 1, "email": 1}
-            ).to_list(500)
-            for a in adm:
-                members.append(a)
-    p["members"] = members
+    tu_task = (
+        db.team_users.find({"id": {"$in": lookup_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(500)
+        if lookup_ids else asyncio.sleep(0, result=[])
+    )
+    adm_task = (
+        db.admins.find({"id": {"$in": lookup_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(500)
+        if lookup_ids else asyncio.sleep(0, result=[])
+    )
+    stats_task = (
+        db.tasks.aggregate([
+            {"$match": {"project_id": p["id"]}},
+            {"$group": {
+                "_id": "$project_id",
+                "task_count": {"$sum": 1},
+                "task_done": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}},
+            }},
+        ]).to_list(1)
+        if with_task_stats else asyncio.sleep(0, result=[])
+    )
+
+    tu_list, adm_list, stats_rows = await asyncio.gather(tu_task, adm_task, stats_task)
+    users_by_id = {a["id"]: a for a in adm_list if a.get("id")}
+    for u in tu_list:
+        if u.get("id"):
+            users_by_id[u["id"]] = u
+
+    p["lead_name"] = (users_by_id.get(lead_id) or {}).get("name", "")
+    p["members"] = [users_by_id[mid] for mid in m_ids if mid in users_by_id]
 
     if with_task_stats:
-        p["task_count"] = await db.tasks.count_documents({"project_id": p["id"]})
-        p["task_done"] = await db.tasks.count_documents({"project_id": p["id"], "status": "completed"})
+        row = stats_rows[0] if stats_rows else {}
+        p["task_count"] = int(row.get("task_count", 0))
+        p["task_done"] = int(row.get("task_done", 0))
     return p
 
 

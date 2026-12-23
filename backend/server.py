@@ -4424,11 +4424,28 @@ async def _create_db_indexes():
         # Tasks indexes
         await db.tasks.create_index("id", unique=True)
         await db.tasks.create_index("assigned_to")
+        await db.tasks.create_index("assigned_by")
         await db.tasks.create_index("status")
         await db.tasks.create_index("due_date")
+        await db.tasks.create_index("project_id")
+        await db.tasks.create_index([("created_at", -1)])
         await db.tasks.create_index([("assigned_to", 1), ("status", 1)])
         await db.tasks.create_index([("assigned_to", 1), ("due_date", 1)])
+        await db.tasks.create_index([("assigned_to", 1), ("created_at", -1)])
+        await db.tasks.create_index([("assigned_by", 1), ("created_at", -1)])
+        await db.tasks.create_index([("project_id", 1), ("created_at", -1)])
+        await db.tasks.create_index([("status", 1), ("created_at", -1)])
         await db.tasks.create_index("parent_task_id")
+        await db.tasks.create_index([("parent_task_id", 1), ("status", 1)])
+        await db.tasks.create_index([("scheduled_task_id", 1), ("status", 1), ("due_date", 1)])
+
+        # Projects & Scheduled Tasks indexes
+        await db.projects.create_index("id", unique=True)
+        await db.projects.create_index([("created_at", -1)])
+        await db.projects.create_index("lead_id")
+        await db.projects.create_index("member_ids")
+        await db.scheduled_tasks.create_index([("assigned_to", 1), ("is_active", 1)])
+        await db.scheduled_tasks.create_index([("created_at", -1)])
 
         # Techfest indexes
         await db.techfest_submissions.create_index([("created_at", -1)])

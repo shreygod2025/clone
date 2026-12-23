@@ -1665,47 +1665,89 @@ async def get_my_team(user: dict = Depends(get_current_user)):
         members = await db.team_users.find({"reports_to": uid, "is_active": {"$ne": False}}, {"_id": 0, "password_hash": 0, "password": 0}).to_list(1000)
         scope = "manager" if members else "none"
 
-    # Enrich each member with counts (in parallel via asyncio.gather)
-    async def _enrich(m):
+    # Batch-enrich all members in 4 parallel queries instead of N*8 sequential lookups
+    member_ids = [m.get("id") for m in members if m.get("id")]
+    role_ids = list({m.get("role_id") for m in members if m.get("role_id")})
+    mgr_ids = list({m.get("reports_to") for m in members if m.get("reports_to")})
+
+    roles_task = (
+        db.roles.find({"id": {"$in": role_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(role_ids) + 10)
+        if role_ids else asyncio.sleep(0, result=[])
+    )
+    mgr_tu_task = (
+        db.team_users.find({"id": {"$in": mgr_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(mgr_ids) + 10)
+        if mgr_ids else asyncio.sleep(0, result=[])
+    )
+    mgr_adm_task = (
+        db.admins.find({"id": {"$in": mgr_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(mgr_ids) + 10)
+        if mgr_ids else asyncio.sleep(0, result=[])
+    )
+    tasks_agg_task = (
+        db.tasks.aggregate([
+            {"$match": {"assigned_to": {"$in": member_ids}, "_source_collection": {"$nin": ["task_comments", "milestones"]}}},
+            {"$group": {
+                "_id": "$assigned_to",
+                "open": {"$sum": {"$cond": [{"$in": ["$status", ["pending", "in_progress", "rejected"]]}, 1, 0]}},
+                "pending_approval": {"$sum": {"$cond": [{"$eq": ["$status", "pending_approval"]}, 1, 0]}},
+                "completed": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}},
+            }},
+        ]).to_list(len(member_ids) + 10)
+        if member_ids else asyncio.sleep(0, result=[])
+    )
+    projects_task = (
+        db.projects.find(
+            {"$or": [{"lead_id": {"$in": member_ids}}, {"member_ids": {"$in": member_ids}}]},
+            {"_id": 0, "lead_id": 1, "member_ids": 1},
+        ).to_list(1000)
+        if member_ids else asyncio.sleep(0, result=[])
+    )
+
+    roles_docs, mgr_tu_docs, mgr_adm_docs, tasks_stats, project_docs = await asyncio.gather(
+        roles_task, mgr_tu_task, mgr_adm_task, tasks_agg_task, projects_task
+    )
+
+    role_map = {r["id"]: r.get("name", "") for r in roles_docs if r.get("id")}
+    mgr_map = {a["id"]: a.get("name", "") for a in mgr_adm_docs if a.get("id")}
+    for u in mgr_tu_docs:
+        if u.get("id"):
+            mgr_map[u["id"]] = u.get("name", "")
+    task_map = {row["_id"]: row for row in tasks_stats if row.get("_id")}
+
+    lead_counts: dict = {}
+    member_proj_counts: dict = {}
+    member_id_set = set(member_ids)
+    for p in project_docs:
+        lid = p.get("lead_id")
+        if lid and lid in member_id_set:
+            lead_counts[lid] = lead_counts.get(lid, 0) + 1
+        seen_in_proj = set()
+        if lid and lid in member_id_set:
+            seen_in_proj.add(lid)
+        for pid_uid in (p.get("member_ids") or []):
+            if pid_uid in member_id_set:
+                seen_in_proj.add(pid_uid)
+        for pid_uid in seen_in_proj:
+            member_proj_counts[pid_uid] = member_proj_counts.get(pid_uid, 0) + 1
+
+    enriched = []
+    for m in members:
         mid = m.get("id")
-        # role name
-        role_doc = None
-        if m.get("role_id"):
-            role_doc = await db.roles.find_one({"id": m["role_id"]}, {"_id": 0, "name": 1})
-        role_name = (role_doc or {}).get("name") or m.get("role") or "team_member"
-
-        # Manager name
-        mgr_name = ""
-        if m.get("reports_to"):
-            mgr = await db.team_users.find_one({"id": m["reports_to"]}, {"_id": 0, "name": 1}) \
-                  or await db.admins.find_one({"id": m["reports_to"]}, {"_id": 0, "name": 1})
-            mgr_name = (mgr or {}).get("name", "")
-
-        # Counts
-        tasks_open, tasks_pr, tasks_done, proj_lead, proj_member = await asyncio.gather(
-            db.tasks.count_documents({"assigned_to": mid, "status": {"$in": ["pending", "in_progress", "rejected"]}}),
-            db.tasks.count_documents({"assigned_to": mid, "status": "pending_approval"}),
-            db.tasks.count_documents({"assigned_to": mid, "status": "completed"}),
-            db.projects.count_documents({"lead_id": mid}),
-            db.projects.count_documents({"$or": [{"member_ids": mid}, {"lead_id": mid}]}),
-        )
-        return {
+        ts = task_map.get(mid, {})
+        enriched.append({
             "id": mid,
             "name": m.get("name", ""),
             "email": m.get("email", ""),
             "phone": m.get("phone", ""),
-            "role_name": role_name,
-            "manager_name": mgr_name,
+            "role_name": role_map.get(m.get("role_id") or "") or m.get("role") or "team_member",
+            "manager_name": mgr_map.get(m.get("reports_to") or "", ""),
             "reports_to": m.get("reports_to", ""),
             "is_active": m.get("is_active", True),
-            "tasks_assigned_open": tasks_open,
-            "tasks_pending_approval": tasks_pr,
-            "tasks_completed": tasks_done,
-            "projects_leading": proj_lead,
-            "projects_member_of": proj_member,
-        }
-
-    enriched = await asyncio.gather(*[_enrich(m) for m in members])
+            "tasks_assigned_open": int(ts.get("open", 0)),
+            "tasks_pending_approval": int(ts.get("pending_approval", 0)),
+            "tasks_completed": int(ts.get("completed", 0)),
+            "projects_leading": lead_counts.get(mid, 0),
+            "projects_member_of": member_proj_counts.get(mid, 0),
+        })
     # Sort: managers first, then by name
     def sort_key(row):
         # A user is a manager if any others report to them (approximate via projects_leading > 0 as proxy)

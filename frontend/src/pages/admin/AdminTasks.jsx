@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { celebrateTaskComplete } from '../../lib/celebrate';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import fetchClient from '@/utils/fetchClient';
+import { getCachedData, setCachedData, invalidateCache } from '../../utils/apiCache';
 import { toast } from 'sonner';
 import {
   Plus, Calendar, Trash2, Search,
@@ -111,21 +112,39 @@ const AdminTasks = ({ embedded = false }) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [subTaskParent, setSubTaskParent] = useState(null);
   const [groupByStatus, setGroupByStatus] = useState(true);
+  const [showAllFlat, setShowAllFlat] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const tasksCountRef = useRef(0);
+  tasksCountRef.current = tasks.length;
 
-  const loadTasks = useCallback(async () => {
-    setLoading(true);
+  const loadTasks = useCallback(async ({ background = false } = {}) => {
+    const assigneeFilter = searchParams.get('assignee') || '';
+    const url = assigneeFilter
+      ? `${API}/tasks?filter=team&assignee=${assigneeFilter}`
+      : `${API}/tasks?filter=${filter}`;
+    const cached = getCachedData(url);
+    if (Array.isArray(cached)) {
+      setTasks(cached);
+      setLoading(false);
+      setRefreshing(true);
+    } else if (!background && tasksCountRef.current === 0) {
+      setLoading(true);
+    } else {
+      setRefreshing(true);
+    }
     try {
-      const assigneeFilter = searchParams.get('assignee') || '';
-      const url = assigneeFilter
-        ? `${API}/tasks?filter=team&assignee=${assigneeFilter}`
-        : `${API}/tasks?filter=${filter}`;
       const res = await fetchClient.get(url, { headers: getAuthHeaders() });
-      setTasks(res.data || []);
-    } catch { toast.error('Failed to load tasks'); }
-    finally { setLoading(false); }
+      const data = res.data || [];
+      setTasks(data);
+      setCachedData(url, data);
+    } catch {
+      if (!cached) toast.error('Failed to load tasks');
+    }
+    finally { setLoading(false); setRefreshing(false); }
   }, [filter, getAuthHeaders, searchParams]);
 
   useEffect(() => { loadTasks(); }, [loadTasks]);
+  useEffect(() => { setShowAllFlat(false); }, [filter, statusFilter, query, sortBy]);
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -171,13 +190,15 @@ const AdminTasks = ({ embedded = false }) => {
 
   const updateStatus = async (task, status) => {
     if (status === '__reload__') {
-      loadTasks();
+      invalidateCache('/tasks');
+      loadTasks({ background: true });
       if (detailTask?.id === task?.id) setDetailTask(null);
       return;
     }
     try {
       await fetchClient.patch(`${API}/tasks/${task.id}`, { status }, { headers: getAuthHeaders() });
-      loadTasks();
+      invalidateCache('/tasks');
+      loadTasks({ background: true });
       if (detailTask?.id === task.id) setDetailTask({ ...detailTask, status });
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
   };
@@ -187,7 +208,8 @@ const AdminTasks = ({ embedded = false }) => {
     try {
       await fetchClient.delete(`${API}/tasks/${task.id}`, { headers: getAuthHeaders() });
       toast.success('Deleted');
-      loadTasks();
+      invalidateCache('/tasks');
+      loadTasks({ background: true });
     } catch (e) { toast.error(e?.response?.data?.detail || 'Failed'); }
   };
 
@@ -267,9 +289,12 @@ const AdminTasks = ({ embedded = false }) => {
               <p className="text-xs font-semibold text-blue-600 uppercase tracking-wider">Mission Control</p>
             </div>
             <h1 className="text-3xl font-bold text-slate-900">Tasks</h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              {counts.all} total • <span className="text-blue-600 font-medium">{counts.in_progress}</span> in progress
-              {counts.pending_approval > 0 && <> • <span className="text-amber-600 font-medium">{counts.pending_approval}</span> awaiting approval</>}
+            <p className="text-sm text-slate-500 mt-0.5 flex items-center gap-2">
+              <span>
+                {counts.all} total • <span className="text-blue-600 font-medium">{counts.in_progress}</span> in progress
+                {counts.pending_approval > 0 && <> • <span className="text-amber-600 font-medium">{counts.pending_approval}</span> awaiting approval</>}
+              </span>
+              {refreshing && <span className="text-xs text-slate-400">Syncing…</span>}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -428,7 +453,7 @@ const AdminTasks = ({ embedded = false }) => {
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
-              {filteredTasks.map(t => (
+              {(showAllFlat ? filteredTasks : filteredTasks.slice(0, 80)).map(t => (
                 <TaskCard
                   key={t.id}
                   task={t}
@@ -444,6 +469,17 @@ const AdminTasks = ({ embedded = false }) => {
                   isAdmin={isAdmin}
                 />
               ))}
+              {!showAllFlat && filteredTasks.length > 80 && (
+                <div className="p-3 text-center bg-slate-50/70">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFlat(true)}
+                    className="text-xs font-medium text-blue-600 hover:underline"
+                  >
+                    Showing 80 of {filteredTasks.length} tasks — Show all {filteredTasks.length}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -452,7 +488,7 @@ const AdminTasks = ({ embedded = false }) => {
         <TaskCreateModal
           open={showCreate}
           onClose={() => { setShowCreate(false); setSubTaskParent(null); }}
-          onCreated={() => loadTasks()}
+          onCreated={() => { invalidateCache('/tasks'); loadTasks({ background: true }); }}
           currentUser={user}
           parentTask={subTaskParent}
         />
@@ -461,7 +497,7 @@ const AdminTasks = ({ embedded = false }) => {
         <TaskCreateModal
           open={!!editingTask}
           onClose={() => setEditingTask(null)}
-          onCreated={() => loadTasks()}
+          onCreated={() => { invalidateCache('/tasks'); loadTasks({ background: true }); }}
           currentUser={user}
           existingTask={editingTask}
         />
@@ -472,7 +508,7 @@ const AdminTasks = ({ embedded = false }) => {
             task={detailTask}
             currentUserId={currentUserId}
             isAdmin={isAdmin}
-            onClose={() => { setDetailTask(null); loadTasks(); }}
+            onClose={() => { setDetailTask(null); invalidateCache('/tasks'); loadTasks({ background: true }); }}
             onStatus={(s) => updateStatus(detailTask, s)}
             onEdit={(t) => { setDetailTask(null); setEditingTask(t || detailTask); }}
             getAuthHeaders={getAuthHeaders}
@@ -505,9 +541,12 @@ const StatusChip = ({ label, count, active, onClick, dot, testid }) => (
 );
 
 // ── Status section (grouped card container) ──────────────────────────────────
+const STATUS_RENDER_LIMIT = 60;
 const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDelete, onStatus, onAddSubtask, onEdit, getAuthHeaders, currentUserId, isAdmin }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const S = STATUS_META[statusKey];
+  const visibleTasks = showAll || tasks.length <= STATUS_RENDER_LIMIT ? tasks : tasks.slice(0, STATUS_RENDER_LIMIT);
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl" data-testid={`section-${statusKey}`}>
@@ -522,14 +561,14 @@ const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDele
       </button>
       {!collapsed && (
         <div className="divide-y divide-slate-100">
-          {tasks.map(t => (
+          {visibleTasks.map(t => (
             <TaskCard
               key={t.id}
               task={t}
               expanded={expandedIds.has(t.id)}
               onToggle={() => onToggle(t.id)}
               onOpen={(target) => onOpen(target?.id ? target : t)}
-              onDelete={() => onDelete(t)}
+              onDelete={() => deleteTask(t)}
               onStatus={(s) => onStatus(t, s)}
               onAddSubtask={() => onAddSubtask(t)}
               onEdit={() => onEdit(t)}
@@ -538,6 +577,17 @@ const StatusSection = ({ statusKey, tasks, expandedIds, onToggle, onOpen, onDele
               isAdmin={isAdmin}
             />
           ))}
+          {!showAll && tasks.length > STATUS_RENDER_LIMIT && (
+            <div className="p-2.5 text-center bg-slate-50/60 rounded-b-2xl">
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="text-xs font-medium text-blue-600 hover:underline"
+              >
+                Showing {STATUS_RENDER_LIMIT} of {tasks.length} {S.label.toLowerCase()} tasks — Show all {tasks.length}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -216,6 +216,289 @@ const PRIMARY_CONTACT_ROLES = [
   { value: 'admin', label: 'Admin' },
   { value: 'other', label: 'Other' },
 ];
+
+const splitPhoneParts = (rawPhone, fallbackCode = '+91') => {
+  const s = String(rawPhone || '').trim();
+  if (!s) return { country_code: fallbackCode, phone_number: '' };
+  const m = s.match(/^(\+\d{1,3})[\s-]*(.+)$/);
+  if (m) return { country_code: m[1], phone_number: m[2].trim() };
+  return { country_code: fallbackCode, phone_number: s };
+};
+
+const combineContactPhone = (contact, omitPlus91 = false) => {
+  const num = String(contact?.phone_number || '').trim();
+  const cc = String(contact?.country_code || '+91').trim() || '+91';
+  if (!num) return String(contact?.phone || '').trim();
+  if (num.startsWith('+')) return num;
+  if (omitPlus91 && cc === '+91') return num;
+  return `${cc}${num}`;
+};
+
+const digitsTail10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+
+/**
+ * Build a unified editable contacts array from stored school_contacts lists + top-level primary contact fields,
+ * deduplicating overlapping entries and guaranteeing a single `is_primary: true` selection when non-empty.
+ */
+const buildEditableContacts = (inquiry = {}, candidateLists = []) => {
+  const pickedList = candidateLists.find((lst) => Array.isArray(lst) && lst.length > 0) || [];
+  const normalized = [];
+  const seenKeys = new Set();
+
+  const pushUnique = (raw, forcePrimary = false) => {
+    const { country_code, phone_number } = raw?.phone_number !== undefined
+      ? { country_code: raw.country_code || '+91', phone_number: String(raw.phone_number || '').trim() }
+      : splitPhoneParts(raw?.phone || '', raw?.country_code || '+91');
+    const name = String(raw?.name || '').trim();
+    const email = String(raw?.email || '').trim();
+    const role = String(raw?.role || '').trim();
+    if (!name && !phone_number && !email && normalized.length > 0) return;
+
+    const pKey = digitsTail10(phone_number);
+    const eKey = email && !email.endsWith('@school.oll') ? email.toLowerCase() : '';
+    const dedupKey = pKey ? `p:${pKey}` : (eKey ? `e:${eKey}` : (name ? `n:${name.toLowerCase()}` : ''));
+    if (dedupKey && seenKeys.has(dedupKey)) {
+      if (forcePrimary || raw?.is_primary) {
+        const idx = normalized.findIndex((item) => {
+          const ip = digitsTail10(item.phone_number);
+          const ie = item.email && !item.email.endsWith('@school.oll') ? item.email.toLowerCase() : '';
+          return (pKey && ip === pKey) || (eKey && ie === eKey) || (name && item.name.toLowerCase() === name.toLowerCase());
+        });
+        if (idx >= 0) normalized[idx] = { ...normalized[idx], is_primary: true, role: normalized[idx].role || role };
+      }
+      return;
+    }
+    if (dedupKey) seenKeys.add(dedupKey);
+    normalized.push({
+      name,
+      role,
+      phone_number,
+      country_code: country_code || '+91',
+      email: email.endsWith('@school.oll') ? '' : email,
+      is_primary: Boolean(forcePrimary || raw?.is_primary),
+    });
+  };
+
+  pickedList.forEach((c) => pushUnique(c || {}));
+
+  const topName = String(inquiry?.contact_name || '').trim();
+  const topPhone = String(inquiry?.phone || '').trim();
+  const topEmail = String(inquiry?.email || '').trim();
+  if (topName || topPhone) {
+    pushUnique({
+      name: topName,
+      role: inquiry?.contact_role || '',
+      phone: topPhone,
+      email: topEmail,
+      is_primary: true,
+    }, true);
+  }
+
+  if (normalized.length === 0) {
+    return [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }];
+  }
+
+  const firstPrimaryIdx = normalized.findIndex((c) => c.is_primary);
+  const activeIdx = firstPrimaryIdx >= 0 ? firstPrimaryIdx : 0;
+  return normalized.map((c, idx) => ({ ...c, is_primary: idx === activeIdx }));
+};
+
+/**
+ * Normalize contacts for API submission and derive top-level primary contact fields for backward compatibility.
+ */
+const extractPrimaryAndContacts = (contacts = [], { omitPlus91ForTopLevel = false } = {}) => {
+  const filled = (contacts || []).filter((c) =>
+    String(c?.name || '').trim() ||
+    String(c?.phone_number || c?.phone || '').trim() ||
+    String(c?.email || '').trim()
+  );
+  if (filled.length === 0) {
+    return {
+      primaryContact: null,
+      primaryFields: { contact_name: '', contact_role: '', phone: '', email: '' },
+      formattedContacts: [],
+    };
+  }
+  const primaryIdx = Math.max(0, filled.findIndex((c) => c?.is_primary));
+  const formattedContacts = filled.map((c, idx) => {
+    const phoneCombined = combineContactPhone(c, false);
+    return {
+      name: String(c?.name || '').trim(),
+      role: String(c?.role || '').trim(),
+      phone: phoneCombined,
+      phone_number: String(c?.phone_number || splitPhoneParts(c?.phone).phone_number || '').trim(),
+      country_code: String(c?.country_code || splitPhoneParts(c?.phone).country_code || '+91').trim() || '+91',
+      email: String(c?.email || '').trim(),
+      is_primary: idx === primaryIdx,
+    };
+  });
+  const primary = formattedContacts[primaryIdx];
+  const topPhone = omitPlus91ForTopLevel
+    ? combineContactPhone(primary, true)
+    : primary.phone;
+  return {
+    primaryContact: primary,
+    primaryFields: {
+      contact_name: primary.name,
+      contact_role: primary.role,
+      phone: topPhone,
+      email: primary.email,
+    },
+    formattedContacts,
+  };
+};
+
+/**
+ * Unified School Contacts editor with single Primary Contact radio selection.
+ */
+const SchoolContactsEditor = ({
+  contacts = [],
+  onChange,
+  title = 'School Contacts',
+  containerClass = 'bg-slate-50 rounded-lg p-4',
+  cardClass = 'bg-white border border-slate-200 p-3 rounded-lg space-y-2',
+  testidPrefix = 'school-contact',
+  requireRole = false,
+  onFieldSearch,
+  renderPhoneOverlay,
+  renderEmailOverlay,
+}) => {
+  const safeContacts = Array.isArray(contacts) && contacts.length > 0
+    ? contacts
+    : [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }];
+  const hasPrimary = safeContacts.some((c) => c?.is_primary);
+
+  const updateRow = (idx, patch) => {
+    const next = safeContacts.map((c, i) => (i === idx ? { ...c, ...patch } : c));
+    if (!next.some((c) => c?.is_primary) && next[0]) next[0] = { ...next[0], is_primary: true };
+    onChange(next);
+  };
+
+  const setPrimary = (idx) => {
+    onChange(safeContacts.map((c, i) => ({ ...c, is_primary: i === idx })));
+  };
+
+  const addContact = () => {
+    onChange([
+      ...safeContacts,
+      { name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: safeContacts.length === 0 },
+    ]);
+  };
+
+  const removeContact = (idx) => {
+    if (safeContacts.length <= 1) return;
+    const filtered = safeContacts.filter((_, i) => i !== idx);
+    if (!filtered.some((c) => c?.is_primary) && filtered[0]) {
+      filtered[0] = { ...filtered[0], is_primary: true };
+    }
+    onChange(filtered);
+  };
+
+  return (
+    <div className={containerClass}>
+      <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Users className="w-4 h-4 text-slate-600" />
+          <label className="text-sm font-semibold text-slate-800">{title}</label>
+          <span className="text-[11px] text-slate-500">(Select one as Primary Contact)</span>
+        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={addContact} className="text-blue-600 h-7 text-xs">
+          <Plus className="w-3.5 h-3.5 mr-1" /> Add Contact
+        </Button>
+      </div>
+      <div className="space-y-3">
+        {safeContacts.map((contact, idx) => {
+          const isPrimary = hasPrimary ? Boolean(contact?.is_primary) : idx === 0;
+          return (
+            <div
+              key={idx}
+              className={`${cardClass} ${isPrimary ? 'ring-1 ring-blue-300 border-blue-300' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <button
+                  type="button"
+                  onClick={() => setPrimary(idx)}
+                  data-testid={`${testidPrefix}-primary-${idx}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                    isPrimary
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full ${isPrimary ? 'bg-white' : 'bg-slate-400'}`} />
+                  {isPrimary ? 'Primary Contact' : 'Set as Primary'}
+                </button>
+                {safeContacts.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeContact(idx)}
+                    className="text-xs text-red-500 hover:text-red-700"
+                    data-testid={`${testidPrefix}-remove-${idx}`}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Input
+                  placeholder={isPrimary ? 'Name *' : 'Name'}
+                  value={contact?.name || ''}
+                  onChange={(e) => updateRow(idx, { name: e.target.value })}
+                  className="h-9 text-sm"
+                  data-testid={`${testidPrefix}-name-${idx}`}
+                />
+                <select
+                  value={contact?.role || ''}
+                  onChange={(e) => updateRow(idx, { role: e.target.value })}
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-sm bg-white"
+                  data-testid={`${testidPrefix}-role-${idx}`}
+                >
+                  <option value="">{requireRole ? 'Select Role *' : 'Select Role'}</option>
+                  {PRIMARY_CONTACT_ROLES.map((r) => (
+                    <option key={r.value} value={r.value}>{r.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="relative">
+                  <PhoneInput
+                    value={contact?.phone_number !== undefined ? (contact.phone_number || '') : splitPhoneParts(contact?.phone).phone_number}
+                    onChange={(val) => {
+                      updateRow(idx, { phone_number: val });
+                      if (onFieldSearch) onFieldSearch(val, 'phone', idx);
+                    }}
+                    countryCode={contact?.country_code || '+91'}
+                    onCountryCodeChange={(code) => updateRow(idx, { country_code: code })}
+                    placeholder={isPrimary ? 'Phone *' : 'Phone'}
+                    data-testid={`${testidPrefix}-phone-${idx}`}
+                  />
+                  {renderPhoneOverlay && renderPhoneOverlay(idx)}
+                </div>
+                <div className="relative">
+                  <Input
+                    type="email"
+                    placeholder="Email"
+                    value={contact?.email || ''}
+                    onChange={(e) => {
+                      updateRow(idx, { email: e.target.value });
+                      if (onFieldSearch) onFieldSearch(e.target.value, 'email', idx);
+                    }}
+                    onFocus={() => {
+                      if (onFieldSearch && (contact?.email || '').length >= 3) onFieldSearch(contact.email, 'email', idx);
+                    }}
+                    className="h-9 text-sm"
+                    data-testid={`${testidPrefix}-email-${idx}`}
+                  />
+                  {renderEmailOverlay && renderEmailOverlay(idx)}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
 const TIME_SLOTS = [
   '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30', 
   '12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', 
@@ -1217,7 +1500,7 @@ const AdminSchoolCRM = () => {
     pricing_type: 'per_student', // per_student, fixed, both
     fixed_price: '',
     notes: '',
-    school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '' }],
+    school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }],
   });
   const [showRenewalMeetingModal, setShowRenewalMeetingModal] = useState(null);
   const [renewalMeetingData, setRenewalMeetingData] = useState({ date: null, time: '', type: 'offline', notes: '', link: '', address: '' });
@@ -1254,7 +1537,7 @@ const AdminSchoolCRM = () => {
     grade_pricing: [{ grade: '', price_per_student: '' }],
     total_students: 0,
     total_amount: 0,
-    school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '' }],
+    school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '', is_primary: true }],
     payment_mode: 'from_school',
     payment_method: '',
     payment_tranches: [{ amount: '', percentage: '', date: '', notes: '' }],
@@ -1335,7 +1618,7 @@ const AdminSchoolCRM = () => {
   
   // View/Edit states
   const [editMode, setEditMode] = useState(false);
-  const [editData, setEditData] = useState({ school_name: '', contact_name: '', phone: '', email: '', meeting_date: '', meeting_time: '', notes: '' });
+  const [editData, setEditData] = useState({ school_name: '', contact_name: '', phone: '', email: '', meeting_date: '', meeting_time: '', notes: '', school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }] });
   const [viewComment, setViewComment] = useState('');
   
   // School History states
@@ -1353,6 +1636,7 @@ const AdminSchoolCRM = () => {
   const [autocompleteSuggestions, setAutocompleteSuggestions] = useState([]);
   const [showAutocomplete, setShowAutocomplete] = useState(false);
   const [autocompleteField, setAutocompleteField] = useState('');
+  const [autocompleteContactIdx, setAutocompleteContactIdx] = useState(0);
   
   // Form states
   const [rescheduleData, setRescheduleData] = useState({ date: null, time: '', meeting_type: 'offline', reason: '' });
@@ -1425,7 +1709,7 @@ const AdminSchoolCRM = () => {
     grade_pricing: [{ grade: '', price_per_student: '' }],
     total_students: 0,
     total_amount: 0,
-    school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '' }],
+    school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '', is_primary: true }],
     // Payment details
     payment_mode: 'from_school', // from_school, from_student, online
     payment_method: '', // cheque, neft, online, cash
@@ -1509,7 +1793,7 @@ const AdminSchoolCRM = () => {
     is_upsell: false,        // set to true when picked from existing-school autocomplete
     parent_inquiry_id: '',   // links this upsell to the original school inquiry
     sendIntroEmail: false,
-    school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '' }]
+    school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }]
   });
 
   useEffect(() => {
@@ -1530,44 +1814,66 @@ const AdminSchoolCRM = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Extract all contacts from all schools for contact management
+  // Extract deduplicated contacts from all schools for Contact Management tab
   useEffect(() => {
     const contacts = [];
-    inquiries.forEach(school => {
-      // Add primary contact
-      if (school.contact_name && school.phone) {
+    inquiries.forEach((school) => {
+      const storedList =
+        (Array.isArray(school.onboarding_data?.school_contacts) && school.onboarding_data.school_contacts.length > 0
+          ? school.onboarding_data.school_contacts
+          : school.school_contacts) || [];
+      const seenKeys = new Set();
+      let hasPrimaryFlag = storedList.some((c) => c?.is_primary);
+      const topDigits = digitsTail10(school.phone);
+
+      storedList.forEach((c, idx) => {
+        const phoneStr = c?.phone || combineContactPhone(c);
+        if (!c?.name && !phoneStr) return;
+        const pKey = digitsTail10(phoneStr);
+        const eKey = c?.email && !c.email.endsWith('@school.oll') ? c.email.toLowerCase() : '';
+        const key = pKey ? `p:${pKey}` : (eKey ? `e:${eKey}` : `n:${(c?.name || '').toLowerCase()}`);
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+
+        const matchesTopPrimary = !hasPrimaryFlag && (
+          (topDigits && pKey === topDigits) ||
+          (school.contact_name && (c?.name || '').trim().toLowerCase() === school.contact_name.trim().toLowerCase()) ||
+          idx === 0
+        );
+        const isPrimary = Boolean(c?.is_primary || matchesTopPrimary);
+        if (isPrimary) hasPrimaryFlag = true;
+
+        contacts.push({
+          id: `${school.id}-contact-${idx}`,
+          name: c?.name || '',
+          phone: phoneStr,
+          email: c?.email || '',
+          role: c?.role || (isPrimary ? 'Primary Contact' : 'Additional Contact'),
+          is_primary: isPrimary,
+          school_id: school.id,
+          school_name: school.school_name,
+          school_status: school.status,
+          birthday: c?.birthday || (isPrimary ? school.contact_birthday || '' : ''),
+          anniversary: c?.anniversary || (isPrimary ? school.contact_anniversary || '' : ''),
+          notes: c?.notes || (isPrimary ? school.contact_notes || '' : ''),
+        });
+      });
+
+      const primaryKey = topDigits ? `p:${topDigits}` : (school.contact_name ? `n:${school.contact_name.trim().toLowerCase()}` : '');
+      if (school.contact_name && school.phone && (!primaryKey || !seenKeys.has(primaryKey))) {
         contacts.push({
           id: `${school.id}-primary`,
           name: school.contact_name,
           phone: school.phone,
           email: school.email || '',
-          role: 'Primary Contact',
+          role: school.contact_role || 'Primary Contact',
+          is_primary: true,
           school_id: school.id,
           school_name: school.school_name,
           school_status: school.status,
           birthday: school.contact_birthday || '',
           anniversary: school.contact_anniversary || '',
-          notes: school.contact_notes || ''
-        });
-      }
-      // Add additional contacts from onboarding data
-      if (school.onboarding_data?.school_contacts) {
-        school.onboarding_data.school_contacts.forEach((c, idx) => {
-          if (c.name && c.phone) {
-            contacts.push({
-              id: `${school.id}-contact-${idx}`,
-              name: c.name,
-              phone: c.phone,
-              email: c.email || '',
-              role: c.role || 'Additional Contact',
-              school_id: school.id,
-              school_name: school.school_name,
-              school_status: school.status,
-              birthday: c.birthday || '',
-              anniversary: c.anniversary || '',
-              notes: c.notes || ''
-            });
-          }
+          notes: school.contact_notes || '',
         });
       }
     });
@@ -1910,16 +2216,11 @@ const AdminSchoolCRM = () => {
           })) : [{ grade: '', students: '', price_per_student: '' }]),
       total_students: existingOnboardData.total_students || 0,
       total_amount: existingOnboardData.total_amount || inquiry.quoted_price || 0,
-      // Cascade fallback: onboarding_data (if user already began onboarding) → top-level
-      // inquiry.school_contacts (saved by Add Lead flow) → proposal_data.school_contacts
-      // (saved by Edit Lead flow) → single blank row seeded from primary contact fields.
-      school_contacts: existingOnboardData.school_contacts?.length > 0 
-        ? existingOnboardData.school_contacts 
-        : (inquiry.school_contacts?.length > 0
-            ? inquiry.school_contacts
-            : (proposalData.school_contacts?.length > 0
-                ? proposalData.school_contacts
-                : [{ name: inquiry.contact_name || '', phone_number: inquiry.phone || '', country_code: '+91', email: inquiry.email || '', role: inquiry.contact_role || '' }])),
+      school_contacts: buildEditableContacts(inquiry, [
+        existingOnboardData.school_contacts,
+        inquiry.school_contacts,
+        proposalData.school_contacts,
+      ]),
       // Cascade fallback: onboarding_data.school_address → proposal_data.school_address →
       // top-level inquiry.address (full postal address saved by Add Lead) → inquiry.location (city only).
       school_address: existingOnboardData.school_address || proposalData.school_address || inquiry.address || inquiry.location || '',
@@ -2035,21 +2336,11 @@ const AdminSchoolCRM = () => {
       existingData.model || inquiry.model || (mergedOfferings.some((o) => /after school/i.test(o)) ? 'after_school' : '')
     );
 
-    const rawContacts = Array.isArray(inquiry.school_contacts) && inquiry.school_contacts.length > 0
-      ? inquiry.school_contacts.map((c, idx) => ({
-          name: c?.name || '',
-          role: c?.role || '',
-          phone_number: c?.phone_number || c?.phone || (idx === 0 ? (inquiry.phone || '') : ''),
-          country_code: c?.country_code || '+91',
-          email: c?.email || (idx === 0 ? (inquiry.email || '') : ''),
-        }))
-      : [{
-          name: inquiry.contact_name || '',
-          role: inquiry.contact_role || '',
-          phone_number: inquiry.phone || '',
-          country_code: '+91',
-          email: inquiry.email || '',
-        }];
+    const rawContacts = buildEditableContacts(inquiry, [
+      inquiry.school_contacts,
+      pd.school_contacts,
+      ob.school_contacts,
+    ]);
 
     setEditLeadData({
       offering: primaryOffering,
@@ -2359,11 +2650,16 @@ ${FOOTER}</div></body></html>`
         offering: primaryOffering,
         selected_offerings: selOfferings,
       };
+      const { primaryFields, formattedContacts } = extractPrimaryAndContacts(editLeadData.school_contacts);
       const updateData = {
-        proposal_data: cleanProposalData,
+        proposal_data: { ...cleanProposalData, school_contacts: formattedContacts },
         selected_offerings: selOfferings,
         notes: editLeadData.notes || '',
-        school_contacts: editLeadData.school_contacts?.filter(c => c.name || c.phone_number || c.email) || [],
+        school_contacts: formattedContacts,
+        ...(primaryFields.contact_name ? { contact_name: primaryFields.contact_name } : {}),
+        ...(primaryFields.contact_role !== undefined ? { contact_role: primaryFields.contact_role } : {}),
+        ...(primaryFields.phone ? { phone: primaryFields.phone } : {}),
+        ...(primaryFields.email ? { email: primaryFields.email } : {}),
         book_samples_given: editLeadData.book_samples_given || '',
         book_samples_qty: parsedSamplesQty,
       };
@@ -2454,6 +2750,7 @@ ${FOOTER}</div></body></html>`
       meeting_type: suggestion.meeting_type || 'offline',
       is_upsell: true,
       parent_inquiry_id: suggestion.id || '',
+      school_contacts: buildEditableContacts(suggestion, [suggestion.school_contacts]),
     }));
     setShowAutocomplete(false);
     toast.info(`Existing school — this will be tracked as an Upsell inquiry for ${suggestion.school_name}`);
@@ -2494,9 +2791,7 @@ ${FOOTER}</div></body></html>`
       is_upsell: true,
       parent_inquiry_id: inquiry.id,
       sendIntroEmail: false,
-      school_contacts: inquiry.school_contacts?.length > 0
-        ? inquiry.school_contacts
-        : [{ name: inquiry.contact_name || '', role: inquiry.contact_role || '', phone_number: localPhone, country_code: countryCode, email: inquiry.email || '' }],
+      school_contacts: buildEditableContacts(inquiry, [inquiry.school_contacts, inquiry.onboarding_data?.school_contacts]),
     });
     setShowAddForm(true);
   };
@@ -2846,15 +3141,10 @@ ${FOOTER}</div></body></html>`
         : [{ item: '', qty: '', price: '' }],
       total_students: existingData.total_students || 0,
       total_amount: existingData.total_amount || inquiry.conversion_amount || 0,
-      school_contacts: existingData.school_contacts?.length > 0
-        ? existingData.school_contacts.map(c => ({
-            name: c.name || '',
-            phone_number: c.phone?.replace(/^\+\d{1,3}/, '') || '',
-            country_code: c.phone?.match(/^\+\d{1,3}/)?.[0] || '+91',
-            email: c.email || '',
-            role: c.role || ''
-          }))
-        : [{ name: '', phone_number: '', country_code: '+91', email: '', role: '' }],
+      school_contacts: buildEditableContacts(inquiry, [
+        existingData.school_contacts,
+        inquiry.school_contacts,
+      ]),
       payment_mode: existingData.payment_mode || 'from_school',
       payment_method: existingData.payment_method || '',
       payment_tranches: existingData.payment_tranches?.length > 0
@@ -2916,14 +3206,7 @@ ${FOOTER}</div></body></html>`
         : '';
       
       // Format school contacts
-      const formattedContacts = renewalConvertData.school_contacts
-        .filter(c => c.name && c.phone_number)
-        .map(c => ({
-          name: String(c.name || ''),
-          phone: String((c.country_code || '+91') + (c.phone_number || '')),
-          email: String(c.email || ''),
-          role: String(c.role || '')
-        }));
+      const { primaryFields, formattedContacts } = extractPrimaryAndContacts(renewalConvertData.school_contacts);
       
       // Format payment tranches — recalculate amounts from percentages if total changes
       const _effectiveAmountForTranches = totalAmount > 0 ? totalAmount : (renewalConvertData.total_amount || 0);
@@ -2986,6 +3269,13 @@ ${FOOTER}</div></body></html>`
       await fetchClient.patch(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, {
         status: 'renewed',
         conversion_amount: String(finalAmount),
+        ...(formattedContacts.length > 0 ? {
+          school_contacts: formattedContacts,
+          ...(primaryFields.contact_name ? { contact_name: primaryFields.contact_name } : {}),
+          ...(primaryFields.contact_role !== undefined ? { contact_role: primaryFields.contact_role } : {}),
+          ...(primaryFields.phone ? { phone: primaryFields.phone } : {}),
+          ...(primaryFields.email !== undefined ? { email: primaryFields.email } : {}),
+        } : {}),
         address: renewalConvertData.address,
         state: renewalConvertData.state || '',
         latitude: renewalConvertData.latitude || null,
@@ -3065,7 +3355,7 @@ ${FOOTER}</div></body></html>`
         pricing_type: 'per_student', fixed_price: '',
         grade_pricing: [{ grade: '', price_per_student: '' }],
         total_students: 0, total_amount: 0,
-        school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '' }],
+        school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '', is_primary: true }],
         payment_mode: 'from_school', payment_method: '',
         payment_tranches: [{ amount: '', percentage: '', date: '', notes: '' }],
         deadline_date: '',
@@ -3103,14 +3393,7 @@ ${FOOTER}</div></body></html>`
             : format(renewalConvertData.contract_end, 'yyyy-MM-dd'))
         : '';
 
-      const formattedContacts = renewalConvertData.school_contacts
-        .filter(c => c.name && c.phone_number)
-        .map(c => ({
-          name: String(c.name || ''),
-          phone: String((c.country_code || '+91') + (c.phone_number || '')),
-          email: String(c.email || ''),
-          role: String(c.role || '')
-        }));
+      const { primaryFields, formattedContacts } = extractPrimaryAndContacts(renewalConvertData.school_contacts);
 
       const _draftEffectiveAmount = totalAmount > 0 ? totalAmount : (renewalConvertData.total_amount || 0);
       const formattedTranches = renewalConvertData.payment_tranches
@@ -3133,6 +3416,13 @@ ${FOOTER}</div></body></html>`
       await fetchClient.patch(`${API}/schools/inquiry/${showRenewalConvertModal.id}`, {
         address: renewalConvertData.address,
         state: renewalConvertData.state || '',
+        ...(formattedContacts.length > 0 ? {
+          school_contacts: formattedContacts,
+          ...(primaryFields.contact_name ? { contact_name: primaryFields.contact_name } : {}),
+          ...(primaryFields.contact_role !== undefined ? { contact_role: primaryFields.contact_role } : {}),
+          ...(primaryFields.phone ? { phone: primaryFields.phone } : {}),
+          ...(primaryFields.email !== undefined ? { email: primaryFields.email } : {}),
+        } : {}),
         latitude: renewalConvertData.latitude || null,
         longitude: renewalConvertData.longitude || null,
         geofence_radius: renewalConvertData.geofence_radius || 500,
@@ -3214,29 +3504,6 @@ ${FOOTER}</div></body></html>`
       setRenewalConvertData(prev => ({
         ...prev,
         grade_pricing: prev.grade_pricing.filter((_, i) => i !== index)
-      }));
-    }
-  };
-
-  const addRenewalSchoolContact = () => {
-    setRenewalConvertData(prev => ({
-      ...prev,
-      school_contacts: [...prev.school_contacts, { name: '', phone_number: '', country_code: '+91', email: '', role: '' }]
-    }));
-  };
-
-  const updateRenewalSchoolContact = (index, field, value) => {
-    setRenewalConvertData(prev => ({
-      ...prev,
-      school_contacts: prev.school_contacts.map((c, i) => i === index ? { ...c, [field]: value } : c)
-    }));
-  };
-
-  const removeRenewalSchoolContact = (index) => {
-    if (renewalConvertData.school_contacts.length > 1) {
-      setRenewalConvertData(prev => ({
-        ...prev,
-        school_contacts: prev.school_contacts.filter((_, i) => i !== index)
       }));
     }
   };
@@ -3631,15 +3898,8 @@ ${FOOTER}</div></body></html>`
                 : String(onboardData.contract_end)))
         : '';
       
-      // Format school contacts - combine country code with phone number
-      const formattedContacts = onboardData.school_contacts
-        .filter(c => c.name && c.phone_number)
-        .map(c => ({
-          name: String(c.name || ''),
-          phone: String((c.country_code || '+91') + (c.phone_number || '')),
-          email: String(c.email || ''),
-          role: String(c.role || '')
-        }));
+      // Format school contacts - combine country code with phone number & mark primary
+      const { primaryFields, formattedContacts } = extractPrimaryAndContacts(onboardData.school_contacts);
       
       // Format payment tranches - ensure all values are strings/numbers
       // For online payments, tranches are not used
@@ -3668,6 +3928,10 @@ ${FOOTER}</div></body></html>`
         total_students: totalStudents,
         total_amount: totalAmount,
         school_contacts: formattedContacts,
+        ...(primaryFields.contact_name ? { contact_name: primaryFields.contact_name } : {}),
+        ...(primaryFields.contact_role !== undefined ? { contact_role: primaryFields.contact_role } : {}),
+        ...(primaryFields.phone ? { phone: primaryFields.phone } : {}),
+        ...(primaryFields.email !== undefined ? { email: primaryFields.email } : {}),
         payment_mode: String(onboardData.payment_mode || ''),
         payment_method: onboardData.payment_mode === 'online' ? 'student' : String(onboardData.payment_method || ''),
         payment_tranches: formattedTranches,
@@ -3754,7 +4018,7 @@ ${FOOTER}</div></body></html>`
         offering: '', model: '', book_type: '', kit_type: '', lab_kit_count: '', course_type: '', training_type: '',
         pricing_type: 'per_student', fixed_price: '',
         grade_pricing: [{ grade: '', price_per_student: '' }],
-        total_students: 0, total_amount: 0, school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '' }],
+        total_students: 0, total_amount: 0, school_contacts: [{ name: '', phone_number: '', country_code: '+91', email: '', role: '', is_primary: true }],
         payment_mode: 'from_school', payment_method: '', payment_tranches: [{ amount: '', percentage: '', date: '', notes: '' }],
         deadline_date: '',
         contract_start: '', contract_end: '', mou_url: '', is_draft: false,
@@ -3829,20 +4093,6 @@ ${FOOTER}</div></body></html>`
     setOnboardData(prev => ({
       ...prev,
       grade_pricing: prev.grade_pricing.map((g, i) => i === index ? { ...g, [field]: value } : g)
-    }));
-  };
-
-  const addSchoolContact = () => {
-    setOnboardData(prev => ({
-      ...prev,
-      school_contacts: [...prev.school_contacts, { name: '', phone_number: '', country_code: '+91', email: '', role: '' }]
-    }));
-  };
-
-  const updateSchoolContact = (index, field, value) => {
-    setOnboardData(prev => ({
-      ...prev,
-      school_contacts: prev.school_contacts.map((c, i) => i === index ? { ...c, [field]: value } : c)
     }));
   };
 
@@ -3921,30 +4171,26 @@ ${FOOTER}</div></body></html>`
     return { progress: Math.min(progress, 100), steps };
   };
 
-  const addNewLeadContact = () => setNewLead(prev => ({
-    ...prev, school_contacts: [...prev.school_contacts, { name: '', role: '', phone_number: '', country_code: '+91', email: '' }]
-  }));
-  const removeNewLeadContact = (idx) => setNewLead(prev => ({
-    ...prev, school_contacts: prev.school_contacts.filter((_, i) => i !== idx)
-  }));
-  const updateNewLeadContact = (idx, field, val) => setNewLead(prev => {
-    const updated = [...prev.school_contacts];
-    updated[idx] = { ...updated[idx], [field]: val };
-    return { ...prev, school_contacts: updated };
-  });
-
   const handleAddLead = async () => {
-    if (!newLead.school_name || !newLead.contact_name || !newLead.phone) {
-      toast.error('School name, contact name and phone are required');
+    const { primaryContact, primaryFields, formattedContacts } = extractPrimaryAndContacts(
+      newLead.school_contacts,
+      { omitPlus91ForTopLevel: true }
+    );
+    const effectiveName = primaryFields.contact_name || newLead.contact_name;
+    const effectivePhone = primaryFields.phone || (newLead.countryCode === '+91' ? newLead.phone : `${newLead.countryCode}${newLead.phone}`);
+    const effectiveEmail = primaryFields.email || newLead.email || '';
+    const effectiveRole = primaryFields.contact_role || newLead.contact_role || '';
+
+    if (!newLead.school_name || !effectiveName || !effectivePhone) {
+      toast.error('School name, primary contact name and phone are required');
       return;
     }
     if (newLead.source === 'referral' && !newLead.referred_by) {
       toast.error('Please enter who referred this lead');
       return;
     }
-    const fullPhone = newLead.countryCode === '+91' ? newLead.phone : `${newLead.countryCode}${newLead.phone}`;
-    // Clean phone for email generation - remove spaces and special chars
-    const cleanPhone = newLead.phone.replace(/[^0-9]/g, '');
+    // Clean phone for fallback email generation - remove spaces and special chars
+    const cleanPhone = String(effectivePhone).replace(/[^0-9]/g, '');
     // Resolve assignee: 'self' → me, 'admin' → let backend auto-assign, 'gp' → chosen GP
     let assign_option = newLead.assign_option;
     let explicit_assigned_to = '';
@@ -3959,10 +4205,10 @@ ${FOOTER}</div></body></html>`
     try {
       const response = await fetchClient.post(`${API}/schools/inquiry`, {
         school_name: newLead.school_name,
-        contact_name: newLead.contact_name,
-        contact_role: newLead.contact_role || '',
-        email: newLead.email || `${cleanPhone}@school.oll`,
-        phone: fullPhone,
+        contact_name: effectiveName,
+        contact_role: effectiveRole,
+        email: effectiveEmail || `${cleanPhone}@school.oll`,
+        phone: effectivePhone,
         location: newLead.location,
         address: newLead.address || '',
         school_size: newLead.student_count || '',
@@ -3991,19 +4237,19 @@ ${FOOTER}</div></body></html>`
         assigned_to: explicit_assigned_to,
         added_by: user?.id || user?.email,
         added_by_name: user?.name || 'Admin',
-        school_contacts: newLead.school_contacts.filter(c => c.name)
+        school_contacts: formattedContacts.length > 0 ? formattedContacts : (primaryContact ? [primaryContact] : []),
       }, {
         headers: getAuthHeaders()
       });
 
       // Send introduction email if checkbox is checked and email is valid
-      if (newLead.sendIntroEmail && newLead.email && !newLead.email.endsWith('@school.oll')) {
+      if (newLead.sendIntroEmail && effectiveEmail && !effectiveEmail.endsWith('@school.oll')) {
         const createdId = response?.data?.id;
         if (createdId) {
           try {
             await fetchClient.post(`${API}/schools/${createdId}/send-crm-email`, {
               email_type: 'introduction',
-              to_email: newLead.email
+              to_email: effectiveEmail
             }, { headers: getAuthHeaders() });
             toast.success('Lead added & introduction email sent!');
           } catch (emailErr) {
@@ -4047,7 +4293,7 @@ ${FOOTER}</div></body></html>`
         is_upsell: false,
         parent_inquiry_id: '',
         sendIntroEmail: false,
-        school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '' }]
+        school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }]
       });
       if (wasUpsell) {
         setActiveTab('leads');
@@ -4082,11 +4328,20 @@ ${FOOTER}</div></body></html>`
   const handleSaveEdit = async () => {
     if (!viewInquiry) return;
     try {
+      const { primaryFields, formattedContacts } = extractPrimaryAndContacts(
+        editData.school_contacts,
+        { omitPlus91ForTopLevel: true }
+      );
       await fetchClient.patch(`${API}/schools/inquiry/${viewInquiry.id}`, {
         school_name: editData.school_name,
-        contact_name: editData.contact_name,
-        phone: editData.phone,
-        email: editData.email,
+        contact_name: primaryFields.contact_name || editData.contact_name,
+        contact_role: primaryFields.contact_role || viewInquiry.contact_role || '',
+        phone: primaryFields.phone || editData.phone,
+        email: primaryFields.email || editData.email,
+        ...(formattedContacts.length > 0 ? {
+          school_contacts: formattedContacts,
+          ...(viewInquiry.onboarding_data ? { onboarding_data: { ...viewInquiry.onboarding_data, school_contacts: formattedContacts } } : {}),
+        } : {}),
         meeting_date: editData.meeting_date || null,
         meeting_time: editData.meeting_time || null,
         notes: editData.notes
@@ -4169,7 +4424,6 @@ ${FOOTER}</div></body></html>`
       const isPrimary = showEditContactModal.id.endsWith('-primary');
       
       if (isPrimary) {
-        // Update primary contact
         await fetchClient.patch(`${API}/schools/inquiry/${editContactData.school_id}`, {
           contact_name: editContactData.name,
           phone: editContactData.phone,
@@ -4179,9 +4433,9 @@ ${FOOTER}</div></body></html>`
           contact_notes: editContactData.notes
         }, { headers: getAuthHeaders() });
       } else {
-        // Update additional contact in onboarding_data
-        const contacts = school.onboarding_data?.school_contacts || [];
-        const contactIdx = parseInt(showEditContactModal.id.split('-contact-')[1]);
+        const hasOnboardingContacts = Array.isArray(school.onboarding_data?.school_contacts) && school.onboarding_data.school_contacts.length > 0;
+        const contacts = [...(hasOnboardingContacts ? school.onboarding_data.school_contacts : (school.school_contacts || []))];
+        const contactIdx = parseInt(showEditContactModal.id.split('-contact-')[1], 10);
         if (contacts[contactIdx]) {
           contacts[contactIdx] = {
             ...contacts[contactIdx],
@@ -4193,9 +4447,20 @@ ${FOOTER}</div></body></html>`
             anniversary: editContactData.anniversary,
             notes: editContactData.notes
           };
-          await fetchClient.patch(`${API}/schools/inquiry/${editContactData.school_id}`, {
-            onboarding_data: { ...school.onboarding_data, school_contacts: contacts }
-          }, { headers: getAuthHeaders() });
+          const patchBody = {
+            school_contacts: contacts,
+            ...(school.onboarding_data ? { onboarding_data: { ...school.onboarding_data, school_contacts: contacts } } : {}),
+            ...(contacts[contactIdx]?.is_primary || showEditContactModal.is_primary ? {
+              contact_name: editContactData.name,
+              contact_role: editContactData.role,
+              phone: editContactData.phone,
+              email: editContactData.email,
+              contact_birthday: editContactData.birthday,
+              contact_anniversary: editContactData.anniversary,
+              contact_notes: editContactData.notes,
+            } : {}),
+          };
+          await fetchClient.patch(`${API}/schools/inquiry/${editContactData.school_id}`, patchBody, { headers: getAuthHeaders() });
         }
       }
       
@@ -5172,7 +5437,7 @@ ${FOOTER}</div></body></html>`
           : [{ item: '', qty: '', price: '' }],
         total_students: existingOnboardData.total_students || school.total_students || 0,
         total_amount: existingOnboardData.total_amount || 0,
-        school_contacts: existingOnboardData.school_contacts || [{ name: school.contact_name || '', phone: school.phone || '', email: school.email || '', role: 'Primary Contact' }],
+        school_contacts: buildEditableContacts(school, [existingOnboardData.school_contacts, school.school_contacts]),
         payment_mode: existingOnboardData.payment_mode || 'from_school',
         payment_method: existingOnboardData.payment_method || '',
         payment_tranches: existingOnboardData.payment_tranches || [],
@@ -5223,6 +5488,7 @@ ${FOOTER}</div></body></html>`
         logo_url: school.logo_url || response.data.logo_url || '',
         logo_filename: school.logo_filename || response.data.logo_filename || '',
         school_address: response.data.school_address || school.address || school.location || '',
+        school_contacts: buildEditableContacts(school, [response.data.school_contacts, school.school_contacts]),
         // Ensure share fields exist
         model: normalizeModelDisplay(response.data.model || school.model || ''),
         additional_services: response.data.additional_services?.length > 0
@@ -5271,7 +5537,7 @@ ${FOOTER}</div></body></html>`
         additional_services: [{ item: '', qty: '', price: '' }],
         total_students: school.total_students || 0,
         total_amount: 0,
-        school_contacts: [{ name: school.contact_name || '', phone: school.phone || '', email: school.email || '', role: 'Primary Contact' }],
+        school_contacts: buildEditableContacts(school, [school.school_contacts]),
         payment_mode: 'from_school',
         payment_method: '',
         payment_tranches: [],
@@ -5326,6 +5592,8 @@ ${FOOTER}</div></body></html>`
         editOnboardData.gp_share_value, calculatedTotalStudents, baseSubtotal
       );
       
+      const { primaryFields: editPrimaryFields, formattedContacts: editFormattedContacts } = extractPrimaryAndContacts(editOnboardData.school_contacts);
+
       // Build the onboarding data object with recalculated values
       const onboardingData = {
         offering: editOnboardData.offering,
@@ -5342,7 +5610,7 @@ ${FOOTER}</div></body></html>`
         additional_services: editOnboardData.additional_services || [],
         total_students: calculatedTotalStudents,
         total_amount: calculatedTotalAmount,
-        school_contacts: editOnboardData.school_contacts,
+        school_contacts: editFormattedContacts,
         payment_mode: editOnboardData.payment_mode,
         payment_method: editOnboardData.payment_mode === 'online' ? 'student' : editOnboardData.payment_method,
         payment_tranches: editOnboardData.payment_mode === 'online' ? [] : (editOnboardData.payment_tranches || []).map(t => {
@@ -5383,9 +5651,11 @@ ${FOOTER}</div></body></html>`
       // Also update conversion_amount to keep it in sync with total_amount
       await fetchClient.patch(`${API}/schools/inquiry/${editOnboardData.school_id}`, {
         school_name: editOnboardData.school_name,
-        contact_name: editOnboardData.contact_name,
-        phone: editOnboardData.phone,
-        email: editOnboardData.email,
+        contact_name: editPrimaryFields.contact_name || editOnboardData.contact_name,
+        contact_role: editPrimaryFields.contact_role || editOnboardData.contact_role || '',
+        phone: editPrimaryFields.phone || editOnboardData.phone,
+        email: editPrimaryFields.email !== undefined ? editPrimaryFields.email : editOnboardData.email,
+        school_contacts: editFormattedContacts,
         location: editOnboardData.location,
         board: editOnboardData.board,
         address: editOnboardData.address,
@@ -7274,7 +7544,11 @@ ${FOOTER}</div></body></html>`
                     email: viewInquiry?.email || '',
                     meeting_date: viewInquiry?.meeting_date || '',
                     meeting_time: viewInquiry?.meeting_time || '',
-                    notes: viewInquiry?.notes || ''
+                    notes: viewInquiry?.notes || '',
+                    school_contacts: buildEditableContacts(viewInquiry, [
+                      viewInquiry?.onboarding_data?.school_contacts,
+                      viewInquiry?.school_contacts,
+                    ]),
                   });
                 }}>
                   <Edit className="w-4 h-4 mr-1" /> Edit
@@ -7287,40 +7561,19 @@ ${FOOTER}</div></body></html>`
               {editMode ? (
                 /* Edit Mode */
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">School Name</label>
-                      <Input
-                        value={editData.school_name}
-                        onChange={(e) => setEditData({...editData, school_name: e.target.value})}
-                        placeholder="School name"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">Contact Name</label>
-                      <Input
-                        value={editData.contact_name}
-                        onChange={(e) => setEditData({...editData, contact_name: e.target.value})}
-                        placeholder="Contact person"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">Phone</label>
-                      <Input
-                        value={editData.phone}
-                        onChange={(e) => setEditData({...editData, phone: e.target.value})}
-                        placeholder="Phone number"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
-                      <Input
-                        value={editData.email}
-                        onChange={(e) => setEditData({...editData, email: e.target.value})}
-                        placeholder="Email"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">School Name</label>
+                    <Input
+                      value={editData.school_name}
+                      onChange={(e) => setEditData({...editData, school_name: e.target.value})}
+                      placeholder="School name"
+                    />
                   </div>
+                  <SchoolContactsEditor
+                    contacts={editData.school_contacts}
+                    onChange={(nextContacts) => setEditData(prev => ({ ...prev, school_contacts: nextContacts }))}
+                    testidPrefix="quick-edit-contact"
+                  />
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Meeting Date</label>
@@ -7644,7 +7897,8 @@ ${FOOTER}</div></body></html>`
                           <p className="text-xs text-purple-600 mb-2">School Team Contacts</p>
                           <div className="space-y-1">
                             {(viewInquiry.school_contacts?.length > 0 ? viewInquiry.school_contacts : viewInquiry.onboarding_data?.school_contacts).map((c, idx) => (
-                              <div key={idx} className="text-sm text-purple-800 bg-white/50 px-2 py-1 rounded flex items-center gap-2">
+                              <div key={idx} className="text-sm text-purple-800 bg-white/50 px-2 py-1 rounded flex items-center gap-2 flex-wrap">
+                                {c.is_primary && <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-blue-100 text-blue-700">Primary</span>}
                                 <span className="font-medium">{c.name}</span>
                                 {c.role && <span className="text-purple-600">({c.role})</span>}
                                 <span>{c.phone_number || c.phone}</span>
@@ -8605,99 +8859,12 @@ ${FOOTER}</div></body></html>`
               testidPrefix="edit-lead-addons"
             />
 
-            {/* School Team Contacts Section */}
-            <div className="bg-slate-50 rounded-lg p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
-                  <Users className="w-4 h-4" /> School Team Contacts
-                </h3>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setEditLeadData(prev => ({
-                    ...prev,
-                    school_contacts: [...(prev.school_contacts || []), { name: '', role: '', phone_number: '', country_code: '+91', email: '' }]
-                  }))}
-                  className="text-blue-600 h-7 text-xs"
-                >
-                  <Plus className="w-3 h-3 mr-1" /> Add Contact
-                </Button>
-              </div>
-              <div className="space-y-3">
-                {(editLeadData.school_contacts || []).map((contact, idx) => (
-                  <div key={idx} className="bg-white border border-slate-200 p-3 rounded-lg space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        placeholder="Name *"
-                        value={contact.name || ''}
-                        onChange={(e) => setEditLeadData(prev => {
-                          const contacts = [...(prev.school_contacts || [])];
-                          contacts[idx] = { ...contacts[idx], name: e.target.value };
-                          return { ...prev, school_contacts: contacts };
-                        })}
-                        className="h-9 text-sm"
-                        data-testid={`edit-contact-name-${idx}`}
-                      />
-                      <select
-                        value={contact.role || ''}
-                        onChange={(e) => setEditLeadData(prev => {
-                          const contacts = [...(prev.school_contacts || [])];
-                          contacts[idx] = { ...contacts[idx], role: e.target.value };
-                          return { ...prev, school_contacts: contacts };
-                        })}
-                        className="h-9 px-3 border border-slate-200 rounded-lg text-sm bg-white"
-                        data-testid={`edit-contact-role-${idx}`}
-                      >
-                        <option value="">Select Role</option>
-                        {PRIMARY_CONTACT_ROLES.map(r => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <PhoneInput
-                        value={contact.phone_number || ''}
-                        onChange={(val) => setEditLeadData(prev => {
-                          const contacts = [...(prev.school_contacts || [])];
-                          contacts[idx] = { ...contacts[idx], phone_number: val };
-                          return { ...prev, school_contacts: contacts };
-                        })}
-                        countryCode={contact.country_code || '+91'}
-                        onCountryCodeChange={(code) => setEditLeadData(prev => {
-                          const contacts = [...(prev.school_contacts || [])];
-                          contacts[idx] = { ...contacts[idx], country_code: code };
-                          return { ...prev, school_contacts: contacts };
-                        })}
-                        placeholder="Phone"
-                      />
-                      <Input
-                        placeholder="Email"
-                        value={contact.email || ''}
-                        onChange={(e) => setEditLeadData(prev => {
-                          const contacts = [...(prev.school_contacts || [])];
-                          contacts[idx] = { ...contacts[idx], email: e.target.value };
-                          return { ...prev, school_contacts: contacts };
-                        })}
-                        className="h-9 text-sm"
-                        data-testid={`edit-contact-email-${idx}`}
-                      />
-                    </div>
-                    {(editLeadData.school_contacts || []).length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setEditLeadData(prev => ({
-                          ...prev,
-                          school_contacts: prev.school_contacts.filter((_, i) => i !== idx)
-                        }))}
-                        className="text-xs text-red-500 hover:text-red-700"
-                      >
-                        Remove Contact
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            {/* School Contacts (unified with Primary Contact selection) */}
+            <SchoolContactsEditor
+              contacts={editLeadData.school_contacts}
+              onChange={(nextContacts) => setEditLeadData(prev => ({ ...prev, school_contacts: nextContacts }))}
+              testidPrefix="edit-contact"
+            />
 
             {/* Book Samples Given */}
             <BookSamplesField
@@ -9658,61 +9825,13 @@ ${FOOTER}</div></body></html>`
               )}
             </div>
 
-            {/* School Contacts */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-sm font-medium text-slate-700">School Team Contacts</label>
-                <Button variant="ghost" size="sm" onClick={addRenewalSchoolContact} className="text-blue-600">
-                  <Plus className="w-4 h-4 mr-1" /> Add Contact
-                </Button>
-              </div>
-              <div className="space-y-3">
-                {renewalConvertData.school_contacts.map((contact, idx) => (
-                  <div key={idx} className="bg-slate-50 p-3 rounded-lg space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        placeholder="Name *"
-                        value={contact.name}
-                        onChange={(e) => updateRenewalSchoolContact(idx, 'name', e.target.value)}
-                      />
-                      <select
-                        value={contact.role}
-                        onChange={(e) => updateRenewalSchoolContact(idx, 'role', e.target.value)}
-                        className="h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
-                      >
-                        <option value="">Select Role *</option>
-                        {PRIMARY_CONTACT_ROLES.map(r => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <PhoneInput
-                        value={contact.phone_number || ''}
-                        onChange={(val) => updateRenewalSchoolContact(idx, 'phone_number', val)}
-                        countryCode={contact.country_code || '+91'}
-                        onCountryCodeChange={(code) => updateRenewalSchoolContact(idx, 'country_code', code)}
-                        placeholder="Phone *"
-                      />
-                      <Input
-                        placeholder="Email"
-                        value={contact.email}
-                        onChange={(e) => updateRenewalSchoolContact(idx, 'email', e.target.value)}
-                      />
-                    </div>
-                    {renewalConvertData.school_contacts.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeRenewalSchoolContact(idx)}
-                        className="text-xs text-red-500 hover:text-red-700"
-                      >
-                        Remove Contact
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            {/* School Contacts (unified with Primary Contact selection) */}
+            <SchoolContactsEditor
+              contacts={renewalConvertData.school_contacts}
+              onChange={(nextContacts) => setRenewalConvertData(prev => ({ ...prev, school_contacts: nextContacts }))}
+              testidPrefix="renewal-contact"
+              requireRole
+            />
 
             {/* Payment Details */}
             <div className="bg-slate-50 p-4 rounded-lg space-y-4">
@@ -10366,97 +10485,7 @@ ${FOOTER}</div></body></html>`
                 </div>
               )}
             </div>
-            <div className="border-t pt-4">
-              <h4 className="text-sm font-semibold text-slate-800 mb-3">Primary Contact</h4>
-              <div className="grid grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Contact Name *</label>
-                  <Input
-                    placeholder="Contact person"
-                    value={newLead.contact_name}
-                    onChange={(e) => setNewLead({...newLead, contact_name: e.target.value})}
-                    data-testid="new-school-contact"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Role</label>
-                  <select
-                    value={newLead.contact_role}
-                    onChange={(e) => setNewLead({...newLead, contact_role: e.target.value})}
-                    className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
-                    data-testid="new-school-contact-role"
-                  >
-                    <option value="">Select role</option>
-                    {PRIMARY_CONTACT_ROLES.map(r => (
-                      <option key={r.value} value={r.value}>{r.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="relative">
-                  <label className="block text-sm font-medium text-slate-700 mb-2">Phone *</label>
-                  <PhoneInput
-                    value={newLead.phone}
-                    onChange={(val) => {
-                      setNewLead({...newLead, phone: val});
-                      searchAutocomplete(val, 'phone');
-                    }}
-                    countryCode={newLead.countryCode}
-                    onCountryCodeChange={(code) => setNewLead({...newLead, countryCode: code})}
-                    placeholder="Phone number"
-                    data-testid="new-school-phone"
-                  />
-                  {/* Autocomplete dropdown */}
-                  {showAutocomplete && autocompleteField === 'phone' && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-                      {autocompleteSuggestions.map((s, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleAutocompleteFill(s)}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 border-b last:border-b-0"
-                        >
-                          <p className="font-medium text-sm">{s.school_name || s.name}</p>
-                          <p className="text-xs text-slate-500">{s.phone} • {s.location || 'No location'}</p>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="relative">
-              <label className="block text-sm font-medium text-slate-700 mb-2">Email</label>
-              <Input
-                type="email"
-                placeholder="Email address (optional)"
-                value={newLead.email}
-                onChange={(e) => {
-                  setNewLead({...newLead, email: e.target.value});
-                  searchAutocomplete(e.target.value, 'email');
-                }}
-                onFocus={() => newLead.email.length >= 3 && searchAutocomplete(newLead.email, 'email')}
-                onBlur={() => setTimeout(() => setShowAutocomplete(false), 200)}
-                data-testid="new-school-email"
-              />
-              {/* Autocomplete dropdown */}
-              {showAutocomplete && autocompleteField === 'email' && (
-                <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-                  {autocompleteSuggestions.map((s, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => handleAutocompleteFill(s)}
-                      className="w-full px-3 py-2 text-left hover:bg-slate-50 border-b last:border-b-0"
-                    >
-                      <p className="font-medium text-sm">{s.school_name || s.name}</p>
-                      <p className="text-xs text-slate-500">{s.phone} • {s.location || 'No location'}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-2">City</label>
@@ -10566,60 +10595,62 @@ ${FOOTER}</div></body></html>`
               </div>
             </div>
             
-            {/* School Team Contacts */}
-            <div className="border-t pt-4 mt-4">
-              <div className="flex items-center justify-between mb-3">
-                <label className="text-sm font-medium text-slate-700">School Team Contacts</label>
-                <Button variant="ghost" size="sm" onClick={addNewLeadContact} className="text-blue-600 h-7 text-xs">
-                  <Plus className="w-3 h-3 mr-1" /> Add Contact
-                </Button>
-              </div>
-              <div className="space-y-3">
-                {newLead.school_contacts.map((contact, idx) => (
-                  <div key={idx} className="bg-slate-50 p-3 rounded-lg space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        placeholder="Name *"
-                        value={contact.name}
-                        onChange={(e) => updateNewLeadContact(idx, 'name', e.target.value)}
-                        data-testid={`new-contact-name-${idx}`}
-                      />
-                      <select
-                        value={contact.role}
-                        onChange={(e) => updateNewLeadContact(idx, 'role', e.target.value)}
-                        className="h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
-                        data-testid={`new-contact-role-${idx}`}
+            {/* School Contacts (unified with Primary Contact selection + autocomplete) */}
+            <SchoolContactsEditor
+              contacts={newLead.school_contacts}
+              onChange={(nextContacts) => {
+                const { primaryFields } = extractPrimaryAndContacts(nextContacts, { omitPlus91ForTopLevel: true });
+                setNewLead(prev => ({
+                  ...prev,
+                  school_contacts: nextContacts,
+                  contact_name: primaryFields.contact_name,
+                  contact_role: primaryFields.contact_role,
+                  phone: primaryFields.phone,
+                  email: primaryFields.email,
+                }));
+              }}
+              testidPrefix="new-contact"
+              onFieldSearch={(val, field, idx) => {
+                setAutocompleteContactIdx(idx);
+                searchAutocomplete(val, field);
+              }}
+              renderPhoneOverlay={(idx) =>
+                showAutocomplete && autocompleteField === 'phone' && autocompleteContactIdx === idx ? (
+                  <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                    {autocompleteSuggestions.map((s, sIdx) => (
+                      <button
+                        key={sIdx}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleAutocompleteFill(s)}
+                        className="w-full px-3 py-2 text-left hover:bg-slate-50 border-b last:border-b-0"
                       >
-                        <option value="">Select Role</option>
-                        {PRIMARY_CONTACT_ROLES.map(r => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <PhoneInput
-                        value={contact.phone_number || ''}
-                        onChange={(val) => updateNewLeadContact(idx, 'phone_number', val)}
-                        countryCode={contact.country_code || '+91'}
-                        onCountryCodeChange={(code) => updateNewLeadContact(idx, 'country_code', code)}
-                        placeholder="Phone"
-                      />
-                      <Input
-                        placeholder="Email"
-                        value={contact.email}
-                        onChange={(e) => updateNewLeadContact(idx, 'email', e.target.value)}
-                        data-testid={`new-contact-email-${idx}`}
-                      />
-                    </div>
-                    {newLead.school_contacts.length > 1 && (
-                      <button type="button" onClick={() => removeNewLeadContact(idx)} className="text-xs text-red-500 hover:text-red-700">
-                        Remove Contact
+                        <p className="font-medium text-sm">{s.school_name || s.name}</p>
+                        <p className="text-xs text-slate-500">{s.phone} • {s.location || 'No location'}</p>
                       </button>
-                    )}
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
+                ) : null
+              }
+              renderEmailOverlay={(idx) =>
+                showAutocomplete && autocompleteField === 'email' && autocompleteContactIdx === idx ? (
+                  <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                    {autocompleteSuggestions.map((s, sIdx) => (
+                      <button
+                        key={sIdx}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleAutocompleteFill(s)}
+                        className="w-full px-3 py-2 text-left hover:bg-slate-50 border-b last:border-b-0"
+                      >
+                        <p className="font-medium text-sm">{s.school_name || s.name}</p>
+                        <p className="text-xs text-slate-500">{s.phone} • {s.location || 'No location'}</p>
+                      </button>
+                    ))}
+                  </div>
+                ) : null
+              }
+            />
 
             {/* Meeting Type */}
             <div>
@@ -12404,64 +12435,13 @@ ${FOOTER}</div></body></html>`
               )}
             </div>
 
-            {/* School Contacts */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-sm font-medium text-slate-700">School Team Contacts</label>
-                <Button variant="ghost" size="sm" onClick={addSchoolContact} className="text-blue-600">
-                  <Plus className="w-4 h-4 mr-1" /> Add Contact
-                </Button>
-              </div>
-              <div className="space-y-3">
-                {onboardData.school_contacts.map((contact, idx) => (
-                  <div key={idx} className="bg-slate-50 p-3 rounded-lg space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        placeholder="Name *"
-                        value={contact.name}
-                        onChange={(e) => updateSchoolContact(idx, 'name', e.target.value)}
-                      />
-                      <select
-                        value={contact.role}
-                        onChange={(e) => updateSchoolContact(idx, 'role', e.target.value)}
-                        className="h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
-                      >
-                        <option value="">Select Role *</option>
-                        {PRIMARY_CONTACT_ROLES.map(r => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <PhoneInput
-                        value={contact.phone_number || ''}
-                        onChange={(val) => updateSchoolContact(idx, 'phone_number', val)}
-                        countryCode={contact.country_code || '+91'}
-                        onCountryCodeChange={(code) => updateSchoolContact(idx, 'country_code', code)}
-                        placeholder="Phone *"
-                      />
-                      <Input
-                        placeholder="Email"
-                        value={contact.email}
-                        onChange={(e) => updateSchoolContact(idx, 'email', e.target.value)}
-                      />
-                    </div>
-                    {onboardData.school_contacts.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setOnboardData(prev => ({
-                          ...prev,
-                          school_contacts: prev.school_contacts.filter((_, i) => i !== idx)
-                        }))}
-                        className="text-xs text-red-500 hover:text-red-700"
-                      >
-                        Remove Contact
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            {/* School Contacts (unified with Primary Contact selection) */}
+            <SchoolContactsEditor
+              contacts={onboardData.school_contacts}
+              onChange={(nextContacts) => setOnboardData(prev => ({ ...prev, school_contacts: nextContacts }))}
+              testidPrefix="onboard-contact"
+              requireRole
+            />
 
 
             {/* School Address */}
@@ -13014,27 +12994,7 @@ ${FOOTER}</div></body></html>`
                       data-testid="edit-school-name"
                     />
                   </div>
-                  <div>
-                    <label className="text-sm font-medium text-slate-700">Contact Name</label>
-                    <Input
-                      value={editOnboardData.contact_name || ''}
-                      onChange={(e) => setEditOnboardData(prev => ({ ...prev, contact_name: e.target.value }))}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium text-slate-700">Phone</label>
-                    <Input
-                      value={editOnboardData.phone || ''}
-                      onChange={(e) => setEditOnboardData(prev => ({ ...prev, phone: e.target.value }))}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium text-slate-700">Email</label>
-                    <Input
-                      value={editOnboardData.email || ''}
-                      onChange={(e) => setEditOnboardData(prev => ({ ...prev, email: e.target.value }))}
-                    />
-                  </div>
+
                   <div>
                     <label className="text-sm font-medium text-slate-700">Location</label>
                     <CitySearch
@@ -13719,75 +13679,13 @@ ${FOOTER}</div></body></html>`
                 )}
               </div>
 
-              {/* School Contacts */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-sm font-medium text-slate-700">School Team Contacts</label>
-                  <Button variant="ghost" size="sm" onClick={() => setEditOnboardData(prev => ({
-                    ...prev,
-                    school_contacts: [...(prev.school_contacts || []), { name: '', phone_number: '', country_code: '+91', email: '', role: '' }]
-                  }))} className="text-blue-600">
-                    <Plus className="w-4 h-4 mr-1" /> Add Contact
-                  </Button>
-                </div>
-                <div className="space-y-3">
-                  {(editOnboardData.school_contacts || []).map((contact, idx) => (
-                    <div key={idx} className="bg-slate-50 p-3 rounded-lg space-y-2">
-                      <div className="grid grid-cols-2 gap-2">
-                        <Input
-                          placeholder="Name *"
-                          value={contact.name || ''}
-                          onChange={(e) => {
-                            const newContacts = [...(editOnboardData.school_contacts || [])];
-                            newContacts[idx] = { ...newContacts[idx], name: e.target.value };
-                            setEditOnboardData(prev => ({ ...prev, school_contacts: newContacts }));
-                          }}
-                        />
-                        <select
-                          value={contact.role || ''}
-                          onChange={(e) => {
-                            const newContacts = [...(editOnboardData.school_contacts || [])];
-                            newContacts[idx] = { ...newContacts[idx], role: e.target.value };
-                            setEditOnboardData(prev => ({ ...prev, school_contacts: newContacts }));
-                          }}
-                          className="h-10 px-3 border border-slate-200 rounded-lg text-sm bg-white"
-                        >
-                          <option value="">Select Role *</option>
-                          {PRIMARY_CONTACT_ROLES.map(r => (
-                            <option key={r.value} value={r.value}>{r.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <PhoneInput
-                          value={contact.phone_number || contact.phone || ''}
-                          onChange={(val) => {
-                            const newContacts = [...(editOnboardData.school_contacts || [])];
-                            newContacts[idx] = { ...newContacts[idx], phone_number: val };
-                            setEditOnboardData(prev => ({ ...prev, school_contacts: newContacts }));
-                          }}
-                          countryCode={contact.country_code || '+91'}
-                          onCountryCodeChange={(code) => {
-                            const newContacts = [...(editOnboardData.school_contacts || [])];
-                            newContacts[idx] = { ...newContacts[idx], country_code: code };
-                            setEditOnboardData(prev => ({ ...prev, school_contacts: newContacts }));
-                          }}
-                          placeholder="Phone *"
-                        />
-                        <Input
-                          placeholder="Email"
-                          value={contact.email || ''}
-                          onChange={(e) => {
-                            const newContacts = [...(editOnboardData.school_contacts || [])];
-                            newContacts[idx] = { ...newContacts[idx], email: e.target.value };
-                            setEditOnboardData(prev => ({ ...prev, school_contacts: newContacts }));
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              {/* School Contacts (unified with Primary Contact selection) */}
+              <SchoolContactsEditor
+                contacts={editOnboardData.school_contacts}
+                onChange={(nextContacts) => setEditOnboardData(prev => ({ ...prev, school_contacts: nextContacts }))}
+                testidPrefix="edit-onboard-contact"
+                requireRole
+              />
 
               {/* Total Students - Summary */}
               <div className="bg-slate-100 rounded-lg p-4">

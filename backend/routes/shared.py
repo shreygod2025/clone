@@ -351,6 +351,18 @@ async def get_managed_user_ids(manager_id: str) -> list:
     """Recursively return all team_user IDs who report directly or indirectly to manager_id."""
     if not manager_id:
         return []
+    # Single projection query avoids N+1 round-trips down the reporting hierarchy
+    rows = await db.team_users.find(
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "id": 1, "reports_to": 1},
+    ).to_list(2000)
+    children_by_mgr: dict = {}
+    for doc in rows:
+        uid = doc.get("id")
+        mgr = doc.get("reports_to")
+        if uid and mgr:
+            children_by_mgr.setdefault(mgr, []).append(uid)
+
     managed = set()
     to_visit = [manager_id]
     visited = set()
@@ -359,10 +371,8 @@ async def get_managed_user_ids(manager_id: str) -> list:
         if curr in visited:
             continue
         visited.add(curr)
-        cursor = db.team_users.find({"reports_to": curr, "is_active": {"$ne": False}}, {"_id": 0, "id": 1})
-        async for doc in cursor:
-            uid = doc.get("id")
-            if uid and uid not in managed:
+        for uid in children_by_mgr.get(curr, ()):
+            if uid not in managed:
                 managed.add(uid)
                 to_visit.append(uid)
     return list(managed)
@@ -383,22 +393,25 @@ async def can_manage_user(manager: dict, target_user_id: str) -> bool:
 
 async def get_assignable_users(user: dict) -> list:
     """Returns all active team users + admins with their resolved custom role name."""
+    import asyncio as _asyncio
     uid = user.get("id") or user.get("user_id")
-    team_users = await db.team_users.find(
-        {"is_active": {"$ne": False}},
-        {
-            "_id": 0, "id": 1, "name": 1, "email": 1,
-            "role": 1, "role_id": 1, "designation": 1, "department": 1,
-        }
-    ).sort("name", 1).to_list(1000)
-    admins = await db.admins.find(
-        {},
-        {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
-    ).sort("name", 1).to_list(100)
-    roles_docs = await db.roles.find(
-        {"is_active": {"$ne": False}},
-        {"_id": 0, "id": 1, "name": 1, "grants_full_access": 1},
-    ).to_list(200)
+    team_users, admins, roles_docs = await _asyncio.gather(
+        db.team_users.find(
+            {"is_active": {"$ne": False}},
+            {
+                "_id": 0, "id": 1, "name": 1, "email": 1,
+                "role": 1, "role_id": 1, "designation": 1, "department": 1,
+            }
+        ).sort("name", 1).to_list(1000),
+        db.admins.find(
+            {},
+            {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}
+        ).sort("name", 1).to_list(100),
+        db.roles.find(
+            {"is_active": {"$ne": False}},
+            {"_id": 0, "id": 1, "name": 1, "grants_full_access": 1},
+        ).to_list(200),
+    )
     role_map = {r["id"]: r for r in roles_docs if r.get("id")}
 
     seen = set()

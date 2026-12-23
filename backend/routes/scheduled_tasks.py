@@ -122,31 +122,43 @@ async def run_materializer(uid: str) -> int:
     rules = await db.scheduled_tasks.find(
         {"assigned_to": uid, "is_active": True}, {"_id": 0}
     ).to_list(500)
+    if not rules:
+        return 0
 
-    created = 0
-    for rule in rules:
-        # Check if we already have an upcoming task for this rule
-        existing = await db.tasks.find_one({
-            "scheduled_task_id": rule["id"],
+    rule_ids = [r["id"] for r in rules if r.get("id")]
+    existing_docs = await db.tasks.find(
+        {
+            "scheduled_task_id": {"$in": rule_ids},
             "status": {"$ne": "completed"},
             "due_date": {"$gte": now_iso},
-        }, {"_id": 0, "id": 1})
-        if existing:
-            continue
+        },
+        {"_id": 0, "scheduled_task_id": 1},
+    ).to_list(len(rule_ids) + 50)
+    existing_rule_ids = {d.get("scheduled_task_id") for d in existing_docs}
 
+    pending_rules = []
+    for rule in rules:
+        if rule.get("id") in existing_rule_ids:
+            continue
         next_due = _next_occurrence(rule, now)
-        if not next_due:
-            continue
+        if next_due:
+            pending_rules.append((rule, next_due))
+    if not pending_rules:
+        return 0
 
-        # For one_time — deactivate the rule after materializing once
-        deactivate_after = rule.get("frequency") == "one_time"
+    # Allocate all sequential TSK codes in a single atomic counter bump
+    counter = await db.counters.find_one_and_update(
+        {"_id": "tasks"}, {"$inc": {"seq": len(pending_rules)}}, upsert=True, return_document=True,  # type: ignore
+    )
+    end_seq = (counter or {}).get("seq", len(pending_rules))
+    start_seq = end_seq - len(pending_rules) + 1
 
-        # Auto-increment code
-        counter = await db.counters.find_one_and_update(
-            {"_id": "tasks"}, {"$inc": {"seq": 1}}, upsert=True, return_document=True,  # type: ignore
-        )
-        seq = (counter or {}).get("seq", 1)
-        task = {
+    to_insert = []
+    deactivate_ids = []
+    keep_active_ids = []
+    for offset, (rule, next_due) in enumerate(pending_rules):
+        seq = start_seq + offset
+        to_insert.append({
             "id": str(uuid.uuid4()),
             "code": f"TSK-{seq:04d}",
             "title": rule.get("title", "Recurring task"),
@@ -163,14 +175,24 @@ async def run_materializer(uid: str) -> int:
             "created_at": now_iso,
             "completed_at": None,
             "rejection_reason": None,
-        }
-        await db.tasks.insert_one(task)
-        await db.scheduled_tasks.update_one(
-            {"id": rule["id"]},
-            {"$set": {"last_generated": now_iso, **({"is_active": False} if deactivate_after else {})}},
+        })
+        if rule.get("frequency") == "one_time":
+            deactivate_ids.append(rule["id"])
+        else:
+            keep_active_ids.append(rule["id"])
+
+    await db.tasks.insert_many(to_insert)
+    if keep_active_ids:
+        await db.scheduled_tasks.update_many(
+            {"id": {"$in": keep_active_ids}},
+            {"$set": {"last_generated": now_iso}},
         )
-        created += 1
-    return created
+    if deactivate_ids:
+        await db.scheduled_tasks.update_many(
+            {"id": {"$in": deactivate_ids}},
+            {"$set": {"last_generated": now_iso, "is_active": False}},
+        )
+    return len(to_insert)
 
 
 @router.get("")

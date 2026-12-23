@@ -1294,6 +1294,19 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
         "model": data.get("model"),
         "total_students": data.get("total_students"),
     }
+    contacts_payload = data.get("school_contacts")
+    if isinstance(contacts_payload, list) and contacts_payload:
+        update_fields["school_contacts"] = contacts_payload
+        primary = next((c for c in contacts_payload if isinstance(c, dict) and c.get("is_primary")), contacts_payload[0])
+        if isinstance(primary, dict):
+            if primary.get("name"):
+                update_fields["contact_name"] = primary.get("name")
+            if primary.get("role") is not None:
+                update_fields["contact_role"] = primary.get("role") or ""
+            if primary.get("phone"):
+                update_fields["phone"] = primary.get("phone")
+            if primary.get("email") is not None:
+                update_fields["email"] = primary.get("email") or ""
     # Also update the address on the school record directly for convenience
     if data.get("school_address"):
         update_fields["address"] = data.get("school_address")
@@ -1482,6 +1495,19 @@ async def update_school_onboarding(onboarding_id: str, data: dict, user: dict = 
             }
             # Only update fields that are provided (not None)
             sync_update = {k: v for k, v in sync_fields.items() if v is not None}
+            contacts_payload = data.get("school_contacts")
+            if isinstance(contacts_payload, list) and contacts_payload:
+                sync_update["school_contacts"] = contacts_payload
+                primary = next((c for c in contacts_payload if isinstance(c, dict) and c.get("is_primary")), contacts_payload[0])
+                if isinstance(primary, dict):
+                    if primary.get("name"):
+                        sync_update["contact_name"] = primary.get("name")
+                    if primary.get("role") is not None:
+                        sync_update["contact_role"] = primary.get("role") or ""
+                    if primary.get("phone"):
+                        sync_update["phone"] = primary.get("phone")
+                    if primary.get("email") is not None:
+                        sync_update["email"] = primary.get("email") or ""
             if sync_update:
                 await db.school_inquiries.update_one(
                     {"id": school_id},
