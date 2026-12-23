@@ -435,7 +435,6 @@ export default function ChatMessagesView({
   onViewLead,
   onGenerateProposal,
   onDownloadProposal,
-  onPreviewProposal,
   onCallLead,
   onMeetingDone,
   onScheduleMeeting,
@@ -581,14 +580,6 @@ export default function ChatMessagesView({
                             <Text style={styles.executedActionDetail}>{detail}</Text>
                             {isProposalAction && (
                               <View style={styles.proposalActionBtnsRow}>
-                                <TouchableOpacity
-                                  activeOpacity={0.8}
-                                  style={styles.proposalPreviewPillBtn}
-                                  onPress={() => onPreviewProposal && onPreviewProposal(proposalActionTarget)}
-                                >
-                                  <Feather name="eye" size={12} color="#1E3A8A" style={{ marginRight: 5 }} />
-                                  <Text style={styles.proposalPreviewPillText}>Preview PDF</Text>
-                                </TouchableOpacity>
                                 <TouchableOpacity
                                   activeOpacity={0.8}
                                   style={styles.proposalDownloadPillBtn}
@@ -1020,14 +1011,6 @@ export default function ChatMessagesView({
                     </View>
                     {(msg.proposal.school_id || msg.proposal.school_name) && (
                       <View style={[styles.proposalActionBtnsRow, { marginTop: 10 }]}>
-                        <TouchableOpacity
-                          activeOpacity={0.8}
-                          style={styles.proposalPreviewPillBtn}
-                          onPress={() => onPreviewProposal && onPreviewProposal(msg.proposal)}
-                        >
-                          <Feather name="eye" size={12} color="#1E3A8A" style={{ marginRight: 5 }} />
-                          <Text style={styles.proposalPreviewPillText}>Preview PDF</Text>
-                        </TouchableOpacity>
                         <TouchableOpacity
                           activeOpacity={0.8}
                           style={styles.proposalDownloadPillBtn}
@@ -1647,21 +1630,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
     marginTop: 8,
-  },
-  proposalPreviewPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#93C5FD',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  proposalPreviewPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#1E3A8A',
   },
   proposalDownloadPillBtn: {
     flexDirection: 'row',

@@ -15,7 +15,7 @@ import {
   ActivityIndicator,
   Keyboard,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, FontAwesome, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 import Header from '../components/Header';
@@ -26,7 +26,6 @@ import ChatInput from '../components/ChatInput';
 import BottomTabBar from '../components/BottomTabBar';
 import ComingSoonView from '../components/ComingSoonView';
 import ChatMessagesView from '../components/ChatMessagesView';
-import PdfViewer, { prewarmPdfAssets } from '../components/PdfViewer';
 import FileManagementScreen from './FileManagementScreen';
 import FieldVisitScreen from './FieldVisitScreen';
 import TasksScreen from './TasksScreen';
@@ -244,15 +243,6 @@ export default function MainScreen({ user, onLogout }) {
   // 10. Documents & Proposals Modal State
   const [docsModalVisible, setDocsModalVisible] = useState(false);
   const [docsTargetLead, setDocsTargetLead] = useState(null);
-  const [proposalViewer, setProposalViewer] = useState({
-    visible: false,
-    loading: false,
-    title: 'Proposal PDF',
-    shareUrl: null,
-    localUri: null,
-    filename: 'Proposal.pdf',
-  });
-  const insets = useSafeAreaInsets();
 
   // 11. Conversational AI Actions & Confirmation State
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
@@ -3193,53 +3183,6 @@ export default function MainScreen({ user, onLogout }) {
     }
   }, [resolveProposalShare, saveProposalPdfToDevice]);
 
-  const handlePreviewProposalPdf = useCallback(async (targetInfo) => {
-    try {
-      if (Platform.OS !== 'web') {
-        prewarmPdfAssets().catch(() => {});
-      }
-      setProposalViewer({
-        visible: true,
-        loading: true,
-        title: targetInfo?.school_name || targetInfo?.schoolName || 'Proposal PDF',
-        shareUrl: null,
-        localUri: null,
-        filename: 'Proposal.pdf',
-      });
-      const resolved = await resolveProposalShare(targetInfo);
-      if (Platform.OS === 'web') {
-        setProposalViewer({
-          visible: true,
-          loading: false,
-          title: resolved.filename,
-          shareUrl: resolved.url,
-          localUri: null,
-          filename: resolved.filename,
-        });
-        return;
-      }
-      const dl = await api.downloadProposalPdfToCache(
-        resolved.url,
-        resolved.filename,
-        resolved.schoolId
-      );
-      if (!dl.success || !dl.localUri) {
-        throw new Error(dl.error || 'Could not load proposal PDF.');
-      }
-      setProposalViewer({
-        visible: true,
-        loading: false,
-        title: resolved.filename,
-        shareUrl: resolved.url,
-        localUri: dl.localUri,
-        filename: resolved.filename,
-      });
-    } catch (err) {
-      setProposalViewer((p) => ({ ...p, visible: false, loading: false }));
-      Alert.alert('Proposal PDF', err?.message || 'Unable to preview proposal PDF.');
-    }
-  }, [resolveProposalShare]);
-
   const handleGenerateProposalForLead = (leadCard) => {
     const target = leadCard || findLatestLead();
     if (!target) return;
@@ -5858,7 +5801,6 @@ export default function MainScreen({ user, onLogout }) {
               onViewLead={openViewLeadModal}
               onGenerateProposal={handleGenerateProposalForLead}
               onDownloadProposal={handleDownloadProposalPdf}
-              onPreviewProposal={handlePreviewProposalPdf}
               onCallLead={handleCallLead}
               onMeetingDone={handleMarkMeetingDone}
               onScheduleMeeting={openScheduleMeetingModal}
@@ -7759,86 +7701,6 @@ export default function MainScreen({ user, onLogout }) {
               ))}
             </ScrollView>
           </View>
-        </View>
-      </Modal>
-
-      {/* ── MODAL 12: Inline Proposal PDF Viewer ─────────────────────────────── */}
-      <Modal
-        visible={proposalViewer.visible}
-        animationType="slide"
-        onRequestClose={() => setProposalViewer((p) => ({ ...p, visible: false }))}
-      >
-        <View style={{ flex: 1, backgroundColor: '#0F172A' }}>
-          <View
-            style={{
-              paddingTop:
-                Platform.OS === 'web'
-                  ? 14
-                  : Math.max(insets?.top || 0, Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 46) + 8,
-              paddingBottom: 12,
-              paddingHorizontal: 14,
-              backgroundColor: COLORS.headerBg,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-            }}
-          >
-            <TouchableOpacity
-              onPress={() => setProposalViewer((p) => ({ ...p, visible: false }))}
-              style={{ padding: 6 }}
-            >
-              <Feather name="x" size={20} color="#FFFFFF" />
-            </TouchableOpacity>
-            <Text
-              style={{ flex: 1, color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}
-              numberOfLines={1}
-            >
-              {proposalViewer.title}
-            </Text>
-            {proposalViewer.shareUrl && !proposalViewer.loading && (
-              <TouchableOpacity
-                onPress={async () => {
-                  try {
-                    await saveProposalPdfToDevice({
-                      localUri: proposalViewer.localUri,
-                      shareUrl: proposalViewer.shareUrl,
-                      filename: proposalViewer.filename,
-                    });
-                  } catch (err) {
-                    Alert.alert('Proposal PDF', err?.message || 'Unable to download proposal PDF.');
-                  }
-                }}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  backgroundColor: '#2563EB',
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 8,
-                  gap: 5,
-                }}
-              >
-                <Feather name="download" size={13} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Download</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {proposalViewer.loading ? (
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-              <ActivityIndicator size="large" color="#60A5FA" />
-              <Text style={{ color: '#CBD5E1', marginTop: 10, fontSize: 13 }}>
-                Generating Proposal PDF...
-              </Text>
-            </View>
-          ) : (
-            <PdfViewer
-              uri={proposalViewer.localUri || proposalViewer.shareUrl}
-              dataUrl={proposalViewer.shareUrl}
-              style={{ flex: 1 }}
-            />
-          )}
         </View>
       </Modal>
     </SafeAreaView>
