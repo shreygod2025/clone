@@ -160,11 +160,11 @@ TEMPLATE_STAMP_SPECS: dict[str, dict[str, Any]] = {
         "fields": {
             "school_name": {
                 "center_x": 421.0,
-                "top_baseline_y": 295.5,
+                "top_baseline_y": 294.5,
                 "font_name": "Helvetica-BoldOblique",
                 "start_size": 30.0,
                 "min_size": 10.0,
-                "max_width": 480.0,
+                "max_width": 540.0,
                 "color_hex": "#052252",
             },
         },
