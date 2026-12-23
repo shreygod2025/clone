@@ -4486,11 +4486,9 @@ async def _create_db_indexes():
         await db.users.create_index("is_active")
         await db.users.create_index("reports_to")
 
-        # Telecalling Contacts indexes
-        await db.telecalling_contacts.create_index("id")
-        await db.telecalling_contacts.create_index("call_type")
-        await db.telecalling_contacts.create_index([("call_type", 1), ("created_at", -1)])
-        await db.telecalling_contacts.create_index([("assigned_to", 1), ("status", 1)])
+        # Telecalling Contacts & Activity indexes
+        from routes.telecalling import ensure_telecalling_indexes
+        await ensure_telecalling_indexes()
 
         # File Management (Drive) & Audit Logs indexes
         await db.file_management_items.create_index("id", unique=True)

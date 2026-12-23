@@ -23,9 +23,12 @@ Access rules
 - Admins ('admin' role) → see & manage everything.
 - Users with the 'telecalling' permission → see & edit ONLY rows assigned to them.
 """
+import asyncio
 import io
 import csv
+import json
 import re
+import time
 import uuid
 import logging
 from datetime import datetime, timezone, timedelta
@@ -45,6 +48,48 @@ from utils.india_states import resolve_indian_state
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["telecalling"])
+
+_TC_INDEXES_ENSURED = False
+_TC_INDEX_LOCK = asyncio.Lock()
+
+# In-memory short-lived caches to eliminate redundant DB scans on every filter/page load
+_CITY_STATE_MAP_CACHE: Tuple[float, Dict[str, str]] = (0.0, {})
+_CITY_STATE_MAP_TTL = 1800.0  # 30 minutes (db.cities is quasi-static)
+_SCOPE_FACETS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_SCOPE_FACETS_TTL = 120.0  # 2 minutes; invalidated on telecalling contact/batch writes
+
+
+def _invalidate_telecalling_caches() -> None:
+    _SCOPE_FACETS_CACHE.clear()
+
+
+async def ensure_telecalling_indexes() -> None:
+    """Idempotently create MongoDB indexes required for fast paginated Telecalling queries."""
+    global _TC_INDEXES_ENSURED
+    if _TC_INDEXES_ENSURED:
+        return
+    async with _TC_INDEX_LOCK:
+        if _TC_INDEXES_ENSURED:
+            return
+        try:
+            tc = db.telecalling_contacts
+            ta = db.telecalling_activity
+            await asyncio.gather(
+                tc.create_index("id"),
+                tc.create_index([("created_at", -1)]),
+                tc.create_index([("created_at", 1)]),
+                tc.create_index([("batch_id", 1), ("created_at", -1)]),
+                tc.create_index([("assigned_to", 1), ("created_at", -1)]),
+                tc.create_index([("assigned_to", 1), ("status", 1)]),
+                tc.create_index([("call_type", 1), ("created_at", -1)]),
+                tc.create_index([("city", 1)]),
+                tc.create_index([("_source_collection", 1), ("created_at", -1)]),
+                ta.create_index([("day", 1), ("user_id", 1)]),
+                ta.create_index([("user_id", 1), ("created_at", -1)]),
+            )
+            _TC_INDEXES_ENSURED = True
+        except Exception as exc:
+            logger.warning("Could not create all telecalling indexes: %s", exc)
 
 # Only the following headers are recognised on import. First non-empty
 # column matching (case-insensitive) is used per row.
@@ -562,6 +607,7 @@ async def import_contacts(
 
     if docs:
         await db.telecalling_contacts.insert_many(docs)
+        _invalidate_telecalling_caches()
 
     # Persist the batch itself (only if at least one row landed)
     if inserted > 0:
@@ -592,27 +638,36 @@ async def import_contacts(
 @router.get("/telecalling/batches")
 async def list_batches(user: dict = Depends(get_current_user)):
     """List every import batch — the UI renders one tab per batch."""
+    await ensure_telecalling_indexes()
     idents = list(get_user_identifiers(user))
-    if not _is_admin(user):
+    is_adm = _is_admin(user)
+    if not is_adm:
         # Non-admins see batches that contain rows assigned to them or created/imported by them.
         owner_q = {"$or": [{"assigned_to": {"$in": idents}}, {"imported_by": {"$in": idents}}, {"created_by": {"$in": idents}}]}
         my_batches = await db.telecalling_contacts.distinct("batch_id", owner_q)
-        cursor = db.telecalling_batches.find(
+        batch_cursor = db.telecalling_batches.find(
             {"$or": [{"id": {"$in": my_batches}}, {"created_by": {"$in": idents}}, {"imported_by": {"$in": idents}}]},
             {"_id": 0}
         ).sort("created_at", -1)
+        count_match: Dict[str, Any] = {
+            "batch_id": {"$in": my_batches} if my_batches else "__none__",
+            "$or": [{"assigned_to": {"$in": idents}}, {"imported_by": {"$in": idents}}, {"created_by": {"$in": idents}}],
+        }
     else:
-        cursor = db.telecalling_batches.find({}, {"_id": 0}).sort("created_at", -1)
+        batch_cursor = db.telecalling_batches.find({}, {"_id": 0}).sort("created_at", -1)
+        count_match = {"batch_id": {"$nin": [None, ""]}}
+
+    batch_docs, count_rows = await asyncio.gather(
+        batch_cursor.to_list(500),
+        db.telecalling_contacts.aggregate([
+            {"$match": count_match},
+            {"$group": {"_id": "$batch_id", "count": {"$sum": 1}}},
+        ]).to_list(1000),
+    )
+    count_map = {r["_id"]: int(r.get("count") or 0) for r in count_rows if r.get("_id")}
     items: List[Dict[str, Any]] = []
-    async for b in cursor:
-        # attach live counts
-        if _is_admin(user):
-            b["contact_count"] = await db.telecalling_contacts.count_documents({"batch_id": b["id"]})
-        else:
-            b["contact_count"] = await db.telecalling_contacts.count_documents({
-                "batch_id": b["id"],
-                "$or": [{"assigned_to": {"$in": idents}}, {"imported_by": {"$in": idents}}, {"created_by": {"$in": idents}}]
-            })
+    for b in batch_docs:
+        b["contact_count"] = count_map.get(b.get("id"), 0)
         items.append(b)
     return {"items": items, "count": len(items)}
 
@@ -648,6 +703,7 @@ async def delete_batch(batch_id: str, user: dict = Depends(get_current_user)):
     if _is_admin(user):
         contacts_res = await db.telecalling_contacts.delete_many({"batch_id": batch_id})
         await db.telecalling_batches.delete_one({"id": batch_id})
+        _invalidate_telecalling_caches()
         return {"ok": True, "deleted_contacts": contacts_res.deleted_count}
 
     batch = await db.telecalling_batches.find_one({"id": batch_id}, {"_id": 0, "id": 1, "created_by": 1, "imported_by": 1})
@@ -659,6 +715,7 @@ async def delete_batch(batch_id: str, user: dict = Depends(get_current_user)):
         "$or": [{"assigned_to": {"$in": ident_list}}, {"imported_by": {"$in": ident_list}}, {"created_by": {"$in": ident_list}}]
     })
     await db.telecalling_batches.delete_one({"id": batch_id})
+    _invalidate_telecalling_caches()
     return {"ok": True, "deleted_contacts": contacts_res.deleted_count}
 
 
@@ -690,6 +747,7 @@ async def bulk_delete_contacts(payload: BulkIds, user: dict = Depends(get_curren
                 {"created_by": {"$in": ident_list}},
             ]
         })
+    _invalidate_telecalling_caches()
     return {"ok": True, "deleted": res.deleted_count}
 
 
@@ -823,6 +881,7 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
         "updated_at": _now(),
     }
     await db.telecalling_contacts.insert_one(doc)
+    _invalidate_telecalling_caches()
 
     if call_type == "b2b":
         b2b_doc = {
@@ -898,6 +957,7 @@ async def create_contact(payload: ContactCreate, user: dict = Depends(get_curren
 @router.get("/telecalling/callers")
 async def list_telecallers_summary(user: dict = Depends(get_current_user)):
     """Return summary of callers with their assigned contact counts for quick sheet tabs."""
+    await ensure_telecalling_indexes()
     curr_uid = str(_uid(user) or "")
     match_q: Dict[str, Any] = {"assigned_to": {"$ne": None}}
 
@@ -927,12 +987,32 @@ async def list_telecallers_summary(user: dict = Depends(get_current_user)):
         }},
         {"$sort": {"total_contacts": -1}}
     ]
-    caller_counts = await db.telecalling_contacts.aggregate(pipeline).to_list(200)
+    tasks = [
+        db.telecalling_contacts.aggregate(pipeline).to_list(200),
+        db.team_users.find(
+            {"status": {"$ne": "inactive"}},
+            {"_id": 0, "id": 1, "name": 1, "email": 1, "permissions": 1, "role": 1}
+        ).to_list(500),
+    ]
+    if _is_super_admin(user):
+        tasks.append(db.telecalling_contacts.count_documents({"assigned_to": None}))
+    elif _is_franchise_manager(user):
+        tasks.append(db.telecalling_contacts.count_documents({
+            "$and": [
+                {"assigned_to": None},
+                {"$or": [
+                    {"assigned_by": curr_uid},
+                    {"imported_by": curr_uid},
+                    {"franchise_manager_id": curr_uid},
+                    {"call_type": "franchise"},
+                ]}
+            ]
+        }))
 
-    all_users = await db.team_users.find(
-        {"status": {"$ne": "inactive"}},
-        {"_id": 0, "id": 1, "name": 1, "email": 1, "permissions": 1, "role": 1}
-    ).to_list(500)
+    results = await asyncio.gather(*tasks)
+    caller_counts = results[0]
+    all_users = results[1]
+    extra_unassigned = int(results[2]) if len(results) > 2 else 0
 
     user_map = {u["id"]: u for u in all_users}
     items = []
@@ -962,8 +1042,8 @@ async def list_telecallers_summary(user: dict = Depends(get_current_user)):
                     "unworked": 0,
                     "interested": 0,
                 })
-        unassigned_count = await db.telecalling_contacts.count_documents({"assigned_to": None})
-        total_count = await db.telecalling_contacts.count_documents({})
+        unassigned_count = extra_unassigned
+        total_count = sum(c["total_contacts"] for c in items) + unassigned_count
     elif _is_franchise_manager(user):
         if curr_uid not in seen_ids:
             items.insert(0, {
@@ -974,17 +1054,7 @@ async def list_telecallers_summary(user: dict = Depends(get_current_user)):
                 "unworked": 0,
                 "interested": 0,
             })
-        unassigned_count = await db.telecalling_contacts.count_documents({
-            "$and": [
-                {"assigned_to": None},
-                {"$or": [
-                    {"assigned_by": curr_uid},
-                    {"imported_by": curr_uid},
-                    {"franchise_manager_id": curr_uid},
-                    {"call_type": "franchise"},
-                ]}
-            ]
-        })
+        unassigned_count = extra_unassigned
         total_count = sum(c["total_contacts"] for c in items) + unassigned_count
     else:
         unassigned_count = 0
@@ -1045,75 +1115,43 @@ def _build_telecalling_base_scope(
 
 
 async def _get_city_state_map() -> Dict[str, str]:
-    """Load city -> state mapping from db.cities for India state inference."""
+    """Load city -> state mapping from db.cities with 30-min in-memory cache."""
+    global _CITY_STATE_MAP_CACHE
+    now_ts = time.monotonic()
+    cached_ts, cached_map = _CITY_STATE_MAP_CACHE
+    if cached_map and (now_ts - cached_ts) < _CITY_STATE_MAP_TTL:
+        return cached_map
     try:
         docs = await db.cities.find({}, {"_id": 0, "name": 1, "state": 1}).to_list(3000)
-        return {
+        mapping = {
             str(d["name"]).strip().lower(): str(d["state"]).strip()
             for d in docs
             if d.get("name") and d.get("state")
         }
+        _CITY_STATE_MAP_CACHE = (now_ts, mapping)
+        return mapping
     except Exception:
-        return {}
+        return cached_map or {}
 
 
-@router.get("/telecalling/contacts")
-async def list_contacts(
-    assigned_to: Optional[str] = None,
-    status:      Optional[str] = None,   # 'unworked' | 'picked' | 'interested' | 'not_interested'
-    search:      Optional[str] = None,
-    batch_id:    Optional[str] = None,
-    call_type:   Optional[str] = None,   # 'all' | 'b2b' | 'b2c' | 'franchise'
-    city:        Optional[str] = None,
-    state:       Optional[str] = None,
-    limit:       int = 2000,
-    user: dict = Depends(get_current_user),
-):
-    base_scope = _build_telecalling_base_scope(user, assigned_to=assigned_to, batch_id=batch_id)
-    conditions: List[dict] = list(base_scope)
+async def _get_scope_city_state_meta(scope_q: dict, base_scope: List[dict]) -> Dict[str, Any]:
+    """Return cached cities, states, city_states, state_to_raw_cities, and type_counts for a scope."""
+    cache_key = json.dumps(scope_q, sort_keys=True, default=str) if scope_q else "__all__"
+    now_ts = time.monotonic()
+    entry = _SCOPE_FACETS_CACHE.get(cache_key)
+    if entry and (now_ts - entry[0]) < _SCOPE_FACETS_TTL:
+        return entry[1]
 
-    if status in {"new", "follow_up", "no_answer", "interested"}:
-        conditions.append({"status": status})
-    elif status == "unworked":
-        conditions.append({"call_picked": None})
-    elif status == "picked":
-        conditions.append({"call_picked": "yes"})
-    elif status == "not_picked":
-        conditions.append({"call_picked": "no"})
-    elif status == "not_interested":
-        conditions.append({"lead_interested": "no"})
+    type_pipeline = []
+    if scope_q:
+        type_pipeline.append({"$match": scope_q})
+    type_pipeline.append({"$group": {"_id": "$call_type", "count": {"$sum": 1}}})
 
-    if search:
-        s = search.strip()
-        conditions.append({
-            "$or": [
-                {"name":        {"$regex": s, "$options": "i"}},
-                {"phone":       {"$regex": s, "$options": "i"}},
-                {"school_name": {"$regex": s, "$options": "i"}},
-                {"city":        {"$regex": s, "$options": "i"}},
-            ]
-        })
-
-    if call_type and call_type != "all":
-        ct = call_type.strip().lower()
-        if ct == "b2b":
-            conditions.append({
-                "$or": [
-                    {"call_type": "b2b"},
-                    {"call_type": None},
-                    {"call_type": {"$exists": False}},
-                    {"call_type": ""},
-                ]
-            })
-        else:
-            conditions.append({"call_type": ct})
-
-    if city and city.strip() and city.strip().lower() != "all":
-        conditions.append({"city": {"$regex": f"^{re.escape(city.strip())}$", "$options": "i"}})
-
-    scope_q = {"$and": base_scope} if base_scope else {}
-    raw_cities = await db.telecalling_contacts.distinct("city", scope_q)
-    city_state_extra = await _get_city_state_map()
+    raw_cities, city_state_extra, type_rows = await asyncio.gather(
+        db.telecalling_contacts.distinct("city", scope_q),
+        _get_city_state_map(),
+        db.telecalling_contacts.aggregate(type_pipeline).to_list(20),
+    )
 
     seen_city_lc = set()
     cities: List[str] = []
@@ -1142,11 +1180,99 @@ async def list_contacts(
     if has_unmapped_city:
         states.append("Other")
 
+    total_count = sum(int(r.get("count") or 0) for r in type_rows)
+    b2c_count = sum(int(r.get("count") or 0) for r in type_rows if r.get("_id") == "b2c")
+    franchise_count = sum(int(r.get("count") or 0) for r in type_rows if r.get("_id") == "franchise")
+    b2b_count = max(0, total_count - b2c_count - franchise_count)
+
+    meta = {
+        "cities": cities,
+        "states": states,
+        "city_states": city_states,
+        "state_to_raw_cities": state_to_raw_cities,
+        "type_counts": {
+            "all": total_count,
+            "b2b": b2b_count,
+            "b2c": b2c_count,
+            "franchise": franchise_count,
+        },
+    }
+    if len(_SCOPE_FACETS_CACHE) > 64:
+        _SCOPE_FACETS_CACHE.clear()
+    _SCOPE_FACETS_CACHE[cache_key] = (now_ts, meta)
+    return meta
+
+
+@router.get("/telecalling/contacts")
+async def list_contacts(
+    assigned_to: Optional[str] = None,
+    status:      Optional[str] = None,   # 'unworked' | 'picked' | 'interested' | 'not_interested'
+    search:      Optional[str] = None,
+    batch_id:    Optional[str] = None,
+    call_type:   Optional[str] = None,   # 'all' | 'b2b' | 'b2c' | 'franchise'
+    city:        Optional[str] = None,
+    state:       Optional[str] = None,
+    page:        int = 1,
+    limit:       int = 50,
+    sort_dir:    str = "desc",
+    user: dict = Depends(get_current_user),
+):
+    await ensure_telecalling_indexes()
+    safe_page = max(1, page)
+    safe_limit = min(max(1, limit), 2000)
+    skip = (safe_page - 1) * safe_limit
+    sort_order = 1 if (sort_dir or "").lower() == "asc" else -1
+
+    base_scope = _build_telecalling_base_scope(user, assigned_to=assigned_to, batch_id=batch_id)
+    conditions: List[dict] = list(base_scope)
+
+    if status in {"new", "follow_up", "no_answer", "interested", "followup_done", "demo_scheduled", "demo_done", "meeting_done", "converted", "lost"}:
+        conditions.append({"status": status})
+    elif status == "unworked":
+        conditions.append({"call_picked": None})
+    elif status == "picked":
+        conditions.append({"call_picked": "yes"})
+    elif status == "not_picked":
+        conditions.append({"call_picked": "no"})
+    elif status == "not_interested":
+        conditions.append({"$or": [{"lead_interested": "no"}, {"status": "not_interested"}]})
+
+    if search:
+        s = re.escape(search.strip())
+        conditions.append({
+            "$or": [
+                {"name":        {"$regex": s, "$options": "i"}},
+                {"phone":       {"$regex": s, "$options": "i"}},
+                {"school_name": {"$regex": s, "$options": "i"}},
+                {"city":        {"$regex": s, "$options": "i"}},
+            ]
+        })
+
+    if call_type and call_type != "all":
+        ct = call_type.strip().lower()
+        if ct == "b2b":
+            conditions.append({
+                "$or": [
+                    {"call_type": "b2b"},
+                    {"call_type": None},
+                    {"call_type": {"$exists": False}},
+                    {"call_type": ""},
+                ]
+            })
+        else:
+            conditions.append({"call_type": ct})
+
+    if city and city.strip() and city.strip().lower() != "all":
+        conditions.append({"city": {"$regex": f"^{re.escape(city.strip())}$", "$options": "i"}})
+
+    scope_q = {"$and": base_scope} if base_scope else {}
+    scope_meta = await _get_scope_city_state_meta(scope_q, base_scope)
+    state_to_raw_cities = scope_meta["state_to_raw_cities"]
+
     if state and state.strip() and state.strip().lower() != "all":
         target_state = state.strip()
         matched_cities = state_to_raw_cities.get(target_state)
         if matched_cities is None:
-            # Case-insensitive fallback
             for st_name, c_list in state_to_raw_cities.items():
                 if st_name.lower() == target_state.lower():
                     matched_cities = c_list
@@ -1157,24 +1283,48 @@ async def list_contacts(
             conditions.append({"city": "__no_matching_state__"})
 
     q = {"$and": conditions} if conditions else {}
-    rows = await db.telecalling_contacts.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+    kpi_pipeline = []
+    if q:
+        kpi_pipeline.append({"$match": q})
+    kpi_pipeline.append({
+        "$group": {
+            "_id": None,
+            "total": {"$sum": 1},
+            "made": {"$sum": {"$cond": [{"$in": ["$call_picked", ["yes", "no"]]}, 1, 0]}},
+            "picked": {"$sum": {"$cond": [{"$eq": ["$call_picked", "yes"]}, 1, 0]}},
+            "interested": {"$sum": {"$cond": [{"$eq": ["$lead_interested", "yes"]}, 1, 0]}},
+            "meetings": {"$sum": {"$cond": [{"$and": [{"$ne": ["$meeting_at", None]}, {"$ne": ["$meeting_at", ""]}]}, 1, 0]}},
+        }
+    })
 
-    total_count = await db.telecalling_contacts.count_documents(scope_q)
-    b2c_count = await db.telecalling_contacts.count_documents({"$and": [*base_scope, {"call_type": "b2c"}]} if base_scope else {"call_type": "b2c"})
-    franchise_count = await db.telecalling_contacts.count_documents({"$and": [*base_scope, {"call_type": "franchise"}]} if base_scope else {"call_type": "franchise"})
-    b2b_count = total_count - b2c_count - franchise_count
+    rows, kpi_rows = await asyncio.gather(
+        db.telecalling_contacts.find(q, {"_id": 0})
+        .sort("created_at", sort_order)
+        .skip(skip)
+        .limit(safe_limit)
+        .to_list(safe_limit),
+        db.telecalling_contacts.aggregate(kpi_pipeline).to_list(1),
+    )
+
+    stat = kpi_rows[0] if kpi_rows else {}
+    filtered_total = int(stat.get("total") or 0)
+    kpis = {
+        "made": int(stat.get("made") or 0),
+        "picked": int(stat.get("picked") or 0),
+        "interested": int(stat.get("interested") or 0),
+        "meetings": int(stat.get("meetings") or 0),
+    }
 
     return {
         "contacts": rows,
-        "cities": cities,
-        "states": states,
-        "city_states": city_states,
-        "type_counts": {
-            "all": total_count,
-            "b2b": b2b_count,
-            "b2c": b2c_count,
-            "franchise": franchise_count,
-        }
+        "total": filtered_total,
+        "page": safe_page,
+        "limit": safe_limit,
+        "kpis": kpis,
+        "cities": scope_meta["cities"],
+        "states": scope_meta["states"],
+        "city_states": scope_meta["city_states"],
+        "type_counts": scope_meta["type_counts"],
     }
 
 
@@ -1784,6 +1934,8 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
 
     changes["updated_at"] = _now()
     await db.telecalling_contacts.update_one({"id": contact_id}, {"$set": changes})
+    if any(k in changes for k in ("city", "call_type", "assigned_to", "batch_id")):
+        _invalidate_telecalling_caches()
     updated = await db.telecalling_contacts.find_one({"id": contact_id}, {"_id": 0})
 
     # ── Live Propagation to School CRM, Franchise CRM, B2B Leads & Student CRM ──
@@ -1868,6 +2020,7 @@ async def delete_contact(contact_id: str, user: dict = Depends(get_current_user)
         raise HTTPException(status_code=403, detail="You can only delete your own contacts")
 
     await db.telecalling_contacts.delete_one({"id": contact_id})
+    _invalidate_telecalling_caches()
     return {"ok": True}
 
 

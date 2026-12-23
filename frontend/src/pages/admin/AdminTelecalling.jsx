@@ -1837,6 +1837,8 @@ export default function AdminTelecalling() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [serverKpis, setServerKpis] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
@@ -1870,10 +1872,9 @@ export default function AdminTelecalling() {
     return () => clearTimeout(t);
   }, [search]);
 
-  // Reset to first page whenever search or filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [debouncedSearch, statusFilter, stateFilter, cityFilter, assigneeFilter, activeBatch, pageSize]);
+  const filterKey = `${debouncedSearch}|${statusFilter}|${stateFilter}|${cityFilter}|${assigneeFilter}|${activeBatch}|${pageSize}|${sortDesc}`;
+  const prevFilterKeyRef = useRef(filterKey);
+  const contactsReqSeqRef = useRef(0);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -1890,10 +1891,23 @@ export default function AdminTelecalling() {
   }, [getAuthHeaders]);
 
   const loadContacts = useCallback(async () => {
+    const filterChanged = prevFilterKeyRef.current !== filterKey;
+    prevFilterKeyRef.current = filterKey;
+    const effectivePage = (pageSize === 'all' || filterChanged) ? 1 : currentPage;
+    if (filterChanged && currentPage !== 1) {
+      // Setting page back to 1 will immediately re-trigger loadContacts cleanly via state;
+      // skip firing a wasted intermediate request for the stale page number.
+      setCurrentPage(1);
+      return;
+    }
+
+    const reqSeq = ++contactsReqSeqRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      params.set('limit', '2000');
+      params.set('page', String(effectivePage));
+      params.set('limit', String(pageSize === 'all' ? 2000 : pageSize));
+      params.set('sort_dir', sortDesc ? 'desc' : 'asc');
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (stateFilter !== 'all') params.set('state', stateFilter);
       if (cityFilter !== 'all') params.set('city', cityFilter);
@@ -1901,8 +1915,11 @@ export default function AdminTelecalling() {
       if (isAdmin && assigneeFilter !== 'all') params.set('assigned_to', assigneeFilter);
       if (activeBatch && activeBatch !== 'all') params.set('batch_id', activeBatch);
       const r = await fetchClient.get(`${API}/telecalling/contacts?${params}`, { headers: getAuthHeaders() });
+      if (reqSeq !== contactsReqSeqRef.current) return;
       const loaded = r.data.contacts || [];
       setContacts(loaded);
+      setTotalCount(typeof r.data.total === 'number' ? r.data.total : loaded.length);
+      setServerKpis(r.data.kpis && typeof r.data.kpis === 'object' ? r.data.kpis : null);
       if (Array.isArray(r.data.states)) setStates(r.data.states);
       if (r.data.city_states && typeof r.data.city_states === 'object') setCityStates(r.data.city_states);
       if (Array.isArray(r.data.cities)) {
@@ -1911,9 +1928,12 @@ export default function AdminTelecalling() {
         setCities(Array.from(new Set(loaded.map(c => (c.city || '').trim()).filter(Boolean))).sort());
       }
       setSelected(new Set());   // clear selection whenever the list changes
-    } catch { toast.error('Failed to load contacts'); }
-    finally { setLoading(false); }
-  }, [getAuthHeaders, statusFilter, stateFilter, cityFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
+    } catch {
+      if (reqSeq === contactsReqSeqRef.current) toast.error('Failed to load contacts');
+    } finally {
+      if (reqSeq === contactsReqSeqRef.current) setLoading(false);
+    }
+  }, [getAuthHeaders, filterKey, currentPage, pageSize, sortDesc, statusFilter, stateFilter, cityFilter, debouncedSearch, isAdmin, assigneeFilter, activeBatch]);
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -2023,6 +2043,7 @@ export default function AdminTelecalling() {
   };
 
   const patchRow = async (id, patch) => {
+    const prevRow = contacts.find(c => c.id === id);
     // Optimistic update (preserve sibling extra_fields keys)
     setContacts(cs => cs.map(c => c.id === id ? {
       ...c,
@@ -2031,7 +2052,24 @@ export default function AdminTelecalling() {
     } : c));
     try {
       const r = await fetchClient.patch(`${API}/telecalling/contacts/${id}`, patch, { headers: getAuthHeaders() });
-      setContacts(cs => cs.map(c => c.id === id ? r.data : c));
+      const nextRow = r.data;
+      setContacts(cs => cs.map(c => c.id === id ? nextRow : c));
+      if (prevRow && serverKpis) {
+        const wasMade = prevRow.call_picked === 'yes' || prevRow.call_picked === 'no';
+        const isMade = nextRow.call_picked === 'yes' || nextRow.call_picked === 'no';
+        const wasPicked = prevRow.call_picked === 'yes';
+        const isPicked = nextRow.call_picked === 'yes';
+        const wasInt = prevRow.lead_interested === 'yes';
+        const isInt = nextRow.lead_interested === 'yes';
+        const wasMeet = Boolean(prevRow.meeting_at);
+        const isMeet = Boolean(nextRow.meeting_at);
+        setServerKpis(k => k ? ({
+          made: Math.max(0, k.made + (isMade - wasMade)),
+          picked: Math.max(0, k.picked + (isPicked - wasPicked)),
+          interested: Math.max(0, k.interested + (isInt - wasInt)),
+          meetings: Math.max(0, k.meetings + (isMeet - wasMeet)),
+        }) : k);
+      }
       if (patch.call_picked !== undefined || patch.lead_interested !== undefined) {
         loadCallers();
       }
@@ -2043,14 +2081,25 @@ export default function AdminTelecalling() {
 
   const deleteRow = async (id) => {
     if (!confirm('Delete this contact?')) return;
+    const prevRow = contacts.find(c => c.id === id);
     try {
       await fetchClient.delete(`${API}/telecalling/contacts/${id}`, { headers: getAuthHeaders() });
       setContacts(cs => cs.filter(c => c.id !== id));
+      setTotalCount(n => Math.max(0, n - 1));
+      if (prevRow && serverKpis) {
+        setServerKpis(k => k ? ({
+          made: Math.max(0, k.made - ((prevRow.call_picked === 'yes' || prevRow.call_picked === 'no') ? 1 : 0)),
+          picked: Math.max(0, k.picked - (prevRow.call_picked === 'yes' ? 1 : 0)),
+          interested: Math.max(0, k.interested - (prevRow.lead_interested === 'yes' ? 1 : 0)),
+          meetings: Math.max(0, k.meetings - (prevRow.meeting_at ? 1 : 0)),
+        }) : k);
+      }
       loadCallers();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Delete failed'); }
   };
 
   const kpis = useMemo(() => {
+    if (serverKpis) return serverKpis;
     let made = 0, picked = 0, interested = 0, meetings = 0;
     contacts.forEach(c => {
       if (c.call_picked === 'yes' || c.call_picked === 'no') made += 1;
@@ -2059,7 +2108,7 @@ export default function AdminTelecalling() {
       if (c.meeting_at) meetings += 1;
     });
     return { made, picked, interested, meetings };
-  }, [contacts]);
+  }, [serverKpis, contacts]);
 
   // Union of extra_fields keys across the visible contacts → sheet-specific
   // columns rendered after the standard ones.
@@ -2084,13 +2133,15 @@ export default function AdminTelecalling() {
     });
   }, [contacts, sortDesc]);
 
-  const totalPages = Math.max(1, Math.ceil(sortedContacts.length / (pageSize === 'all' ? (sortedContacts.length || 1) : pageSize)));
+  const effectiveTotal = serverKpis ? totalCount : sortedContacts.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / (pageSize === 'all' ? (effectiveTotal || 1) : pageSize)));
 
+  // Backend already slices the exact page when totalCount/serverKpis is present.
   const paginatedContacts = useMemo(() => {
-    if (pageSize === 'all') return sortedContacts;
+    if (pageSize === 'all' || serverKpis) return sortedContacts;
     const start = (currentPage - 1) * pageSize;
     return sortedContacts.slice(start, start + pageSize);
-  }, [sortedContacts, currentPage, pageSize]);
+  }, [sortedContacts, currentPage, pageSize, serverKpis]);
 
   const allSelected = contacts.length > 0 && contacts.every(c => selected.has(c.id));
   const toggleAll = () => (allSelected ? clearSelection() : selectAllVisible());
@@ -2285,11 +2336,11 @@ export default function AdminTelecalling() {
                     <option value={50}>50</option>
                     <option value={100}>100</option>
                     <option value={250}>250</option>
-                    <option value="all">All ({sortedContacts.length})</option>
+                    <option value="all">All ({effectiveTotal})</option>
                   </select>
                 </div>
                 <span className="font-semibold text-slate-700">
-                  {sortedContacts.length} total
+                  {effectiveTotal} total
                 </span>
               </div>
             </div>
@@ -2299,8 +2350,8 @@ export default function AdminTelecalling() {
               <div className="flex items-center justify-between flex-wrap gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 text-xs shadow-sm" data-testid="tc-pagination-bar-top">
                 <div className="text-slate-600">
                   Showing <span className="font-bold text-slate-800">{(currentPage - 1) * pageSize + 1}</span> to{' '}
-                  <span className="font-bold text-slate-800">{Math.min(currentPage * pageSize, sortedContacts.length)}</span> of{' '}
-                  <span className="font-bold text-slate-800">{sortedContacts.length}</span> contacts
+                  <span className="font-bold text-slate-800">{Math.min(currentPage * pageSize, effectiveTotal)}</span> of{' '}
+                  <span className="font-bold text-slate-800">{effectiveTotal}</span> contacts
                 </div>
                 <div className="flex items-center gap-1 ml-auto">
                   <button
@@ -2414,8 +2465,8 @@ export default function AdminTelecalling() {
               <div className="flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 text-xs shadow-sm" data-testid="tc-pagination-bar">
                 <div className="text-slate-600 sm:justify-self-start">
                   Showing <span className="font-bold text-slate-800">{(currentPage - 1) * pageSize + 1}</span> to{' '}
-                  <span className="font-bold text-slate-800">{Math.min(currentPage * pageSize, sortedContacts.length)}</span> of{' '}
-                  <span className="font-bold text-slate-800">{sortedContacts.length}</span> contacts
+                  <span className="font-bold text-slate-800">{Math.min(currentPage * pageSize, effectiveTotal)}</span> of{' '}
+                  <span className="font-bold text-slate-800">{effectiveTotal}</span> contacts
                 </div>
                 <div className="flex items-center gap-1 sm:justify-self-center">
                   <button
