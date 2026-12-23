@@ -250,7 +250,8 @@ def _scope_bounds_iso(scope: str, ref_iso: Optional[str] = None) -> tuple[str, s
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid ref date; use YYYY-MM-DD")
     else:
-        ref = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        ist_today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        ref = datetime(ist_today.year, ist_today.month, ist_today.day, tzinfo=timezone.utc)
 
     scope = (scope or "today").lower()
     if scope == "today":
@@ -1009,7 +1010,9 @@ async def get_my_performance(
     if not uid:
         raise HTTPException(status_code=400, detail="Missing user id in token")
 
-    tu = await db.team_users.find_one({"id": uid}, {"_id": 0, "role_id": 1, "permissions": 1})
+    tu = await db.team_users.find_one({"id": uid}, {"_id": 0})
+    if tu and not tu.get("id"):
+        tu["id"] = uid
     role_id = (tu or {}).get("role_id") or ""
     role_doc = await db.roles.find_one({"id": role_id}, {"_id": 0}) if role_id else None
     role_kpi_ids = await _resolve_user_kpis(tu or {"id": uid}, role_doc)
@@ -1020,9 +1023,14 @@ async def get_my_performance(
             "projects_leading", "projects_member_of",
         ]
 
+    # Show Tasks & Responsibilities first (and Support Center below) on Dashboard My KPIs
+    task_first = [k for k in role_kpi_ids if (KPI_BY_ID.get(k) or {}).get("category") == "Tasks & Responsibilities"]
+    other_kpis = [k for k in role_kpi_ids if (KPI_BY_ID.get(k) or {}).get("category") != "Tasks & Responsibilities"]
+    ordered_kpi_ids = task_first + other_kpis
+
     start_iso, end_iso = _scope_bounds_iso(scope, ref)
-    metrics = await _compute_selected_metrics(uid, role_kpi_ids, start_iso, end_iso)
-    kpis_out = _shape_kpis_out(role_kpi_ids, metrics)
+    metrics = await _compute_selected_metrics(uid, ordered_kpi_ids, start_iso, end_iso)
+    kpis_out = _shape_kpis_out(ordered_kpi_ids, metrics)
     return {
         "user_id": uid,
         "scope": scope,

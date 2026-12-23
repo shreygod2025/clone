@@ -540,13 +540,12 @@ const MyKpisWidget = () => {
         </div>
       ) : (
         <div
-          className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory -mx-1 px-1 scrollbar-thin scrollbar-thumb-slate-200"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3"
           data-testid="my-kpis-grid"
-          style={{ scrollbarWidth: 'thin' }}
         >
           {kpis.map(k => (
             <div key={k.id}
-              className="bg-white rounded-xl p-4 shadow-sm border border-slate-100 hover:shadow-md transition-shadow snap-start shrink-0 w-[210px]"
+              className="bg-white rounded-xl p-4 shadow-sm border border-slate-100 hover:shadow-md transition-shadow"
               data-testid={`my-kpi-${k.id}`}
             >
               <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wide mb-1 truncate">{k.category}</p>
