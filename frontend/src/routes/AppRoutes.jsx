@@ -480,6 +480,8 @@ export const AppRoutes = () => {
           <Route path="/techfest-iitbombay/problem-statement" element={<ProblemStatementPage />} />
           <Route path="/techfest/participant-certifications" element={<ParticipantCertificationPage />} />
           <Route path="/techfest/participant-certifications/" element={<ParticipantCertificationPage />} />
+          <Route path="/techfest/admin/certifications" element={<><NoIndexMeta /><ParticipantCertificationPage adminOpenMode /></>} />
+          <Route path="/techfest/admin/certifications/" element={<><NoIndexMeta /><ParticipantCertificationPage adminOpenMode /></>} />
           <Route path="/participant-certifications" element={<Navigate to="/techfest/participant-certifications" replace />} />
           <Route path="/participant-certifications/" element={<Navigate to="/techfest/participant-certifications" replace />} />
           <Route path="/techfest-iitbombay/roboracer-competition" element={<Navigate to="/techfest-iitbombay/robo-race-competition" replace />} />

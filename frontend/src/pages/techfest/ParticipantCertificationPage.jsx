@@ -80,7 +80,7 @@ async function extractErrorMessage(err) {
   return data?.detail || err?.message || 'Failed to generate certificate. Please try again.';
 }
 
-export default function ParticipantCertificationPage() {
+export default function ParticipantCertificationPage({ adminOpenMode = false }) {
   const [certType, setCertType] = useState('student');
   const [lookupMode, setLookupMode] = useState('name');
   const [competition, setCompetition] = useState('');
@@ -98,6 +98,17 @@ export default function ParticipantCertificationPage() {
   const [pdfObjectUrl, setPdfObjectUrl] = useState('');
   const [isEditing, setIsEditing] = useState(true);
   const [hasDownloaded, setHasDownloaded] = useState(false);
+
+  const effectiveLookupMode = adminOpenMode ? 'name' : lookupMode;
+
+  useEffect(() => {
+    setLookupMode('name');
+    setErrorMsg('');
+    setNeedsFullNameInfo(null);
+    setCompletedRecord(null);
+    setIsEditing(true);
+    setHasDownloaded(false);
+  }, [adminOpenMode]);
 
   const studentNameRef = useRef(null);
   const schoolNameRef = useRef(null);
@@ -203,9 +214,9 @@ export default function ParticipantCertificationPage() {
       } else {
         await fetchClient.post(`${API}/techfest/certifications/log-failure`, {
           certificate_type: certType,
-          participant_name: lookupMode === 'email' ? '' : participantName.trim(),
-          school_name: certType === 'student' || lookupMode !== 'email' ? schoolName.trim() : '',
-          email: lookupMode === 'email' ? emailInput.trim() : '',
+          participant_name: effectiveLookupMode === 'email' ? '' : participantName.trim(),
+          school_name: certType === 'student' || effectiveLookupMode !== 'email' ? schoolName.trim() : '',
+          email: effectiveLookupMode === 'email' ? emailInput.trim() : '',
           competition: certType === 'student' ? competition : '',
           failure_reason: reason,
         });
@@ -224,7 +235,7 @@ export default function ParticipantCertificationPage() {
       return { message: 'Please select your assigned competition.', focusRef: null };
     }
 
-    if (lookupMode === 'email') {
+    if (effectiveLookupMode === 'email') {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
         return { message: 'Please enter a valid registered email address.', focusRef: emailRef };
       }
@@ -298,7 +309,7 @@ export default function ParticipantCertificationPage() {
     let createdRecordId = isRevising ? completedRecord.id : null;
     try {
       const payload =
-        lookupMode === 'email'
+        effectiveLookupMode === 'email'
           ? {
               certificate_type: certType,
               email: emailInput.trim(),
@@ -315,9 +326,10 @@ export default function ParticipantCertificationPage() {
               competition: certType === 'student' ? competition : '',
             };
 
+      const routePrefix = adminOpenMode ? 'open-certifications' : 'certifications';
       const endpoint = isRevising
-        ? `${API}/techfest/certifications/${completedRecord.id}/revise`
-        : `${API}/techfest/certifications/initiate`;
+        ? `${API}/techfest/${routePrefix}/${completedRecord.id}/revise`
+        : `${API}/techfest/${routePrefix}/initiate`;
       const initRes = await fetchClient.post(endpoint, payload);
       const record = initRes?.data;
       if (record?.requires_full_name) {
@@ -335,7 +347,7 @@ export default function ParticipantCertificationPage() {
       createdRecordId = record.id;
 
       const pdfRes = await fetchClient.post(
-        `${API}/techfest/certifications/${record.id}/generate`,
+        `${API}/techfest/${routePrefix}/${record.id}/generate`,
         {},
         { responseType: 'blob' }
       );
@@ -403,7 +415,13 @@ export default function ParticipantCertificationPage() {
           </div>
           <div className="hidden md:flex items-center gap-2 text-xs text-slate-300 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full shrink-0">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>{enforceRoster ? 'Verified Participant Portal' : 'Official Certificate Portal'}</span>
+            <span>
+              {adminOpenMode
+                ? 'Open Certificate Generator'
+                : enforceRoster
+                  ? 'Verified Participant Portal'
+                  : 'Official Certificate Portal'}
+            </span>
           </div>
         </div>
       </header>
@@ -477,41 +495,43 @@ export default function ParticipantCertificationPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Verification Mode Toggle: By Name or By Email */}
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLookupMode('name');
-                    setNeedsFullNameInfo(null);
-                    if (errorMsg) setErrorMsg('');
-                  }}
-                  className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
-                    lookupMode === 'name'
-                      ? 'bg-white/15 text-white shadow'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <User className="w-4 h-4" />
-                  <span>Enter Name</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLookupMode('email');
-                    setNeedsFullNameInfo(null);
-                    if (errorMsg) setErrorMsg('');
-                  }}
-                  className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
-                    lookupMode === 'email'
-                      ? 'bg-white/15 text-white shadow'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Mail className="w-4 h-4" />
-                  <span>Enter Email</span>
-                </button>
-              </div>
+              {/* Verification Mode Toggle: By Name or By Email (hidden on /techfest/admin/certifications) */}
+              {!adminOpenMode && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLookupMode('name');
+                      setNeedsFullNameInfo(null);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
+                      effectiveLookupMode === 'name'
+                        ? 'bg-white/15 text-white shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <User className="w-4 h-4" />
+                    <span>Enter Name</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLookupMode('email');
+                      setNeedsFullNameInfo(null);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
+                      effectiveLookupMode === 'email'
+                        ? 'bg-white/15 text-white shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Mail className="w-4 h-4" />
+                    <span>Enter Email</span>
+                  </button>
+                </div>
+              )}
 
               {certType === 'student' && (
                 <div>
@@ -544,7 +564,7 @@ export default function ParticipantCertificationPage() {
                 </div>
               )}
 
-              {lookupMode === 'email' ? (
+              {effectiveLookupMode === 'email' ? (
                 <>
                   <div>
                     <label

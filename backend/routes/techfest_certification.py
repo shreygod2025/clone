@@ -770,18 +770,23 @@ async def get_certification_meta():
     }
 
 
-async def _resolve_certification_request(payload: CertInitiateIn, request: Request) -> dict[str, Any]:
+async def _resolve_certification_request(
+    payload: CertInitiateIn,
+    request: Request,
+    *,
+    skip_roster: bool = False,
+) -> dict[str, Any]:
     ip_addr = _client_ip(request)
     ua = (request.headers.get("user-agent") or "")[:300]
 
-    raw_email = _clean_text(payload.email)
-    if not raw_email and payload.lookup_by == "auto":
+    raw_email = "" if skip_roster else _clean_text(payload.email)
+    if not skip_roster and not raw_email and payload.lookup_by == "auto":
         if "@" in (payload.participant_name or ""):
             raw_email = _clean_text(payload.participant_name)
         elif "@" in (payload.school_name or ""):
             raw_email = _clean_text(payload.school_name)
 
-    use_email_lookup = payload.lookup_by == "email" or bool(raw_email)
+    use_email_lookup = (not skip_roster) and (payload.lookup_by == "email" or bool(raw_email))
 
     settings = await _get_cert_settings()
     matched_roster = None
@@ -916,7 +921,7 @@ async def _resolve_certification_request(payload: CertInitiateIn, request: Reque
             )
             raise HTTPException(status_code=400, detail=reason) from val_err
 
-        if settings["enforce_roster"]:
+        if settings["enforce_roster"] and not skip_roster:
             matched_roster = await _check_roster_entry(cert_type, clean_name, clean_school, comp_key)
             if not matched_roster:
                 reason = _roster_mismatch_reason(cert_type, via_email=False)
@@ -958,9 +963,8 @@ async def _resolve_certification_request(payload: CertInitiateIn, request: Reque
     }
 
 
-@router.post("/techfest/certifications/initiate")
-async def initiate_participant_certification(payload: CertInitiateIn, request: Request):
-    resolved = await _resolve_certification_request(payload, request)
+async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, open_mode: bool) -> dict[str, Any]:
+    resolved = await _resolve_certification_request(payload, request, skip_roster=open_mode)
     if "early_response" in resolved:
         return resolved["early_response"]
 
@@ -987,8 +991,9 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
         "display_name": display_name,
         "normalized_name": _normalize_key(display_name),
         "normalized_school": _normalize_key(clean_school),
-        "roster_verified": bool(resolved["matched_roster"]),
-        "enforce_roster_active": resolved["settings"]["enforce_roster"],
+        "open_mode": open_mode,
+        "roster_verified": False if open_mode else bool(resolved["matched_roster"]),
+        "enforce_roster_active": False if open_mode else resolved["settings"]["enforce_roster"],
         "certificate_generated": False,
         "downloaded": False,
         "failed": False,
@@ -1017,10 +1022,15 @@ async def initiate_participant_certification(payload: CertInitiateIn, request: R
     }
 
 
-@router.post("/techfest/certifications/{record_id}/revise")
-async def revise_participant_certification(record_id: str, payload: CertInitiateIn, request: Request):
+async def _revise_cert_record(
+    record_id: str,
+    payload: CertInitiateIn,
+    request: Request,
+    *,
+    open_mode: bool,
+) -> dict[str, Any]:
     doc = await db[COLLECTION_NAME].find_one({"id": record_id}, {"_id": 0})
-    if not doc:
+    if not doc or bool(doc.get("open_mode")) != open_mode:
         raise HTTPException(status_code=404, detail="Certification request record not found.")
 
     if doc.get("downloaded"):
@@ -1028,7 +1038,7 @@ async def revise_participant_certification(record_id: str, payload: CertInitiate
     if int(doc.get("edit_count") or 0) >= 1:
         raise HTTPException(status_code=400, detail="Only one edit is allowed per certificate.")
 
-    resolved = await _resolve_certification_request(payload, request)
+    resolved = await _resolve_certification_request(payload, request, skip_roster=open_mode)
     if "early_response" in resolved:
         return resolved["early_response"]
 
@@ -1054,8 +1064,9 @@ async def revise_participant_certification(record_id: str, payload: CertInitiate
                 "display_name": display_name,
                 "normalized_name": _normalize_key(display_name),
                 "normalized_school": _normalize_key(clean_school),
-                "roster_verified": bool(resolved["matched_roster"]),
-                "enforce_roster_active": resolved["settings"]["enforce_roster"],
+                "open_mode": open_mode,
+                "roster_verified": False if open_mode else bool(resolved["matched_roster"]),
+                "enforce_roster_active": False if open_mode else resolved["settings"]["enforce_roster"],
                 "certificate_generated": False,
                 "failed": False,
                 "failure_reason": None,
@@ -1085,10 +1096,9 @@ async def revise_participant_certification(record_id: str, payload: CertInitiate
     }
 
 
-@router.post("/techfest/certifications/{record_id}/generate")
-async def generate_participant_certification(record_id: str):
+async def _generate_cert_pdf_response(record_id: str, *, open_mode: bool) -> Response:
     doc = await db[COLLECTION_NAME].find_one({"id": record_id}, {"_id": 0})
-    if not doc:
+    if not doc or bool(doc.get("open_mode")) != open_mode:
         raise HTTPException(status_code=404, detail="Certification request record not found.")
 
     cert_type = doc.get("certificate_type") or "student"
@@ -1097,27 +1107,28 @@ async def generate_participant_certification(record_id: str):
     competition_key = doc.get("competition") or ""
     display_name = doc.get("display_name") or school_name or participant_name
 
-    settings = await _get_cert_settings()
-    if settings["enforce_roster"]:
-        if doc.get("lookup_by") == "email" and doc.get("email"):
-            matched = await _check_roster_by_email(cert_type, doc["email"], competition_key, school_name=school_name)
-        else:
-            matched = await _check_roster_entry(cert_type, participant_name, school_name, competition_key)
-        if not matched:
-            reason = _roster_mismatch_reason(cert_type)
-            await db[COLLECTION_NAME].update_one(
-                {"id": record_id},
-                {
-                    "$set": {
-                        "certificate_generated": False,
-                        "failed": True,
-                        "status": "failed",
-                        "failure_reason": reason,
-                        "updated_at": _now_iso(),
-                    }
-                },
-            )
-            raise HTTPException(status_code=403, detail=reason)
+    if not open_mode:
+        settings = await _get_cert_settings()
+        if settings["enforce_roster"]:
+            if doc.get("lookup_by") == "email" and doc.get("email"):
+                matched = await _check_roster_by_email(cert_type, doc["email"], competition_key, school_name=school_name)
+            else:
+                matched = await _check_roster_entry(cert_type, participant_name, school_name, competition_key)
+            if not matched:
+                reason = _roster_mismatch_reason(cert_type)
+                await db[COLLECTION_NAME].update_one(
+                    {"id": record_id},
+                    {
+                        "$set": {
+                            "certificate_generated": False,
+                            "failed": True,
+                            "status": "failed",
+                            "failure_reason": reason,
+                            "updated_at": _now_iso(),
+                        }
+                    },
+                )
+                raise HTTPException(status_code=403, detail=reason)
 
     try:
         pdf_bytes, template_key = await asyncio.to_thread(
@@ -1169,6 +1180,36 @@ async def generate_participant_certification(record_id: str):
             "X-Certificate-Id": doc.get("certificate_id", ""),
         },
     )
+
+
+@router.post("/techfest/certifications/initiate")
+async def initiate_participant_certification(payload: CertInitiateIn, request: Request):
+    return await _initiate_cert_record(payload, request, open_mode=False)
+
+
+@router.post("/techfest/certifications/{record_id}/revise")
+async def revise_participant_certification(record_id: str, payload: CertInitiateIn, request: Request):
+    return await _revise_cert_record(record_id, payload, request, open_mode=False)
+
+
+@router.post("/techfest/certifications/{record_id}/generate")
+async def generate_participant_certification(record_id: str):
+    return await _generate_cert_pdf_response(record_id, open_mode=False)
+
+
+@router.post("/techfest/open-certifications/initiate")
+async def initiate_open_certification(payload: CertInitiateIn, request: Request):
+    return await _initiate_cert_record(payload, request, open_mode=True)
+
+
+@router.post("/techfest/open-certifications/{record_id}/revise")
+async def revise_open_certification(record_id: str, payload: CertInitiateIn, request: Request):
+    return await _revise_cert_record(record_id, payload, request, open_mode=True)
+
+
+@router.post("/techfest/open-certifications/{record_id}/generate")
+async def generate_open_certification(record_id: str):
+    return await _generate_cert_pdf_response(record_id, open_mode=True)
 
 
 @router.post("/techfest/certifications/{record_id}/status")
