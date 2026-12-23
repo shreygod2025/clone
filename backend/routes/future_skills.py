@@ -4742,6 +4742,77 @@ async def admin_bulk_revenue_create(
     return {"message": "Revenue entry added", "entry": doc}
 
 
+class BulkRevenueBatchBody(BaseModel):
+    entries: list[BulkRevenueBody] = Field(..., min_length=1, max_length=200)
+
+
+@router.post("/admin/future-skills/bulk-revenue/batch")
+async def admin_bulk_revenue_batch_create(
+    body: BulkRevenueBatchBody, user: dict = Depends(get_current_user)
+):
+    """Save multiple manual revenue entries from the bulk normal form in one request."""
+    _fs_econ_check_permission(user)
+    scope_cid = _fs_scope_center_id(user)
+    centers_list = await db.centers.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(300)
+    center_map = {c["id"]: c for c in centers_list}
+
+    now = _now_iso()
+    cur_year = datetime.now(timezone.utc).year
+    docs: list[dict] = []
+    total_added = 0.0
+
+    for idx, item in enumerate(body.entries, start=1):
+        if scope_cid and scope_cid != item.center_id:
+            raise HTTPException(status_code=403, detail=f"Row {idx}: Cannot log revenue for another centre")
+        centre = center_map.get(item.center_id)
+        if not centre:
+            raise HTTPException(status_code=404, detail=f"Row {idx}: Centre not found")
+        norm_month = _parse_fs_month(item.month, cur_year)
+        if not norm_month:
+            raise HTTPException(status_code=400, detail=f"Row {idx}: Valid month is required")
+        d_rev, r_rev, t_rev = _resolve_bulk_revenue_amounts(item.demo_revenue, item.regular_revenue, item.total_revenue)
+        if t_rev <= 0:
+            raise HTTPException(status_code=400, detail=f"Row {idx}: Revenue amount must be greater than 0")
+        batch_str = (item.batch or "").strip()
+        cat_key, cat_label = _normalize_rev_category(item.category)
+        docs.append({
+            "id": str(uuid.uuid4()),
+            "program_key": PROGRAM_KEY,
+            "center_id": centre["id"],
+            "center_name": centre.get("name", ""),
+            "category": cat_key,
+            "category_label": cat_label,
+            "month": norm_month,
+            "month_label": _format_month_label(norm_month),
+            "batch": batch_str,
+            "batch_norm": batch_str.lower(),
+            "demo_count": int(item.demo_count or 0),
+            "demo_revenue": d_rev,
+            "regular_count": int(item.regular_count or 0),
+            "classes_count": int(item.classes_count or 0),
+            "regular_revenue": r_rev,
+            "total_revenue": t_rev,
+            "notes": (item.notes or "").strip(),
+            "source": "bulk_form",
+            "created_by": user.get("email"),
+            "created_by_name": user.get("name"),
+            "created_at": now,
+            "updated_at": now,
+        })
+        total_added += t_rev
+
+    if docs:
+        await db.future_skills_bulk_revenue.insert_many(docs)
+        for d in docs:
+            d.pop("_id", None)
+    return {
+        "message": f"Added {len(docs)} revenue entries",
+        "inserted": len(docs),
+        "total_revenue_added": round(total_added, 2),
+        "entries": docs,
+    }
+
+
 _BULK_REV_HEADER_ALIASES = {
     "center": "center", "centre": "center", "centername": "center", "centrename": "center",
     "centerid": "center", "centreid": "center",

@@ -4619,8 +4619,13 @@ const CentreEconomicsModal = ({ type, entry, centers, defaultCenterId, onClose, 
 const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSaved, getAuthHeaders }) => {
   const isEdit = type === 'edit';
   const currentYear = new Date().getFullYear();
-  const [mode, setMode] = useState('manual'); // 'manual' (Add Individual Revenue) | 'upload' (Add Bulk Revenue)
+  const defaultMonth = new Date().toISOString().slice(0, 7);
+  const [mode, setMode] = useState('manual'); // 'manual' (Add Individual Revenue) | 'bulk' (Add Bulk Revenue)
+  const [bulkInputType, setBulkInputType] = useState('form'); // 'form' (Normal Form) | 'upload' (Excel/CSV)
   const [revCategory, setRevCategory] = useState(entry?.category || 'b2c_batches');
+  const [showBatchBreakdown, setShowBatchBreakdown] = useState(
+    Boolean(isEdit && ((entry?.demo_count || 0) > 0 || (entry?.demo_revenue || 0) > 0 || (entry?.regular_count || 0) > 0 || (entry?.classes_count || 0) > 0))
+  );
   const [file, setFile] = useState(null);
   const [defaultCenter, setDefaultCenter] = useState(defaultCenterId || '');
   const [defaultYear, setDefaultYear] = useState(String(currentYear));
@@ -4628,10 +4633,19 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
   const [importErrors, setImportErrors] = useState([]);
   const [saving, setSaving] = useState(false);
 
+  const emptyBulkRow = () => ({
+    center_id: defaultCenterId || '',
+    month: defaultMonth,
+    batch: '',
+    total_revenue: '',
+    notes: '',
+  });
+  const [bulkRows, setBulkRows] = useState([emptyBulkRow(), emptyBulkRow()]);
+
   const [form, setForm] = useState({
     center_id: entry?.center_id || defaultCenterId || '',
     category: entry?.category || 'b2c_batches',
-    month: entry?.month || new Date().toISOString().slice(0, 7),
+    month: entry?.month || defaultMonth,
     batch: entry?.batch || '',
     demo_count: entry?.demo_count != null ? String(entry.demo_count) : '0',
     demo_revenue: entry?.demo_revenue != null ? String(entry.demo_revenue) : '0',
@@ -4646,6 +4660,48 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
   const autoSumTotal = (dRev, rRev) => {
     const sum = (Number(dRev) || 0) + (Number(rRev) || 0);
     return sum > 0 ? String(Math.round(sum * 100) / 100) : '';
+  };
+
+  const updateBulkRow = (idx, patch) => {
+    setBulkRows(prev => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  };
+  const addBulkRow = () => setBulkRows(prev => [...prev, emptyBulkRow()]);
+  const removeBulkRow = (idx) => setBulkRows(prev => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+
+  const submitBulkForm = async () => {
+    const filled = bulkRows.filter(r => r.center_id || Number(r.total_revenue) > 0 || (r.batch || '').trim() || (r.notes || '').trim());
+    if (filled.length === 0) {
+      toast.error('Fill at least one revenue entry');
+      return;
+    }
+    for (let i = 0; i < filled.length; i += 1) {
+      const r = filled[i];
+      if (!r.center_id) { toast.error(`Row ${i + 1}: Pick a centre`); return; }
+      if (!r.month) { toast.error(`Row ${i + 1}: Select a month`); return; }
+      if (!(Number(r.total_revenue) > 0)) { toast.error(`Row ${i + 1}: Enter revenue amount > 0`); return; }
+    }
+    setSaving(true);
+    try {
+      const payloadEntries = filled.map(r => ({
+        center_id: r.center_id,
+        category: revCategory || 'b2c_batches',
+        month: r.month,
+        batch: r.batch || '',
+        demo_count: 0,
+        demo_revenue: 0,
+        regular_count: 0,
+        classes_count: 0,
+        regular_revenue: Number(r.total_revenue) || 0,
+        total_revenue: Number(r.total_revenue) || 0,
+        notes: r.notes || '',
+      }));
+      const res = await fetchClient.post(`${API}/admin/future-skills/bulk-revenue/batch`, { entries: payloadEntries }, { headers: getAuthHeaders() });
+      const d = res.data || {};
+      toast.success(`Added ${d.inserted || payloadEntries.length} revenue entries (${fmtMoney(d.total_revenue_added || 0)})`);
+      onSaved();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Failed to save bulk revenue entries');
+    } finally { setSaving(false); }
   };
 
   const downloadSample = async () => {
@@ -4760,81 +4816,188 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
             data-testid="bulk-rev-tab-manual">
             Add Individual Revenue
           </button>
-          <button type="button" onClick={() => setMode('upload')}
-            className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${mode === 'upload' ? 'bg-white text-[#0F1E33] shadow-sm' : 'text-slate-600'}`}
-            data-testid="bulk-rev-tab-upload">
+          <button type="button" onClick={() => setMode('bulk')}
+            className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${mode === 'bulk' ? 'bg-white text-[#0F1E33] shadow-sm' : 'text-slate-600'}`}
+            data-testid="bulk-rev-tab-bulk">
             Add Bulk Revenue
           </button>
         </div>
       )}
 
-      {mode === 'upload' && !isEdit ? (
+      {mode === 'bulk' && !isEdit ? (
         <div className="space-y-3">
-          <p className="text-xs text-slate-600">
-            Upload your monthly centre/batch revenue Excel (<strong>.xlsx</strong>, <strong>.xls</strong>, or <strong>.csv</strong>). Supports both single consolidated sheets (with <code className="bg-slate-100 px-1 rounded">CENTER</code> and optional <code className="bg-slate-100 px-1 rounded">CATEGORY</code> columns) and multi-tab workbooks named by centre.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <EconField label="Default Centre (if not in sheet)">
-              <select value={defaultCenter} onChange={e => setDefaultCenter(e.target.value)}
-                disabled={centers.length === 0 && !!defaultCenterId}
-                className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-default-center">
-                <option value="">Auto-detect from Excel / tab name</option>
-                {centers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </EconField>
-            <EconField label="Default Year (for month names e.g. JULY)">
-              <input type="number" min="2020" max="2035" value={defaultYear} onChange={e => setDefaultYear(e.target.value)}
-                className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-default-year" />
-            </EconField>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">
+              {bulkInputType === 'form' ? 'Add multiple revenue entries using the form below:' : 'Import multiple revenue rows from Excel / CSV:'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBulkInputType(prev => (prev === 'form' ? 'upload' : 'form'))}
+              className="text-[11px] font-bold text-indigo-600 hover:underline shrink-0"
+              data-testid="bulk-rev-switch-input"
+            >
+              {bulkInputType === 'form' ? 'Or upload Excel / CSV' : 'Back to Normal Form'}
+            </button>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-700 font-semibold cursor-pointer">
-            <input type="checkbox" checked={upsertExisting} onChange={e => setUpsertExisting(e.target.checked)}
-              className="rounded border-slate-300" data-testid="bulk-rev-upsert" />
-            Update existing entries matching same Centre + Category + Month + Batch
-          </label>
+          {bulkInputType === 'form' ? (
+            <div className="space-y-3">
+              <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
+                {bulkRows.map((row, idx) => (
+                  <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2" data-testid={`bulk-form-row-${idx}`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Entry #{idx + 1}</span>
+                      {bulkRows.length > 1 && (
+                        <button type="button" onClick={() => removeBulkRow(idx)} className="text-[11px] text-rose-600 hover:underline font-semibold">
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">Centre *</label>
+                        <select
+                          value={row.center_id}
+                          onChange={e => updateBulkRow(idx, { center_id: e.target.value })}
+                          disabled={centers.length === 0 && !!defaultCenterId}
+                          className="w-full text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                        >
+                          <option value="">Select centre…</option>
+                          {centers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">Month *</label>
+                        <input
+                          type="month"
+                          value={row.month}
+                          onChange={e => updateBulkRow(idx, { month: e.target.value })}
+                          className="w-full text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">Revenue Amount (₹) *</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="e.g. 15000"
+                          value={row.total_revenue}
+                          onChange={e => updateBulkRow(idx, { total_revenue: e.target.value })}
+                          className="w-full text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white font-bold text-emerald-700"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Title / Batch (optional)"
+                        value={row.batch}
+                        onChange={e => updateBulkRow(idx, { batch: e.target.value })}
+                        className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Notes (optional)"
+                        value={row.notes}
+                        onChange={e => updateBulkRow(idx, { notes: e.target.value })}
+                        className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
 
-          <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600">
-            <div className="font-bold mb-1 text-[#0F1E33]">Supported Excel columns:</div>
-            <div className="font-mono text-[11px] leading-relaxed">
-              CENTER, CATEGORY, MONTH*, BATCH, DEMO, DEMO REV, REGULAR, CLASSES, REGULAR REV, TOTAL REV, NOTES
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={addBulkRow}
+                  className="text-xs px-3 py-1.5 rounded-lg border border-dashed border-emerald-400 text-emerald-700 hover:bg-emerald-50 font-bold inline-flex items-center gap-1"
+                  data-testid="bulk-form-add-row"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Another Row
+                </button>
+                <span className="text-xs font-black text-[#0F1E33]">
+                  Total: {fmtMoney(bulkRows.reduce((s, r) => s + (Number(r.total_revenue) || 0), 0))}
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onClick={onClose} className="text-xs px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700">
+                  Cancel
+                </button>
+                <button type="button" onClick={submitBulkForm} disabled={saving}
+                  className="text-xs px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  data-testid="bulk-form-submit">
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Save All Revenue ({bulkRows.filter(r => Number(r.total_revenue) > 0).length})
+                </button>
+              </div>
             </div>
-            <div className="mt-1 text-[11px] text-slate-500">
-              * Required · CATEGORY defaults to the Revenue Category selected above if omitted · TOTAL REV auto-calculates from DEMO REV + REGULAR REV
-            </div>
-          </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <EconField label="Default Centre (if not in sheet)">
+                  <select value={defaultCenter} onChange={e => setDefaultCenter(e.target.value)}
+                    disabled={centers.length === 0 && !!defaultCenterId}
+                    className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-default-center">
+                    <option value="">Auto-detect from Excel / tab name</option>
+                    {centers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </EconField>
+                <EconField label="Default Year (for month names e.g. JULY)">
+                  <input type="number" min="2020" max="2035" value={defaultYear} onChange={e => setDefaultYear(e.target.value)}
+                    className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-default-year" />
+                </EconField>
+              </div>
 
-          <button type="button" onClick={downloadSample}
-            className="text-xs px-3 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 flex items-center gap-1.5"
-            data-testid="bulk-rev-download-sample">
-            <Download className="w-3.5 h-3.5" /> Download Sample Excel (.xlsx)
-          </button>
+              <label className="flex items-center gap-2 text-xs text-slate-700 font-semibold cursor-pointer">
+                <input type="checkbox" checked={upsertExisting} onChange={e => setUpsertExisting(e.target.checked)}
+                  className="rounded border-slate-300" data-testid="bulk-rev-upsert" />
+                Update existing entries matching same Centre + Category + Month + Batch
+              </label>
 
-          <input type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-            onChange={(e) => { setFile(e.target.files?.[0] || null); setImportErrors([]); }}
-            className="w-full text-xs border border-dashed border-slate-300 rounded-lg p-3.5 cursor-pointer hover:border-emerald-400"
-            data-testid="bulk-rev-file-input" />
+              <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600">
+                <div className="font-bold mb-1 text-[#0F1E33]">Supported Excel columns:</div>
+                <div className="font-mono text-[11px] leading-relaxed">
+                  CENTER, CATEGORY, MONTH*, BATCH, DEMO, DEMO REV, REGULAR, CLASSES, REGULAR REV, TOTAL REV, NOTES
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">
+                  * Required · CATEGORY defaults to the Revenue Category selected above if omitted · TOTAL REV auto-calculates from DEMO REV + REGULAR REV
+                </div>
+              </div>
 
-          {importErrors.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800 max-h-28 overflow-y-auto space-y-1">
-              <div className="font-bold">Skipped rows / warnings:</div>
-              {importErrors.map((err, i) => <div key={i}>• {err}</div>)}
+              <button type="button" onClick={downloadSample}
+                className="text-xs px-3 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 flex items-center gap-1.5"
+                data-testid="bulk-rev-download-sample">
+                <Download className="w-3.5 h-3.5" /> Download Sample Excel (.xlsx)
+              </button>
+
+              <input type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                onChange={(e) => { setFile(e.target.files?.[0] || null); setImportErrors([]); }}
+                className="w-full text-xs border border-dashed border-slate-300 rounded-lg p-3.5 cursor-pointer hover:border-emerald-400"
+                data-testid="bulk-rev-file-input" />
+
+              {importErrors.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800 max-h-28 overflow-y-auto space-y-1">
+                  <div className="font-bold">Skipped rows / warnings:</div>
+                  {importErrors.map((err, i) => <div key={i}>• {err}</div>)}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={onClose} className="text-xs px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700">
+                  Cancel
+                </button>
+                <button type="button" onClick={submitUpload} disabled={saving || !file}
+                  className="text-xs px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  data-testid="bulk-rev-upload-submit">
+                  {saving ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Importing…</> : <><Upload className="w-3.5 h-3.5" /> Import Excel / CSV</>}
+                </button>
+              </div>
             </div>
           )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="text-xs px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700">
-              Cancel
-            </button>
-            <button type="button" onClick={submitUpload} disabled={saving || !file}
-              className="text-xs px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
-              data-testid="bulk-rev-upload-submit">
-              {saving ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Importing…</> : <><Upload className="w-3.5 h-3.5" /> Import Bulk Revenue</>}
-            </button>
-          </div>
         </div>
       ) : (
         <div className="space-y-3">
@@ -4855,59 +5018,73 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
                 className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
                 data-testid="bulk-rev-month" />
             </EconField>
-            <EconField label="Batch">
-              <input type="text" placeholder="e.g. 1:00 - 2:00" value={form.batch} onChange={e => setForm({ ...form, batch: e.target.value })}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-batch" />
-            </EconField>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <EconField label="Demo (Count)">
-              <input type="number" min="0" value={form.demo_count} onChange={e => setForm({ ...form, demo_count: e.target.value })}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-demo-count" />
-            </EconField>
-            <EconField label="Demo Rev (₹)">
-              <input type="number" min="0" value={form.demo_revenue} onChange={e => {
-                const v = e.target.value;
-                setForm(prev => ({ ...prev, demo_revenue: v, total_revenue: totalOverridden ? prev.total_revenue : autoSumTotal(v, prev.regular_revenue) }));
+            <EconField label="Total Revenue (₹) *">
+              <input type="number" min="0" value={form.total_revenue} onChange={e => {
+                setTotalOverridden(true);
+                setForm({ ...form, total_revenue: e.target.value });
               }}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-demo-rev" />
+                placeholder="e.g. 15000"
+                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                data-testid="bulk-rev-total-rev" />
             </EconField>
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <EconField label="Regular (Count)">
-              <input type="number" min="0" value={form.regular_count} onChange={e => setForm({ ...form, regular_count: e.target.value })}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-reg-count" />
-            </EconField>
-            <EconField label="Classes">
-              <input type="number" min="0" value={form.classes_count} onChange={e => setForm({ ...form, classes_count: e.target.value })}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-classes" />
-            </EconField>
-            <EconField label="Regular Rev (₹)">
-              <input type="number" min="0" value={form.regular_revenue} onChange={e => {
-                const v = e.target.value;
-                setForm(prev => ({ ...prev, regular_revenue: v, total_revenue: totalOverridden ? prev.total_revenue : autoSumTotal(prev.demo_revenue, v) }));
-              }}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                data-testid="bulk-rev-reg-rev" />
-            </EconField>
-          </div>
-          <EconField label="Total Rev (₹) *">
-            <input type="number" min="0" value={form.total_revenue} onChange={e => {
-              setTotalOverridden(true);
-              setForm({ ...form, total_revenue: e.target.value });
-            }}
-              placeholder="Auto-summed from Demo Rev + Regular Rev"
-              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
-              data-testid="bulk-rev-total-rev" />
+          <EconField label="Title / Batch (optional)">
+            <input type="text" placeholder="e.g. Weekend Robotics / 1:00 - 2:00" value={form.batch} onChange={e => setForm({ ...form, batch: e.target.value })}
+              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
+              data-testid="bulk-rev-batch" />
           </EconField>
+
+          <button
+            type="button"
+            onClick={() => setShowBatchBreakdown(v => !v)}
+            className="text-[11px] font-bold text-indigo-600 hover:underline"
+          >
+            {showBatchBreakdown ? 'Hide Demo / Regular Batch Breakdown' : '+ Add Demo / Regular Batch Breakdown (optional)'}
+          </button>
+
+          {showBatchBreakdown && (
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="grid grid-cols-2 gap-3">
+                <EconField label="Demo (Count)">
+                  <input type="number" min="0" value={form.demo_count} onChange={e => setForm({ ...form, demo_count: e.target.value })}
+                    className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-demo-count" />
+                </EconField>
+                <EconField label="Demo Rev (₹)">
+                  <input type="number" min="0" value={form.demo_revenue} onChange={e => {
+                    const v = e.target.value;
+                    setForm(prev => ({ ...prev, demo_revenue: v, total_revenue: totalOverridden ? prev.total_revenue : autoSumTotal(v, prev.regular_revenue) }));
+                  }}
+                    className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-demo-rev" />
+                </EconField>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <EconField label="Regular (Count)">
+                  <input type="number" min="0" value={form.regular_count} onChange={e => setForm({ ...form, regular_count: e.target.value })}
+                    className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-reg-count" />
+                </EconField>
+                <EconField label="Classes">
+                  <input type="number" min="0" value={form.classes_count} onChange={e => setForm({ ...form, classes_count: e.target.value })}
+                    className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-classes" />
+                </EconField>
+                <EconField label="Regular Rev (₹)">
+                  <input type="number" min="0" value={form.regular_revenue} onChange={e => {
+                    const v = e.target.value;
+                    setForm(prev => ({ ...prev, regular_revenue: v, total_revenue: totalOverridden ? prev.total_revenue : autoSumTotal(prev.demo_revenue, v) }));
+                  }}
+                    className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    data-testid="bulk-rev-reg-rev" />
+                </EconField>
+              </div>
+            </div>
+          )}
+
           <EconField label="Notes (optional)">
             <input type="text" value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })}
-              placeholder="e.g. Offline batch settlement"
+              placeholder="e.g. Offline settlement / invoice note"
               className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200"
               data-testid="bulk-rev-notes" />
           </EconField>

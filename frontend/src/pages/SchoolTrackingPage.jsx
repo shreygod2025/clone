@@ -50,7 +50,11 @@ const downloadFile = async (url, filename) => {
 const STEP_ICONS = {
   mou_signing: <FileText className="w-5 h-5" />,
   payment_collection: <DollarSign className="w-5 h-5" />,
+  whatsapp_group: <MessageSquare className="w-5 h-5" />,
+  rm_allocation: <User className="w-5 h-5" />,
   kit_delivery: <Package className="w-5 h-5" />,
+  book_delivery: <Truck className="w-5 h-5" />,
+  book_allocation: <BookOpen className="w-5 h-5" />,
   distribution_checking: <Users className="w-5 h-5" />,
   lab_setup: <Building2 className="w-5 h-5" />,
   lab_refilling: <Package className="w-5 h-5" />,

@@ -932,17 +932,56 @@ async def assign_relationship_manager(
     if not rm_id:
         raise HTTPException(status_code=400, detail="Relationship manager ID required")
     
-    await db.school_inquiries.update_one(
-        {"id": school_id},
-        {
-            "$set": {
-                "relationship_manager_id": rm_id,
-                "relationship_manager_name": rm_name,
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }
-        }
+    now_iso = datetime.now(timezone.utc).isoformat()
+    set_fields = {
+        "relationship_manager_id": rm_id,
+        "relationship_manager_name": rm_name,
+        "updated_at": now_iso,
+    }
+
+    school_doc = await db.school_inquiries.find_one(
+        {"id": school_id}, {"_id": 0, "onboarding_workflow": 1, "status": 1}
     )
-    
+    if school_doc and isinstance(school_doc.get("onboarding_workflow"), dict):
+        wf = _merge_missing_onboarding_steps(school_doc["onboarding_workflow"], {
+            **school_doc,
+            "relationship_manager_id": rm_id,
+            "relationship_manager_name": rm_name,
+        })
+        steps = wf.get("steps") or {}
+        if "rm_allocation" in steps:
+            step = dict(steps["rm_allocation"])
+            step_data = dict(step.get("data") or {})
+            step_data["rm_id"] = rm_id
+            step_data["rm_name"] = rm_name
+            step_data["allocation_date"] = now_iso[:10]
+            step["data"] = step_data
+            step["completed"] = True
+            step["completed_date"] = now_iso
+            steps["rm_allocation"] = step
+            wf["steps"] = steps
+            timeline = list(wf.get("timeline") or [])
+            timeline.append({
+                "action": f"RM Allocation - Assigned {rm_name or rm_id}",
+                "date": now_iso,
+                "by": user.get("name", user.get("email", "Admin")),
+                "step": "rm_allocation",
+            })
+            wf["timeline"] = timeline
+            current_step = None
+            for sk in steps.keys():
+                if not steps.get(sk, {}).get("completed", False):
+                    current_step = sk
+                    break
+            wf["current_step"] = current_step
+            if current_step is None and not wf.get("completed_at"):
+                wf["completed_at"] = now_iso
+            if current_step is None and school_doc.get("status") in ("converted", "renewed"):
+                set_fields["status"] = "active"
+            set_fields["onboarding_workflow"] = wf
+
+    await db.school_inquiries.update_one({"id": school_id}, {"$set": set_fields})
+
     return {"message": "Relationship manager assigned successfully"}
 
 @router.get("/schools/{school_id}/history")
@@ -2254,11 +2293,35 @@ DEFAULT_ONBOARDING_STEPS = {
         "completed": False, "completed_date": None,
         "data": {"amount": None, "payment_date": None, "payment_mode": None, "transaction_id": None, "notes": ""}
     },
+    "whatsapp_group": {
+        "title": "WhatsApp Group Creation",
+        "description": "Official school communication WhatsApp group created",
+        "completed": False, "completed_date": None,
+        "data": {"group_name": "", "group_link": "", "created_date": None, "members_added": "", "notes": ""}
+    },
+    "rm_allocation": {
+        "title": "RM Allocation",
+        "description": "Relationship Manager assigned to manage school execution",
+        "completed": False, "completed_date": None,
+        "data": {"rm_id": "", "rm_name": "", "allocation_date": None, "notes": ""}
+    },
     "kit_delivery": {
         "title": "Kit Delivery & Tracking",
         "description": "Kits dispatched and delivered to school",
         "completed": False, "completed_date": None,
         "data": {"dispatch_date": None, "tracking_link": "", "delivery_date": None, "items_list": [], "notes": ""}
+    },
+    "book_delivery": {
+        "title": "Book Delivery",
+        "description": "Books dispatched and delivered to school",
+        "completed": False, "completed_date": None,
+        "data": {"dispatch_date": None, "delivery_date": None, "tracking_link": "", "books_count": None, "notes": ""}
+    },
+    "book_allocation": {
+        "title": "Book Allocation",
+        "description": "Books distributed and allocated to students/teachers",
+        "completed": False, "completed_date": None,
+        "data": {"allocation_date": None, "books_allocated": None, "grades_covered": "", "notes": ""}
     },
     "distribution_checking": {
         "title": "Kit Distribution",
@@ -2447,7 +2510,15 @@ def generate_dynamic_onboarding_steps(onboarding_data: dict, is_renewal: bool = 
 
     # Determine which step keys are active (in order)
     # MOU signing is the FIRST onboarding step (above payment collection)
-    ordered_keys = ["mou_signing", "payment_collection", "kit_delivery"]
+    ordered_keys = [
+        "mou_signing",
+        "payment_collection",
+        "whatsapp_group",
+        "rm_allocation",
+        "kit_delivery",
+        "book_delivery",
+        "book_allocation",
+    ]
 
     if kit_type in ("individual", "student_kit", "individual_books"):
         ordered_keys.append("distribution_checking")
@@ -2475,6 +2546,66 @@ def generate_dynamic_onboarding_steps(onboarding_data: dict, is_renewal: bool = 
             active[key] = all_steps[key]
 
     return dict(active)
+
+
+def _merge_missing_onboarding_steps(workflow: dict, school_doc: Optional[dict] = None) -> dict:
+    """Ensure standard steps (WhatsApp group, RM allocation, Book Delivery/Allocation) appear in existing workflows."""
+    if not isinstance(workflow, dict):
+        return workflow
+    import copy
+    from collections import OrderedDict
+
+    wf = copy.deepcopy(workflow)
+    existing_steps = wf.get("steps") or {}
+    if not isinstance(existing_steps, dict):
+        return workflow
+
+    desired_early = ["mou_signing", "payment_collection", "whatsapp_group", "rm_allocation"]
+    desired_mid = ["kit_delivery", "book_delivery", "book_allocation"]
+    merged = OrderedDict()
+
+    def _with_defaults(sk: str, raw_step: dict) -> dict:
+        s = copy.deepcopy(raw_step) if isinstance(raw_step, dict) else copy.deepcopy(DEFAULT_ONBOARDING_STEPS[sk])
+        if sk in DEFAULT_ONBOARDING_STEPS:
+            if not s.get("title"):
+                s["title"] = DEFAULT_ONBOARDING_STEPS[sk]["title"]
+            if not s.get("description"):
+                s["description"] = DEFAULT_ONBOARDING_STEPS[sk]["description"]
+        return s
+
+    for sk in desired_early:
+        if sk in existing_steps:
+            merged[sk] = _with_defaults(sk, existing_steps[sk])
+        elif sk in DEFAULT_ONBOARDING_STEPS:
+            merged[sk] = copy.deepcopy(DEFAULT_ONBOARDING_STEPS[sk])
+
+    for sk in desired_mid:
+        if sk in existing_steps:
+            merged[sk] = _with_defaults(sk, existing_steps[sk])
+        elif sk in DEFAULT_ONBOARDING_STEPS:
+            merged[sk] = copy.deepcopy(DEFAULT_ONBOARDING_STEPS[sk])
+
+    for sk, sv in existing_steps.items():
+        if sk not in merged:
+            merged[sk] = _with_defaults(sk, sv)
+
+    if school_doc and "rm_allocation" in merged:
+        rm_id = school_doc.get("relationship_manager_id") or ""
+        rm_name = school_doc.get("relationship_manager_name") or ""
+        if rm_id or rm_name:
+            rm_step = merged["rm_allocation"]
+            rm_data = dict(rm_step.get("data") or {})
+            if not rm_data.get("rm_id") and rm_id:
+                rm_data["rm_id"] = rm_id
+            if not rm_data.get("rm_name") and rm_name:
+                rm_data["rm_name"] = rm_name
+            rm_step["data"] = rm_data
+            if not rm_step.get("completed"):
+                rm_step["completed"] = True
+                rm_step["completed_date"] = rm_step.get("completed_date") or school_doc.get("updated_at")
+
+    wf["steps"] = dict(merged)
+    return wf
 
 @router.post("/schools/{school_id}/init-onboarding")
 async def init_school_onboarding(school_id: str, data: dict = None, user: dict = Depends(get_current_user)):
@@ -3147,10 +3278,16 @@ async def update_onboarding_step(
         raise HTTPException(status_code=404, detail="School not found")
     
     workflow = school.get("onboarding_workflow", {})
+    if workflow:
+        workflow = _merge_missing_onboarding_steps(workflow, school)
     steps = workflow.get("steps", {})
     
     if step_key not in steps:
-        raise HTTPException(status_code=400, detail=f"Invalid step: {step_key}")
+        if step_key in DEFAULT_ONBOARDING_STEPS:
+            import copy
+            steps[step_key] = copy.deepcopy(DEFAULT_ONBOARDING_STEPS[step_key])
+        else:
+            raise HTTPException(status_code=400, detail=f"Invalid step: {step_key}")
     
     # Update step data
     step = steps[step_key]
@@ -3590,11 +3727,15 @@ async def get_school_onboarding_workflow(school_id: str, user: dict = Depends(ge
         if po_req.get('tracking_url'):
             po_req['tracking_url'] = transform_tracking_url(po_req['tracking_url'])
     
+    wf = school.get("onboarding_workflow") or {}
+    if wf:
+        wf = _merge_missing_onboarding_steps(wf, school)
+
     return {
         "school_id": school_id,
         "school_name": school.get("school_name"),
         "contact_name": school.get("contact_name"),
-        "workflow": school.get("onboarding_workflow", {}),
+        "workflow": wf,
         "po_requests": po_requests,
         "onboarding_data": school.get("onboarding_data") or {},
     }

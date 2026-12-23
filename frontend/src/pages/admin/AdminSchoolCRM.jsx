@@ -3308,14 +3308,26 @@ ${FOOTER}</div></body></html>`
   // Assign Relationship Manager
   const handleAssignRM = async (rmId, rmName) => {
     if (!showAssignRMModal) return;
+    const targetSchoolId = showAssignRMModal.id;
     try {
-      await fetchClient.post(`${API}/schools/${showAssignRMModal.id}/assign-rm`, {
+      await fetchClient.post(`${API}/schools/${targetSchoolId}/assign-rm`, {
         rm_id: rmId,
         rm_name: rmName
       }, { headers: getAuthHeaders() });
       toast.success('Relationship Manager assigned');
       setShowAssignRMModal(null);
       fetchInquiries();
+      if (showOnboardingWorkflowModal?.id === targetSchoolId) {
+        const updatedRes = await fetchClient.get(`${API}/schools/${targetSchoolId}/onboarding`, {
+          headers: getAuthHeaders()
+        });
+        setShowOnboardingWorkflowModal(prev => (prev && prev.id === targetSchoolId ? {
+          ...prev,
+          relationship_manager_id: rmId,
+          relationship_manager_name: rmName,
+          onboarding_workflow: updatedRes.data?.workflow || prev.onboarding_workflow,
+        } : prev));
+      }
     } catch (error) {
       toast.error('Failed to assign RM');
     }
@@ -4451,7 +4463,11 @@ ${FOOTER}</div></body></html>`
   const ONBOARDING_STEP_DEFAULTS = {
     mou_signing: { title: 'MOU Signing', description: 'Memorandum of Understanding signed' },
     payment_collection: { title: 'Payment Collection', description: 'Initial payment received from school' },
+    whatsapp_group: { title: 'WhatsApp Group Creation', description: 'Official school communication WhatsApp group created' },
+    rm_allocation: { title: 'RM Allocation', description: 'Relationship Manager assigned to manage school execution' },
     kit_delivery: { title: 'Kit Delivery & Tracking', description: 'Kits dispatched and delivered to school' },
+    book_delivery: { title: 'Book Delivery', description: 'Books dispatched and delivered to school' },
+    book_allocation: { title: 'Book Allocation', description: 'Books distributed and allocated to students/teachers' },
     distribution_checking: { title: 'Kit Distribution', description: 'Kits distributed to students and verified' },
     lab_setup: { title: 'Lab Setup', description: 'School lab installed and configured' },
     lab_refilling: { title: 'Kits Checking & Refilling', description: 'Existing lab kits inspected and refilled for renewal' },
@@ -14608,6 +14624,128 @@ ${FOOTER}</div></body></html>`
                         </div>
                       )}
                       
+                      {/* WhatsApp Group Creation */}
+                      {key === 'whatsapp_group' && (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">WhatsApp Group Name</label>
+                              <Input
+                                value={step.data?.group_name || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'group_name', e.target.value,
+                                )}
+                                placeholder={`e.g. OLL x ${showOnboardingWorkflowModal.school_name || 'School'}`}
+                                className="h-9"
+                                data-testid="whatsapp-group-name"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Created Date</label>
+                              <Input
+                                type="date"
+                                value={step.data?.created_date || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'created_date', e.target.value,
+                                )}
+                                className="h-9"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="text-xs text-slate-600 font-medium">Group Invite Link</label>
+                            <div className="flex gap-2">
+                              <Input
+                                value={step.data?.group_link || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'group_link', e.target.value,
+                                )}
+                                placeholder="https://chat.whatsapp.com/..."
+                                className="h-9 flex-1"
+                                data-testid="whatsapp-group-link"
+                              />
+                              {step.data?.group_link && (
+                                <a
+                                  href={step.data.group_link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-center h-9 px-3 bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-100 text-xs font-medium shrink-0"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5 mr-1" /> Open
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="text-xs text-slate-600 font-medium">Members Added / Notes</label>
+                            <Input
+                              value={step.data?.members_added || ''}
+                              onChange={(e) => handleStepFieldChange(
+                                showOnboardingWorkflowModal.id, key,
+                                'members_added', e.target.value,
+                              )}
+                              placeholder="Principal, Coordinator, RM, Educator..."
+                              className="h-9"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* RM Allocation */}
+                      {key === 'rm_allocation' && (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/70 border border-indigo-200 rounded-lg p-3">
+                            <div>
+                              <p className="text-xs font-semibold text-indigo-900">
+                                Assigned Relationship Manager
+                              </p>
+                              <p className="text-sm font-medium text-slate-800 mt-0.5">
+                                {step.data?.rm_name || showOnboardingWorkflowModal?.relationship_manager_name || 'No RM assigned yet'}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => setShowAssignRMModal(showOnboardingWorkflowModal)}
+                              className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                              data-testid="onboarding-assign-rm-btn"
+                            >
+                              <UserPlus className="w-3.5 h-3.5 mr-1.5" />
+                              {(step.data?.rm_name || showOnboardingWorkflowModal?.relationship_manager_name) ? 'Change RM' : 'Assign RM'}
+                            </Button>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Allocation Date</label>
+                              <Input
+                                type="date"
+                                value={step.data?.allocation_date || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'allocation_date', e.target.value,
+                                )}
+                                className="h-9"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Notes</label>
+                              <Input
+                                value={step.data?.notes || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'notes', e.target.value,
+                                )}
+                                placeholder="RM allocation notes..."
+                                className="h-9"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Kit Delivery */}
                       {key === 'kit_delivery' && (
                         <div className="space-y-3">
@@ -14780,6 +14918,148 @@ ${FOOTER}</div></body></html>`
                           </div>
                         </div>
                       )}
+
+                      {/* Book Delivery */}
+                      {key === 'book_delivery' && (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Dispatch Date</label>
+                              <Input
+                                type="date"
+                                value={step.data?.dispatch_date || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'dispatch_date', e.target.value,
+                                )}
+                                className="h-9"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Delivery Date</label>
+                              <Input
+                                type="date"
+                                value={step.data?.delivery_date || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'delivery_date', e.target.value,
+                                )}
+                                className="h-9"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Total Books Count</label>
+                              <Input
+                                type="number"
+                                min="0"
+                                value={step.data?.books_count ?? ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'books_count', e.target.value,
+                                )}
+                                placeholder="e.g. 250"
+                                className="h-9"
+                              />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Tracking Link</label>
+                              <div className="flex gap-2">
+                                <Input
+                                  value={step.data?.tracking_link || ''}
+                                  onChange={(e) => handleStepFieldChange(
+                                    showOnboardingWorkflowModal.id, key,
+                                    'tracking_link', e.target.value,
+                                  )}
+                                  placeholder="Book shipment tracking URL"
+                                  className="h-9 flex-1"
+                                />
+                                {step.data?.tracking_link && (
+                                  <a
+                                    href={step.data.tracking_link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center justify-center h-9 px-3 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100"
+                                  >
+                                    <ExternalLink className="w-4 h-4" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Notes</label>
+                              <Input
+                                value={step.data?.notes || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'notes', e.target.value,
+                                )}
+                                placeholder="Courier / delivery notes..."
+                                className="h-9"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Book Allocation */}
+                      {key === 'book_allocation' && (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Allocation Date</label>
+                              <Input
+                                type="date"
+                                value={step.data?.allocation_date || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'allocation_date', e.target.value,
+                                )}
+                                className="h-9"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Books Allocated</label>
+                              <Input
+                                type="number"
+                                min="0"
+                                value={step.data?.books_allocated ?? ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'books_allocated', e.target.value,
+                                )}
+                                placeholder="e.g. 240"
+                                className="h-9"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs text-slate-600 font-medium">Grades / Classes Covered</label>
+                              <Input
+                                value={step.data?.grades_covered || ''}
+                                onChange={(e) => handleStepFieldChange(
+                                  showOnboardingWorkflowModal.id, key,
+                                  'grades_covered', e.target.value,
+                                )}
+                                placeholder="e.g. Grades 1 to 8"
+                                className="h-9"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="text-xs text-slate-600 font-medium">Notes</label>
+                            <Input
+                              value={step.data?.notes || ''}
+                              onChange={(e) => handleStepFieldChange(
+                                showOnboardingWorkflowModal.id, key,
+                                'notes', e.target.value,
+                              )}
+                              placeholder="Student/teacher allocation remarks..."
+                              className="h-9"
+                            />
+                          </div>
+                        </div>
+                      )}
                       
                       {/* Technical Check - Checklist */}
                       {key === 'technical_check' && step.data?.checklist && (
@@ -14903,6 +15183,7 @@ ${FOOTER}</div></body></html>`
                           { value: 'exhibition',  label: 'Exhibition',  color: 'bg-amber-100 text-amber-700 border-amber-200' },
                           { value: 'competition', label: 'Competition', color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
                           { value: 'exam',        label: 'Exam',        color: 'bg-blue-100 text-blue-700 border-blue-200' },
+                          { value: 'ptm_meeting', label: 'PTM Meeting', color: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
                         ];
                         const typeMeta = (t) => EVENT_TYPES.find(e => e.value === t) || EVENT_TYPES[0];
                         const commit = (nextEvents) => handleStepFieldChange(
@@ -15152,6 +15433,32 @@ ${FOOTER}</div></body></html>`
                                         )}
                                       </div>
 
+                                      {/* PTM Meeting Timing (and optional timing for meetings) */}
+                                      {evt.type === 'ptm_meeting' && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                          <div>
+                                            <label className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold block mb-0.5">Start Time</label>
+                                            <Input
+                                              type="time"
+                                              value={evt.start_time || ''}
+                                              onChange={(e) => updateEvent(idx, { start_time: e.target.value })}
+                                              className="h-8 text-xs"
+                                              data-testid={`cal-event-start-time-${idx}`}
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold block mb-0.5">End Time</label>
+                                            <Input
+                                              type="time"
+                                              value={evt.end_time || ''}
+                                              onChange={(e) => updateEvent(idx, { end_time: e.target.value })}
+                                              className="h-8 text-xs"
+                                              data-testid={`cal-event-end-time-${idx}`}
+                                            />
+                                          </div>
+                                        </div>
+                                      )}
+
                                       {/* Reason / Title */}
                                       <div>
                                         <label className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold block mb-0.5">
@@ -15161,11 +15468,12 @@ ${FOOTER}</div></body></html>`
                                           value={evt.reason || ''}
                                           onChange={(e) => updateEvent(idx, { reason: e.target.value })}
                                           placeholder={
-                                            evt.type === 'holiday'    ? 'e.g. Diwali, Independence Day' :
-                                            evt.type === 'workshop'   ? 'e.g. Robotics Workshop' :
-                                            evt.type === 'exhibition' ? 'e.g. Annual Science Expo' :
-                                            evt.type === 'competition'? 'e.g. Techathon Round 1' :
-                                                                        'e.g. Term End Exams'
+                                            evt.type === 'holiday'     ? 'e.g. Diwali, Independence Day' :
+                                            evt.type === 'workshop'    ? 'e.g. Robotics Workshop' :
+                                            evt.type === 'exhibition'  ? 'e.g. Annual Science Expo' :
+                                            evt.type === 'competition' ? 'e.g. Techathon Round 1' :
+                                            evt.type === 'ptm_meeting' ? 'e.g. Term 1 PTM / Parent-Teacher Meeting' :
+                                                                         'e.g. Term End Exams'
                                           }
                                           className="h-8 text-xs"
                                           data-testid={`cal-event-reason-${idx}`}
