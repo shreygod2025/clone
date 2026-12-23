@@ -194,12 +194,14 @@ class ContactPatch(BaseModel):
     call_type:           Optional[str] = None   # 'b2b' | 'b2c' | 'franchise'
     source:              Optional[str] = None
     notes:               Optional[str] = None
-    status:              Optional[str] = None   # 'new' | 'follow_up' | 'no_answer' | 'interested'
+    status:              Optional[str] = None   # 'new' | 'follow_up' | 'followup_done' | 'no_answer' | 'interested' | 'demo_scheduled' | 'demo_done' | 'meeting_done' | 'converted' | 'not_interested' | 'lost'
     call_picked:         Optional[str] = None   # 'yes' | 'no'
     lead_interested:     Optional[str] = None   # 'yes' | 'no'
     products_interested: Optional[List[str]] = None
     followup_at:         Optional[str] = None   # ISO datetime
+    followup_status:     Optional[str] = None   # 'none' | 'scheduled' | 'completed'
     meeting_at:          Optional[str] = None   # ISO datetime
+    demo_status:         Optional[str] = None   # 'none' | 'scheduled' | 'completed'
     meeting_mode:        Optional[str] = None   # 'online' | 'offline'
     demo_type:           Optional[str] = None   # 'online' | 'offline'
     meeting_link:        Optional[str] = None
@@ -1321,8 +1323,80 @@ async def _sync_telecalling_edits_to_crms(
         school_up["assigned_to"] = changes["assigned_to"]
         school_up["assigned_to_name"] = changes.get("assigned_to_name") or ""
 
+    # Sync Telecalling status / demo_status / followup_status -> School CRM
+    tc_st = (changes.get("status") or "").lower()
+    if "demo_status" in changes:
+        school_up["demo_status"] = changes["demo_status"]
+        if changes["demo_status"] == "completed":
+            school_up["demo_done_at"] = now_iso
+    if "followup_status" in changes:
+        school_up["followup_status"] = changes["followup_status"]
+        if changes["followup_status"] == "completed":
+            school_up["followup_done_at"] = now_iso
+    if tc_st in ("demo_done", "meeting_done"):
+        school_up["status"] = "meeting_done"
+        school_up["demo_status"] = "completed"
+        school_up["demo_done_at"] = now_iso
+    elif tc_st == "followup_done":
+        school_up["followup_status"] = "completed"
+        school_up["followup_done_at"] = now_iso
+    elif tc_st == "converted":
+        school_up["status"] = "converted"
+        school_up["demo_status"] = "completed"
+        school_up["followup_status"] = "completed"
+    elif tc_st in ("lost", "not_interested"):
+        school_up["status"] = "lost"
+        school_up["lost_reason"] = changes.get("notes") or "Marked lost / not interested in Telecalling"
+    elif tc_st in ("new", "demo_scheduled", "follow_up", "interested", "no_answer"):
+        if tc_st == "demo_scheduled":
+            school_up["demo_status"] = "scheduled"
+        if tc_st == "follow_up":
+            school_up["followup_status"] = "scheduled"
+        if tc_st == "new":
+            school_up["status"] = "new"
+    elif changes.get("lead_interested") == "no":
+        school_up["status"] = "lost"
+
     if len(school_up) > 1:
         await db.school_inquiries.update_many({"$or": school_ors}, {"$set": school_up})
+        # Also mark pending School CRM followup task done & append activity log when completed
+        if school_up.get("followup_status") == "completed" or school_up.get("status") in ("meeting_done", "converted", "lost"):
+            log_desc = None
+            if school_up.get("status") == "meeting_done" and ("status" in changes or "demo_status" in changes):
+                log_desc = "Demo / Meeting marked done via Telecalling / Calendar"
+            elif school_up.get("followup_status") == "completed" and ("status" in changes or "followup_status" in changes):
+                log_desc = "Follow-up marked done via Telecalling / Calendar"
+            elif school_up.get("status") in ("converted", "lost") and "status" in changes:
+                log_desc = f"Status changed to {school_up['status']} via Telecalling / Calendar"
+            if log_desc:
+                await db.school_inquiries.update_many(
+                    {"$or": school_ors},
+                    {
+                        "$push": {
+                            "activity_log": {
+                                "type": "status_change",
+                                "timestamp": now_iso,
+                                "new_status": school_up.get("status") or "",
+                                "description": log_desc,
+                                "by": user.get("name") or user.get("email") or "Telecaller",
+                            }
+                        }
+                    },
+                )
+            if school_up.get("followup_status") == "completed":
+                linked_schools = await db.school_inquiries.find({"$or": school_ors}, {"_id": 0, "id": 1, "followup_tasks": 1}).to_list(20)
+                for ls in linked_schools:
+                    tasks = ls.get("followup_tasks") or []
+                    changed_task = False
+                    for t in tasks:
+                        if t.get("status") == "pending":
+                            t["status"] = "completed"
+                            t["sent_at"] = now_iso
+                            t["sent_by"] = user.get("name") or user.get("email") or "Telecaller"
+                            changed_task = True
+                            break
+                    if changed_task:
+                        await db.school_inquiries.update_one({"id": ls["id"]}, {"$set": {"followup_tasks": tasks}})
 
     # 2. Franchise CRM (db.franchise_leads)
     fr_conds = _phone_or_id_filters(
@@ -1353,15 +1427,45 @@ async def _sync_telecalling_edits_to_crms(
                 lead_up["status"] = "lost"
 
             if changes.get("status"):
-                tc_st = changes["status"]
+                tc_st = str(changes["status"]).lower()
                 if tc_st == "converted":
-                    lead_up["status"] = "won"
-                elif tc_st == "lost":
+                    lead_up["status"] = "converted"
+                    lead_up["demo_status"] = "completed"
+                    lead_up["followup_status"] = "completed"
+                elif tc_st in ("lost", "not_interested"):
                     lead_up["status"] = "lost"
+                    if tc_st == "not_interested":
+                        lead_up["call_status"] = "not_interested"
+                elif tc_st in ("demo_done", "meeting_done"):
+                    lead_up["demo_status"] = "completed"
+                    lead_up["last_demo_at"] = now_iso
+                    lead_up["status"] = "follow_up"
+                elif tc_st == "followup_done":
+                    lead_up["followup_status"] = "completed"
+                    lead_up["last_followup_at"] = franchise_lead.get("next_followup_at") or now_iso
+                    lead_up["status"] = "follow_up"
+                elif tc_st == "demo_scheduled":
+                    lead_up["status"] = "demo_scheduled"
+                    lead_up["demo_status"] = "scheduled"
                 elif tc_st == "interested":
-                    lead_up["status"] = "demo_scheduled" if (changes.get("meeting_at") or updated.get("meeting_at")) else "contacted"
-                elif tc_st in ("follow_up", "no_answer"):
-                    lead_up["status"] = "followup"
+                    lead_up["status"] = "demo_scheduled" if (changes.get("meeting_at") or updated.get("meeting_at")) else "interested"
+                elif tc_st == "follow_up":
+                    lead_up["status"] = "follow_up"
+                    lead_up["followup_status"] = "scheduled" if updated.get("followup_at") else "pending"
+                elif tc_st == "no_answer":
+                    lead_up["status"] = "no_answer"
+                    lead_up["call_status"] = "no_answer"
+                elif tc_st == "new":
+                    lead_up["status"] = "new"
+
+            if "demo_status" in changes and "demo_status" not in lead_up:
+                lead_up["demo_status"] = changes["demo_status"]
+                if changes["demo_status"] == "completed":
+                    lead_up["last_demo_at"] = now_iso
+            if "followup_status" in changes and "followup_status" not in lead_up:
+                lead_up["followup_status"] = changes["followup_status"]
+                if changes["followup_status"] == "completed":
+                    lead_up["last_followup_at"] = franchise_lead.get("next_followup_at") or now_iso
 
             if "meeting_at" in changes:
                 if changes["meeting_at"]:
@@ -1523,7 +1627,8 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
 
     nullable_fields = {
         "call_picked", "lead_interested", "notes", "assigned_to",
-        "followup_at", "meeting_at", "meeting_mode", "demo_type",
+        "followup_at", "followup_status", "meeting_at", "demo_status",
+        "meeting_mode", "demo_type",
         "name", "email", "school_name", "city", "address", "board",
         "role", "source", "call_type", "products_interested",
     }
@@ -1580,11 +1685,33 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
 
     if changes.get("meeting_at") and prev.get("meeting_at") != changes["meeting_at"]:
         await _log_activity(contact_id, user, "meeting_booked")
+        if "demo_status" not in changes:
+            changes["demo_status"] = "scheduled"
+
+    if changes.get("followup_at") and prev.get("followup_at") != changes["followup_at"]:
+        if "followup_status" not in changes:
+            changes["followup_status"] = "scheduled"
+
+    # Keep demo_status / followup_status aligned when status is updated directly
+    st_in = (changes.get("status") or "").lower()
+    if st_in in ("demo_done", "meeting_done") and "demo_status" not in changes:
+        changes["demo_status"] = "completed"
+    elif st_in == "followup_done" and "followup_status" not in changes:
+        changes["followup_status"] = "completed"
+    elif st_in == "demo_scheduled" and "demo_status" not in changes:
+        changes["demo_status"] = "scheduled"
+    elif st_in == "converted":
+        changes.setdefault("demo_status", "completed")
+        changes.setdefault("followup_status", "completed")
 
     # Auto-derive status when caller hasn't set it explicitly
     if "status" not in changes:
         merged = {**prev, **changes}
-        if (merged.get("lead_interested") or "").lower() == "yes":
+        if merged.get("demo_status") == "completed" and (prev.get("status") or "") not in ("converted", "lost", "not_interested"):
+            changes["status"] = "demo_done"
+        elif merged.get("followup_status") == "completed" and (prev.get("status") or "") not in ("converted", "lost", "not_interested", "demo_done", "meeting_done"):
+            changes["status"] = "followup_done"
+        elif (merged.get("lead_interested") or "").lower() == "yes":
             changes["status"] = "interested"
         elif (merged.get("call_picked") or "").lower() == "no":
             changes["status"] = "no_answer"
@@ -1945,16 +2072,29 @@ async def get_telecalling_calendar(
     contacts = await db.telecalling_contacts.find(q, {"_id": 0}).limit(2000).to_list(2000)
 
     events: List[Dict[str, Any]] = []
+    covered_school_ids: set = set()
+    covered_contact_ids: set = set()
     for c in contacts:
+        if c.get("id"):
+            covered_contact_ids.add(c["id"])
+        if c.get("school_inquiry_id"):
+            covered_school_ids.add(c["school_inquiry_id"])
         display_name = c.get("name") or c.get("school_name") or c.get("phone") or "Telecalling Lead"
+        st_val = (c.get("status") or "new").lower()
+        meeting_done = (c.get("demo_status") == "completed") or (st_val in ("demo_done", "meeting_done", "converted", "active", "renewed"))
+        followup_done = (c.get("followup_status") == "completed") or (st_val in ("followup_done", "converted", "active", "renewed"))
         base_meta = {
             "contact_id": c.get("id"),
+            "school_inquiry_id": c.get("school_inquiry_id") or None,
+            "franchise_lead_id": c.get("franchise_lead_id") or None,
             "name": display_name,
             "school_name": c.get("school_name") or "",
             "phone": c.get("phone") or "",
             "email": c.get("email") or "",
             "city": c.get("city") or "",
             "status": c.get("status") or "new",
+            "demo_status": c.get("demo_status") or ("completed" if meeting_done else ("scheduled" if c.get("meeting_at") else "none")),
+            "followup_status": c.get("followup_status") or ("completed" if followup_done else ("scheduled" if c.get("followup_at") else "none")),
             "call_type": c.get("call_type") or "b2b",
             "assigned_to": c.get("assigned_to") or "",
             "assigned_to_name": c.get("assigned_to_name") or "",
@@ -1968,13 +2108,13 @@ async def get_telecalling_calendar(
                 **base_meta,
                 "id": f"tc-meeting-{c.get('id')}",
                 "event_type": "meeting",
-                "event_label": "Meeting / Demo",
-                "title": f"Meeting: {display_name}",
+                "event_label": "Demo / Meeting",
+                "title": f"Demo: {c.get('school_name') or display_name}",
                 "start_at": meeting_at,
-                "mode": c.get("meeting_mode") or "offline",
+                "mode": c.get("meeting_mode") or c.get("demo_type") or "offline",
                 "link": c.get("meeting_link") or c.get("meeting_address") or "",
                 "notes": c.get("notes") or "",
-                "completed": c.get("status") == "converted",
+                "completed": meeting_done,
             })
 
         if followup_at:
@@ -1983,13 +2123,91 @@ async def get_telecalling_calendar(
                 "id": f"tc-followup-{c.get('id')}",
                 "event_type": "followup",
                 "event_label": "Follow-up",
-                "title": f"Follow-up: {display_name}",
+                "title": f"Follow-up: {c.get('school_name') or display_name}",
                 "start_at": followup_at,
                 "mode": "",
                 "link": "",
                 "notes": c.get("notes") or "",
-                "completed": c.get("status") == "converted",
+                "completed": followup_done,
             })
+
+    # Merge any unlinked School CRM inquiries with scheduled meetings / follow-ups (unless filtering to a non-b2b batch)
+    if not batch_id:
+        sch_clauses: List[dict] = [{
+            "$or": [
+                {"meeting_date": {"$nin": [None, ""]}},
+                {"followup_date": {"$nin": [None, ""]}},
+                {"renewal_meeting_date": {"$nin": [None, ""]}},
+            ]
+        }]
+        if not include_closed:
+            sch_clauses.append({"status": {"$nin": ["lost", "lost_lead", "lost_customer", "archived"]}})
+        if not _is_super_admin(user):
+            idents = list(get_user_identifiers(user))
+            sch_clauses.append({"assigned_to": {"$in": idents}})
+        elif assigned_to and assigned_to != "all":
+            if assigned_to == "unassigned":
+                sch_clauses.append({"$or": [{"assigned_to": ""}, {"assigned_to": None}]})
+            else:
+                sch_clauses.append({"assigned_to": assigned_to})
+
+        sch_q = {"$and": sch_clauses} if len(sch_clauses) > 1 else sch_clauses[0]
+        school_inqs = await db.school_inquiries.find(sch_q, {"_id": 0}).limit(1000).to_list(1000)
+        for s in school_inqs:
+            sid = s.get("id")
+            if sid in covered_school_ids or (s.get("telecalling_contact_id") and s["telecalling_contact_id"] in covered_contact_ids):
+                continue
+            s_status = (s.get("status") or "new").lower()
+            s_school = s.get("school_name") or s.get("contact_name") or "School Lead"
+            s_demo_done = (s.get("demo_status") == "completed") or (s_status in ("meeting_done", "converted", "active", "renewed"))
+            s_fu_done = (s.get("followup_status") == "completed") or (s_status in ("followup_done", "converted", "active", "renewed"))
+            s_meta = {
+                "contact_id": s.get("telecalling_contact_id") or None,
+                "school_inquiry_id": sid,
+                "franchise_lead_id": None,
+                "name": s.get("contact_name") or s_school,
+                "school_name": s_school,
+                "phone": s.get("phone") or "",
+                "email": s.get("email") or "",
+                "city": s.get("location") or "",
+                "status": "demo_done" if s_status == "meeting_done" else ("converted" if s_status in ("converted", "active", "renewed") else s_status),
+                "demo_status": "completed" if s_demo_done else ("scheduled" if s.get("meeting_date") else "none"),
+                "followup_status": "completed" if s_fu_done else ("scheduled" if s.get("followup_date") else "none"),
+                "call_type": "b2b",
+                "assigned_to": s.get("assigned_to") or "",
+                "assigned_to_name": s.get("assigned_to_name") or "",
+                "raw": s,
+            }
+            m_date = (s.get("meeting_date") or "").strip()
+            m_time = (s.get("meeting_time") or "").strip()
+            if m_date:
+                events.append({
+                    **s_meta,
+                    "id": f"school-meeting-{sid}",
+                    "event_type": "meeting",
+                    "event_label": "School Demo / Meeting",
+                    "title": f"Demo: {s_school}",
+                    "start_at": f"{m_date}T{m_time}" if m_time else m_date,
+                    "mode": s.get("meeting_mode") or s.get("meeting_type") or "offline",
+                    "link": s.get("meeting_link") or s.get("meeting_address") or "",
+                    "notes": s.get("notes") or "",
+                    "completed": s_demo_done,
+                })
+            f_date = (s.get("followup_date") or "").strip()
+            f_time = (s.get("followup_time") or "").strip()
+            if f_date and f_date != m_date:
+                events.append({
+                    **s_meta,
+                    "id": f"school-followup-{sid}",
+                    "event_type": "followup",
+                    "event_label": "School Follow-up",
+                    "title": f"Follow-up: {s_school}",
+                    "start_at": f"{f_date}T{f_time}" if f_time else f"{f_date}T10:00",
+                    "mode": "",
+                    "link": "",
+                    "notes": s.get("followup_comment") or s.get("notes") or "",
+                    "completed": s_fu_done,
+                })
 
     events.sort(key=lambda e: e.get("start_at") or "")
     return {"total": len(events), "events": events}

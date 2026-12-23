@@ -105,12 +105,17 @@ export default function ScheduleCalendar({
   demoLabel = 'Demos',
   emptyHint = 'Schedule a demo or follow-up to see it here automatically.',
   renderEventActions,
+  statusOptions = [],
+  onStatusChange,
+  onMarkDemoDone,
+  onMarkFollowupDone,
   testidPrefix = 'schedule-cal',
 }) {
   const [viewMode, setViewMode] = useState('month'); // 'month' | 'week' | 'day' | 'agenda'
   const [cursorDate, setCursorDate] = useState(() => new Date());
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'demo_meeting' | 'followup' | 'overdue' | 'today'
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [actionBusy, setActionBusy] = useState(''); // '' | 'status' | 'demo' | 'followup'
 
   const todayKey = toDateKey(new Date());
 
@@ -862,12 +867,56 @@ export default function ScheduleCalendar({
                       </div>
                     </div>
                   )}
-                  {selectedEvent.status && (
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Lead Stage</div>
-                      <div className="font-semibold text-slate-700 capitalize">
-                        {String(selectedEvent.status).replace(/_/g, ' ')}
-                      </div>
+                  {(selectedEvent.status || (statusOptions.length > 0 && onStatusChange)) && (
+                    <div className={statusOptions.length > 0 && onStatusChange ? 'col-span-2 pt-1 border-t border-slate-100' : ''}>
+                      <div className="text-[10px] font-semibold uppercase text-slate-400 mb-1">Lead Stage / Status</div>
+                      {statusOptions.length > 0 && onStatusChange ? (
+                        <select
+                          value={selectedEvent.status || 'new'}
+                          disabled={!!actionBusy}
+                          onChange={async (e) => {
+                            const nextStatus = e.target.value;
+                            if (!nextStatus || nextStatus === selectedEvent.status) return;
+                            setActionBusy('status');
+                            try {
+                              await onStatusChange(selectedEvent, nextStatus);
+                              setSelectedEvent((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      status: nextStatus,
+                                      completed:
+                                        prev.completed ||
+                                        nextStatus === 'converted' ||
+                                        ((prev.event_type === 'demo' || prev.event_type === 'meeting') &&
+                                          ['demo_done', 'meeting_done'].includes(nextStatus)) ||
+                                        (prev.event_type === 'followup' && nextStatus === 'followup_done'),
+                                    }
+                                  : null
+                              );
+                            } finally {
+                              setActionBusy('');
+                            }
+                          }}
+                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                          data-testid={`${testidPrefix}-modal-status-select`}
+                        >
+                          {!statusOptions.some((o) => o.value === (selectedEvent.status || '')) && selectedEvent.status && (
+                            <option value={selectedEvent.status}>
+                              {String(selectedEvent.status).replace(/_/g, ' ')}
+                            </option>
+                          )}
+                          {statusOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="font-semibold text-slate-700 capitalize">
+                          {String(selectedEvent.status).replace(/_/g, ' ')}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -900,6 +949,58 @@ export default function ScheduleCalendar({
                 )}
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t flex-wrap">
+                  {(selectedEvent.event_type === 'demo' || selectedEvent.event_type === 'meeting') &&
+                    !selectedEvent.completed &&
+                    onMarkDemoDone && (
+                      <Button
+                        size="sm"
+                        disabled={!!actionBusy}
+                        onClick={async () => {
+                          setActionBusy('demo');
+                          try {
+                            const updated = await onMarkDemoDone(selectedEvent, () => setSelectedEvent(null));
+                            if (updated !== false) {
+                              setSelectedEvent((prev) =>
+                                prev ? { ...prev, completed: true, status: 'demo_done' } : null
+                              );
+                            }
+                          } finally {
+                            setActionBusy('');
+                          }
+                        }}
+                        className="bg-purple-600 hover:bg-purple-700 text-white text-xs"
+                        data-testid={`${testidPrefix}-mark-demo-done`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                        {actionBusy === 'demo' ? 'Saving...' : 'Demo Done'}
+                      </Button>
+                    )}
+                  {selectedEvent.event_type === 'followup' &&
+                    !selectedEvent.completed &&
+                    onMarkFollowupDone && (
+                      <Button
+                        size="sm"
+                        disabled={!!actionBusy}
+                        onClick={async () => {
+                          setActionBusy('followup');
+                          try {
+                            const updated = await onMarkFollowupDone(selectedEvent, () => setSelectedEvent(null));
+                            if (updated !== false) {
+                              setSelectedEvent((prev) =>
+                                prev ? { ...prev, completed: true, status: 'followup_done' } : null
+                              );
+                            }
+                          } finally {
+                            setActionBusy('');
+                          }
+                        }}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                        data-testid={`${testidPrefix}-mark-followup-done`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                        {actionBusy === 'followup' ? 'Saving...' : 'Follow-up Done'}
+                      </Button>
+                    )}
                   {renderEventActions && renderEventActions(selectedEvent, () => setSelectedEvent(null))}
                   <Button variant="outline" size="sm" onClick={() => setSelectedEvent(null)}>
                     Close

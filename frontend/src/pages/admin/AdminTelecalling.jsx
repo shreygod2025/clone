@@ -998,10 +998,16 @@ const FollowupCell = ({ row, onChange, testid }) => {
 };
 
 const STATUS_OPTIONS = [
-  { value: 'new',        label: 'New',        color: 'bg-slate-100 text-slate-700 border-slate-200' },
-  { value: 'follow_up',  label: 'Follow-up',  color: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
-  { value: 'no_answer',  label: 'No Answer',  color: 'bg-amber-100 text-amber-700 border-amber-200' },
-  { value: 'interested', label: 'Interested', color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  { value: 'new',            label: 'New',            color: 'bg-slate-100 text-slate-700 border-slate-200' },
+  { value: 'follow_up',      label: 'Follow-up',      color: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
+  { value: 'followup_done',  label: 'Follow-up Done', color: 'bg-teal-100 text-teal-700 border-teal-200' },
+  { value: 'demo_scheduled', label: 'Demo Scheduled', color: 'bg-purple-100 text-purple-700 border-purple-200' },
+  { value: 'demo_done',      label: 'Demo Done',      color: 'bg-violet-100 text-violet-700 border-violet-200' },
+  { value: 'interested',     label: 'Interested',     color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  { value: 'no_answer',      label: 'No Answer',      color: 'bg-amber-100 text-amber-700 border-amber-200' },
+  { value: 'converted',      label: 'Converted',      color: 'bg-green-100 text-green-800 border-green-300' },
+  { value: 'not_interested', label: 'Not Interested', color: 'bg-rose-100 text-rose-700 border-rose-200' },
+  { value: 'lost',           label: 'Lost',           color: 'bg-red-100 text-red-700 border-red-200' },
 ];
 
 // Compact Excel-like inline text input (commits on Enter / blur, reverts on Escape)
@@ -2225,10 +2231,7 @@ export default function AdminTelecalling() {
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
                 className="h-9 px-2 border border-slate-200 rounded text-xs bg-white" data-testid="tc-filter-status">
                 <option value="all">All statuses</option>
-                <option value="new">New</option>
-                <option value="follow_up">Follow-up</option>
-                <option value="no_answer">No Answer</option>
-                <option value="interested">Interested</option>
+                {STATUS_OPTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
                 <option value="not_picked">Not picked</option>
                 <option value="unworked">Unworked</option>
               </select>
@@ -2466,29 +2469,93 @@ export default function AdminTelecalling() {
             assignees={isAdmin ? users : []}
             assigneeFilter={calendarAssignee}
             onAssigneeFilterChange={setCalendarAssignee}
-            demoLabel="Meetings"
-            emptyHint="Set a Meeting or Follow-up on any contact in Queue & Sheets and it will appear here automatically."
+            demoLabel="Demos / Meetings"
+            emptyHint="Set a Meeting or Follow-up on any contact in Queue & Sheets, School CRM, or Franchise CRM and it will appear here automatically."
             testidPrefix="tc-cal"
+            statusOptions={STATUS_OPTIONS}
+            onStatusChange={async (ev, nextStatus) => {
+              try {
+                if (ev.contact_id) {
+                  await patchRow(ev.contact_id, { status: nextStatus });
+                } else if (ev.school_inquiry_id) {
+                  const schoolStatusMap = {
+                    demo_done: 'meeting_done',
+                    meeting_done: 'meeting_done',
+                    converted: 'converted',
+                    not_interested: 'lost',
+                    lost: 'lost',
+                    new: 'new',
+                  };
+                  const schPatch = {};
+                  if (schoolStatusMap[nextStatus]) schPatch.status = schoolStatusMap[nextStatus];
+                  if (nextStatus === 'demo_done' || nextStatus === 'meeting_done') schPatch.demo_status = 'completed';
+                  if (nextStatus === 'followup_done') schPatch.followup_status = 'completed';
+                  await fetchClient.patch(`${API}/schools/inquiry/${ev.school_inquiry_id}`, schPatch, { headers: getAuthHeaders() });
+                }
+                toast.success(`Status updated to ${nextStatus.replace(/_/g, ' ')}`);
+                await Promise.all([loadCalendar(), loadContacts(), loadCallers()]);
+              } catch (e) {
+                toast.error(e?.response?.data?.detail || 'Failed to update status');
+              }
+            }}
+            onMarkDemoDone={async (ev) => {
+              try {
+                if (ev.contact_id) {
+                  await patchRow(ev.contact_id, { status: 'demo_done', demo_status: 'completed' });
+                } else if (ev.school_inquiry_id) {
+                  await fetchClient.patch(
+                    `${API}/schools/inquiry/${ev.school_inquiry_id}`,
+                    { status: 'meeting_done', demo_status: 'completed' },
+                    { headers: getAuthHeaders() }
+                  );
+                }
+                toast.success('Demo marked as done & synced');
+                await Promise.all([loadCalendar(), loadContacts(), loadCallers()]);
+              } catch (e) {
+                toast.error(e?.response?.data?.detail || 'Failed to mark demo done');
+                return false;
+              }
+            }}
+            onMarkFollowupDone={async (ev) => {
+              try {
+                if (ev.contact_id) {
+                  await patchRow(ev.contact_id, { status: 'followup_done', followup_status: 'completed' });
+                } else if (ev.school_inquiry_id) {
+                  await fetchClient.patch(
+                    `${API}/schools/inquiry/${ev.school_inquiry_id}`,
+                    { followup_status: 'completed' },
+                    { headers: getAuthHeaders() }
+                  );
+                }
+                toast.success('Follow-up marked as done & synced');
+                await Promise.all([loadCalendar(), loadContacts(), loadCallers()]);
+              } catch (e) {
+                toast.error(e?.response?.data?.detail || 'Failed to mark follow-up done');
+                return false;
+              }
+            }}
             renderEventActions={(ev, closeModal) => {
               const contactObj = ev.raw || { id: ev.contact_id, name: ev.name, phone: ev.phone };
               return (
                 <>
+                  {ev.contact_id && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        closeModal();
+                        setInterestedRow(contactObj);
+                      }}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                    >
+                      <PenSquare className="w-3.5 h-3.5 mr-1" /> Edit Meeting / Lead
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     onClick={() => {
                       closeModal();
-                      setInterestedRow(contactObj);
-                    }}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
-                  >
-                    <PenSquare className="w-3.5 h-3.5 mr-1" /> Edit Meeting / Lead
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      closeModal();
-                      setCalFollowupContact(contactObj);
-                      setCalFollowupAt((contactObj.followup_at || '').slice(0, 16));
+                      setCalFollowupContact(ev.contact_id ? contactObj : { ...contactObj, id: null, school_inquiry_id: ev.school_inquiry_id });
+                      setCalFollowupAt((contactObj.followup_at || ev.start_at || '').slice(0, 16));
                     }}
                     className="bg-teal-600 hover:bg-teal-700 text-white text-xs"
                   >
@@ -2499,7 +2566,7 @@ export default function AdminTelecalling() {
                     variant="outline"
                     onClick={() => {
                       closeModal();
-                      setSearch(ev.phone || ev.name || '');
+                      setSearch(ev.phone || ev.school_name || ev.name || '');
                       setTab('queue');
                     }}
                     className="text-xs"
@@ -2567,10 +2634,20 @@ export default function AdminTelecalling() {
                   if (!calFollowupContact || !calFollowupAt) return;
                   setSavingCalFollowup(true);
                   try {
-                    await patchRow(calFollowupContact.id, { followup_at: calFollowupAt });
-                    toast.success('Follow-up updated');
+                    if (calFollowupContact.id) {
+                      await patchRow(calFollowupContact.id, { followup_at: calFollowupAt, followup_status: 'scheduled' });
+                    } else if (calFollowupContact.school_inquiry_id) {
+                      const [dPart, tPart] = String(calFollowupAt).split('T');
+                      await fetchClient.patch(
+                        `${API}/schools/inquiry/${calFollowupContact.school_inquiry_id}`,
+                        { followup_date: dPart, followup_time: (tPart || '10:00').slice(0, 5), followup_status: 'scheduled' },
+                        { headers: getAuthHeaders() }
+                      );
+                    }
+                    toast.success('Follow-up updated & synced');
                     setCalFollowupContact(null);
                     loadCalendar();
+                    loadContacts();
                   } catch {
                     toast.error('Failed to update follow-up');
                   } finally {

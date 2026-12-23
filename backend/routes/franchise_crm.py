@@ -560,30 +560,56 @@ async def _sync_to_telecalling(lead_doc: dict) -> None:
             "updated_at":           now_iso,
         }
 
-        # Map franchise status to telecalling status
+        # Map franchise status + demo/followup flags to telecalling status
         f_st = (lead_doc.get("status") or "").lower()
-        if f_st == "won":
+        d_st = (lead_doc.get("demo_status") or "").lower()
+        fu_st = (lead_doc.get("followup_status") or "").lower()
+
+        if f_st in ("won", "converted", "active"):
             update_fields["status"] = "converted"
             update_fields["lead_interested"] = "yes"
-        elif f_st in ("lost", "not_interested"):
+            update_fields["demo_status"] = "completed"
+            update_fields["followup_status"] = "completed"
+        elif f_st in ("lost", "lost_lead", "not_interested"):
             update_fields["status"] = "lost"
             update_fields["lead_interested"] = "no"
-        elif f_st in ("demo_scheduled", "interested"):
+        elif f_st in ("demo_completed", "demo_done", "meeting_done"):
+            update_fields["status"] = "demo_done"
+            update_fields["lead_interested"] = "yes"
+            update_fields["demo_status"] = "completed"
+        elif f_st == "followup_done":
+            update_fields["status"] = "followup_done"
+            update_fields["lead_interested"] = "yes"
+            update_fields["followup_status"] = "completed"
+        elif f_st == "demo_scheduled":
+            update_fields["status"] = "demo_scheduled"
+            update_fields["lead_interested"] = "yes"
+            update_fields["demo_status"] = "scheduled"
+        elif f_st == "interested":
             update_fields["status"] = "interested"
             update_fields["lead_interested"] = "yes"
-        elif f_st in ("follow_up", "followup", "demo_completed", "demo_done"):
-            update_fields["status"] = "follow_up"
+        elif f_st in ("follow_up", "followup"):
+            update_fields["status"] = "followup_done" if fu_st == "completed" else ("demo_done" if d_st == "completed" and not lead_doc.get("next_followup_at") else "follow_up")
             update_fields["lead_interested"] = "yes"
+        elif f_st == "no_answer":
+            update_fields["status"] = "no_answer"
 
-        if lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at"):
-            update_fields["meeting_at"] = lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at")
+        demo_at_val = lead_doc.get("scheduled_demo_at") or lead_doc.get("scheduled_call_at") or (lead_doc.get("last_demo_at") if d_st == "completed" else None)
+        if demo_at_val:
+            update_fields["meeting_at"] = demo_at_val
             demo_t = lead_doc.get("demo_mode") or lead_doc.get("demo_type") or ""
             update_fields["meeting_mode"] = "online" if demo_t in ("online", "online_meet") else "offline"
             if lead_doc.get("demo_link"):
                 update_fields["meeting_link"] = lead_doc.get("demo_link")
         else:
             update_fields["meeting_at"] = None
-        update_fields["followup_at"] = lead_doc.get("next_followup_at") or None
+        if d_st:
+            update_fields["demo_status"] = d_st
+
+        fu_at_val = lead_doc.get("next_followup_at") or (lead_doc.get("last_followup_at") if fu_st == "completed" else None)
+        update_fields["followup_at"] = fu_at_val or None
+        if fu_st:
+            update_fields["followup_status"] = fu_st
         if lead_doc.get("call_status") in ("completed", "done", "interested"):
             update_fields["call_picked"] = "yes"
         elif lead_doc.get("call_status") == "no_answer":
@@ -2278,7 +2304,8 @@ async def log_franchise_demo(
         "updated_at": now_iso,
     }
     if payload.demo_status == "completed":
-        # Once demo is done, move lead directly out of Demo Scheduled into Follow Up
+        # Preserve last_demo_at and move lead into Follow Up
+        set_fields["last_demo_at"] = lead.get("scheduled_demo_at") or now_iso
         set_fields["scheduled_demo_at"] = None
         if not lead.get("followup_status") or lead.get("followup_status") == "none":
             set_fields["followup_status"] = "pending"
@@ -2392,6 +2419,7 @@ async def complete_franchise_followup(
         {
             "$set": {
                 "followup_status": "completed",
+                "last_followup_at": lead.get("next_followup_at") or now_iso,
                 "next_followup_at": None,
                 "updated_at": now_iso,
             },
@@ -2446,7 +2474,20 @@ async def update_franchise_lead_status(
         "status": payload.status,
         "updated_at": now_iso,
     }
-    if payload.status not in ("demo_scheduled", "call_scheduled"):
+    if payload.status in ("demo_done", "demo_completed"):
+        update_fields["demo_status"] = "completed"
+        update_fields["last_demo_at"] = lead.get("scheduled_demo_at") or now_iso
+        update_fields["scheduled_demo_at"] = None
+        update_fields["status"] = "follow_up"
+    elif payload.status == "followup_done":
+        update_fields["followup_status"] = "completed"
+        update_fields["last_followup_at"] = lead.get("next_followup_at") or now_iso
+        update_fields["next_followup_at"] = None
+        update_fields["status"] = "follow_up"
+    elif payload.status in ("converted", "won", "active"):
+        update_fields["demo_status"] = "completed"
+        update_fields["followup_status"] = "completed"
+    elif payload.status not in ("demo_scheduled", "call_scheduled"):
         update_fields["scheduled_demo_at"] = None
     if payload.lost_reason:
         update_fields["lost_reason"] = payload.lost_reason
@@ -2846,6 +2887,8 @@ async def get_franchise_calendar(
                 {"scheduled_demo_at": {"$nin": [None, ""]}},
                 {"next_followup_at": {"$nin": [None, ""]}},
                 {"scheduled_call_at": {"$nin": [None, ""]}},
+                {"last_demo_at": {"$nin": [None, ""]}},
+                {"last_followup_at": {"$nin": [None, ""]}},
             ]
         }
     ]
@@ -2886,8 +2929,8 @@ async def get_franchise_calendar(
             "assigned_to_name": lead.get("assigned_to_name") or "",
             "raw": lead,
         }
-        demo_at = (lead.get("scheduled_demo_at") or "").strip()
-        followup_at = (lead.get("next_followup_at") or "").strip()
+        demo_at = (lead.get("scheduled_demo_at") or (lead.get("last_demo_at") if lead.get("demo_status") == "completed" else "") or "").strip()
+        followup_at = (lead.get("next_followup_at") or (lead.get("last_followup_at") if lead.get("followup_status") == "completed" else "") or "").strip()
         call_at = (lead.get("scheduled_call_at") or "").strip()
 
         if demo_at:
@@ -2895,27 +2938,32 @@ async def get_franchise_calendar(
                 **base_meta,
                 "id": f"demo-{lead.get('id')}",
                 "event_type": "demo",
-                "event_label": "Demo Scheduled",
+                "event_label": "Demo Done" if lead.get("demo_status") == "completed" else "Demo Scheduled",
                 "title": f"Demo: {base_meta['name']}",
                 "start_at": demo_at,
                 "mode": lead.get("demo_type") or "offline",
                 "link": lead.get("demo_link") or "",
                 "notes": lead.get("demo_notes") or lead.get("notes") or "",
-                "completed": lead.get("demo_status") == "completed",
+                "demo_status": lead.get("demo_status") or "scheduled",
+                "followup_status": lead.get("followup_status") or "none",
+                "completed": lead.get("demo_status") == "completed" or base_meta["status"] in ("converted", "won", "active"),
             })
 
-        if followup_at and lead.get("followup_status") != "none" and base_meta["status"] != "demo_scheduled":
+        if followup_at and (lead.get("followup_status") != "none" or lead.get("followup_status") == "completed"):
+            fu_done = lead.get("followup_status") == "completed" or base_meta["status"] in ("converted", "won", "active")
             events.append({
                 **base_meta,
                 "id": f"followup-{lead.get('id')}",
                 "event_type": "followup",
-                "event_label": "Follow-up",
+                "event_label": "Follow-up Done" if fu_done else "Follow-up",
                 "title": f"Follow-up: {base_meta['name']}",
                 "start_at": followup_at,
                 "mode": "",
                 "link": "",
                 "notes": lead.get("followup_notes") or lead.get("notes") or "",
-                "completed": lead.get("followup_status") == "completed" or base_meta["status"] in ("converted", "won", "active"),
+                "demo_status": lead.get("demo_status") or "none",
+                "followup_status": lead.get("followup_status") or "scheduled",
+                "completed": fu_done,
             })
 
         if call_at and call_at != demo_at and call_at != followup_at:

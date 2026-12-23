@@ -166,8 +166,15 @@ class SchoolInquiryUpdate(BaseModel):
     meeting_date: Optional[str] = None
     meeting_time: Optional[str] = None
     meeting_type: Optional[str] = None
+    meeting_mode: Optional[str] = None
+    meeting_link: Optional[str] = None
+    meeting_address: Optional[str] = None
+    demo_status: Optional[str] = None
     followup_date: Optional[str] = None
+    followup_time: Optional[str] = None
+    followup_type: Optional[str] = None
     followup_comment: Optional[str] = None
+    followup_status: Optional[str] = None
     conversion_amount: Optional[Union[str, int, float]] = None
     quoted_price: Optional[Union[str, int, float]] = None  # Price quoted during meeting
     quoted_price_mode: Optional[str] = None  # 'fixed' | 'per_student'
@@ -199,6 +206,124 @@ class SchoolInquiryUpdate(BaseModel):
     comments: Optional[List[dict]] = None
     book_samples_given: Optional[str] = None
     book_samples_qty: Optional[int] = None
+
+
+async def _sync_school_to_telecalling(
+    inquiry: dict,
+    update_data: Optional[dict] = None,
+    user: Optional[dict] = None,
+) -> None:
+    """Keep db.telecalling_contacts synchronized whenever a School CRM lead/demo/followup updates."""
+    if not inquiry or not inquiry.get("id"):
+        return
+    try:
+        changes = update_data or {}
+        now_iso = datetime.now(timezone.utc).isoformat()
+        sid = inquiry["id"]
+        tc_id = (inquiry.get("telecalling_contact_id") or "").strip()
+        raw_phone = str(inquiry.get("phone") or "").strip()
+        digits = re.sub(r"\D+", "", raw_phone)
+        tail10 = digits[-10:] if len(digits) >= 7 else digits
+
+        or_conds: List[dict] = [{"school_inquiry_id": sid}]
+        if tc_id:
+            or_conds.append({"id": tc_id})
+        if tail10:
+            or_conds.append({"phone": {"$regex": re.escape(tail10) + "$"}, "call_type": {"$ne": "franchise"}})
+
+        existing = await db.telecalling_contacts.find_one({"$or": or_conds}, {"_id": 0})
+
+        m_date = (inquiry.get("meeting_date") or "").strip()
+        m_time = (inquiry.get("meeting_time") or "").strip()
+        meeting_at = (f"{m_date}T{m_time}" if m_time else m_date) if m_date else None
+
+        f_date = (inquiry.get("followup_date") or "").strip()
+        f_time = (inquiry.get("followup_time") or "").strip()
+        followup_at = (f"{f_date}T{f_time}" if f_time else f"{f_date}T10:00") if f_date else None
+        if not followup_at and existing and existing.get("followup_at") and "followup_date" not in changes:
+            followup_at = existing.get("followup_at")
+
+        st = (inquiry.get("status") or "new").lower()
+        demo_status = (inquiry.get("demo_status") or changes.get("demo_status") or "").lower()
+        followup_status = (inquiry.get("followup_status") or changes.get("followup_status") or "").lower()
+
+        if st in ("converted", "active", "renewal_meeting", "renewed"):
+            tc_status = "converted"
+            demo_status = "completed"
+            followup_status = "completed"
+        elif st in ("lost", "lost_lead", "lost_customer", "archived", "not_interested"):
+            tc_status = "lost"
+        elif st == "meeting_done" or demo_status == "completed":
+            demo_status = "completed"
+            if followup_status == "completed":
+                tc_status = "followup_done"
+            else:
+                tc_status = "demo_done"
+                if followup_at and not followup_status:
+                    followup_status = "scheduled"
+        elif st == "followup_done" or followup_status == "completed":
+            followup_status = "completed"
+            tc_status = "followup_done"
+        elif meeting_at:
+            tc_status = "demo_scheduled"
+            if not demo_status or demo_status == "none":
+                demo_status = "scheduled"
+        elif followup_at:
+            tc_status = "follow_up"
+            if not followup_status or followup_status == "none":
+                followup_status = "scheduled"
+        else:
+            tc_status = "interested" if st == "new" else st
+
+        sync_fields: Dict[str, Any] = {
+            "school_inquiry_id": sid,
+            "school_name": inquiry.get("school_name") or "",
+            "name": inquiry.get("contact_name") or inquiry.get("school_name") or "",
+            "phone": raw_phone,
+            "email": str(inquiry.get("email") or ""),
+            "city": inquiry.get("location") or "",
+            "address": inquiry.get("address") or "",
+            "board": inquiry.get("board") or "",
+            "role": inquiry.get("contact_role") or "",
+            "products_interested": inquiry.get("selected_offerings") or inquiry.get("programs_interested") or [],
+            "notes": inquiry.get("notes") or "",
+            "status": tc_status,
+            "call_picked": "yes",
+            "lead_interested": "no" if tc_status == "lost" else "yes",
+            "meeting_at": meeting_at,
+            "followup_at": followup_at,
+            "demo_status": demo_status or ("scheduled" if meeting_at else "none"),
+            "followup_status": followup_status or ("scheduled" if followup_at else "none"),
+            "meeting_mode": inquiry.get("meeting_mode") or inquiry.get("meeting_type") or "offline",
+            "demo_type": inquiry.get("meeting_mode") or inquiry.get("meeting_type") or "offline",
+            "meeting_link": inquiry.get("meeting_link") or "",
+            "meeting_address": inquiry.get("meeting_address") or "",
+            "updated_at": now_iso,
+        }
+        if inquiry.get("assigned_to") is not None:
+            sync_fields["assigned_to"] = inquiry.get("assigned_to") or None
+            sync_fields["assigned_to_name"] = inquiry.get("assigned_to_name") or ""
+
+        if existing:
+            await db.telecalling_contacts.update_one({"id": existing["id"]}, {"$set": sync_fields})
+            if inquiry.get("telecalling_contact_id") != existing["id"]:
+                await db.school_inquiries.update_one({"id": sid}, {"$set": {"telecalling_contact_id": existing["id"]}})
+        elif meeting_at or followup_at or tc_status != "interested":
+            new_tc_id = str(uuid.uuid4())
+            actor = user or {}
+            new_tc = {
+                "id": new_tc_id,
+                "call_type": "b2b",
+                "source": inquiry.get("source") or "School CRM",
+                "batch_name": "School CRM",
+                "created_by": actor.get("id") or actor.get("email") or inquiry.get("added_by") or "",
+                "created_at": inquiry.get("created_at") if isinstance(inquiry.get("created_at"), str) else now_iso,
+                **sync_fields,
+            }
+            await db.telecalling_contacts.insert_one(new_tc)
+            await db.school_inquiries.update_one({"id": sid}, {"$set": {"telecalling_contact_id": new_tc_id}})
+    except Exception as exc:
+        logging.getLogger(__name__).warning("school_inquiries -> telecalling sync failed: %s", exc)
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
@@ -252,6 +377,7 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
     inquiry.followup_tasks = followup_tasks
 
     await db.school_inquiries.insert_one(inquiry_dict)
+    await _sync_school_to_telecalling(inquiry_dict)
 
     if getattr(data, "send_personalized_email", False) and data.email:
         try:
@@ -747,6 +873,8 @@ async def update_school_inquiry(
                 )
     
     inquiry = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if inquiry:
+        await _sync_school_to_telecalling(inquiry, update_data, user)
     if isinstance(inquiry.get('created_at'), str):
         inquiry['created_at'] = datetime.fromisoformat(inquiry['created_at'])
     if isinstance(inquiry.get('updated_at'), str):
@@ -1946,10 +2074,21 @@ async def update_followup_task(
     if not updated:
         raise HTTPException(status_code=404, detail="Task not found")
 
+    task_set: dict = {"followup_tasks": tasks, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if data.get("status") in ("sent", "completed"):
+        task_set["followup_status"] = "completed"
+        task_set["followup_done_at"] = datetime.now(timezone.utc).isoformat()
+    elif "scheduled_date" in data and data["scheduled_date"]:
+        task_set["followup_date"] = data["scheduled_date"]
+        task_set["followup_status"] = "scheduled"
+
     await db.school_inquiries.update_one(
         {"id": school_id},
-        {"$set": {"followup_tasks": tasks}}
+        {"$set": task_set}
     )
+    updated_school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+    if updated_school:
+        await _sync_school_to_telecalling(updated_school, task_set, user)
     return {"success": True, "followup_tasks": tasks}
 
 
@@ -2029,6 +2168,14 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         }
         
         await db.scheduled_emails.insert_one(scheduled_email)
+        if school_id:
+            await db.school_inquiries.update_one(
+                {"id": school_id},
+                {"$set": {"followup_date": followup_date, "followup_status": "scheduled", "followup_comment": followup_comment, "updated_at": datetime.now(timezone.utc).isoformat()}},
+            )
+            upd_sch = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+            if upd_sch:
+                await _sync_school_to_telecalling(upd_sch, {"followup_date": followup_date}, user)
         
         return {
             "success": True,

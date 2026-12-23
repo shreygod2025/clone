@@ -32,6 +32,17 @@ const STAGES = [
   { value: 'archived', label: 'Archived', dotColor: 'bg-slate-500' },
 ];
 
+const FRANCHISE_CALENDAR_STATUS_OPTIONS = [
+  { value: 'new', label: 'New Leads' },
+  { value: 'demo_scheduled', label: 'Demo Scheduled' },
+  { value: 'demo_done', label: 'Demo Done' },
+  { value: 'follow_up', label: 'Follow Up' },
+  { value: 'followup_done', label: 'Follow-up Done' },
+  { value: 'converted', label: 'Converted' },
+  { value: 'lost', label: 'Lost' },
+  { value: 'archived', label: 'Archived' },
+];
+
 const getMonthOptions = () => {
   const opts = [];
   const now = new Date();
@@ -1368,6 +1379,36 @@ export default function AdminFranchiseCRM() {
             demoLabel="Demos"
             emptyHint="Schedule a Demo or Follow-up from any lead card/table and it will appear here."
             testidPrefix="franchise-cal"
+            statusOptions={FRANCHISE_CALENDAR_STATUS_OPTIONS}
+            onStatusChange={async (ev, nextStatus) => {
+              const targetId = ev.lead_id || ev.raw?.id;
+              if (!targetId) return;
+              try {
+                await updateLeadStatus(targetId, { status: nextStatus, notes: 'Status updated from Franchise Calendar' });
+                toast.success(`Status updated to ${nextStatus.replace(/_/g, ' ')} & synced`);
+                await Promise.all([loadCalendar(), fetchLeads()]);
+              } catch (err) {
+                toast.error(err?.response?.data?.detail || err?.message || 'Failed to update status');
+              }
+            }}
+            onMarkDemoDone={(ev, closeModal) => {
+              const leadObj = ev.raw || { id: ev.lead_id, name: ev.name, phone: ev.phone, status: ev.status };
+              closeModal();
+              openMeetingDoneModal(leadObj);
+              return false;
+            }}
+            onMarkFollowupDone={async (ev) => {
+              const targetId = ev.lead_id || ev.raw?.id;
+              if (!targetId) return false;
+              try {
+                await updateLeadStatus(targetId, { status: 'followup_done', notes: 'Follow-up marked done from calendar' });
+                toast.success('Follow-up marked done & synced');
+                await Promise.all([loadCalendar(), fetchLeads()]);
+              } catch (err) {
+                toast.error(err?.response?.data?.detail || err?.message || 'Failed to mark follow-up done');
+                return false;
+              }
+            }}
             renderEventActions={(ev, closeModal) => {
               const leadObj = ev.raw || { id: ev.lead_id, name: ev.name, phone: ev.phone, status: ev.status };
               return (
@@ -1403,18 +1444,6 @@ export default function AdminFranchiseCRM() {
                   >
                     <Clock className="w-3.5 h-3.5 mr-1" /> Schedule Follow-up
                   </Button>
-                  {ev.event_type === 'demo' && !ev.completed && (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        closeModal();
-                        openMeetingDoneModal(leadObj);
-                      }}
-                      className="bg-purple-600 hover:bg-purple-700 text-white text-xs"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Demo Done
-                    </Button>
-                  )}
                   {!['converted', 'won', 'active'].includes(leadObj.status) && (
                     <Button
                       size="sm"
