@@ -770,6 +770,48 @@ async def get_certification_meta():
     }
 
 
+async def _find_existing_generated_cert(
+    *,
+    cert_type: str,
+    comp_key: str,
+    display_name: str,
+    clean_school: str,
+    matched_roster: Optional[dict],
+) -> Optional[dict]:
+    or_filters: list[dict[str, Any]] = []
+    if matched_roster and matched_roster.get("id"):
+        or_filters.append({"roster_record_id": matched_roster["id"]})
+    if cert_type == "student" and display_name and clean_school and comp_key:
+        or_filters.append(
+            {
+                "certificate_type": "student",
+                "competition": comp_key,
+                "normalized_name": _normalize_key(display_name),
+                "normalized_school": _normalize_key(clean_school),
+            }
+        )
+    elif cert_type == "mentor" and display_name:
+        or_filters.append(
+            {
+                "certificate_type": "mentor",
+                "normalized_name": _normalize_key(display_name),
+            }
+        )
+    elif cert_type == "school" and clean_school:
+        or_filters.append(
+            {
+                "certificate_type": "school",
+                "normalized_school": _normalize_key(clean_school),
+            }
+        )
+    if not or_filters:
+        return None
+    return await db[COLLECTION_NAME].find_one(
+        {"certificate_generated": True, "open_mode": {"$ne": True}, "$or": or_filters},
+        {"_id": 0, "id": 1, "certificate_id": 1, "display_name": 1},
+    )
+
+
 async def _resolve_certification_request(
     payload: CertInitiateIn,
     request: Request,
@@ -865,6 +907,30 @@ async def _resolve_certification_request(
         elif cert_type == "school":
             clean_name = ""
         elif cert_type == "student" and (matched_roster.get("is_single_word") or matched_roster.get("name_missing")):
+            existing_gen = await _find_existing_generated_cert(
+                cert_type=cert_type,
+                comp_key=comp_key,
+                display_name=clean_name,
+                clean_school=clean_school,
+                matched_roster=matched_roster,
+            )
+            if existing_gen:
+                reason = (
+                    f"A certificate has already been generated for {existing_gen.get('display_name') or clean_name or clean_school}. "
+                    f"You cannot generate or edit it again. Need help? Contact {SUPPORT_PHONE}."
+                )
+                await _insert_failure_record(
+                    certificate_type=cert_type,
+                    participant_name=clean_name,
+                    school_name=clean_school,
+                    email=clean_email,
+                    competition_key=comp_key,
+                    failure_reason=reason,
+                    ip_address=ip_addr,
+                    user_agent=ua,
+                )
+                raise HTTPException(status_code=403, detail=reason)
+
             supplied_name = _to_title_case(payload.participant_name)
             if len(supplied_name) < 2:
                 first_disp = _to_title_case(matched_roster.get("participant_name") or "")
@@ -947,6 +1013,32 @@ async def _resolve_certification_request(
 
     display_name = clean_school if cert_type == "school" else clean_name
     comp_label = COMPETITIONS.get(comp_key, {}).get("label", "")
+
+    if not skip_roster:
+        existing_gen = await _find_existing_generated_cert(
+            cert_type=cert_type,
+            comp_key=comp_key,
+            display_name=display_name,
+            clean_school=clean_school,
+            matched_roster=matched_roster,
+        )
+        if existing_gen:
+            reason = (
+                f"A certificate has already been generated for {existing_gen.get('display_name') or display_name}. "
+                f"You cannot generate or edit it again. Need help? Contact {SUPPORT_PHONE}."
+            )
+            await _insert_failure_record(
+                certificate_type=cert_type,
+                participant_name=clean_name,
+                school_name=clean_school,
+                email=clean_email,
+                competition_key=comp_key,
+                failure_reason=reason,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            raise HTTPException(status_code=403, detail=reason)
+
     return {
         "cert_type": cert_type,
         "clean_name": clean_name,
@@ -977,6 +1069,7 @@ async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, op
     comp_key = resolved["comp_key"]
     comp_label = resolved["comp_label"]
     display_name = resolved["display_name"]
+    roster_record_id = (resolved.get("matched_roster") or {}).get("id", "")
 
     doc = {
         "id": record_id,
@@ -992,9 +1085,12 @@ async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, op
         "normalized_name": _normalize_key(display_name),
         "normalized_school": _normalize_key(clean_school),
         "open_mode": open_mode,
+        "roster_record_id": roster_record_id,
         "roster_verified": False if open_mode else bool(resolved["matched_roster"]),
         "enforce_roster_active": False if open_mode else resolved["settings"]["enforce_roster"],
         "certificate_generated": False,
+        "preview_generated": False,
+        "preview_count": 0,
         "downloaded": False,
         "failed": False,
         "edit_count": 0,
@@ -1019,6 +1115,7 @@ async def _initiate_cert_record(payload: CertInitiateIn, request: Request, *, op
         "filename": _safe_filename(display_name, cert_type, comp_key),
         "edit_count": 0,
         "max_edits": 1,
+        "certificate_generated": False,
     }
 
 
@@ -1033,12 +1130,16 @@ async def _revise_cert_record(
     if not doc or bool(doc.get("open_mode")) != open_mode:
         raise HTTPException(status_code=404, detail="Certification request record not found.")
 
-    if doc.get("downloaded"):
-        raise HTTPException(status_code=400, detail="Certificate has already been downloaded and cannot be edited.")
+    if doc.get("certificate_generated") or doc.get("downloaded"):
+        raise HTTPException(
+            status_code=400,
+            detail="Certificate has already been generated and cannot be edited or generated again.",
+        )
     if int(doc.get("edit_count") or 0) >= 1:
         raise HTTPException(status_code=400, detail="Only one edit is allowed per certificate.")
 
-    resolved = await _resolve_certification_request(payload, request, skip_roster=open_mode)
+    # Never re-check MongoDB Techfest_participants during the 1-time edit
+    resolved = await _resolve_certification_request(payload, request, skip_roster=True)
     if "early_response" in resolved:
         return resolved["early_response"]
 
@@ -1051,22 +1152,25 @@ async def _revise_cert_record(
     display_name = resolved["display_name"]
 
     update_result = await db[COLLECTION_NAME].update_one(
-        {"id": record_id, "downloaded": {"$ne": True}, "edit_count": {"$lt": 1}},
+        {
+            "id": record_id,
+            "certificate_generated": {"$ne": True},
+            "downloaded": {"$ne": True},
+            "edit_count": {"$lt": 1},
+        },
         {
             "$set": {
                 "certificate_type": cert_type,
                 "participant_name": clean_name,
                 "school_name": clean_school,
-                "email": resolved["clean_email"],
-                "lookup_by": "email" if resolved["use_email_lookup"] else "name",
+                "email": resolved["clean_email"] or doc.get("email", ""),
+                "lookup_by": "name",
                 "competition": comp_key,
                 "competition_label": comp_label,
                 "display_name": display_name,
                 "normalized_name": _normalize_key(display_name),
                 "normalized_school": _normalize_key(clean_school),
                 "open_mode": open_mode,
-                "roster_verified": False if open_mode else bool(resolved["matched_roster"]),
-                "enforce_roster_active": False if open_mode else resolved["settings"]["enforce_roster"],
                 "certificate_generated": False,
                 "failed": False,
                 "failure_reason": None,
@@ -1079,7 +1183,10 @@ async def _revise_cert_record(
         },
     )
     if update_result.matched_count == 0:
-        raise HTTPException(status_code=400, detail="Only one edit is allowed per certificate.")
+        raise HTTPException(
+            status_code=400,
+            detail="Certificate cannot be edited (already edited or generated).",
+        )
 
     return {
         "id": record_id,
@@ -1093,6 +1200,7 @@ async def _revise_cert_record(
         "filename": _safe_filename(display_name, cert_type, comp_key),
         "edit_count": 1,
         "max_edits": 1,
+        "certificate_generated": False,
     }
 
 
@@ -1101,13 +1209,28 @@ async def _generate_cert_pdf_response(record_id: str, *, open_mode: bool) -> Res
     if not doc or bool(doc.get("open_mode")) != open_mode:
         raise HTTPException(status_code=404, detail="Certification request record not found.")
 
+    if doc.get("certificate_generated") or doc.get("downloaded"):
+        raise HTTPException(
+            status_code=400,
+            detail="Certificate has already been generated and cannot be generated or edited again.",
+        )
+
+    edit_count = int(doc.get("edit_count") or 0)
+    preview_count = int(doc.get("preview_count") or 0)
+    if edit_count == 0 and preview_count >= 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Certificate preview has already been generated. Download your PDF or use your 1 allowed edit.",
+        )
+
     cert_type = doc.get("certificate_type") or "student"
     participant_name = doc.get("participant_name") or ""
     school_name = doc.get("school_name") or ""
     competition_key = doc.get("competition") or ""
     display_name = doc.get("display_name") or school_name or participant_name
 
-    if not open_mode:
+    # Skip MongoDB Techfest_participants check in open_mode or after a 1-time edit
+    if not open_mode and edit_count == 0:
         settings = await _get_cert_settings()
         if settings["enforce_roster"]:
             if doc.get("lookup_by") == "email" and doc.get("email"):
@@ -1155,13 +1278,16 @@ async def _generate_cert_pdf_response(record_id: str, *, open_mode: bool) -> Res
         raise HTTPException(status_code=500, detail="Could not generate certificate PDF.") from exc
 
     now = _now_iso()
+    finalized = edit_count >= 1
     await db[COLLECTION_NAME].update_one(
         {"id": record_id},
         {
             "$set": {
-                "certificate_generated": True,
+                "certificate_generated": finalized,
+                "preview_generated": True,
+                "preview_count": preview_count + 1,
                 "failed": False,
-                "status": "generated",
+                "status": "generated" if finalized else "preview",
                 "template_mode": template_key,
                 "pdf_size_bytes": len(pdf_bytes),
                 "generated_at": now,

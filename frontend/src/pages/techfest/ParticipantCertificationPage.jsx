@@ -160,9 +160,11 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
   };
 
   const handleStartEdit = () => {
-    if (!completedRecord || (completedRecord.edit_count ?? 0) >= 1 || hasDownloaded) {
+    if (!completedRecord || (completedRecord.edit_count ?? 0) >= 1 || hasDownloaded || completedRecord.certificate_generated) {
       return;
     }
+    setLookupMode('name');
+    setNeedsFullNameInfo(null);
     if (completedRecord.certificate_type) {
       setCertType(completedRecord.certificate_type);
     }
@@ -184,6 +186,7 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
     triggerBlobDownload(pdfObjectUrl, completedRecord.filename);
     if (!hasDownloaded) {
       setHasDownloaded(true);
+      setCompletedRecord((prev) => (prev ? { ...prev, certificate_generated: true } : prev));
       try {
         await fetchClient.post(`${API}/techfest/certifications/${completedRecord.id}/status`, {
           status: 'downloaded',
@@ -369,6 +372,7 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
         filename,
         edit_count: record.edit_count ?? (isRevising ? 1 : 0),
         max_edits: record.max_edits ?? 1,
+        certificate_generated: isRevising ? true : Boolean(record.certificate_generated),
       });
       setIsEditing(false);
       toast.success(
@@ -390,7 +394,12 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
     }
   };
 
-  const canEditCertificate = Boolean(completedRecord && (completedRecord.edit_count ?? 0) < 1 && !hasDownloaded);
+  const canEditCertificate = Boolean(
+    completedRecord &&
+      (completedRecord.edit_count ?? 0) < 1 &&
+      !hasDownloaded &&
+      !completedRecord.certificate_generated
+  );
   const showForm = !completedRecord || isEditing;
 
   return (
@@ -495,8 +504,8 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Verification Mode Toggle: By Name or By Email (hidden on /techfest/admin/certifications) */}
-              {!adminOpenMode && (
+              {/* Verification Mode Toggle: By Name or By Email (hidden on /techfest/admin/certifications and during edit) */}
+              {!adminOpenMode && !(completedRecord && isEditing) && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-1">
                   <button
                     type="button"
@@ -861,7 +870,9 @@ export default function ParticipantCertificationPage({ adminOpenMode = false }) 
                     ) : (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-xs font-semibold text-slate-200">
                         <Lock className="w-3.5 h-3.5 text-slate-300" />
-                        {hasDownloaded ? 'Downloaded · Locked' : '1/1 Edit Used · Locked'}
+                        {hasDownloaded || completedRecord.certificate_generated
+                          ? 'Certificate Generated · Locked'
+                          : '1/1 Edit Used · Locked'}
                       </span>
                     )}
                   </div>
