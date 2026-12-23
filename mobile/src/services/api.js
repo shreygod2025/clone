@@ -1870,6 +1870,58 @@ class ApiService {
     return `${this.baseUrl}/api/file-management/items/${itemId}/download?inline=${inline ? 'true' : 'false'}`;
   }
 
+  // Signed public Proposal PDF endpoint: GET /api/proposals/{school_id}/share-url
+  async getProposalShareUrl(schoolId) {
+    try {
+      if (!schoolId) return { success: false, error: 'Missing school ID' };
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/proposals/${encodeURIComponent(schoolId)}/share-url`,
+        {
+          method: 'GET',
+          headers: this.getHeaders(),
+        },
+        15000
+      );
+      if (response.ok) {
+        const data = await response.json();
+        const rawUrl = data?.url || '';
+        const fullUrl = rawUrl.startsWith('http')
+          ? rawUrl
+          : `${this.baseUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+        return {
+          success: true,
+          url: fullUrl,
+          path: rawUrl,
+          filename: data?.filename || `Proposal_${schoolId}.pdf`,
+        };
+      }
+      const err = await response.json().catch(() => ({}));
+      return { success: false, error: err.detail || `Failed to prepare proposal PDF (${response.status})` };
+    } catch (err) {
+      return { success: false, error: err.message || 'Network error preparing proposal PDF' };
+    }
+  }
+
+  // Download a proposal PDF into native cache for instant inline preview or external save/open
+  async downloadProposalPdfToCache(shareUrl, filename = 'Proposal.pdf', schoolId = 'school') {
+    try {
+      const FS = require('expo-file-system/legacy');
+      if (!FS?.downloadAsync || !FS?.cacheDirectory) {
+        return { success: false, error: 'Native file system unavailable' };
+      }
+      const safeId = String(schoolId || 'school').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeName = (filename || 'Proposal.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const targetUri = `${FS.cacheDirectory}oll_prop_${safeId}_${Date.now()}_${safeName}`;
+      const dl = await FS.downloadAsync(shareUrl, targetUri);
+      if (dl && dl.status >= 200 && dl.status < 300 && dl.uri) {
+        return { success: true, localUri: dl.uri, filename: safeName };
+      }
+      return { success: false, error: `Download failed (HTTP ${dl?.status || 'unknown'})` };
+    } catch (err) {
+      return { success: false, error: err?.message || 'Failed to download proposal PDF' };
+    }
+  }
+
   resolveHubRedirectUrl(rawUrl) {
     if (!rawUrl) return '';
     const url = String(rawUrl).trim();

@@ -434,6 +434,8 @@ export default function ChatMessagesView({
   onSendWhatsApp,
   onViewLead,
   onGenerateProposal,
+  onDownloadProposal,
+  onPreviewProposal,
   onCallLead,
   onMeetingDone,
   onScheduleMeeting,
@@ -536,15 +538,23 @@ export default function ChatMessagesView({
                     <Text style={styles.executedActionsHeader}>Executed Actions</Text>
                     {msg.executedActions.map((act, idx) => {
                       const exec = act.execution || {};
-                      const isOk = exec.status === 'success';
+                      const isFrontendAction = exec.status === 'frontend_action';
+                      const isOk = exec.status === 'success' || isFrontendAction;
+                      const isProposalAction =
+                        act.type === 'generate_proposal' && isOk;
                       const label = String(act.type || 'action')
                         .replace(/_/g, ' ')
                         .replace(/\b\w/g, (c) => c.toUpperCase());
-                      const detail =
-                        exec.detail ||
-                        act.school_name ||
-                        act.title ||
-                        (isOk ? 'Completed' : 'Could not execute');
+                      const detail = isProposalAction
+                        ? 'Proposal saved. Ready to preview or download PDF.'
+                        : exec.detail ||
+                          act.school_name ||
+                          act.title ||
+                          (isOk ? 'Completed' : 'Could not execute');
+                      const proposalActionTarget = {
+                        school_id: exec.school_id || act.school_id || null,
+                        school_name: act.school_name || '',
+                      };
                       return (
                         <View
                           key={`${act.type || 'act'}-${idx}`}
@@ -554,7 +564,7 @@ export default function ChatMessagesView({
                           ]}
                         >
                           <Feather
-                            name={isOk ? 'check-circle' : 'alert-circle'}
+                            name={isProposalAction ? 'file-text' : isOk ? 'check-circle' : 'alert-circle'}
                             size={14}
                             color={isOk ? '#2563EB' : '#DC2626'}
                             style={{ marginRight: 8, marginTop: 1 }}
@@ -569,6 +579,26 @@ export default function ChatMessagesView({
                               {label}
                             </Text>
                             <Text style={styles.executedActionDetail}>{detail}</Text>
+                            {isProposalAction && (
+                              <View style={styles.proposalActionBtnsRow}>
+                                <TouchableOpacity
+                                  activeOpacity={0.8}
+                                  style={styles.proposalPreviewPillBtn}
+                                  onPress={() => onPreviewProposal && onPreviewProposal(proposalActionTarget)}
+                                >
+                                  <Feather name="eye" size={12} color="#1E3A8A" style={{ marginRight: 5 }} />
+                                  <Text style={styles.proposalPreviewPillText}>Preview PDF</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  activeOpacity={0.8}
+                                  style={styles.proposalDownloadPillBtn}
+                                  onPress={() => onDownloadProposal && onDownloadProposal(proposalActionTarget)}
+                                >
+                                  <Feather name="download" size={12} color="#FFFFFF" style={{ marginRight: 5 }} />
+                                  <Text style={styles.proposalDownloadPillText}>Download PDF</Text>
+                                </TouchableOpacity>
+                              </View>
+                            )}
                           </View>
                         </View>
                       );
@@ -988,6 +1018,26 @@ export default function ChatMessagesView({
                     <View style={styles.priceContainer}>
                       <Text style={styles.priceText}>{msg.proposal.pricing}</Text>
                     </View>
+                    {(msg.proposal.school_id || msg.proposal.school_name) && (
+                      <View style={[styles.proposalActionBtnsRow, { marginTop: 10 }]}>
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          style={styles.proposalPreviewPillBtn}
+                          onPress={() => onPreviewProposal && onPreviewProposal(msg.proposal)}
+                        >
+                          <Feather name="eye" size={12} color="#1E3A8A" style={{ marginRight: 5 }} />
+                          <Text style={styles.proposalPreviewPillText}>Preview PDF</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          style={styles.proposalDownloadPillBtn}
+                          onPress={() => onDownloadProposal && onDownloadProposal(msg.proposal)}
+                        >
+                          <Feather name="download" size={12} color="#FFFFFF" style={{ marginRight: 5 }} />
+                          <Text style={styles.proposalDownloadPillText}>Download PDF</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
                   </View>
                 )}
 
@@ -1591,6 +1641,40 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#334155',
     marginTop: 1,
+  },
+  proposalActionBtnsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  proposalPreviewPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  proposalPreviewPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#1E3A8A',
+  },
+  proposalDownloadPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  proposalDownloadPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   leadCardContainer: {
     backgroundColor: '#F8FAFC',

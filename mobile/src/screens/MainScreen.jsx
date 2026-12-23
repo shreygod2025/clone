@@ -15,7 +15,7 @@ import {
   ActivityIndicator,
   Keyboard,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather, FontAwesome, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 import Header from '../components/Header';
@@ -26,12 +26,20 @@ import ChatInput from '../components/ChatInput';
 import BottomTabBar from '../components/BottomTabBar';
 import ComingSoonView from '../components/ComingSoonView';
 import ChatMessagesView from '../components/ChatMessagesView';
+import PdfViewer, { prewarmPdfAssets } from '../components/PdfViewer';
 import FileManagementScreen from './FileManagementScreen';
 import FieldVisitScreen from './FieldVisitScreen';
 import TasksScreen from './TasksScreen';
 import { SUGGESTED_ACTIONS, MOCK_RESPONSES } from '../data/suggestedActions';
 import { api } from '../services/api';
 import { getChatSessionIdAsync, saveChatSessionId } from '../utils/sessionStorage';
+
+let FileSystem = null;
+let Sharing = null;
+let IntentLauncher = null;
+try { FileSystem = require('expo-file-system/legacy'); } catch { FileSystem = null; }
+try { Sharing = require('expo-sharing'); } catch { Sharing = null; }
+try { IntentLauncher = require('expo-intent-launcher'); } catch { IntentLauncher = null; }
 
 const CONTACT_ROLES = [
   'Principal',
@@ -236,6 +244,15 @@ export default function MainScreen({ user, onLogout }) {
   // 10. Documents & Proposals Modal State
   const [docsModalVisible, setDocsModalVisible] = useState(false);
   const [docsTargetLead, setDocsTargetLead] = useState(null);
+  const [proposalViewer, setProposalViewer] = useState({
+    visible: false,
+    loading: false,
+    title: 'Proposal PDF',
+    shareUrl: null,
+    localUri: null,
+    filename: 'Proposal.pdf',
+  });
+  const insets = useSafeAreaInsets();
 
   // 11. Conversational AI Actions & Confirmation State
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
@@ -2989,7 +3006,161 @@ export default function MainScreen({ user, onLogout }) {
     setIsAddingViewComment(false);
   };
 
-  // 13. Generate Proposal for Lead
+  // 13. Generate / Preview / Download Proposal PDF for Lead
+  const resolveProposalShare = useCallback(async (targetInfo) => {
+    let schoolId =
+      targetInfo?.school_id ||
+      targetInfo?.id ||
+      targetInfo?.execution?.school_id ||
+      null;
+    const schoolName =
+      targetInfo?.school_name ||
+      targetInfo?.schoolName ||
+      targetInfo?.title ||
+      '';
+
+    if (!schoolId && schoolName) {
+      const listRes = await api.fetchSchoolInquiries(100).catch(() => null);
+      if (listRes?.success && Array.isArray(listRes.inquiries)) {
+        const q = schoolName.toLowerCase().trim();
+        const exact = listRes.inquiries.find(
+          (x) => (x.school_name || '').toLowerCase().trim() === q
+        );
+        const partial =
+          exact ||
+          listRes.inquiries.find((x) => {
+            const sn = (x.school_name || '').toLowerCase();
+            return sn && (sn.includes(q) || q.includes(sn.split('(')[0].trim()));
+          });
+        if (partial?.id) schoolId = partial.id;
+      }
+    }
+
+    if (!schoolId) {
+      throw new Error(
+        schoolName
+          ? `Could not find "${schoolName}" in School CRM yet. Please create the school lead first.`
+          : 'Could not determine school for this proposal.'
+      );
+    }
+
+    const shareRes = await api.getProposalShareUrl(schoolId);
+    if (!shareRes?.success || !shareRes.url) {
+      throw new Error(shareRes?.error || 'Could not generate proposal PDF link.');
+    }
+    return {
+      schoolId,
+      schoolName: schoolName || 'Proposal',
+      url: shareRes.url,
+      filename: shareRes.filename || `Proposal_${schoolId}.pdf`,
+    };
+  }, []);
+
+  const handleDownloadProposalPdf = useCallback(async (targetInfo) => {
+    try {
+      const resolved = await resolveProposalShare(targetInfo);
+      if (Platform.OS === 'web') {
+        if (typeof document !== 'undefined') {
+          const link = document.createElement('a');
+          link.href = resolved.url;
+          link.download = resolved.filename;
+          link.target = '_blank';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          return;
+        }
+        Linking.openURL(resolved.url).catch(() => {});
+        return;
+      }
+
+      const dl = await api.downloadProposalPdfToCache(
+        resolved.url,
+        resolved.filename,
+        resolved.schoolId
+      );
+      if (!dl.success || !dl.localUri) {
+        Linking.openURL(resolved.url).catch(() =>
+          Alert.alert('Download Failed', dl.error || 'Could not download proposal PDF.')
+        );
+        return;
+      }
+
+      if (Sharing?.isAvailableAsync && Sharing?.shareAsync) {
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          await Sharing.shareAsync(dl.localUri, {
+            mimeType: 'application/pdf',
+            UTI: 'com.adobe.pdf',
+            dialogTitle: resolved.filename,
+          });
+          return;
+        }
+      }
+
+      if (Platform.OS === 'android' && FileSystem?.getContentUriAsync && IntentLauncher?.startActivityAsync) {
+        const contentUri = await FileSystem.getContentUriAsync(dl.localUri);
+        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+          data: contentUri,
+          type: 'application/pdf',
+          flags: 1,
+        });
+        return;
+      }
+
+      Linking.openURL(resolved.url).catch(() => {});
+    } catch (err) {
+      Alert.alert('Proposal PDF', err?.message || 'Unable to download proposal PDF.');
+    }
+  }, [resolveProposalShare]);
+
+  const handlePreviewProposalPdf = useCallback(async (targetInfo) => {
+    try {
+      if (Platform.OS !== 'web') {
+        prewarmPdfAssets().catch(() => {});
+      }
+      setProposalViewer({
+        visible: true,
+        loading: true,
+        title: targetInfo?.school_name || targetInfo?.schoolName || 'Proposal PDF',
+        shareUrl: null,
+        localUri: null,
+        filename: 'Proposal.pdf',
+      });
+      const resolved = await resolveProposalShare(targetInfo);
+      if (Platform.OS === 'web') {
+        setProposalViewer({
+          visible: true,
+          loading: false,
+          title: resolved.filename,
+          shareUrl: resolved.url,
+          localUri: null,
+          filename: resolved.filename,
+        });
+        return;
+      }
+      const dl = await api.downloadProposalPdfToCache(
+        resolved.url,
+        resolved.filename,
+        resolved.schoolId
+      );
+      if (!dl.success || !dl.localUri) {
+        throw new Error(dl.error || 'Could not load proposal PDF.');
+      }
+      setProposalViewer({
+        visible: true,
+        loading: false,
+        title: resolved.filename,
+        shareUrl: resolved.url,
+        localUri: dl.localUri,
+        filename: resolved.filename,
+      });
+    } catch (err) {
+      setProposalViewer((p) => ({ ...p, visible: false, loading: false }));
+      Alert.alert('Proposal PDF', err?.message || 'Unable to preview proposal PDF.');
+    }
+  }, [resolveProposalShare]);
+
   const handleGenerateProposalForLead = (leadCard) => {
     const target = leadCard || findLatestLead();
     if (!target) return;
@@ -3009,16 +3180,18 @@ export default function MainScreen({ user, onLogout }) {
       ...prev,
       {
         sender: 'ai',
-        text: `📄 **Custom Quotation Generated for ${school}**:`,
+        text: `📄 **Proposal Ready for ${school}**:`,
         proposal: {
-          title: `Agentic AI & Coding Excellence Program — ${school}`,
-          tier: 'Enterprise Campus Partnership (2026-27)',
+          school_id: target.id || target.school_id || null,
+          school_name: school,
+          title: `Robotics & AI Proposal — ${school}`,
+          tier: target.board ? `${target.board} Partnership Proposal` : 'Enterprise Campus Partnership (2026-27)',
           modules: [
-            'Agentic AI Prompting & LLM Fundamentals (Grades 6-10)',
-            'Maker Lab: Hands-on Robotics & Microcontrollers',
-            'Teacher Certification & LMS Platform Access',
+            'Robotics Foundations & Coding Curriculum',
+            'Kits, Teacher Training & Assessment Portal',
+            'Academic Year Rollout & Support',
           ],
-          pricing: '₹5,80,000 / year (450 Student Licenses Included)',
+          pricing: target.quoted_price ? `Quoted: ₹${Number(target.quoted_price).toLocaleString('en-IN')}` : 'Customized Quotation PDF Ready',
           validity: 'Valid for 30 Days',
         },
         nextActions: ['Mark Meeting Done', 'Download PDF Quote'],
@@ -5384,6 +5557,17 @@ export default function MainScreen({ user, onLogout }) {
         openSendWhatsAppModal(target);
         return;
       }
+    } else if (lower.includes('download pdf') || lower.includes('export pdf')) {
+      const latestProposal = [...messages].reverse().find((m) => m.proposal)?.proposal;
+      const latestAction = [...messages]
+        .reverse()
+        .flatMap((m) => (Array.isArray(m.executedActions) ? m.executedActions : []))
+        .find((a) => a?.type === 'generate_proposal' && (a?.execution?.school_id || a?.school_name));
+      const dlTarget = latestProposal || latestAction || target;
+      if (dlTarget) {
+        await handleDownloadProposalPdf(dlTarget);
+        return;
+      }
     } else if (lower.includes('proposal') || lower.includes('quote') || lower.includes('quotation')) {
       if (target) {
         handleGenerateProposalForLead(target);
@@ -5594,6 +5778,8 @@ export default function MainScreen({ user, onLogout }) {
               onSendWhatsApp={openSendWhatsAppModal}
               onViewLead={openViewLeadModal}
               onGenerateProposal={handleGenerateProposalForLead}
+              onDownloadProposal={handleDownloadProposalPdf}
+              onPreviewProposal={handlePreviewProposalPdf}
               onCallLead={handleCallLead}
               onMeetingDone={handleMarkMeetingDone}
               onScheduleMeeting={openScheduleMeetingModal}
@@ -6907,7 +7093,11 @@ export default function MainScreen({ user, onLogout }) {
                   }}
                   onPress={() => {
                     setDocsModalVisible(false);
-                    Alert.alert('Download', `Downloading ${doc.name}...`);
+                    if (doc.name.toLowerCase().includes('proposal') && docsTargetLead) {
+                      handleDownloadProposalPdf(docsTargetLead);
+                    } else {
+                      Alert.alert('Download', `Downloading ${doc.name}...`);
+                    }
                   }}
                 >
                   <Feather name={doc.icon} size={18} color="#0891B2" style={{ marginRight: 10 }} />
@@ -7490,6 +7680,93 @@ export default function MainScreen({ user, onLogout }) {
               ))}
             </ScrollView>
           </View>
+        </View>
+      </Modal>
+
+      {/* ── MODAL 12: Inline Proposal PDF Viewer ─────────────────────────────── */}
+      <Modal
+        visible={proposalViewer.visible}
+        animationType="slide"
+        onRequestClose={() => setProposalViewer((p) => ({ ...p, visible: false }))}
+      >
+        <View style={{ flex: 1, backgroundColor: '#0F172A' }}>
+          <View
+            style={{
+              paddingTop:
+                Platform.OS === 'web'
+                  ? 14
+                  : Math.max(insets?.top || 0, Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 46) + 8,
+              paddingBottom: 12,
+              paddingHorizontal: 14,
+              backgroundColor: COLORS.headerBg,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <TouchableOpacity
+              onPress={() => setProposalViewer((p) => ({ ...p, visible: false }))}
+              style={{ padding: 6 }}
+            >
+              <Feather name="x" size={20} color="#FFFFFF" />
+            </TouchableOpacity>
+            <Text
+              style={{ flex: 1, color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}
+              numberOfLines={1}
+            >
+              {proposalViewer.title}
+            </Text>
+            {proposalViewer.shareUrl && !proposalViewer.loading && (
+              <TouchableOpacity
+                onPress={async () => {
+                  if (Platform.OS === 'web') {
+                    Linking.openURL(proposalViewer.shareUrl).catch(() => {});
+                    return;
+                  }
+                  if (proposalViewer.localUri && Sharing?.isAvailableAsync && Sharing?.shareAsync) {
+                    const ok = await Sharing.isAvailableAsync();
+                    if (ok) {
+                      await Sharing.shareAsync(proposalViewer.localUri, {
+                        mimeType: 'application/pdf',
+                        UTI: 'com.adobe.pdf',
+                        dialogTitle: proposalViewer.filename,
+                      });
+                      return;
+                    }
+                  }
+                  Linking.openURL(proposalViewer.shareUrl).catch(() => {});
+                }}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: '#2563EB',
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 8,
+                  gap: 5,
+                }}
+              >
+                <Feather name="download" size={13} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Save / Open</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {proposalViewer.loading ? (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              <ActivityIndicator size="large" color="#60A5FA" />
+              <Text style={{ color: '#CBD5E1', marginTop: 10, fontSize: 13 }}>
+                Generating Proposal PDF...
+              </Text>
+            </View>
+          ) : (
+            <PdfViewer
+              uri={proposalViewer.localUri || proposalViewer.shareUrl}
+              dataUrl={proposalViewer.shareUrl}
+              style={{ flex: 1 }}
+            />
+          )}
         </View>
       </Modal>
     </SafeAreaView>
