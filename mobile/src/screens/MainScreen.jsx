@@ -3056,21 +3056,118 @@ export default function MainScreen({ user, onLogout }) {
     };
   }, []);
 
+  const openPdfInAndroidViewer = useCallback(async (localUri, fallbackUrl) => {
+    if (Platform.OS === 'android' && localUri && FileSystem?.getContentUriAsync && IntentLauncher?.startActivityAsync) {
+      try {
+        const contentUri = await FileSystem.getContentUriAsync(localUri);
+        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+          data: contentUri,
+          type: 'application/pdf',
+          flags: 1,
+        });
+        return true;
+      } catch {}
+    }
+    if (fallbackUrl) {
+      Linking.openURL(fallbackUrl).catch(() => {});
+      return true;
+    }
+    return false;
+  }, []);
+
+  const saveProposalPdfToDevice = useCallback(async ({ localUri, shareUrl, filename }) => {
+    const safeName = (filename || 'Proposal.pdf').endsWith('.pdf')
+      ? (filename || 'Proposal.pdf')
+      : `${filename || 'Proposal'}.pdf`;
+
+    if (Platform.OS === 'web') {
+      if (typeof document !== 'undefined' && shareUrl) {
+        const link = document.createElement('a');
+        link.href = shareUrl;
+        link.download = safeName;
+        link.target = '_blank';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return;
+      }
+      if (shareUrl) Linking.openURL(shareUrl).catch(() => {});
+      return;
+    }
+
+    if (
+      Platform.OS === 'android' &&
+      localUri &&
+      FileSystem?.StorageAccessFramework?.requestDirectoryPermissionsAsync &&
+      FileSystem?.StorageAccessFramework?.createFileAsync &&
+      FileSystem?.StorageAccessFramework?.writeAsStringAsync &&
+      FileSystem?.readAsStringAsync
+    ) {
+      try {
+        const initialUri = FileSystem.StorageAccessFramework.getUriForDirectoryInRoot
+          ? FileSystem.StorageAccessFramework.getUriForDirectoryInRoot('Download')
+          : null;
+        const permissions = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync(initialUri);
+        if (!permissions?.granted || !permissions?.directoryUri) {
+          return;
+        }
+        const baseName = safeName.replace(/\.pdf$/i, '');
+        const encoding = FileSystem.EncodingType?.Base64 || 'base64';
+        const base64Data = await FileSystem.readAsStringAsync(localUri, { encoding });
+        const destUri = await FileSystem.StorageAccessFramework.createFileAsync(
+          permissions.directoryUri,
+          baseName,
+          'application/pdf'
+        );
+        await FileSystem.StorageAccessFramework.writeAsStringAsync(destUri, base64Data, { encoding });
+        Alert.alert(
+          'PDF Downloaded',
+          `${safeName} has been saved to your selected folder.`,
+          [
+            {
+              text: 'Open PDF',
+              onPress: () => {
+                openPdfInAndroidViewer(localUri, shareUrl).catch(() => {});
+              },
+            },
+            { text: 'OK', style: 'cancel' },
+          ]
+        );
+        return;
+      } catch {
+        // Fall through to direct PDF viewer / browser download instead of Share sheet
+      }
+    }
+
+    if (Platform.OS === 'android') {
+      const opened = await openPdfInAndroidViewer(localUri, shareUrl);
+      if (opened) return;
+    }
+
+    if (shareUrl) {
+      try {
+        await Linking.openURL(shareUrl);
+        return;
+      } catch {}
+    }
+
+    if (localUri && Sharing?.isAvailableAsync && Sharing?.shareAsync) {
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(localUri, {
+          mimeType: 'application/pdf',
+          UTI: 'com.adobe.pdf',
+          dialogTitle: safeName,
+        });
+      }
+    }
+  }, [openPdfInAndroidViewer]);
+
   const handleDownloadProposalPdf = useCallback(async (targetInfo) => {
     try {
       const resolved = await resolveProposalShare(targetInfo);
       if (Platform.OS === 'web') {
-        if (typeof document !== 'undefined') {
-          const link = document.createElement('a');
-          link.href = resolved.url;
-          link.download = resolved.filename;
-          link.target = '_blank';
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          return;
-        }
-        Linking.openURL(resolved.url).catch(() => {});
+        await saveProposalPdfToDevice({ shareUrl: resolved.url, filename: resolved.filename });
         return;
       }
 
@@ -3086,33 +3183,15 @@ export default function MainScreen({ user, onLogout }) {
         return;
       }
 
-      if (Sharing?.isAvailableAsync && Sharing?.shareAsync) {
-        const canShare = await Sharing.isAvailableAsync();
-        if (canShare) {
-          await Sharing.shareAsync(dl.localUri, {
-            mimeType: 'application/pdf',
-            UTI: 'com.adobe.pdf',
-            dialogTitle: resolved.filename,
-          });
-          return;
-        }
-      }
-
-      if (Platform.OS === 'android' && FileSystem?.getContentUriAsync && IntentLauncher?.startActivityAsync) {
-        const contentUri = await FileSystem.getContentUriAsync(dl.localUri);
-        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-          data: contentUri,
-          type: 'application/pdf',
-          flags: 1,
-        });
-        return;
-      }
-
-      Linking.openURL(resolved.url).catch(() => {});
+      await saveProposalPdfToDevice({
+        localUri: dl.localUri,
+        shareUrl: resolved.url,
+        filename: resolved.filename,
+      });
     } catch (err) {
       Alert.alert('Proposal PDF', err?.message || 'Unable to download proposal PDF.');
     }
-  }, [resolveProposalShare]);
+  }, [resolveProposalShare, saveProposalPdfToDevice]);
 
   const handlePreviewProposalPdf = useCallback(async (targetInfo) => {
     try {
@@ -7720,22 +7799,15 @@ export default function MainScreen({ user, onLogout }) {
             {proposalViewer.shareUrl && !proposalViewer.loading && (
               <TouchableOpacity
                 onPress={async () => {
-                  if (Platform.OS === 'web') {
-                    Linking.openURL(proposalViewer.shareUrl).catch(() => {});
-                    return;
+                  try {
+                    await saveProposalPdfToDevice({
+                      localUri: proposalViewer.localUri,
+                      shareUrl: proposalViewer.shareUrl,
+                      filename: proposalViewer.filename,
+                    });
+                  } catch (err) {
+                    Alert.alert('Proposal PDF', err?.message || 'Unable to download proposal PDF.');
                   }
-                  if (proposalViewer.localUri && Sharing?.isAvailableAsync && Sharing?.shareAsync) {
-                    const ok = await Sharing.isAvailableAsync();
-                    if (ok) {
-                      await Sharing.shareAsync(proposalViewer.localUri, {
-                        mimeType: 'application/pdf',
-                        UTI: 'com.adobe.pdf',
-                        dialogTitle: proposalViewer.filename,
-                      });
-                      return;
-                    }
-                  }
-                  Linking.openURL(proposalViewer.shareUrl).catch(() => {});
                 }}
                 style={{
                   flexDirection: 'row',
@@ -7748,7 +7820,7 @@ export default function MainScreen({ user, onLogout }) {
                 }}
               >
                 <Feather name="download" size={13} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Save / Open</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Download</Text>
               </TouchableOpacity>
             )}
           </View>
