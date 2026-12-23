@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 
 try:
@@ -3754,6 +3754,31 @@ async def admin_future_skills_reports(
             plan_counts[pk] += 1
             plan_revenue[pk] += amt
 
+    # ── Bulk revenue lookup (from future_skills_bulk_revenue) ──────────
+    bulk_rev_q: dict = {**scope_q}
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        bulk_rev_q["month"] = month
+    bulk_revenue = 0.0
+    bulk_demo_students = 0
+    bulk_regular_students = 0
+    bulk_entries_count = 0
+    async for br in db.future_skills_bulk_revenue.find(
+        bulk_rev_q,
+        {"_id": 0, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1, "demo_count": 1, "regular_count": 1},
+    ):
+        amt = float(br.get("total_revenue") or 0)
+        if amt <= 0:
+            amt = float(br.get("demo_revenue") or 0) + float(br.get("regular_revenue") or 0)
+        bulk_revenue += amt
+        bulk_demo_students += int(br.get("demo_count") or 0)
+        bulk_regular_students += int(br.get("regular_count") or 0)
+        bulk_entries_count += 1
+
+    subscription_revenue = total_revenue
+    total_revenue = subscription_revenue + bulk_revenue
+    total_rev_students = revenue_students + bulk_demo_students + bulk_regular_students
+    total_rev_orders = revenue_students + bulk_entries_count
+
     plan_breakdown = [
         {
             "plan": k,
@@ -3763,12 +3788,11 @@ async def admin_future_skills_reports(
         }
         for k in ("monthly", "half_yearly", "yearly")
     ]
-    revenue_per_student = round(total_revenue / revenue_students, 2) if revenue_students else 0.0
+    revenue_per_student = round(total_revenue / total_rev_students, 2) if total_rev_students else 0.0
 
     # ── AOV (avg order value) + Profit Margin ─────────────────────────
-    # AOV = total revenue / number of paying orders (each subscription row
-    # in the period counts as one order).
-    aov = round(total_revenue / revenue_students, 2) if revenue_students else 0.0
+    # AOV = total revenue / number of paying orders
+    aov = round(total_revenue / total_rev_orders, 2) if total_rev_orders else 0.0
 
     # Profit margin uses Future-Skills costs mirrored in `school_expenses`
     # (see /centre-economics endpoints below). Filtered by centre + month
@@ -3881,7 +3905,10 @@ async def admin_future_skills_reports(
         "batches": batches,
         "revenue": {
             "total": round(total_revenue, 2),
-            "students": revenue_students,
+            "subscription_revenue": round(subscription_revenue, 2),
+            "bulk_revenue": round(bulk_revenue, 2),
+            "bulk_entries": bulk_entries_count,
+            "students": total_rev_students,
             "per_student": revenue_per_student,
             "by_plan": plan_breakdown,
             "aov": aov,
@@ -4229,14 +4256,32 @@ async def admin_centre_economics_list(
         except Exception:
             pass
 
-    revenue = 0.0
+    subscription_revenue = 0.0
     paying_customers = 0
     async for r in db.future_skills_subscriptions.find(
         rev_q, {"_id": 0, "amount_paid": 1, "amount": 1}
     ):
-        revenue += float(r.get("amount_paid") or r.get("amount") or 0)
+        subscription_revenue += float(r.get("amount_paid") or r.get("amount") or 0)
         paying_customers += 1
 
+    # ── Bulk Revenue lookup (respecting scope + month) ───────────────
+    bulk_q: dict = {}
+    if effective_cid:
+        bulk_q["center_id"] = effective_cid
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        bulk_q["month"] = month
+    bulk_entries = await db.future_skills_bulk_revenue.find(bulk_q, {"_id": 0}).sort(
+        [("month", -1), ("center_name", 1), ("batch", 1)]
+    ).to_list(2000)
+
+    bulk_revenue = 0.0
+    for be in bulk_entries:
+        b_amt = float(be.get("total_revenue") or 0)
+        if b_amt <= 0:
+            b_amt = float(be.get("demo_revenue") or 0) + float(be.get("regular_revenue") or 0)
+        bulk_revenue += b_amt
+
+    revenue = subscription_revenue + bulk_revenue
     profit = revenue - total_cost
     margin = round((profit / revenue) * 100, 1) if revenue > 0 else 0.0
 
@@ -4256,7 +4301,7 @@ async def admin_centre_economics_list(
             })
             slot["cost"] += float(e.get("amount") or 0)
 
-        # Revenue per centre
+        # Subscription revenue per centre
         rev_group: list = [
             {"$match": {"amount_paid": {"$gt": 0}}},
         ]
@@ -4275,7 +4320,25 @@ async def admin_centre_economics_list(
                 "cost": 0.0,
                 "revenue": 0.0,
             })
-            slot["revenue"] = float(r.get("revenue") or 0)
+            slot["revenue"] += float(r.get("revenue") or 0)
+
+        # Bulk revenue per centre
+        for be in bulk_entries:
+            cid = be.get("center_id") or ""
+            if not cid:
+                continue
+            b_amt = float(be.get("total_revenue") or 0)
+            if b_amt <= 0:
+                b_amt = float(be.get("demo_revenue") or 0) + float(be.get("regular_revenue") or 0)
+            slot = cost_by_centre.setdefault(cid, {
+                "center_id": cid,
+                "center_name": be.get("center_name") or "Centre",
+                "cost": 0.0,
+                "revenue": 0.0,
+            })
+            if slot["center_name"] == "Centre" and be.get("center_name"):
+                slot["center_name"] = be["center_name"]
+            slot["revenue"] += b_amt
 
         # Fill in centre names for revenue-only entries
         missing_ids = [k for k, v in cost_by_centre.items() if v["center_name"] == "Centre"]
@@ -4292,8 +4355,12 @@ async def admin_centre_economics_list(
 
     return {
         "entries": entries,
+        "bulk_revenue_entries": bulk_entries,
         "summary": {
             "revenue": round(revenue, 2),
+            "subscription_revenue": round(subscription_revenue, 2),
+            "bulk_revenue": round(bulk_revenue, 2),
+            "bulk_entries_count": len(bulk_entries),
             "cost": round(total_cost, 2),
             "profit": round(profit, 2),
             "margin_pct": margin,
@@ -4414,6 +4481,534 @@ async def admin_centre_economics_categories(user: dict = Depends(get_current_use
             for k, v in FS_ECONOMICS_CATEGORIES.items()
         ]
     }
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# BULK REVENUE (Centre · Month · Batch Excel/CSV Upload & Manual Entries)
+# Feeds into Centre Economics & Reports P&L without creating student rows.
+# ══════════════════════════════════════════════════════════════════════════
+
+_FS_MONTH_NAMES = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+
+def _parse_money_float(val) -> float:
+    if val is None:
+        return 0.0
+    if isinstance(val, (int, float)):
+        return 0.0 if (isinstance(val, float) and math.isnan(val)) else round(float(val), 2)
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "-", "—"):
+        return 0.0
+    s = re.sub(r"[₹,\s]|rs\.?", "", s, flags=re.I)
+    try:
+        return round(float(s), 2)
+    except Exception:
+        return 0.0
+
+
+def _parse_int_safe(val) -> int:
+    return int(round(_parse_money_float(val)))
+
+
+def _parse_fs_month(raw_val, default_year: int) -> str:
+    if raw_val is None:
+        return ""
+    if hasattr(raw_val, "strftime"):
+        return raw_val.strftime("%Y-%m")
+    s = str(raw_val).strip()
+    if not s or s.lower() in ("nan", "none"):
+        return ""
+    if re.match(r"^\d{4}-\d{2}$", s):
+        return s
+    m_ymd = re.match(r"^(\d{4})[-/](\d{1,2})[-/]\d{1,2}", s)
+    if m_ymd:
+        return f"{int(m_ymd.group(1)):04d}-{int(m_ymd.group(2)):02d}"
+    m_ym = re.match(r"^(\d{4})[-/](\d{1,2})$", s)
+    if m_ym:
+        return f"{int(m_ym.group(1)):04d}-{int(m_ym.group(2)):02d}"
+    m_my = re.match(r"^(\d{1,2})[-/](\d{4})$", s)
+    if m_my:
+        return f"{int(m_my.group(2)):04d}-{int(m_my.group(1)):02d}"
+
+    low = re.sub(r"[,.\-/]+", " ", s.lower()).strip()
+    parts = low.split()
+    mon = None
+    yr = None
+    for p in parts:
+        if p in _FS_MONTH_NAMES and mon is None:
+            mon = _FS_MONTH_NAMES[p]
+        elif re.match(r"^\d{4}$", p):
+            yr = int(p)
+        elif re.match(r"^\d{2}$", p) and yr is None:
+            yr = 2000 + int(p)
+    if mon is not None:
+        return f"{(yr or default_year):04d}-{mon:02d}"
+    return ""
+
+
+def _format_month_label(ym: str) -> str:
+    if not ym or not re.match(r"^\d{4}-\d{2}$", ym):
+        return ym or ""
+    try:
+        dt = datetime.strptime(ym + "-01", "%Y-%m-%d")
+        return dt.strftime("%B %Y")
+    except Exception:
+        return ym
+
+
+def _resolve_bulk_revenue_amounts(demo_rev: float, regular_rev: float, total_rev: float) -> tuple[float, float, float]:
+    d_rev = round(max(0.0, float(demo_rev or 0.0)), 2)
+    r_rev = round(max(0.0, float(regular_rev or 0.0)), 2)
+    t_rev = round(max(0.0, float(total_rev or 0.0)), 2)
+    if t_rev <= 0 and (d_rev > 0 or r_rev > 0):
+        t_rev = round(d_rev + r_rev, 2)
+    elif d_rev == 0 and r_rev == 0 and t_rev > 0:
+        r_rev = t_rev
+    return d_rev, r_rev, t_rev
+
+
+def _norm_center_key(name: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (name or "").lower())).strip()
+
+
+def _match_center_doc(raw_name: str, centers: list[dict]) -> Optional[dict]:
+    key = _norm_center_key(raw_name)
+    if not key:
+        return None
+    for c in centers:
+        if _norm_center_key(c.get("name", "")) == key or c.get("id") == raw_name.strip():
+            return c
+    for c in centers:
+        ck = _norm_center_key(c.get("name", ""))
+        if ck and (ck in key or key in ck):
+            return c
+    return None
+
+
+class BulkRevenueBody(BaseModel):
+    center_id: str = Field(..., min_length=1, max_length=64)
+    month: str = Field(..., min_length=3, max_length=24)
+    batch: Optional[str] = Field(default="", max_length=120)
+    demo_count: int = Field(default=0, ge=0)
+    demo_revenue: float = Field(default=0.0, ge=0)
+    regular_count: int = Field(default=0, ge=0)
+    classes_count: int = Field(default=0, ge=0)
+    regular_revenue: float = Field(default=0.0, ge=0)
+    total_revenue: float = Field(default=0.0, ge=0)
+    notes: Optional[str] = Field(default="", max_length=500)
+
+
+class BulkRevenueUpdate(BaseModel):
+    center_id: Optional[str] = Field(default=None, max_length=64)
+    month: Optional[str] = Field(default=None, max_length=24)
+    batch: Optional[str] = Field(default=None, max_length=120)
+    demo_count: Optional[int] = Field(default=None, ge=0)
+    demo_revenue: Optional[float] = Field(default=None, ge=0)
+    regular_count: Optional[int] = Field(default=None, ge=0)
+    classes_count: Optional[int] = Field(default=None, ge=0)
+    regular_revenue: Optional[float] = Field(default=None, ge=0)
+    total_revenue: Optional[float] = Field(default=None, ge=0)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.get("/admin/future-skills/bulk-revenue/sample")
+async def admin_bulk_revenue_sample(user: dict = Depends(get_current_user)):
+    """Download an Excel (.xlsx) template matching the Future Skills Bulk Revenue format."""
+    _fs_econ_check_permission(user)
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Bulk Revenue"
+    headers = ["CENTER", "MONTH", "BATCH", "DEMO", "DEMO REV", "REGULAR", "CLASSES", "REGULAR REV", "TOTAL REV", "NOTES"]
+    ws.append(headers)
+    ws.append(["Wings Salt Lake", "JULY", "1:00 - 2:00", 1, 500, 4, 4, 8000, 8500, ""])
+    ws.append(["Wings Salt Lake", "AUGUST", "1:00 - 2:00", 0, 0, 2, 4, 4000, 4000, ""])
+    ws.append(["Hello Ninos", "JULY", "4:00 - 5:00", 2, 1000, 6, 4, 12000, 13000, ""])
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="future_skills_bulk_revenue_template.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/admin/future-skills/bulk-revenue")
+async def admin_bulk_revenue_create(
+    body: BulkRevenueBody, user: dict = Depends(get_current_user)
+):
+    _fs_econ_check_permission(user)
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and scope_cid != body.center_id:
+        raise HTTPException(status_code=403, detail="Cannot log revenue for another centre")
+
+    centre = await db.centers.find_one({"id": body.center_id}, {"_id": 0, "id": 1, "name": 1})
+    if not centre:
+        raise HTTPException(status_code=404, detail="Centre not found")
+
+    norm_month = _parse_fs_month(body.month, datetime.now(timezone.utc).year)
+    if not norm_month:
+        raise HTTPException(status_code=400, detail="Valid month is required (e.g. 2026-07 or JULY)")
+
+    d_rev, r_rev, t_rev = _resolve_bulk_revenue_amounts(body.demo_revenue, body.regular_revenue, body.total_revenue)
+    if t_rev <= 0:
+        raise HTTPException(status_code=400, detail="Total revenue must be greater than 0")
+
+    now = _now_iso()
+    batch_str = (body.batch or "").strip()
+    doc = {
+        "id": str(uuid.uuid4()),
+        "program_key": PROGRAM_KEY,
+        "center_id": centre["id"],
+        "center_name": centre.get("name", ""),
+        "month": norm_month,
+        "month_label": _format_month_label(norm_month),
+        "batch": batch_str,
+        "batch_norm": batch_str.lower(),
+        "demo_count": int(body.demo_count or 0),
+        "demo_revenue": d_rev,
+        "regular_count": int(body.regular_count or 0),
+        "classes_count": int(body.classes_count or 0),
+        "regular_revenue": r_rev,
+        "total_revenue": t_rev,
+        "notes": (body.notes or "").strip(),
+        "source": "manual",
+        "created_by": user.get("email"),
+        "created_by_name": user.get("name"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.future_skills_bulk_revenue.insert_one(doc)
+    doc.pop("_id", None)
+    return {"message": "Bulk revenue entry added", "entry": doc}
+
+
+_BULK_REV_HEADER_ALIASES = {
+    "center": "center", "centre": "center", "centername": "center", "centrename": "center",
+    "centerid": "center", "centreid": "center",
+    "month": "month", "paymentmonth": "month", "revmonth": "month", "revenuemonth": "month",
+    "batch": "batch", "batchname": "batch", "batchtime": "batch", "time": "batch",
+    "demo": "demo_count", "democount": "demo_count", "demos": "demo_count", "demostudents": "demo_count",
+    "demorev": "demo_revenue", "demorevenue": "demo_revenue",
+    "regular": "regular_count", "regularcount": "regular_count", "regularstudents": "regular_count",
+    "classes": "classes_count", "classescount": "classes_count", "noofclasses": "classes_count",
+    "regularrev": "regular_revenue", "regularrevenue": "regular_revenue",
+    "totalrev": "total_revenue", "totalrevenue": "total_revenue", "revenue": "total_revenue",
+    "amount": "total_revenue", "amountpaid": "total_revenue",
+    "notes": "notes", "description": "notes", "remarks": "notes",
+}
+
+
+def _norm_hdr_token(col) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(col or "").strip().lower())
+
+
+def _extract_rows_from_matrix(matrix: list[list], sheet_name: str) -> tuple[list[dict], bool]:
+    """Find header row in a 2D sheet matrix and return (normalized_row_dicts, has_center_col)."""
+    hdr_idx = None
+    mapped_cols: dict[int, str] = {}
+    has_center_col = False
+    for r_idx, row in enumerate(matrix[:12]):
+        tokens = [_norm_hdr_token(c) for c in row]
+        hits: dict[int, str] = {}
+        for c_i, tok in enumerate(tokens):
+            canonical = _BULK_REV_HEADER_ALIASES.get(tok)
+            if canonical:
+                hits[c_i] = canonical
+        vals = set(hits.values())
+        if "month" in vals and vals & {"total_revenue", "regular_revenue", "demo_revenue", "batch"}:
+            hdr_idx = r_idx
+            mapped_cols = hits
+            has_center_col = "center" in vals
+            break
+    if hdr_idx is None:
+        return [], False
+
+    out: list[dict] = []
+    for r_offset, row in enumerate(matrix[hdr_idx + 1:], start=hdr_idx + 2):
+        if not any(c is not None and str(c).strip() != "" for c in row):
+            continue
+        rec: dict = {"_row_num": r_offset, "_sheet": sheet_name}
+        for c_i, canonical in mapped_cols.items():
+            rec[canonical] = row[c_i] if c_i < len(row) else ""
+        out.append(rec)
+    return out, has_center_col
+
+
+@router.post("/admin/future-skills/bulk-revenue/import")
+async def admin_bulk_revenue_import(
+    file: UploadFile = File(...),
+    default_center_id: str = Form(""),
+    default_year: int = Form(0),
+    upsert_existing: bool = Form(True),
+    user: dict = Depends(get_current_user),
+):
+    """Bulk import Future Skills revenue rows from Excel (.xlsx/.xls) or CSV.
+
+    Supports both single-sheet consolidated exports (with CENTER column) and
+    multi-sheet B2C workbooks where each sheet is named after a centre.
+    """
+    _fs_econ_check_permission(user)
+    scope_cid = _fs_scope_center_id(user)
+    eff_default_cid = scope_cid or (default_center_id or "").strip()
+    eff_year = default_year if 2000 <= default_year <= 2100 else datetime.now(timezone.utc).year
+
+    centers = await db.centers.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(300)
+    default_centre_doc = next((c for c in centers if c.get("id") == eff_default_cid), None)
+
+    filename = (file.filename or "").lower()
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+
+    parsed_sheets: list[tuple[str, list[dict], bool]] = []
+    try:
+        if filename.endswith(".csv") or "csv" in (file.content_type or ""):
+            import pandas as pd
+            df = pd.read_csv(BytesIO(content), header=None, dtype=object).fillna("")
+            matrix = df.values.tolist()
+            rows_list, has_c = _extract_rows_from_matrix(matrix, "CSV")
+            if rows_list:
+                parsed_sheets.append(("CSV", rows_list, has_c))
+        elif filename.endswith((".xlsx", ".xlsm")):
+            import openpyxl
+            wb = openpyxl.load_workbook(BytesIO(content), data_only=True, read_only=True)
+            for sname in wb.sheetnames:
+                ws = wb[sname]
+                matrix = [list(r) for r in ws.iter_rows(values_only=True)]
+                rows_list, has_c = _extract_rows_from_matrix(matrix, sname)
+                if rows_list:
+                    parsed_sheets.append((sname, rows_list, has_c))
+            wb.close()
+        elif filename.endswith(".xls") or "sheet" in (file.content_type or ""):
+            import pandas as pd
+            xl = pd.ExcelFile(BytesIO(content))
+            for sname in xl.sheet_names:
+                df = xl.parse(sname, header=None, dtype=object).fillna("")
+                rows_list, has_c = _extract_rows_from_matrix(df.values.tolist(), str(sname))
+                if rows_list:
+                    parsed_sheets.append((str(sname), rows_list, has_c))
+        else:
+            raise HTTPException(status_code=400, detail="Only .xlsx, .xls, or .csv files are supported")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not parse file: {e}")
+
+    if not parsed_sheets:
+        raise HTTPException(
+            status_code=400,
+            detail="No matching revenue columns found. Include at least MONTH and TOTAL REV (or DEMO REV / REGULAR REV).",
+        )
+
+    # Avoid double-counting when a consolidated sheet WITH center column exists alongside per-centre tabs
+    consolidated_sheets = [
+        item for item in parsed_sheets
+        if item[2] and ("consolidat" in item[0].lower() or len(parsed_sheets) == 1)
+    ]
+    if consolidated_sheets:
+        active_sheets = consolidated_sheets
+    else:
+        sheets_with_center = [item for item in parsed_sheets if item[2]]
+        active_sheets = sheets_with_center if sheets_with_center else [
+            item for item in parsed_sheets
+            if "dashboard" not in item[0].lower() and "presentation" not in item[0].lower()
+        ]
+
+    inserted = 0
+    updated = 0
+    skipped = 0
+    total_rows = 0
+    total_rev_imported = 0.0
+    errors: list[str] = []
+    now = _now_iso()
+
+    for sname, sheet_rows, _ in active_sheets:
+        sheet_centre = _match_center_doc(sname, centers)
+        for rec in sheet_rows:
+            total_rows += 1
+            raw_month = str(rec.get("month") or "").strip()
+            if not raw_month or raw_month.lower() in ("total", "grand total", "subtotal", "sum"):
+                skipped += 1
+                continue
+
+            norm_month = _parse_fs_month(rec.get("month"), eff_year)
+            if not norm_month:
+                skipped += 1
+                errors.append(f"[{sname} row {rec['_row_num']}] invalid month '{raw_month}'")
+                continue
+
+            raw_center = str(rec.get("center") or "").strip()
+            matched_centre = _match_center_doc(raw_center, centers) if raw_center else (sheet_centre or default_centre_doc)
+            if not matched_centre and default_centre_doc and not raw_center:
+                matched_centre = default_centre_doc
+            if not matched_centre:
+                skipped += 1
+                label_hint = raw_center or sname
+                errors.append(
+                    f"[{sname} row {rec['_row_num']}] centre '{label_hint}' not found — create it or select a Default Centre"
+                )
+                continue
+
+            if scope_cid and matched_centre["id"] != scope_cid:
+                skipped += 1
+                errors.append(f"[{sname} row {rec['_row_num']}] cannot import for another centre")
+                continue
+
+            d_cnt = _parse_int_safe(rec.get("demo_count"))
+            r_cnt = _parse_int_safe(rec.get("regular_count"))
+            c_cnt = _parse_int_safe(rec.get("classes_count"))
+            d_rev, r_rev, t_rev = _resolve_bulk_revenue_amounts(
+                _parse_money_float(rec.get("demo_revenue")),
+                _parse_money_float(rec.get("regular_revenue")),
+                _parse_money_float(rec.get("total_revenue")),
+            )
+            if t_rev <= 0 and d_cnt == 0 and r_cnt == 0:
+                skipped += 1
+                continue
+
+            batch_str = str(rec.get("batch") or "").strip()
+            batch_norm = batch_str.lower()
+            notes_str = str(rec.get("notes") or "").strip()
+
+            payload_fields = {
+                "program_key": PROGRAM_KEY,
+                "center_id": matched_centre["id"],
+                "center_name": matched_centre.get("name", ""),
+                "month": norm_month,
+                "month_label": _format_month_label(norm_month),
+                "batch": batch_str,
+                "batch_norm": batch_norm,
+                "demo_count": d_cnt,
+                "demo_revenue": d_rev,
+                "regular_count": r_cnt,
+                "classes_count": c_cnt,
+                "regular_revenue": r_rev,
+                "total_revenue": t_rev,
+                "notes": notes_str,
+                "source": "bulk_import",
+                "updated_at": now,
+            }
+
+            existing = None
+            if upsert_existing:
+                existing = await db.future_skills_bulk_revenue.find_one(
+                    {"center_id": matched_centre["id"], "month": norm_month, "batch_norm": batch_norm},
+                    {"_id": 0, "id": 1},
+                )
+            if existing:
+                await db.future_skills_bulk_revenue.update_one(
+                    {"id": existing["id"]},
+                    {"$set": payload_fields},
+                )
+                updated += 1
+            else:
+                await db.future_skills_bulk_revenue.insert_one(
+                    {
+                        "id": str(uuid.uuid4()),
+                        **payload_fields,
+                        "created_by": user.get("email"),
+                        "created_by_name": user.get("name"),
+                        "created_at": now,
+                    }
+                )
+                inserted += 1
+            total_rev_imported += t_rev
+
+    return {
+        "inserted": inserted,
+        "updated": updated,
+        "skipped": skipped,
+        "total_rows": total_rows,
+        "total_revenue_imported": round(total_rev_imported, 2),
+        "errors": errors[:20],
+    }
+
+
+@router.patch("/admin/future-skills/bulk-revenue/{rev_id}")
+async def admin_bulk_revenue_update(
+    rev_id: str, body: BulkRevenueUpdate, user: dict = Depends(get_current_user)
+):
+    _fs_econ_check_permission(user)
+    existing = await db.future_skills_bulk_revenue.find_one({"id": rev_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Bulk revenue entry not found")
+
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and existing.get("center_id") != scope_cid:
+        raise HTTPException(status_code=403, detail="Cannot edit another centre's revenue")
+
+    update: dict = {"updated_at": _now_iso()}
+    if body.center_id is not None and not scope_cid:
+        centre = await db.centers.find_one({"id": body.center_id}, {"_id": 0, "id": 1, "name": 1})
+        if not centre:
+            raise HTTPException(status_code=404, detail="Centre not found")
+        update["center_id"] = centre["id"]
+        update["center_name"] = centre.get("name", "")
+    if body.month is not None:
+        norm_m = _parse_fs_month(body.month, datetime.now(timezone.utc).year)
+        if not norm_m:
+            raise HTTPException(status_code=400, detail="Invalid month format")
+        update["month"] = norm_m
+        update["month_label"] = _format_month_label(norm_m)
+    if body.batch is not None:
+        update["batch"] = body.batch.strip()
+        update["batch_norm"] = body.batch.strip().lower()
+    if body.demo_count is not None:
+        update["demo_count"] = int(body.demo_count)
+    if body.regular_count is not None:
+        update["regular_count"] = int(body.regular_count)
+    if body.classes_count is not None:
+        update["classes_count"] = int(body.classes_count)
+    if body.notes is not None:
+        update["notes"] = body.notes.strip()
+
+    if any(v is not None for v in (body.demo_revenue, body.regular_revenue, body.total_revenue)):
+        d_in = body.demo_revenue if body.demo_revenue is not None else float(existing.get("demo_revenue") or 0)
+        r_in = body.regular_revenue if body.regular_revenue is not None else float(existing.get("regular_revenue") or 0)
+        t_in = body.total_revenue if body.total_revenue is not None else 0.0
+        d_rev, r_rev, t_rev = _resolve_bulk_revenue_amounts(d_in, r_in, t_in)
+        update["demo_revenue"] = d_rev
+        update["regular_revenue"] = r_rev
+        update["total_revenue"] = t_rev
+
+    await db.future_skills_bulk_revenue.update_one({"id": rev_id}, {"$set": update})
+    return {"message": "Bulk revenue entry updated"}
+
+
+# 3-segment path (`.../entry/{rev_id}`) avoids clashing with DELETE /{entity_type}/{entity_id}
+@router.delete("/admin/future-skills/bulk-revenue/entry/{rev_id}")
+async def admin_bulk_revenue_delete(rev_id: str, user: dict = Depends(get_current_user)):
+    _fs_econ_check_permission(user)
+    existing = await db.future_skills_bulk_revenue.find_one({"id": rev_id}, {"_id": 0, "center_id": 1})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Bulk revenue entry not found")
+
+    scope_cid = _fs_scope_center_id(user)
+    if scope_cid and existing.get("center_id") != scope_cid:
+        raise HTTPException(status_code=403, detail="Cannot delete another centre's revenue")
+
+    await db.future_skills_bulk_revenue.delete_one({"id": rev_id})
+    return {"message": "Bulk revenue entry deleted"}
 
 
 # ── Assignee endpoints ─────────────────────────────────────────────────────
