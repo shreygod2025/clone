@@ -179,7 +179,7 @@ def _parse_dt_utc(ts):
 
 
 def _in_iso_window(ts, start_iso: str, end_iso: str) -> bool:
-    if not ts:
+    if not ts or not start_iso or not end_iso:
         return False
     dt = _parse_dt_utc(ts)
     s_dt = _parse_dt_utc(start_iso)
@@ -1194,6 +1194,9 @@ def _buckets_for_scope(scope: str, ref_iso: Optional[str]) -> list:
             })
     else:
         raise HTTPException(status_code=400, detail="scope must be week | month | quarter | year")
+    # Cut off days/buckets that have not arrived yet so charts end at today instead of dropping to 0
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    buckets = [b for b in buckets if (b.get("start_iso") or "")[:10] <= today_ist]
     return buckets
 
 

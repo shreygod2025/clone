@@ -1017,6 +1017,11 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
         data-testid={`category-chart-${catSlug}`}
         onMouseLeave={scheduleClose}
       >
+        {chartData.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-xs text-slate-400 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
+            No days have arrived yet in this selected period.
+          </div>
+        ) : (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
             data={chartData}
@@ -1070,6 +1075,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             ))}
           </AreaChart>
         </ResponsiveContainer>
+        )}
 
         {activePoint && (
           <InteractiveCategoryPopover
