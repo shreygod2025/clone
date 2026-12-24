@@ -2349,17 +2349,17 @@ DEFAULT_ONBOARDING_STEPS = {
         "completed": False, "completed_date": None,
         "data": {"amount": None, "payment_date": None, "payment_mode": None, "transaction_id": None, "notes": ""}
     },
-    "whatsapp_group": {
-        "title": "WhatsApp Group Creation",
-        "description": "Official school communication WhatsApp group created",
-        "completed": False, "completed_date": None,
-        "data": {"group_name": "", "group_link": "", "created_date": None, "members_added": "", "notes": ""}
-    },
     "rm_allocation": {
         "title": "RM Allocation",
         "description": "Relationship Manager assigned to manage school execution",
         "completed": False, "completed_date": None,
         "data": {"rm_id": "", "rm_name": "", "allocation_date": None, "notes": ""}
+    },
+    "whatsapp_group": {
+        "title": "WhatsApp Group Creation",
+        "description": "Official school communication WhatsApp group created",
+        "completed": False, "completed_date": None,
+        "data": {"group_name": "", "group_link": "", "created_date": None, "members_added": "", "notes": ""}
     },
     "kit_delivery": {
         "title": "Kit Delivery & Tracking",
@@ -2569,8 +2569,8 @@ def generate_dynamic_onboarding_steps(onboarding_data: dict, is_renewal: bool = 
     ordered_keys = [
         "mou_signing",
         "payment_collection",
-        "whatsapp_group",
         "rm_allocation",
+        "whatsapp_group",
         "book_delivery",
         "book_allocation",
         "kit_delivery",
@@ -2616,7 +2616,7 @@ def _merge_missing_onboarding_steps(workflow: dict, school_doc: Optional[dict] =
     if not isinstance(existing_steps, dict):
         return workflow
 
-    desired_early = ["mou_signing", "payment_collection", "whatsapp_group", "rm_allocation"]
+    desired_early = ["mou_signing", "payment_collection", "rm_allocation", "whatsapp_group"]
     desired_mid = ["book_delivery", "book_allocation", "kit_delivery"]
     merged = OrderedDict()
 

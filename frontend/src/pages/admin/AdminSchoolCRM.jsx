@@ -4770,8 +4770,8 @@ ${FOOTER}</div></body></html>`
   const ONBOARDING_STEP_DEFAULTS = {
     mou_signing: { title: 'MOU Signing', description: 'Memorandum of Understanding signed' },
     payment_collection: { title: 'Payment Collection', description: 'Initial payment received from school' },
-    whatsapp_group: { title: 'WhatsApp Group Creation', description: 'Official school communication WhatsApp group created' },
     rm_allocation: { title: 'RM Allocation', description: 'Relationship Manager assigned to manage school execution' },
+    whatsapp_group: { title: 'WhatsApp Group Creation', description: 'Official school communication WhatsApp group created' },
     kit_delivery: { title: 'Kit Delivery & Tracking', description: 'Kits dispatched and delivered to school' },
     book_delivery: { title: 'Book Delivery', description: 'Books dispatched and delivered to school' },
     book_allocation: { title: 'Book Distribution', description: 'Books distributed to students and teachers' },
