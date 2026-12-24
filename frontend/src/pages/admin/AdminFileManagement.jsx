@@ -148,10 +148,15 @@ const guessMimeFromName = (name, fallback = 'application/octet-stream') => {
 
 const formatSharedSummary = (permissions = []) => {
   const perms = Array.isArray(permissions) ? permissions : [];
+  const hasAllRoles = perms.some((p) => (p.target_type === 'role' || p.role_id) && p.role_id === '*');
   const roleCount = perms.filter((p) => p.target_type === 'role' || (p.role_id && !p.user_id)).length;
   const userCount = perms.length - roleCount;
   const parts = [];
-  if (roleCount > 0) parts.push(`${roleCount} role${roleCount === 1 ? '' : 's'}`);
+  if (hasAllRoles) {
+    parts.push('All Roles');
+  } else if (roleCount > 0) {
+    parts.push(`${roleCount} role${roleCount === 1 ? '' : 's'}`);
+  }
   if (userCount > 0) parts.push(`${userCount} user${userCount === 1 ? '' : 's'}`);
   return parts.join(', ');
 };
@@ -248,7 +253,8 @@ export default function AdminFileManagement() {
   const [sharePermissions, setSharePermissions] = useState([]);
   const [shareTargetType, setShareTargetType] = useState('user'); // 'user' | 'role'
   const [selectedShareUserId, setSelectedShareUserId] = useState('');
-  const [selectedShareRoleId, setSelectedShareRoleId] = useState('');
+  const [selectedShareRoleIds, setSelectedShareRoleIds] = useState([]);
+  const [roleSearch, setRoleSearch] = useState('');
   const [selectedShareAccess, setSelectedShareAccess] = useState('read');
   const [savingShare, setSavingShare] = useState(false);
 
@@ -844,7 +850,8 @@ export default function AdminFileManagement() {
     setSharePermissions(normalized);
     setShareTargetType('user');
     setSelectedShareUserId('');
-    setSelectedShareRoleId('');
+    setSelectedShareRoleIds([]);
+    setRoleSearch('');
     setSelectedShareAccess('read');
   };
 
@@ -872,36 +879,87 @@ export default function AdminFileManagement() {
     setSelectedShareUserId('');
   };
 
-  const handleAddShareRole = () => {
-    if (!selectedShareRoleId) {
-      toast.error('Please select a role');
+  const toggleRoleInSelection = (roleId) => {
+    setSelectedShareRoleIds((prev) =>
+      prev.includes(roleId) ? prev.filter((id) => id !== roleId) : [...prev, roleId]
+    );
+  };
+
+  const handleAddShareRoles = (explicitRoleIds = null) => {
+    const idsToAdd = Array.isArray(explicitRoleIds) ? explicitRoleIds : selectedShareRoleIds;
+    if (!idsToAdd || idsToAdd.length === 0) {
+      toast.error('Please select at least one role');
       return;
     }
-    const targetRole = allRoles.find((r) => r.id === selectedShareRoleId);
-    if (!targetRole) return;
     const accessVal = shareTarget?.is_virtual_hub ? 'read' : selectedShareAccess;
+    const idSet = new Set(idsToAdd);
+    const additions = [];
+    if (idSet.has('*')) {
+      additions.push({
+        target_type: 'role',
+        role_id: '*',
+        role_name: 'All Roles',
+        access: accessVal,
+      });
+    } else {
+      allRoles.forEach((r) => {
+        if (idSet.has(r.id)) {
+          additions.push({
+            target_type: 'role',
+            role_id: r.id,
+            role_name: (r.name || '').trim(),
+            access: accessVal,
+          });
+        }
+      });
+    }
+    if (additions.length === 0) return;
     setSharePermissions((prev) => {
-      const filtered = prev.filter((p) => !(p.target_type === 'role' && p.role_id === targetRole.id));
-      return [
-        ...filtered,
-        {
-          target_type: 'role',
-          role_id: targetRole.id,
-          role_name: targetRole.name,
-          access: accessVal,
-        },
-      ];
+      const addingIds = new Set(additions.map((a) => a.role_id));
+      const filtered = prev.filter((p) => !(p.target_type === 'role' && addingIds.has(p.role_id)));
+      return [...filtered, ...additions];
     });
-    setSelectedShareRoleId('');
+    setSelectedShareRoleIds([]);
   };
 
   const handleSavePermissions = async () => {
     if (!shareTarget) return;
+    let finalPermissions = [...sharePermissions];
+    const accessVal = shareTarget?.is_virtual_hub ? 'read' : selectedShareAccess;
+    if (selectedShareUserId) {
+      const targetUser = allUsers.find((u) => u.id === selectedShareUserId);
+      if (targetUser) {
+        finalPermissions = [
+          ...finalPermissions.filter((p) => !(p.target_type !== 'role' && p.user_id === targetUser.id)),
+          {
+            target_type: 'user',
+            user_id: targetUser.id,
+            user_name: targetUser.name || targetUser.email,
+            user_email: targetUser.email || '',
+            access: accessVal,
+          },
+        ];
+      }
+    }
+    if (selectedShareRoleIds.length > 0) {
+      const pendingRoleIds = new Set(selectedShareRoleIds);
+      const roleAdditions = pendingRoleIds.has('*')
+        ? [{ target_type: 'role', role_id: '*', role_name: 'All Roles', access: accessVal }]
+        : allRoles
+            .filter((r) => pendingRoleIds.has(r.id))
+            .map((r) => ({ target_type: 'role', role_id: r.id, role_name: (r.name || '').trim(), access: accessVal }));
+      const addingSet = new Set(roleAdditions.map((a) => a.role_id));
+      finalPermissions = [
+        ...finalPermissions.filter((p) => !(p.target_type === 'role' && addingSet.has(p.role_id))),
+        ...roleAdditions,
+      ];
+    }
+
     setSavingShare(true);
     try {
       await fetchClient.put(
         `${API}/file-management/items/${shareTarget.id}/permissions`,
-        { permissions: sharePermissions },
+        { permissions: finalPermissions },
         { headers: getAuthHeaders() }
       );
       toast.success('Access permissions updated');
@@ -1958,9 +2016,9 @@ export default function AdminFileManagement() {
               </button>
             </div>
 
-            {/* Add Person or Role Row */}
-            <div className="flex flex-wrap gap-2">
-              {shareTargetType === 'user' ? (
+            {/* Add Person or Role(s) Row */}
+            {shareTargetType === 'user' ? (
+              <div className="flex flex-wrap gap-2">
                 <UserPicker
                   users={allUsers.filter((u) => u.id !== shareTarget?.owner_id)}
                   value={selectedShareUserId}
@@ -1971,46 +2029,137 @@ export default function AdminFileManagement() {
                   className="flex-1 min-w-[200px]"
                   testid="fm-share-user-picker"
                 />
-              ) : (
-                <select
-                  value={selectedShareRoleId}
-                  onChange={(e) => setSelectedShareRoleId(e.target.value)}
-                  className="flex-1 min-w-[200px] h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold text-slate-700"
+
+                {shareTarget?.is_virtual_hub ? (
+                  <span className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-slate-50 font-semibold text-slate-600 inline-flex items-center">
+                    Read Only
+                  </span>
+                ) : (
+                  <select
+                    value={selectedShareAccess}
+                    onChange={(e) => setSelectedShareAccess(e.target.value)}
+                    className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="read">Read Only</option>
+                    <option value="write">Can Edit (Read &amp; Write)</option>
+                  </select>
+                )}
+
+                <Button
+                  type="button"
+                  onClick={handleAddShareUser}
+                  className="h-9 bg-[#1E3A5F]"
+                  data-testid="fm-share-add-btn"
+                >
+                  Add
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={roleSearch}
+                    onChange={(e) => setRoleSearch(e.target.value)}
+                    placeholder="Filter roles..."
+                    className="flex-1 min-w-[140px] h-8 px-2.5 text-xs border border-slate-200 rounded-lg bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddShareRoles(['*'])}
+                    className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700"
+                    data-testid="fm-share-all-roles-btn"
+                  >
+                    + All Roles
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const q = roleSearch.trim().toLowerCase();
+                      const visibleIds = allRoles
+                        .filter((r) => !q || (r.name || '').toLowerCase().includes(q))
+                        .map((r) => r.id);
+                      setSelectedShareRoleIds(visibleIds);
+                    }}
+                    className="h-8 px-2 rounded-lg text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  >
+                    Select All
+                  </button>
+                  {selectedShareRoleIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedShareRoleIds([])}
+                      className="h-8 px-2 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  className="grid grid-cols-2 gap-1 max-h-36 overflow-y-auto bg-white p-2 rounded-lg border border-slate-200"
                   data-testid="fm-share-role-select"
                 >
-                  <option value="">Select a role (e.g. Relationship Manager)...</option>
-                  {allRoles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              )}
+                  {allRoles
+                    .filter((r) => {
+                      const q = roleSearch.trim().toLowerCase();
+                      return !q || (r.name || '').toLowerCase().includes(q);
+                    })
+                    .map((r) => {
+                      const checked = selectedShareRoleIds.includes(r.id);
+                      const alreadyShared = sharePermissions.some(
+                        (p) => p.target_type === 'role' && p.role_id === r.id
+                      );
+                      return (
+                        <label
+                          key={r.id}
+                          className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs cursor-pointer transition ${
+                            checked ? 'bg-indigo-50 text-indigo-800 font-semibold' : 'hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleRoleInSelection(r.id)}
+                            className="rounded border-slate-300 text-[#1E3A5F]"
+                          />
+                          <span className="truncate">{r.name}</span>
+                          {alreadyShared && (
+                            <span className="ml-auto text-[9px] text-emerald-600 font-bold">Added</span>
+                          )}
+                        </label>
+                      );
+                    })}
+                </div>
 
-              {shareTarget?.is_virtual_hub ? (
-                <span className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-slate-50 font-semibold text-slate-600 inline-flex items-center">
-                  Read Only
-                </span>
-              ) : (
-                <select
-                  value={selectedShareAccess}
-                  onChange={(e) => setSelectedShareAccess(e.target.value)}
-                  className="h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold"
-                >
-                  <option value="read">Read Only</option>
-                  <option value="write">Can Edit (Read &amp; Write)</option>
-                </select>
-              )}
+                <div className="flex items-center justify-between gap-2">
+                  {shareTarget?.is_virtual_hub ? (
+                    <span className="h-8 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold text-slate-600 inline-flex items-center">
+                      Read Only
+                    </span>
+                  ) : (
+                    <select
+                      value={selectedShareAccess}
+                      onChange={(e) => setSelectedShareAccess(e.target.value)}
+                      className="h-8 px-2.5 text-xs border border-slate-200 rounded-lg bg-white font-semibold"
+                    >
+                      <option value="read">Read Only</option>
+                      <option value="write">Can Edit (Read &amp; Write)</option>
+                    </select>
+                  )}
 
-              <Button
-                type="button"
-                onClick={shareTargetType === 'role' ? handleAddShareRole : handleAddShareUser}
-                className="h-9 bg-[#1E3A5F]"
-                data-testid="fm-share-add-btn"
-              >
-                Add
-              </Button>
-            </div>
+                  <Button
+                    type="button"
+                    onClick={() => handleAddShareRoles()}
+                    disabled={selectedShareRoleIds.length === 0}
+                    className="h-8 bg-[#1E3A5F]"
+                    data-testid="fm-share-add-btn"
+                  >
+                    Add Selected ({selectedShareRoleIds.length})
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Current Shared Users & Roles List */}
             <div className="space-y-2 max-h-60 overflow-y-auto">

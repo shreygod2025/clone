@@ -368,28 +368,59 @@ def _is_dummy_actor(user: Optional[dict]) -> bool:
     return False
 
 
+def _user_role_sets(user: dict) -> tuple[set[str], set[str]]:
+    """Collect normalized role IDs and lowercased role names assigned to `user`."""
+    role_ids: set[str] = set()
+    rid = str(user.get("role_id") or "").strip()
+    if rid:
+        role_ids.add(rid)
+    for extra_rid in (user.get("role_ids") or []):
+        s = str(extra_rid or "").strip()
+        if s:
+            role_ids.add(s)
+
+    role_names: set[str] = set()
+    raw_names = [
+        user.get("role_name"),
+        user.get("role"),
+        *(user.get("role_names") or []),
+    ]
+    for rn in (user.get("roles") or []):
+        if isinstance(rn, dict):
+            if rn.get("id"):
+                role_ids.add(str(rn["id"]).strip())
+            if rn.get("name"):
+                raw_names.append(rn["name"])
+        else:
+            raw_names.append(rn)
+    for val in raw_names:
+        if isinstance(val, str) and val.strip():
+            role_names.add(val.strip().lower())
+    return role_ids, role_names
+
+
 def _direct_access(item: dict, user: dict) -> Optional[str]:
     """Return direct access level ('write' | 'read' | None) for a single item across user & role permissions."""
     uid = _uid(user)
     email = (user.get("email") or "").strip().lower()
-    u_role_id = str(user.get("role_id") or "").strip()
-    u_role_name = (user.get("role_name") or "").strip().lower()
-    u_role = (user.get("role") or "").strip().lower()
+    u_role_ids, u_role_names = _user_role_sets(user)
     if item.get("owner_id") == uid:
         return "write"
     best: Optional[str] = None
     for perm in item.get("permissions") or []:
         ptype = (perm.get("target_type") or ("role" if perm.get("role_id") and not perm.get("user_id") else "user")).lower()
         matched = False
-        if ptype == "role":
+        if ptype in ("role", "all_roles"):
             p_rid = str(perm.get("role_id") or "").strip()
             p_rname = (perm.get("role_name") or "").strip().lower()
+            is_wildcard = ptype == "all_roles" or p_rid in ("*", "__all__") or p_rname in ("all", "all roles", "*")
             matched = bool(
-                (u_role_id and p_rid == u_role_id)
-                or (p_rname and p_rname in (u_role_name, u_role))
+                is_wildcard
+                or (p_rid and p_rid in u_role_ids)
+                or (p_rname and p_rname in u_role_names)
             )
         else:
-            p_uid = str(perm.get("user_id") or "")
+            p_uid = str(perm.get("user_id") or "").strip()
             p_email = (perm.get("user_email") or "").strip().lower()
             matched = bool((uid and p_uid == uid) or (email and p_email == email))
         if matched:
@@ -400,12 +431,14 @@ def _direct_access(item: dict, user: dict) -> Optional[str]:
     return best
 
 
-async def _effective_access(item: dict, user: dict) -> Optional[str]:
+async def _effective_access(
+    item: dict,
+    user: dict,
+    items_by_id: Optional[Dict[str, dict]] = None,
+) -> Optional[str]:
     """Resolve effective access ('write' | 'read' | None) including parent folder inheritance."""
     if item.get("owner_id") == _uid(user):
         return "write"
-    if _is_admin(user):
-        return "read"
 
     best = _direct_access(item, user)
     if best == "write":
@@ -416,7 +449,10 @@ async def _effective_access(item: dict, user: dict) -> Optional[str]:
     parent_id = item.get("parent_id")
     while parent_id and parent_id not in visited:
         visited.add(parent_id)
-        parent = await db.file_management_items.find_one({"id": parent_id}, {"_id": 0})
+        if items_by_id is not None:
+            parent = items_by_id.get(parent_id)
+        else:
+            parent = await db.file_management_items.find_one({"id": parent_id}, {"_id": 0})
         if not parent:
             break
         p_access = _direct_access(parent, user)
@@ -426,6 +462,8 @@ async def _effective_access(item: dict, user: dict) -> Optional[str]:
             best = "read"
         parent_id = parent.get("parent_id")
 
+    if _is_admin(user):
+        return best or "read"
     return best
 
 
@@ -1286,14 +1324,18 @@ async def list_items(
         }
 
     query: Dict[str, Any] = {}
+    need_full_tree = False
     if search and search.strip():
         query["name"] = {"$regex": re.escape(search.strip()), "$options": "i"}
+    elif parent_id:
+        query["parent_id"] = parent_id
+    elif scope == "shared" or (scope == "all" and not admin):
+        # For non-admins at root (`All Files` or `Shared With Me`), load all drive items
+        # once so files/subfolders shared directly inside an unshared parent folder are
+        # surfaced cleanly without N+1 DB lookups.
+        need_full_tree = True
     else:
-        if scope == "shared" and not parent_id:
-            # Show all items shared directly with this user at top-level of "Shared With Me"
-            pass
-        else:
-            query["parent_id"] = parent_id if parent_id else None
+        query["parent_id"] = None
 
     if scope == "my_drive":
         query["owner_id"] = uid
@@ -1302,14 +1344,35 @@ async def list_items(
         query, {"_id": 0, "text_content": 0}
     ).sort([("type", -1), ("updated_at", -1)]).to_list(1000)
 
+    items_by_id: Optional[Dict[str, dict]] = None
+    if need_full_tree:
+        items_by_id = {it["id"]: it for it in raw_items if it.get("id")}
+    elif (search and search.strip()) or parent_id:
+        # Preload folders map so ancestor permission checks never trigger N+1 queries.
+        folder_docs = await db.file_management_items.find(
+            {"type": "folder"}, {"_id": 0, "text_content": 0}
+        ).to_list(1000)
+        items_by_id = {f["id"]: f for f in folder_docs if f.get("id")}
+
+    access_by_id: Dict[str, Optional[str]] = {}
+    for item in raw_items:
+        access_by_id[item["id"]] = await _effective_access(item, user, items_by_id=items_by_id)
+
     visible: List[dict] = []
     for item in raw_items:
-        access = await _effective_access(item, user)
+        access = access_by_id.get(item["id"])
         if not access:
             continue
         if scope == "shared" and not parent_id:
             # Exclude items the user owns themselves from "Shared With Me"
             if item.get("owner_id") == uid:
+                continue
+        elif scope == "all" and not parent_id and not admin and not (search and search.strip()):
+            # At top-level "All Files", show root items plus any shared nested item
+            # whose parent folder is NOT accessible to the user (so shared files/subfolders
+            # inside unshared folders remain reachable directly).
+            pid = item.get("parent_id")
+            if pid and access_by_id.get(pid) is not None:
                 continue
         item["effective_access"] = access
         item["can_edit"] = access == "write"
@@ -1975,9 +2038,13 @@ def _clean_permission_entries(entries: List[PermissionEntry], owner_id: Optional
     seen = set()
     for p in entries:
         ptype = (p.target_type or ("role" if p.role_id and not p.user_id else "user")).strip().lower()
-        if ptype == "role":
+        if ptype in ("role", "all_roles"):
             rid = (p.role_id or "").strip()
             rname = (p.role_name or "").strip()
+            if ptype == "all_roles" or rid in ("*", "__all__"):
+                rid = "*"
+                rname = "All Roles"
+                ptype = "role"
             if not rid and not rname:
                 continue
             key = ("role", rid or rname.lower())
