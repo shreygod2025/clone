@@ -579,41 +579,47 @@ async def _outreach_block() -> Dict[str, Any]:
     # ── Calls Connected today (from telecalling_activity) ─────────────
     try:
         start_dt, end_dt = _today_utc_bounds()
+        start_iso, end_iso = start_dt.isoformat(), end_dt.isoformat()
+        start_naive, end_naive = start_dt.replace(tzinfo=None).isoformat(), end_dt.replace(tzinfo=None).isoformat()
         today_str = _ist_now().strftime("%Y-%m-%d")
-        # count call_picked=yes events today (calls connected). Fallback to
-        # calls_made if picked isn't tracked. Uses the "day" field (YYYY-MM-DD)
-        # populated by _log_activity — no tz-nightmares needed.
-        calls_connected = await db.telecalling_activity.count_documents({
-            "event": "call_picked",
-            "$or": [
-                {"day": today_str},
-                {"created_at": {"$gte": start_dt.isoformat(), "$lte": end_dt.isoformat()}}
-            ]
-        })
-        calls_made = await db.telecalling_activity.count_documents({
-            "event": "call_made",
-            "$or": [
-                {"day": today_str},
-                {"created_at": {"$gte": start_dt.isoformat(), "$lte": end_dt.isoformat()}}
-            ]
-        })
-        # Also count "interested" leads today (bonus signal)
-        interested = await db.telecalling_activity.count_documents({
-            "event": "lead_interested",
-            "$or": [
-                {"day": today_str},
-                {"created_at": {"$gte": start_dt.isoformat(), "$lte": end_dt.isoformat()}}
-            ]
-        })
+
+        # Match strictly inside today's IST UTC window so UTC-dated `day` strings
+        # (e.g. calls logged at 00:00–05:30 IST) never bleed into or drop out of today.
+        ist_window_or = [
+            {"created_at": {"$gte": start_dt, "$lt": end_dt}},
+            {"created_at": {"$gte": start_iso, "$lt": end_iso}},
+            {"created_at": {"$gte": start_naive, "$lt": end_naive}},
+            {
+                "$and": [
+                    {"day": today_str},
+                    {"$or": [{"created_at": None}, {"created_at": {"$exists": False}}]},
+                ]
+            },
+        ]
+        ev_rows = await db.telecalling_activity.aggregate([
+            {"$match": {"$or": ist_window_or}},
+            {"$group": {
+                "_id": "$event",
+                "contacts": {"$addToSet": {"$ifNull": ["$contact_id", "$id"]}},
+                "raw_count": {"$sum": 1},
+            }},
+        ]).to_list(20)
+
+        ev_map = {r["_id"]: len(r.get("contacts") or []) for r in ev_rows if r.get("_id")}
+        calls_connected = int(ev_map.get("call_picked", 0))
+        calls_made = max(int(ev_map.get("call_made", 0)), calls_connected)
+        interested = int(ev_map.get("lead_interested", 0))
+        meetings_booked = int(ev_map.get("meeting_booked", 0))
         result["calls"] = {
             "connected": calls_connected,
             "made": calls_made,
             "interested": interested,
-            "connect_rate": round((calls_connected / calls_made) * 100) if calls_made else 0,
+            "meetings": meetings_booked,
+            "connect_rate": min(100, round((calls_connected / calls_made) * 100)) if calls_made else 0,
         }
     except Exception as e:
         logger.warning("[live-dashboard] telecalling outreach failed: %s", e)
-        result["calls"] = {"connected": 0, "made": 0, "interested": 0, "connect_rate": 0}
+        result["calls"] = {"connected": 0, "made": 0, "interested": 0, "meetings": 0, "connect_rate": 0}
 
     # ── School Field Visits today (from field_reports.school_visits) ───
     try:
@@ -650,8 +656,6 @@ async def _outreach_block() -> Dict[str, Any]:
         fv_reps = set()
         for doc in fr_docs:
             doc_is_today = (doc.get("report_date") == today) or _in_today_ist(doc.get("created_at"))
-            if doc_is_today and doc.get("user_id"):
-                fv_reps.add(doc["user_id"])
             for v in (doc.get("school_visits") or []):
                 if not isinstance(v, dict):
                     continue
@@ -682,41 +686,191 @@ async def _outreach_block() -> Dict[str, Any]:
 
 # ─── Hiring pipeline (Educators / Growth Partners / Team) ───────────────
 async def _hiring_block() -> Dict[str, Any]:
-    """Roll up live applicant pipeline counts for the three hiring pipelines."""
+    """Roll up live applicant + active pipeline counts matching Admin Educators,
+    Admin Growth Partners, and Admin Team Applications / Users panels."""
 
-    async def _counts(collection: str, buckets: Dict[str, List[str]]) -> Dict[str, int]:
-        out = {"new": 0, "interview": 0, "onboarded": 0, "inactive": 0}
-        for key, statuses in buckets.items():
-            out[key] = await db[collection].count_documents({"status": {"$in": statuses}})
-        out["total"] = await db[collection].count_documents({})
-        out["today"] = await _count_by_date_field(collection, "created_at")
-        return out
+    async def _educator_counts() -> Dict[str, int]:
+        rows, today_cnt = await asyncio.gather(
+            db.educator_applications.aggregate([
+                {"$group": {"_id": {"$ifNull": ["$status", "new"]}, "n": {"$sum": 1}}},
+            ]).to_list(50),
+            _count_by_date_field("educator_applications", "created_at"),
+        )
+        by_st = {str(r["_id"] or "new").lower(): int(r.get("n") or 0) for r in rows}
+        new_cnt = by_st.get("new", 0) + by_st.get("", 0)
+        # Active interview/demo pool (note: `onboarding` belongs with Onboarded/Onboarding, matching AdminEducators)
+        interview_cnt = sum(by_st.get(s, 0) for s in ("demo_scheduled", "hr_done", "tech_scheduled", "interview_scheduled", "interview_passed"))
+        onboarded_cnt = sum(by_st.get(s, 0) for s in ("onboarded", "onboarding", "active"))
+        inactive_cnt = sum(by_st.get(s, 0) for s in ("archived", "interview_failed", "auto_failed_anti_cheat", "rejected", "inactive"))
+        return {
+            "new": new_cnt,
+            "interview": interview_cnt,
+            "onboarded": onboarded_cnt,
+            "inactive": inactive_cnt,
+            "total": sum(by_st.values()),
+            "today": today_cnt,
+        }
 
-    educators = await _counts("educator_applications", {
-        "new":        ["new"],
-        "interview":  ["demo_scheduled", "hr_done", "tech_scheduled", "interview_scheduled", "interview_passed", "onboarding"],
-        "onboarded":  ["onboarded", "active"],
-        "inactive":   ["archived", "interview_failed", "auto_failed_anti_cheat", "rejected", "inactive"],
-    })
+    async def _team_counts() -> Dict[str, int]:
+        app_rows, team_users_docs, today_cnt = await asyncio.gather(
+            db.team_applications.aggregate([
+                {"$group": {"_id": {"$ifNull": ["$status", "new"]}, "n": {"$sum": 1}}},
+            ]).to_list(50),
+            db.team_users.find({}, {"_id": 0, "email": 1, "is_active": 1}).to_list(500),
+            _count_by_date_field("team_applications", "created_at"),
+        )
+        by_st = {str(r["_id"] or "new").lower(): int(r.get("n") or 0) for r in app_rows}
+        new_cnt = by_st.get("new", 0) + by_st.get("applicant", 0) + by_st.get("", 0)
+        interview_cnt = sum(by_st.get(s, 0) for s in ("contacted", "candidate", "interviewed", "interview_scheduled", "shortlisted"))
+        # Active Team Members live primarily in `team_users` (plus any hired/onboarding applicants)
+        active_users = sum(1 for u in team_users_docs if u.get("is_active", True) is not False)
+        inactive_users = sum(1 for u in team_users_docs if u.get("is_active") is False)
+        app_onb = sum(by_st.get(s, 0) for s in ("hired", "onboarding", "active"))
+        onboarded_cnt = max(active_users, app_onb)
+        inactive_cnt = sum(by_st.get(s, 0) for s in ("archived", "rejected", "inactive", "past_member")) + inactive_users
+        return {
+            "new": new_cnt,
+            "interview": interview_cnt,
+            "onboarded": onboarded_cnt,
+            "inactive": inactive_cnt,
+            "total": new_cnt + interview_cnt + onboarded_cnt + inactive_cnt,
+            "today": today_cnt,
+        }
 
-    team = await _counts("team_applications", {
-        "new":        ["new", "applicant"],
-        "interview":  ["contacted", "candidate", "interviewed", "interview_scheduled", "shortlisted"],
-        "onboarded":  ["hired", "onboarding", "active"],
-        "inactive":   ["archived", "rejected", "inactive"],
-    })
+    async def _gp_counts() -> Dict[str, int]:
+        gp_roles = await db.roles.find(
+            {"name": {"$regex": r"^growth\s*partners?$", "$options": "i"}},
+            {"_id": 0, "id": 1},
+        ).to_list(20)
+        gp_rids = [r["id"] for r in gp_roles if r.get("id")]
 
-    growth = await _counts("growth_partners", {
-        "new":        ["new"],
-        "interview":  ["in_discussion", "onboarding", "interview"],
-        "onboarded":  ["active", "converted"],
-        "inactive":   ["archived", "rejected", "inactive"],
-    })
+        gp_rows, onb_rows, gp_users, today_cnt = await asyncio.gather(
+            db.growth_partners.aggregate([
+                {"$group": {"_id": {"$ifNull": ["$status", "new"]}, "n": {"$sum": 1}}},
+            ]).to_list(50),
+            db.gp_onboarding.aggregate([
+                {"$group": {"_id": "$status", "n": {"$sum": 1}}},
+            ]).to_list(20),
+            db.team_users.find(
+                {"role_id": {"$in": gp_rids}} if gp_rids else {"id": "__none__"},
+                {"_id": 0, "is_active": 1},
+            ).to_list(200),
+            _count_by_date_field("growth_partners", "created_at"),
+        )
+        by_st = {str(r["_id"] or "new").lower(): int(r.get("n") or 0) for r in gp_rows}
+        onb_st = {str(r["_id"] or "").lower(): int(r.get("n") or 0) for r in onb_rows}
+
+        # Align with AdminGrowthPartners.jsx tabs: New / In Discussion / Onboarding / Active Partners / Inactive
+        new_cnt = by_st.get("new", 0) + by_st.get("", 0)
+        interview_cnt = by_st.get("in_discussion", 0) + by_st.get("interview", 0)
+        gp_onboarding_cnt = onb_st.get("onboarding", 0) or by_st.get("onboarding", 0)
+        active_gp_users = sum(1 for u in gp_users if u.get("is_active", True) is not False)
+        active_gp_fallback = max(active_gp_users, onb_st.get("active", 0), by_st.get("active", 0) + by_st.get("converted", 0))
+        onboarded_cnt = active_gp_fallback + gp_onboarding_cnt
+        inactive_gp_users = sum(1 for u in gp_users if u.get("is_active") is False)
+        inactive_cnt = (
+            inactive_gp_users
+            + onb_st.get("discontinued", 0)
+            + sum(by_st.get(s, 0) for s in ("archived", "rejected", "inactive"))
+        )
+        return {
+            "new": new_cnt,
+            "interview": interview_cnt,
+            "onboarded": onboarded_cnt,
+            "inactive": inactive_cnt,
+            "total": new_cnt + interview_cnt + onboarded_cnt + inactive_cnt,
+            "today": today_cnt,
+        }
+
+    educators, team, growth = await asyncio.gather(
+        _educator_counts(),
+        _team_counts(),
+        _gp_counts(),
+    )
 
     return {
         "educators": educators,
         "team": team,
         "growth_partners": growth,
+    }
+
+
+# ─── Franchise CRM report metrics ───────────────────────────────────────
+async def _franchise_crm_block() -> Dict[str, Any]:
+    """Mirror AdminFranchiseCRM Reports metrics: all-time & this-month stage
+    breakdowns, conversion rate, today's leads, and activity summary."""
+    ist_now = _ist_now()
+    month_start_iso = ist_now.date().replace(day=1).isoformat()
+    today_cnt_task = _count_by_date_field("franchise_leads", "created_at")
+
+    stage_group_stage = {
+        "$group": {
+            "_id": {"$toLower": {"$ifNull": ["$status", "new"]}},
+            "count": {"$sum": 1},
+            "assigned": {"$sum": {"$cond": [
+                {"$and": [
+                    {"$ne": ["$assigned_to", None]},
+                    {"$ne": ["$assigned_to", ""]},
+                ]},
+                1,
+                0,
+            ]}},
+        }
+    }
+
+    def _bucket_stages(rows: List[Dict[str, Any]]) -> tuple[Dict[str, int], int, int]:
+        stages = {"new": 0, "demo_scheduled": 0, "follow_up": 0, "converted": 0, "lost": 0, "archived": 0}
+        total = 0
+        assigned = 0
+        for r in rows:
+            st = (r.get("_id") or "new").lower()
+            cnt = int(r.get("count") or 0)
+            total += cnt
+            assigned += int(r.get("assigned") or 0)
+            if st in ("new", "interested", "no_answer", ""):
+                stages["new"] += cnt
+            elif st in ("demo_scheduled", "call_scheduled"):
+                stages["demo_scheduled"] += cnt
+            elif st in ("follow_up", "followup", "demo_completed", "meeting_done"):
+                stages["follow_up"] += cnt
+            elif st in ("converted", "won", "active"):
+                stages["converted"] += cnt
+            elif st in ("lost", "lost_lead", "not_interested"):
+                stages["lost"] += cnt
+            elif st == "archived":
+                stages["archived"] += cnt
+        return stages, total, assigned
+
+    all_rows, month_rows, act_rows, today_leads = await asyncio.gather(
+        db.franchise_leads.aggregate([stage_group_stage]).to_list(50),
+        db.franchise_leads.aggregate([
+            {"$match": {"created_at": {"$gte": month_start_iso}}},
+            stage_group_stage,
+        ]).to_list(50),
+        db.franchise_crm_activities.aggregate([
+            {"$match": {"day": {"$gte": month_start_iso}}},
+            {"$group": {"_id": "$action", "count": {"$sum": 1}}},
+        ]).to_list(50),
+        today_cnt_task,
+    )
+
+    all_stages, total_leads, assigned_leads = _bucket_stages(all_rows)
+    month_stages, month_total, _ = _bucket_stages(month_rows)
+    act_map = {str(a.get("_id") or ""): int(a.get("count") or 0) for a in act_rows}
+    conv_rate = round((all_stages["converted"] / total_leads) * 100, 1) if total_leads > 0 else 0.0
+
+    return {
+        "total_leads": total_leads,
+        "assigned_leads": assigned_leads,
+        "unassigned_leads": max(0, total_leads - assigned_leads),
+        "new_today": today_leads,
+        "this_month_total": month_total,
+        "conversion_rate": conv_rate,
+        "stages": all_stages,
+        "this_month_stages": month_stages,
+        "month_calls_completed": act_map.get("call_completed", 0),
+        "month_demos_completed": act_map.get("demo_completed", 0),
+        "month_followups_done": act_map.get("followup_completed", 0) + act_map.get("followup_scheduled", 0),
     }
 
 
@@ -829,6 +983,16 @@ async def _activity_feed(limit: int = 25) -> List[Dict[str, Any]]:
         },
     )
     await _grab(
+        "franchise_leads",
+        {"_id": 0, "name": 1, "city": 1, "created_at": 1, "status": 1},
+        lambda d: {
+            "type": "franchise_lead",
+            "text": f"Franchise lead — {d.get('name', 'Unknown lead')}"
+            + (f" · {d.get('city')}" if d.get('city') else ""),
+            "at": d.get("created_at"),
+        },
+    )
+    await _grab(
         "success_stories",
         {"_id": 0, "title": 1, "level_name": 1, "created_at": 1},
         lambda d: {
@@ -866,7 +1030,7 @@ async def live_snapshot(include_map: bool = False):
     async def _empty_map() -> Dict[str, Any]:
         return {"cities": [], "totals": {}, "grand_total": 0}
 
-    stories, support, school_crm, student_fs, sessions, map_data, ticker, tasks_projects, outreach, hiring = await asyncio.gather(
+    stories, support, school_crm, student_fs, sessions, map_data, ticker, tasks_projects, outreach, hiring, franchise_crm = await asyncio.gather(
         _success_stories_block(),
         _support_block(),
         _school_crm_block(),
@@ -877,6 +1041,7 @@ async def live_snapshot(include_map: bool = False):
         _tasks_projects_block(),
         _outreach_block(),
         _hiring_block(),
+        _franchise_crm_block(),
     )
 
     return {
@@ -886,6 +1051,7 @@ async def live_snapshot(include_map: bool = False):
         "support": support,
         "school_crm": school_crm,
         "student_fs_crm": student_fs,
+        "franchise_crm": franchise_crm,
         "sessions": sessions,
         "map": map_data,
         "activity": ticker,

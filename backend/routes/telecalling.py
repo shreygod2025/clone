@@ -1835,19 +1835,20 @@ async def update_contact(contact_id: str, patch: ContactPatch, user: dict = Depe
     logged_call_picked = False
 
     if changes.get("call_picked") in {"yes", "no"}:
-        await _log_activity(contact_id, user, "call_made")
-        logged_call_made = True
-        if changes["call_picked"] == "yes":
+        if prev.get("call_picked") != changes["call_picked"]:
+            await _log_activity(contact_id, user, "call_made")
+            logged_call_made = True
+        if changes["call_picked"] == "yes" and prev.get("call_picked") != "yes":
             await _log_activity(contact_id, user, "call_picked")
             logged_call_picked = True
 
     if changes.get("lead_interested") == "yes":
         if prev.get("lead_interested") != "yes":
             await _log_activity(contact_id, user, "lead_interested")
-        # An interested lead implies the call was made and connected
-        if not logged_call_made:
+        # An interested lead implies the call was made and connected — only backfill if not already logged on this contact
+        if not logged_call_made and prev.get("call_picked") not in {"yes", "no"}:
             await _log_activity(contact_id, user, "call_made")
-        if not logged_call_picked:
+        if not logged_call_picked and prev.get("call_picked") != "yes":
             await _log_activity(contact_id, user, "call_picked")
         if "call_picked" not in changes and prev.get("call_picked") != "yes":
             changes["call_picked"] = "yes"

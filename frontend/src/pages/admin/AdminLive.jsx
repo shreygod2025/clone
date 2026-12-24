@@ -21,7 +21,7 @@ import {
   Activity, Trophy, Ticket, School as SchoolIcon, Users, Rocket,
   Clock, MapPin, Zap, ListChecks, FolderKanban, Instagram, Youtube,
   UserPlus, GraduationCap, Briefcase, TrendingUp, Maximize2,
-  Phone, Compass,
+  Phone, Compass, Building2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Navigate } from 'react-router-dom';
@@ -118,6 +118,7 @@ const activityIcon = {
   school_lead:    SchoolIcon,
   student_lead:   Users,
   fs_lead:        Rocket,
+  franchise_lead: Building2,
   ticket:         Ticket,
   success_story:  Trophy,
 };
@@ -125,6 +126,7 @@ const activityColor = {
   school_lead:    'text-violet-300',
   student_lead:   'text-rose-300',
   fs_lead:        'text-pink-300',
+  franchise_lead: 'text-amber-300',
   ticket:         'text-amber-300',
   success_story:  'text-emerald-300',
 };
@@ -264,6 +266,7 @@ export default function AdminLive() {
   const support = data?.support || {};
   const school = data?.school_crm || {};
   const studentFs = data?.student_fs_crm || {};
+  const franchiseCrm = data?.franchise_crm || {};
   const sessions = data?.sessions || {};
   const activity = data?.activity || [];
   const tp = data?.tasks_projects || {};
@@ -567,14 +570,40 @@ export default function AdminLive() {
             })()}
           </Card>
 
-          {/* Student CRM (Student + Future Skills combined) */}
-          <Card title="Today · Student CRM" icon={Rocket} accent="rose" testId="card-student-fs-crm" className="flex-shrink-0">
-            <div className="grid grid-cols-3 gap-2">
-              <Metric label="New" value={studentFs.new_today} tone="cyan" testId="stufs-new" />
-              <Metric label="Demo" value={studentFs.demo_done_today} tone="amber" testId="stufs-demo" />
-              <Metric label="Converted" value={studentFs.converted_today} tone="emerald" testId="stufs-converted" />
-            </div>
-          </Card>
+          {/* Student CRM + Franchise CRM Report side by side */}
+          <div className="grid grid-cols-2 gap-4 flex-shrink-0">
+            <Card title="Today · Student CRM" icon={Rocket} accent="rose" testId="card-student-fs-crm">
+              <div className="grid grid-cols-3 gap-2 my-auto">
+                <Metric label="New" value={studentFs.new_today} tone="cyan" testId="stufs-new" />
+                <Metric label="Demo" value={studentFs.demo_done_today} tone="amber" testId="stufs-demo" />
+                <Metric label="Converted" value={studentFs.converted_today} tone="emerald" testId="stufs-converted" />
+              </div>
+              <div className="pt-2 mt-2 border-t border-slate-800 flex items-center justify-between text-[9px] text-slate-400 tracking-wider uppercase">
+                <span>Stu {studentFs.breakdown?.student?.new ?? 0}n/{studentFs.breakdown?.student?.converted ?? 0}c</span>
+                <span>FS {studentFs.breakdown?.future_skills?.new ?? 0}n/{studentFs.breakdown?.future_skills?.converted ?? 0}c</span>
+              </div>
+            </Card>
+
+            <Card title="Franchise CRM Report" icon={Building2} accent="amber" testId="card-franchise-crm">
+              <div className="grid grid-cols-4 gap-1 mb-2">
+                <HiringCell label="Total" value={franchiseCrm.total_leads} tone="cyan" />
+                <HiringCell label="Month" value={franchiseCrm.this_month_total} tone="amber" />
+                <HiringCell label="Follow-Up" value={franchiseCrm.stages?.follow_up} tone="cyan" />
+                <HiringCell label="Converted" value={franchiseCrm.stages?.converted} tone="emerald" />
+              </div>
+              <div className="pt-2 border-t border-slate-800 grid grid-cols-3 gap-1 text-center text-[9px]">
+                <div className="rounded bg-slate-900/70 px-1 py-0.5 text-slate-300 tabular-nums">
+                  New <span className="font-bold text-cyan-300">{franchiseCrm.stages?.new ?? 0}</span>
+                </div>
+                <div className="rounded bg-slate-900/70 px-1 py-0.5 text-slate-300 tabular-nums">
+                  Demo <span className="font-bold text-amber-300">{franchiseCrm.stages?.demo_scheduled ?? 0}</span>
+                </div>
+                <div className="rounded bg-slate-900/70 px-1 py-0.5 text-slate-300 tabular-nums">
+                  Conv <span className="font-bold text-emerald-300">{franchiseCrm.conversion_rate ?? 0}%</span>
+                </div>
+              </div>
+            </Card>
+          </div>
 
           {/* My Space — today's tasks + active projects */}
           <Card title="Today · My Space Tasks" icon={ListChecks} accent="sky" testId="card-tasks-projects" className="flex-shrink-0">
