@@ -575,11 +575,54 @@ const getPillPctSuffix = (pill, pills, sup, tasksSummary) => {
   return '';
 };
 
+// Match hover detail item against an active single-series chart filter
+const filterDetailsByMetric = (details, activeSeriesFilter) => {
+  if (!Array.isArray(details)) return [];
+  if (!activeSeriesFilter || activeSeriesFilter === 'all') return details;
+  const f = String(activeSeriesFilter).toLowerCase();
+  return details.filter((d) => {
+    if (Array.isArray(d?.metrics)) {
+      return d.metrics.some((m) => String(m).toLowerCase() === f);
+    }
+    const tag = String(d?.tag || '').toLowerCase();
+    const meta = String(d?.meta || '').toLowerCase();
+    const title = String(d?.title || '').toLowerCase();
+    if (f === 'assigned' || f === 'made' || f === 'calls_made' || f === 'visited' || f === 'reqs' || f === 'openings') {
+      return (d?.dates || []).some((dt) => String(dt?.label || '').toLowerCase() === 'assigned') || tag.includes('assign') || tag.length > 0;
+    }
+    if (f === 'completed' || f === 'resolved' || f === 'converted' || f === 'onboarded' || f === 'closed' || f === 'fulfilled' || f === 'filled' || f === 'hired' || f === 'conversions') {
+      return tag.includes('complet') || tag.includes('resolv') || tag.includes('closed') || tag.includes('convert') || tag.includes('onboard') || tag.includes('fulfill') || tag.includes('hired') || tag.includes('done');
+    }
+    if (f === 'pending_approval') {
+      return tag.includes('approval');
+    }
+    if (f === 'pending') {
+      return (tag === 'pending' || tag === 'in progress' || tag === 'todo' || tag === 'open' || tag === 'new') && !tag.includes('approval');
+    }
+    if (f === 'overdue') {
+      return tag.includes('overdue') || tag.includes('over deadline');
+    }
+    if (f === 'on_hold') {
+      return tag.includes('hold');
+    }
+    if (f === 'ig_followers') return tag === 'ig' || title.includes('instagram');
+    if (f === 'yt_subscribers') return tag === 'yt' || title.includes('youtube');
+    if (f === 'interested' || f === 'calls_interested') return tag.includes('interest') || meta.includes('interest');
+    if (f === 'picked' || f === 'calls_picked') return tag.includes('pick') || tag.includes('connect');
+    if (f === 'meetings') return tag.includes('meeting');
+    if (f === 'new_leads') return tag.includes('new');
+    if (f === 'existing_leads') return !tag.includes('new');
+    return tag.includes(f.replace(/_/g, ' ')) || meta.includes(f.replace(/_/g, ' '));
+  });
+};
+
 // ── Scrollable interactive popover showing counts + percentages + tasks/tickets/leads ──
 const InteractiveCategoryPopover = ({
   point,
   pinned,
   seriesConfig,
+  visibleSeriesConfig,
+  activeSeriesFilter = 'all',
   periodTotals,
   containerWidth,
   onMouseEnter,
@@ -588,8 +631,12 @@ const InteractiveCategoryPopover = ({
 }) => {
   if (!point?.row) return null;
   const row = point.row;
-  const details = Array.isArray(row.details) ? row.details : [];
-  const totalDetails = row.details_total ?? details.length;
+  const allDetails = Array.isArray(row.details) ? row.details : [];
+  const details = filterDetailsByMetric(allDetails, activeSeriesFilter);
+  const isFiltered = activeSeriesFilter && activeSeriesFilter !== 'all';
+  const totalDetails = isFiltered ? details.length : (row.details_total ?? allDetails.length);
+  const displaySeries = (visibleSeriesConfig && visibleSeriesConfig.length > 0) ? visibleSeriesConfig : (seriesConfig || []);
+  const activeSeriesObj = isFiltered ? (seriesConfig || []).find((s) => s.key === activeSeriesFilter) : null;
 
   // Position near hovered dot without escaping container; flip left if past midpoint
   const rawX = Number(point.chartX ?? 160);
@@ -626,9 +673,9 @@ const InteractiveCategoryPopover = ({
         </div>
       </div>
 
-      {/* Count + Percentage breakdown for every metric in this dot */}
+      {/* Count + Percentage breakdown for visible metric(s) in this dot */}
       <div className="space-y-1 mb-2">
-        {(seriesConfig || []).map((sc) => {
+        {displaySeries.map((sc) => {
           const meta = getBucketMetricMeta(row, sc, seriesConfig, periodTotals);
           return (
             <div key={sc.key} className="flex items-center justify-between gap-3">
@@ -647,45 +694,53 @@ const InteractiveCategoryPopover = ({
         })}
       </div>
 
-      {details.length > 0 && (
+      {(allDetails.length > 0 || isFiltered) && (
         <div className="border-t border-slate-100 pt-2 mt-1.5 space-y-1.5">
           <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            <span>Details ({totalDetails})</span>
+            <span>
+              {activeSeriesObj ? `${activeSeriesObj.label} Details` : 'Details'} ({totalDetails})
+            </span>
             {details.length > 3 && <span className="normal-case font-normal text-blue-600">Scroll ↓</span>}
           </div>
-          <div
-            className="space-y-1.5 max-h-44 overflow-y-auto overscroll-contain pr-1"
-            onWheel={(e) => e.stopPropagation()}
-          >
-            {details.map((d, idx) => (
-              <div key={idx} className="bg-slate-50/90 rounded-md px-2 py-1.5 space-y-1 border border-slate-100">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-slate-800 break-words leading-snug">{d.title}</div>
-                    {d.meta && <div className="text-[10px] text-slate-500 break-words">{d.meta}</div>}
+          {details.length === 0 ? (
+            <div className="text-[11px] text-slate-400 py-2 text-center bg-slate-50 rounded-md">
+              No {activeSeriesObj?.label?.toLowerCase() || 'matching'} items in this period
+            </div>
+          ) : (
+            <div
+              className="space-y-1.5 max-h-44 overflow-y-auto overscroll-contain pr-1"
+              onWheel={(e) => e.stopPropagation()}
+            >
+              {details.map((d, idx) => (
+                <div key={idx} className="bg-slate-50/90 rounded-md px-2 py-1.5 space-y-1 border border-slate-100">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-slate-800 break-words leading-snug">{d.title}</div>
+                      {d.meta && <div className="text-[10px] text-slate-500 break-words">{d.meta}</div>}
+                    </div>
+                    {d.tag && (
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${TAG_TONE[d.tag_tone] || TAG_TONE.slate}`}>
+                        {d.tag}
+                      </span>
+                    )}
                   </div>
-                  {d.tag && (
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${TAG_TONE[d.tag_tone] || TAG_TONE.slate}`}>
-                      {d.tag}
-                    </span>
+                  {Array.isArray(d.dates) && d.dates.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {d.dates.map((dtItem, di) => (
+                        <span
+                          key={di}
+                          className="px-1.5 py-0.5 rounded bg-white border border-slate-200/80 text-[9px] text-slate-600"
+                        >
+                          <span className="font-semibold text-slate-700">{dtItem.label}:</span> {dtItem.value}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
-                {Array.isArray(d.dates) && d.dates.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {d.dates.map((dtItem, di) => (
-                      <span
-                        key={di}
-                        className="px-1.5 py-0.5 rounded bg-white border border-slate-200/80 text-[9px] text-slate-600"
-                      >
-                        <span className="font-semibold text-slate-700">{dtItem.label}:</span> {dtItem.value}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          {totalDetails > details.length && (
+              ))}
+            </div>
+          )}
+          {!isFiltered && totalDetails > details.length && (
             <div className="text-[10px] text-slate-400 italic text-right">
               +{totalDetails - details.length} more
             </div>
@@ -740,6 +795,16 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
   const isPopoverHoveredRef = useRef(false);
   const [hoverPoint, setHoverPoint] = useState(null);
   const [pinnedPoint, setPinnedPoint] = useState(null);
+  const [activeSeriesFilter, setActiveSeriesFilter] = useState('all');
+
+  const resolvedSeriesFilter =
+    activeSeriesFilter !== 'all' && seriesConfig.some((sc) => sc.key === activeSeriesFilter)
+      ? activeSeriesFilter
+      : 'all';
+  const visibleSeriesConfig =
+    resolvedSeriesFilter === 'all'
+      ? seriesConfig
+      : seriesConfig.filter((sc) => sc.key === resolvedSeriesFilter);
 
   useEffect(() => {
     setHoverPoint(null);
@@ -899,6 +964,48 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
         </div>
       )}
 
+      {/* Interactive Line Filter — isolate a single series line & filter hover items */}
+      {seriesConfig.length > 1 && (
+        <div className="flex items-center gap-1.5 flex-wrap mb-3" data-testid={`series-filter-${catSlug}`}>
+          <span className="text-[11px] font-medium text-slate-400 mr-1">Filter line:</span>
+          <button
+            type="button"
+            onClick={() => setActiveSeriesFilter('all')}
+            data-testid={`series-filter-btn-${catSlug}-all`}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+              resolvedSeriesFilter === 'all'
+                ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            All ({seriesConfig.length})
+          </button>
+          {seriesConfig.map((sc) => {
+            const isSelected = resolvedSeriesFilter === sc.key;
+            return (
+              <button
+                key={sc.key}
+                type="button"
+                onClick={() => setActiveSeriesFilter(isSelected ? 'all' : sc.key)}
+                data-testid={`series-filter-btn-${catSlug}-${sc.key}`}
+                style={isSelected ? { backgroundColor: sc.color, borderColor: sc.color } : undefined}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                  isSelected
+                    ? 'text-white shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: isSelected ? '#ffffff' : sc.color }}
+                />
+                {sc.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div
         ref={chartWrapRef}
         className="relative h-56"
@@ -930,7 +1037,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             }}
           >
             <defs>
-              {seriesConfig.map((sc) => (
+              {visibleSeriesConfig.map((sc) => (
                 <linearGradient key={`grad-${catSlug}-${sc.key}`} id={`grad-${catSlug}-${sc.key}`} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={sc.color} stopOpacity={sc.stackId ? 0.42 : 0.28} />
                   <stop offset="100%" stopColor={sc.color} stopOpacity={0.03} />
@@ -942,7 +1049,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={34} />
             <Tooltip content={() => null} cursor={{ stroke: '#cbd5e1', strokeWidth: 1, strokeDasharray: '3 3' }} />
             <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
-            {seriesConfig.map((sc) => (
+            {visibleSeriesConfig.map((sc) => (
               <Area
                 key={sc.key}
                 type="monotone"
@@ -964,6 +1071,8 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
             point={activePoint}
             pinned={Boolean(pinnedPoint)}
             seriesConfig={seriesConfig}
+            visibleSeriesConfig={visibleSeriesConfig}
+            activeSeriesFilter={resolvedSeriesFilter}
             periodTotals={periodTotals}
             containerWidth={containerWidth}
             onMouseEnter={() => {

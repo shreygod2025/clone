@@ -1202,7 +1202,7 @@ async def _build_category_summaries(
 
     p_start = buckets[0]["start_iso"] if buckets else ""
     p_end = buckets[-1]["end_iso"] if buckets else ""
-    max_details = 50
+    max_details = 120
 
     def _fmt_pill_val(k_obj: dict) -> str:
         val = k_obj.get("display_value", k_obj.get("total", 0))
@@ -1354,24 +1354,45 @@ async def _build_category_summaries(
                 for t in task_docs:
                     tid = t.get("id")
                     t_status = str(t.get("status") or "pending").lower()
+                    created_at_s = str(t.get("created_at") or "")
+                    created_before_end = (not created_at_s) or (created_at_s <= be)
                     in_comp = t_status in ("completed", "done") and _in_iso_window(t.get("completed_at"), bs, be)
                     in_created = _in_iso_window(t.get("created_at"), bs, be)
-                    in_live_queue = (
-                        is_current_bucket
-                        and str(t.get("created_at") or "") <= be
-                        and t_status in ("pending", "in_progress", "todo", "pending_approval")
-                    )
+                    in_pend = False
+                    in_pend_app = False
+                    if b_start_d <= today_ist and created_before_end:
+                        if is_current_bucket or b_end_d >= today_ist:
+                            in_pend = t_status in ("pending", "in_progress", "todo")
+                            in_pend_app = t_status == "pending_approval"
+                        else:
+                            in_pend = (
+                                t_status in ("pending", "in_progress", "todo")
+                                or (t_status in ("completed", "done") and str(t.get("completed_at") or "") > be)
+                            )
+                            sub_app = str(t.get("submitted_for_approval_at") or "")
+                            in_pend_app = (t_status == "pending_approval") and (not sub_app or sub_app <= be)
                     is_od = (
                         b_cutoff is not None
                         and (t_status not in ("completed", "done", "rejected"))
-                        and str(t.get("created_at") or "") <= be
+                        and created_before_end
                         and bool(t.get("due_date"))
                         and str(t.get("due_date"))[:10] < b_cutoff
                     )
-                    if in_comp or in_created or in_live_queue or is_od:
+                    if in_comp or in_created or in_pend or in_pend_app or is_od:
                         if tid in seen_tid:
                             continue
                         seen_tid.add(tid)
+                        item_metrics = []
+                        if in_created:
+                            item_metrics.append("assigned")
+                        if in_comp:
+                            item_metrics.append("completed")
+                        if in_pend:
+                            item_metrics.append("pending")
+                        if in_pend_app:
+                            item_metrics.append("pending_approval")
+                        if is_od:
+                            item_metrics.append("overdue")
                         if in_comp:
                             tag = "Completed"
                             tone = "emerald"
@@ -1397,6 +1418,7 @@ async def _build_category_summaries(
                             "meta": f"{(t.get('priority') or 'medium').title()}{due_s}",
                             "tag": tag,
                             "tag_tone": tone,
+                            "metrics": item_metrics,
                             "dates": t_dates,
                         })
                 clipped, tot_d = _clip_details(items)
@@ -1494,11 +1516,19 @@ async def _build_category_summaries(
                             sup_dates.append({"label": "On Hold", "value": _fmt_ist_dt(hold_ts)})
                         if t.get("resolved_at"):
                             sup_dates.append({"label": "Resolved", "value": _fmt_ist_dt(t.get("resolved_at"))})
+                        sup_metrics = []
+                        if assigned_in:
+                            sup_metrics.append("assigned")
+                        if resolved_in:
+                            sup_metrics.append("resolved")
+                        if (t.get("status") or "").lower() == "on_hold":
+                            sup_metrics.append("on_hold")
                         items.append({
                             "title": f"#{t.get('ticket_number') or '—'} · {t.get('name') or 'Support Ticket'}",
                             "meta": f"{(t.get('priority') or 'normal').title()}{' · ' + subj if subj else ''}",
                             "tag": st,
                             "tag_tone": "emerald" if st.lower() in ("resolved", "closed") else ("orange" if "hold" in st.lower() else "amber"),
+                            "metrics": sup_metrics,
                             "dates": sup_dates,
                         })
                 clipped, tot_d = _clip_details(items)
