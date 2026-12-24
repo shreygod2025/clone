@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Trophy, Flag, Zap, Cpu, Users, MapPin, ShieldCheck,
-  ArrowRight, Sparkles, Target, CircleDot, Layers, ChevronDown, Play, Upload, Award,
+  ArrowRight, Sparkles, Target, CircleDot, Layers, ChevronDown, Play, Award,
 } from 'lucide-react';
 import Footer from '../components/Footer';
 
@@ -442,13 +442,6 @@ export default function TechfestPage() {
             >
               <Award className="w-3.5 h-3.5" /> <span className="tf-hide-sm">Generate </span>Certificate
             </button>
-            <button
-              onClick={() => navigate('/techfest/submit')}
-              className="tf-btn primary"
-              data-testid="techfest-nav-submit"
-            >
-              <Upload className="w-3.5 h-3.5" /> Submit<span className="tf-hide-sm"> Project</span>
-            </button>
           </div>
         </div>
       </nav>
@@ -479,13 +472,14 @@ export default function TechfestPage() {
                 >
                   Registrations Closed
                 </div>
-                <button
-                  onClick={() => navigate('/techfest/submit')}
-                  className="tf-btn ghost-light"
-                  data-testid="techfest-submit-project-btn"
+                <div
+                  className="tf-btn primary cursor-not-allowed opacity-80"
+                  style={{ background: '#64748B', pointerEvents: 'none' }}
+                  data-testid="techfest-submission-closed"
+                  aria-disabled="true"
                 >
-                  <Upload className="w-4 h-4" /> Submit Project
-                </button>
+                  Submission Closed
+                </div>
                 <button onClick={scrollToKits} className="tf-btn ghost-light" data-testid="techfest-shop-btn">
                   Get the Kits
                 </button>
