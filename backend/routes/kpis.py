@@ -104,6 +104,7 @@ KPI_CATALOG = [
     # Task & Project Delivery — sourced from `tasks` and `projects`
     {"id": "tasks_assigned", "label": "Tasks assigned", "category": "Tasks & Responsibilities", "unit": "count"},
     {"id": "tasks_completed", "label": "Tasks completed", "category": "Tasks & Responsibilities", "unit": "count"},
+    {"id": "tasks_in_progress", "label": "Tasks in progress", "category": "Tasks & Responsibilities", "unit": "count", "aggregation": "snapshot"},
     {"id": "tasks_pending", "label": "Tasks pending", "category": "Tasks & Responsibilities", "unit": "count", "aggregation": "snapshot"},
     {"id": "tasks_pending_approval", "label": "Tasks pending approval", "category": "Tasks & Responsibilities", "unit": "count", "aggregation": "snapshot"},
     {"id": "tasks_overdue", "label": "Tasks overdue", "category": "Tasks & Responsibilities", "unit": "count", "aggregation": "snapshot"},
@@ -804,7 +805,8 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
 
     - tasks_assigned:         tasks with assigned_to=user AND created_at in period
     - tasks_completed:        tasks with assigned_to=user AND completed_at in period
-    - tasks_pending:          tasks with assigned_to=user in pending / in_progress / todo
+    - tasks_in_progress:      tasks with assigned_to=user currently in_progress
+    - tasks_pending:          tasks with assigned_to=user in pending / todo
     - tasks_pending_approval: tasks with assigned_to=user awaiting approval (pending_approval)
     - tasks_overdue:          tasks with assigned_to=user AND due_date < cutoff AND not completed
     - tasks_carry_over_completed: tasks completed in period that were created before start_iso
@@ -834,6 +836,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
     b_end_day = end_iso[:10]
     if b_start_day > today_ist:
         tasks_overdue = 0
+        tasks_in_progress = 0
         tasks_pending = 0
         tasks_pending_approval = 0
     else:
@@ -851,11 +854,17 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
         })
         if b_end_day >= today_ist:
             # Active / current bucket — reflect live open queue statuses
+            tasks_in_progress = await db.tasks.count_documents({
+                **task_scope,
+                "assigned_to": user_id,
+                "created_at": {"$lte": end_iso},
+                "status": "in_progress",
+            })
             tasks_pending = await db.tasks.count_documents({
                 **task_scope,
                 "assigned_to": user_id,
                 "created_at": {"$lte": end_iso},
-                "status": {"$in": ["pending", "in_progress", "todo"]},
+                "status": {"$in": ["pending", "todo"]},
             })
             tasks_pending_approval = await db.tasks.count_documents({
                 **task_scope,
@@ -865,12 +874,18 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
             })
         else:
             # Historical bucket — include tasks created by end_iso that were still open as of end_iso
+            tasks_in_progress = await db.tasks.count_documents({
+                **task_scope,
+                "assigned_to": user_id,
+                "created_at": {"$lte": end_iso},
+                "status": "in_progress",
+            })
             tasks_pending = await db.tasks.count_documents({
                 **task_scope,
                 "assigned_to": user_id,
                 "created_at": {"$lte": end_iso},
                 "$or": [
-                    {"status": {"$in": ["pending", "in_progress", "todo"]}},
+                    {"status": {"$in": ["pending", "todo"]}},
                     {"status": {"$in": ["completed", "done"]}, "completed_at": {"$gt": end_iso}},
                 ],
             })
@@ -913,6 +928,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
     return {
         "tasks_assigned": tasks_assigned,
         "tasks_completed": tasks_completed,
+        "tasks_in_progress": tasks_in_progress,
         "tasks_pending": tasks_pending,
         "tasks_pending_approval": tasks_pending_approval,
         "tasks_overdue": tasks_overdue,
@@ -956,7 +972,7 @@ async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> lis
         has_gp = has_gp_perm and bool(gp_doc)
 
     if has_tasks:
-        for tk_kpi in ("tasks_assigned", "tasks_completed", "tasks_pending", "tasks_pending_approval", "tasks_overdue", "projects_member_of", "projects_leading"):
+        for tk_kpi in ("tasks_assigned", "tasks_completed", "tasks_in_progress", "tasks_pending", "tasks_pending_approval", "tasks_overdue", "projects_member_of", "projects_leading"):
             if tk_kpi not in role_kpis:
                 role_kpis.append(tk_kpi)
 
@@ -1072,7 +1088,7 @@ async def get_my_performance(
 
     if not role_kpi_ids:
         role_kpi_ids = [
-            "tasks_assigned", "tasks_completed", "tasks_pending", "tasks_pending_approval", "tasks_overdue",
+            "tasks_assigned", "tasks_completed", "tasks_in_progress", "tasks_pending", "tasks_pending_approval", "tasks_overdue",
             "projects_leading", "projects_member_of",
         ]
 
@@ -1358,15 +1374,18 @@ async def _build_category_summaries(
                     created_before_end = (not created_at_s) or (created_at_s <= be)
                     in_comp = t_status in ("completed", "done") and _in_iso_window(t.get("completed_at"), bs, be)
                     in_created = _in_iso_window(t.get("created_at"), bs, be)
+                    in_in_prog = False
                     in_pend = False
                     in_pend_app = False
                     if b_start_d <= today_ist and created_before_end:
                         if is_current_bucket or b_end_d >= today_ist:
-                            in_pend = t_status in ("pending", "in_progress", "todo")
+                            in_in_prog = t_status == "in_progress"
+                            in_pend = t_status in ("pending", "todo")
                             in_pend_app = t_status == "pending_approval"
                         else:
+                            in_in_prog = t_status == "in_progress"
                             in_pend = (
-                                t_status in ("pending", "in_progress", "todo")
+                                t_status in ("pending", "todo")
                                 or (t_status in ("completed", "done") and str(t.get("completed_at") or "") > be)
                             )
                             sub_app = str(t.get("submitted_for_approval_at") or "")
@@ -1378,7 +1397,7 @@ async def _build_category_summaries(
                         and bool(t.get("due_date"))
                         and str(t.get("due_date"))[:10] < b_cutoff
                     )
-                    if in_comp or in_created or in_pend or in_pend_app or is_od:
+                    if in_comp or in_created or in_in_prog or in_pend or in_pend_app or is_od:
                         if tid in seen_tid:
                             continue
                         seen_tid.add(tid)
@@ -1387,6 +1406,8 @@ async def _build_category_summaries(
                             item_metrics.append("assigned")
                         if in_comp:
                             item_metrics.append("completed")
+                        if in_in_prog:
+                            item_metrics.append("in_progress")
                         if in_pend:
                             item_metrics.append("pending")
                         if in_pend_app:
@@ -1399,6 +1420,9 @@ async def _build_category_summaries(
                         elif t_status == "pending_approval":
                             tag = "Pending Approval"
                             tone = "purple"
+                        elif t_status == "in_progress":
+                            tag = "In Progress"
+                            tone = "cyan"
                         elif is_od:
                             tag = "Overdue"
                             tone = "red"
@@ -1424,6 +1448,7 @@ async def _build_category_summaries(
                 clipped, tot_d = _clip_details(items)
                 b_assigned = int(bucket_metrics[i].get("tasks_assigned", 0) or 0)
                 b_completed = int(bucket_metrics[i].get("tasks_completed", 0) or 0)
+                b_in_prog = int(bucket_metrics[i].get("tasks_in_progress", 0) or 0)
                 b_pending = int(bucket_metrics[i].get("tasks_pending", 0) or 0)
                 b_pending_app = int(bucket_metrics[i].get("tasks_pending_approval", 0) or 0)
                 b_overdue = int(bucket_metrics[i].get("tasks_overdue", 0) or 0)
@@ -1433,6 +1458,7 @@ async def _build_category_summaries(
                     "sub": b["sub"],
                     "assigned": b_assigned,
                     "completed": b_completed,
+                    "in_progress": b_in_prog,
                     "pending": b_pending,
                     "pending_approval": b_pending_app,
                     "overdue": b_overdue,
@@ -1451,6 +1477,10 @@ async def _build_category_summaries(
             ])
             period_workload = max(tot_assigned_period + period_carry_over, tot_completed_period)
             completion_rate = round(min(100.0, (tot_completed_period / period_workload) * 100.0), 1) if period_workload > 0 else 0.0
+            latest_in_prog = next(
+                (series[idx]["in_progress"] for idx in range(len(buckets) - 1, -1, -1) if buckets[idx]["start_iso"][:10] <= today_ist),
+                series[-1]["in_progress"] if series else 0,
+            )
             latest_pending = next(
                 (series[idx]["pending"] for idx in range(len(buckets) - 1, -1, -1) if buckets[idx]["start_iso"][:10] <= today_ist),
                 series[-1]["pending"] if series else 0,
@@ -1466,10 +1496,11 @@ async def _build_category_summaries(
             summaries[cat] = {
                 "category": cat,
                 "title": "Tasks & Projects Overview",
-                "subtitle": "Tasks assigned, completed, pending, pending approval, and overdue",
+                "subtitle": "Tasks assigned, completed, in progress, pending, pending approval, and overdue",
                 "series_config": [
                     {"key": "assigned", "label": "Assigned", "color": "#3b82f6"},
                     {"key": "completed", "label": "Completed", "color": "#10b981"},
+                    {"key": "in_progress", "label": "In Progress", "color": "#06b6d4"},
                     {"key": "pending", "label": "Pending", "color": "#f59e0b"},
                     {"key": "pending_approval", "label": "Pending Approval", "color": "#8b5cf6"},
                     {"key": "overdue", "label": "Overdue", "color": "#ef4444"},
@@ -1481,6 +1512,7 @@ async def _build_category_summaries(
                     "carry_over_completed": period_carry_over,
                     "workload_total": period_workload,
                     "completion_rate": completion_rate,
+                    "in_progress": latest_in_prog,
                     "pending": latest_pending,
                     "pending_approval": latest_pending_app,
                     "overdue": latest_overdue,
@@ -2023,7 +2055,7 @@ async def _timeseries_payload(
 
     if not role_kpi_ids:
         role_kpi_ids = [
-            "tasks_assigned", "tasks_completed", "tasks_pending", "tasks_pending_approval", "tasks_overdue",
+            "tasks_assigned", "tasks_completed", "tasks_in_progress", "tasks_pending", "tasks_pending_approval", "tasks_overdue",
             "projects_leading", "projects_member_of",
         ]
 
@@ -2047,7 +2079,7 @@ async def _timeseries_payload(
     if has_support_kpi:
         extra_chart_kpis += ["support_tickets_assigned", "support_tickets_resolved", "support_overdue_queries", "support_tickets_on_hold"]
     if has_tasks_kpi:
-        extra_chart_kpis += ["tasks_assigned", "tasks_completed", "tasks_pending", "tasks_pending_approval", "tasks_overdue"]
+        extra_chart_kpis += ["tasks_assigned", "tasks_completed", "tasks_in_progress", "tasks_pending", "tasks_pending_approval", "tasks_overdue"]
     if has_b2b_kpi:
         extra_chart_kpis += ["b2b_schools_onboarded"]
     if has_b2c_kpi:

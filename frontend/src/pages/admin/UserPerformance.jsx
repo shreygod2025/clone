@@ -465,10 +465,12 @@ const getBucketMetricMeta = (row, sc, seriesConfig, periodTotals) => {
   const assigned = Number(row?.assigned ?? row?.tasks_assigned ?? 0);
   const carryOver = Number(row?.carry_over_completed ?? 0);
   const completedVal = Number(row?.completed ?? row?.tasks_completed ?? 0);
+  const inProgressVal = Number(row?.in_progress ?? row?.tasks_in_progress ?? 0);
   const pendingVal = Number(row?.pending ?? row?.tasks_pending ?? 0);
   const pendingAppVal = Number(row?.pending_approval ?? row?.tasks_pending_approval ?? 0);
-  const activeTaskPool = completedVal + pendingVal + pendingAppVal;
+  const activeTaskPool = completedVal + inProgressVal + pendingVal + pendingAppVal;
   const isTaskRow =
+    row?.in_progress !== undefined ||
     row?.pending !== undefined ||
     row?.pending_approval !== undefined ||
     row?.carry_over_completed !== undefined;
@@ -485,7 +487,7 @@ const getBucketMetricMeta = (row, sc, seriesConfig, periodTotals) => {
       return { count: val, pct: fmtPct(Math.min(val, workloadDen), workloadDen), basis };
     }
   }
-  if ((k === 'pending' || k === 'pending_approval') && (activeTaskPool > 0 || assigned > 0)) {
+  if ((k === 'in_progress' || k === 'pending' || k === 'pending_approval') && (activeTaskPool > 0 || assigned > 0)) {
     const den = Math.max(activeTaskPool, assigned, val);
     return { count: val, pct: fmtPct(val, den), basis: 'of active tasks' };
   }
@@ -543,15 +545,15 @@ const getPillPctSuffix = (pill, pills, sup, tasksSummary) => {
     const den = Math.max(findPillNum('tasks_assigned'), numVal);
     return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
   }
-  if (k === 'tasks_pending' || k === 'tasks_pending_approval' || k === 'tasks_overdue') {
+  if (k === 'tasks_in_progress' || k === 'tasks_pending' || k === 'tasks_pending_approval' || k === 'tasks_overdue') {
     const activePool = tasksSummary
       ? Math.max(
-          (tasksSummary.completed || 0) + (tasksSummary.pending || 0) + (tasksSummary.pending_approval || 0),
+          (tasksSummary.completed || 0) + (tasksSummary.in_progress || 0) + (tasksSummary.pending || 0) + (tasksSummary.pending_approval || 0),
           tasksSummary.assigned || 0,
           numVal
         )
       : Math.max(
-          findPillNum('tasks_completed') + findPillNum('tasks_pending') + findPillNum('tasks_pending_approval'),
+          findPillNum('tasks_completed') + findPillNum('tasks_in_progress') + findPillNum('tasks_pending') + findPillNum('tasks_pending_approval'),
           findPillNum('tasks_assigned'),
           numVal
         );
@@ -593,11 +595,14 @@ const filterDetailsByMetric = (details, activeSeriesFilter) => {
     if (f === 'completed' || f === 'resolved' || f === 'converted' || f === 'onboarded' || f === 'closed' || f === 'fulfilled' || f === 'filled' || f === 'hired' || f === 'conversions') {
       return tag.includes('complet') || tag.includes('resolv') || tag.includes('closed') || tag.includes('convert') || tag.includes('onboard') || tag.includes('fulfill') || tag.includes('hired') || tag.includes('done');
     }
+    if (f === 'in_progress') {
+      return tag === 'in progress';
+    }
     if (f === 'pending_approval') {
       return tag.includes('approval');
     }
     if (f === 'pending') {
-      return (tag === 'pending' || tag === 'in progress' || tag === 'todo' || tag === 'open' || tag === 'new') && !tag.includes('approval');
+      return (tag === 'pending' || tag === 'todo' || tag === 'open' || tag === 'new') && !tag.includes('approval');
     }
     if (f === 'overdue') {
       return tag.includes('overdue') || tag.includes('over deadline');
