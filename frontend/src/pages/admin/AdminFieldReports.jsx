@@ -429,12 +429,56 @@ const emptyVisit = () => ({
   latitude: null, longitude: null, location_label: '',
 });
 
-const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, initialVisit = null, editMode = false }) => {
+const normalizeSchoolKey = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+const buildPreviousVisitsFromReports = (reports, currentUserId) => {
+  const bySchool = new Map();
+  for (const rep of reports || []) {
+    if (currentUserId && rep?.user_id && rep.user_id !== currentUserId) continue;
+    const dayStr = rep?.day || String(rep?.created_at || '').slice(0, 10);
+    const visits = [...(rep?.school_visits || [])].reverse();
+    for (const v of visits) {
+      const sname = String(v?.school_name || '').trim();
+      const norm = normalizeSchoolKey(sname);
+      if (!norm) continue;
+      if (!bySchool.has(norm)) {
+        bySchool.set(norm, {
+          school_name: sname,
+          norm_key: norm,
+          last_visited_day: dayStr,
+          visit_count: 1,
+          city: v.city || '',
+          location_label: v.location_label || '',
+          board: v.board || '',
+          student_count: v.student_count || '',
+          fees_range: v.fees_range || '',
+          has_robotics: v.has_robotics || '',
+          robotics_provider: v.robotics_provider || '',
+          contacts: Array.isArray(v.contacts) ? v.contacts : [],
+          met_with: v.met_with || '',
+          products_interested: Array.isArray(v.products_interested) ? v.products_interested : [],
+          followup_mode: v.followup_mode || 'online',
+          lead_interested: v.lead_interested || '',
+          lead_under_discussion: v.lead_under_discussion || '',
+        });
+      } else {
+        bySchool.get(norm).visit_count += 1;
+      }
+    }
+  }
+  return Array.from(bySchool.values());
+};
+
+const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, initialVisit = null, editMode = false, reports = [], currentUserId = '' }) => {
   const [form, setForm] = useState(emptyVisit());
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [locBusy, setLocBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [prevVisits, setPrevVisits] = useState([]);
+  const [showSchoolSuggestions, setShowSchoolSuggestions] = useState(false);
+  const [autoFilledFrom, setAutoFilledFrom] = useState(null);
+  const dismissedAutoFillRef = useRef('');
   // Pre-save "action points" — collected inline with the visit form.
   const [followupDate,  setFollowupDate]  = useState('');
   const [followupNote,  setFollowupNote]  = useState('');
@@ -443,6 +487,85 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
   const [emailTpl,      setEmailTpl]      = useState(EMAIL_TEMPLATES[0].id);
   const [emailTo,       setEmailTo]       = useState('');
   const currentTpl = EMAIL_TEMPLATES.find(t => t.id === emailTpl) || EMAIL_TEMPLATES[0];
+
+  // Fetch user's previously visited schools on open (seeded immediately from in-memory reports)
+  useEffect(() => {
+    if (!open || editMode) return;
+    setPrevVisits(buildPreviousVisitsFromReports(reports, currentUserId));
+    let cancelled = false;
+    fetchClient.get(`${API}/field-reports/previous-visits`, { headers: getAuthHeaders() })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setPrevVisits(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, editMode, reports, currentUserId, getAuthHeaders]);
+
+  const applyPreviousVisit = useCallback((match, keepTypedName = false) => {
+    if (!match) return;
+    setForm((f) => ({
+      ...f,
+      school_name: keepTypedName ? f.school_name : (match.school_name || f.school_name),
+      city: match.city || f.city || '',
+      location_label: match.location_label || f.location_label || '',
+      board: match.board || f.board || '',
+      student_count: match.student_count || f.student_count || '',
+      fees_range: match.fees_range || f.fees_range || '',
+      has_robotics: match.has_robotics || f.has_robotics || '',
+      robotics_provider: match.robotics_provider || f.robotics_provider || '',
+      met_with: match.met_with || f.met_with || '',
+      products_interested: Array.isArray(match.products_interested) && match.products_interested.length > 0
+        ? match.products_interested
+        : f.products_interested,
+      followup_mode: match.followup_mode || f.followup_mode || 'online',
+      lead_interested: match.lead_interested || f.lead_interested || '',
+      lead_under_discussion: match.lead_under_discussion || f.lead_under_discussion || '',
+      contacts: Array.isArray(match.contacts) && match.contacts.length > 0
+        ? match.contacts.map((c) => ({
+            name: c.name || '',
+            phone: c.phone || '',
+            email: c.email || '',
+            role: c.role || '',
+          }))
+        : f.contacts,
+    }));
+    if (match.followup_mode) setFollowupMode(match.followup_mode);
+    setAutoFilledFrom({
+      school_name: match.school_name,
+      norm_key: match.norm_key || normalizeSchoolKey(match.school_name),
+      last_visited_day: match.last_visited_day || '',
+      visit_count: match.visit_count || 1,
+    });
+    dismissedAutoFillRef.current = '';
+    setShowSchoolSuggestions(false);
+  }, []);
+
+  const clearAutoFill = () => {
+    if (autoFilledFrom?.norm_key) {
+      dismissedAutoFillRef.current = autoFilledFrom.norm_key;
+    }
+    const keptName = form.school_name;
+    const keptGeo = {
+      latitude: form.latitude,
+      longitude: form.longitude,
+      city: form.city,
+      location_label: form.location_label,
+      photo_url: form.photo_url,
+    };
+    setForm({ ...emptyVisit(), ...keptGeo, school_name: keptName });
+    setAutoFilledFrom(null);
+  };
+
+  const matchingSuggestions = useMemo(() => {
+    if (editMode || !prevVisits.length) return [];
+    const q = normalizeSchoolKey(form.school_name);
+    const list = q
+      ? prevVisits.filter((pv) => normalizeSchoolKey(pv.school_name).includes(q))
+      : prevVisits;
+    return list.slice(0, 8);
+  }, [editMode, prevVisits, form.school_name]);
 
   const captureLocation = useCallback(async (silent = false) => {
     setLocBusy(true);
@@ -486,6 +609,9 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
     }
     setFollowupDate(''); setFollowupNote(''); setWantEmail(false);
     setEmailTpl(EMAIL_TEMPLATES[0].id); setEmailTo('');
+    setAutoFilledFrom(null);
+    setShowSchoolSuggestions(false);
+    dismissedAutoFillRef.current = '';
     setFormError('');
   }, [open, initialVisit, captureLocation]);
 
@@ -675,7 +801,87 @@ const SchoolVisitModal = ({ open, onClose, onSaved, reportId, getAuthHeaders, in
             {/* School Name + Got Entry */}
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">School Name *</label>
-              <Input value={form.school_name} onChange={(e) => setForm({ ...form, school_name: e.target.value })} data-testid="visit-school-name" />
+              <div className="relative">
+                <Input
+                  value={form.school_name}
+                  onFocus={() => { if (!editMode && prevVisits.length > 0) setShowSchoolSuggestions(true); }}
+                  onBlur={() => setTimeout(() => setShowSchoolSuggestions(false), 180)}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setForm((f) => ({ ...f, school_name: nextName }));
+                    if (!editMode) {
+                      setShowSchoolSuggestions(true);
+                      const norm = normalizeSchoolKey(nextName);
+                      if (norm && dismissedAutoFillRef.current !== norm && autoFilledFrom?.norm_key !== norm) {
+                        const exact = prevVisits.find((pv) => (pv.norm_key || normalizeSchoolKey(pv.school_name)) === norm);
+                        if (exact) {
+                          applyPreviousVisit(exact, true);
+                          toast.info(`Auto-filled details from your previous visit to ${exact.school_name}`);
+                        }
+                      }
+                    }
+                  }}
+                  placeholder={!editMode && prevVisits.length > 0 ? 'Type school name (or pick a previously visited school)...' : ''}
+                  data-testid="visit-school-name"
+                />
+                {!editMode && showSchoolSuggestions && matchingSuggestions.length > 0 && (
+                  <div
+                    className="absolute left-0 right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-xl shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100"
+                    data-testid="visit-school-suggestions"
+                  >
+                    <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Your Previously Visited Schools (click to auto-fill)
+                    </div>
+                    {matchingSuggestions.map((pv) => (
+                      <button
+                        key={pv.norm_key || pv.school_name}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applyPreviousVisit(pv, false);
+                          toast.success(`Auto-filled details for ${pv.school_name}`);
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-emerald-50 transition-colors flex items-center justify-between gap-2"
+                        data-testid={`visit-suggestion-${pv.norm_key}`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-800 truncate">{pv.school_name}</div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {[pv.city, pv.board, pv.student_count ? `${pv.student_count} students` : ''].filter(Boolean).join(' · ') || 'Saved details available'}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">
+                            {pv.visit_count > 1 ? `${pv.visit_count}× visited` : 'Previously visited'}
+                          </span>
+                          {pv.last_visited_day && (
+                            <div className="text-[10px] text-slate-400 mt-0.5">{pv.last_visited_day}</div>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {autoFilledFrom && (
+                <div
+                  className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800"
+                  data-testid="visit-autofill-banner"
+                >
+                  <span>
+                    Auto-filled from your previous visit{autoFilledFrom.last_visited_day ? ` on ${autoFilledFrom.last_visited_day}` : ''}
+                    {autoFilledFrom.visit_count > 1 ? ` (${autoFilledFrom.visit_count} prior visits)` : ''}. Update any changed details before saving.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearAutoFill}
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline shrink-0"
+                    data-testid="visit-autofill-clear"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <div className="mt-3">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Did you get entry? *</label>
                 <YesNoToggle value={form.got_entry} onChange={(v) => setForm({ ...form, got_entry: v })} testid="visit-got-entry" />
@@ -1722,6 +1928,8 @@ export default function AdminFieldReports() {
         onSaved={handleVisitSaved}
         reportId={current?.id}
         getAuthHeaders={getAuthHeaders}
+        reports={reports}
+        currentUserId={user?.id || ''}
       />
       <MeetingModal
         open={!!meetingCtx}

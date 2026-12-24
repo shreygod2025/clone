@@ -502,6 +502,53 @@ async def list_field_reports(
     return rows
 
 
+@router.get("/field-reports/previous-visits")
+async def get_previous_school_visits(user: dict = Depends(get_current_user)):
+    """Return deduplicated latest-per-school prior visits done by the current user for auto-fill."""
+    uid = user.get("id") or user.get("user_id")
+    managed_ids = [] if _is_admin(user) else await get_managed_user_ids(uid)
+    if not has_field_visit_permission(user) and not managed_ids:
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    rows = await db.field_reports.find(
+        {"user_id": uid, "school_visits.0": {"$exists": True}},
+        {"_id": 0, "day": 1, "created_at": 1, "school_visits": 1},
+    ).sort("created_at", -1).to_list(1000)
+
+    by_school: dict = {}
+    for rep in rows:
+        day_str = rep.get("day") or (str(rep.get("created_at") or "")[:10])
+        for v in reversed(rep.get("school_visits") or []):
+            sname = (v.get("school_name") or "").strip()
+            if not sname:
+                continue
+            norm = re.sub(r"\s+", " ", sname.lower())
+            if norm not in by_school:
+                by_school[norm] = {
+                    "school_name": sname,
+                    "norm_key": norm,
+                    "last_visited_day": day_str,
+                    "visit_count": 1,
+                    "city": v.get("city") or "",
+                    "location_label": v.get("location_label") or "",
+                    "board": v.get("board") or "",
+                    "student_count": v.get("student_count") or "",
+                    "fees_range": v.get("fees_range") or "",
+                    "has_robotics": v.get("has_robotics") or "",
+                    "robotics_provider": v.get("robotics_provider") or "",
+                    "contacts": v.get("contacts") or [],
+                    "met_with": v.get("met_with") or "",
+                    "products_interested": v.get("products_interested") or [],
+                    "followup_mode": v.get("followup_mode") or "online",
+                    "lead_interested": v.get("lead_interested") or "",
+                    "lead_under_discussion": v.get("lead_under_discussion") or "",
+                }
+            else:
+                by_school[norm]["visit_count"] += 1
+
+    return list(by_school.values())[:300]
+
+
 @router.get("/field-reports/{report_id}")
 async def get_field_report(report_id: str, user: dict = Depends(get_current_user)):
     uid = user.get("id") or user.get("user_id")
