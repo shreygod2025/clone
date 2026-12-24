@@ -11,7 +11,26 @@ import { OLL_LOGO_B64 } from './ollAssets';
  * @param {object} ctx    - Context: { API, getAuthHeaders, user, toast, fetchInquiries, setOnboardData, noDownload }
  * @returns {{ base64, filename }} always — caller can use for email attachment
  */
+const _inFlightMous = new Map();
+
 export async function generateMOUDocument(school, data, { API, getAuthHeaders, user, toast, fetchInquiries, setOnboardData, noDownload } = {}) {
+  const lockKey = (!noDownload && school?.id) ? String(school.id) : null;
+  if (lockKey && _inFlightMous.has(lockKey)) {
+    return _inFlightMous.get(lockKey);
+  }
+  const runPromise = _generateMOUDocumentImpl(school, data, { API, getAuthHeaders, user, toast, fetchInquiries, setOnboardData, noDownload });
+  if (lockKey) {
+    _inFlightMous.set(lockKey, runPromise);
+    runPromise.finally(() => {
+      if (_inFlightMous.get(lockKey) === runPromise) {
+        _inFlightMous.delete(lockKey);
+      }
+    });
+  }
+  return runPromise;
+}
+
+async function _generateMOUDocumentImpl(school, data, { API, getAuthHeaders, user, toast, fetchInquiries, setOnboardData, noDownload } = {}) {
   const PW = 210, PH = 297, M = 15;
   const CW = PW - M * 2;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -787,7 +806,7 @@ export async function generateMOUDocument(school, data, { API, getAuthHeaders, u
         name: fileName,
       }, { headers: getAuthHeaders() });
       if (setOnboardData) setOnboardData(prev => ({ ...prev, mou_url: fileUrl }));
-      if (fetchInquiries) fetchInquiries();
+      if (fetchInquiries) fetchInquiries({ background: true, force: true });
       if (toast) toast.success('MOU generated and saved!');
     } catch (uploadErr) {
       console.error('MOU upload/save error:', uploadErr);

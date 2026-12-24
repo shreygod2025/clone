@@ -776,6 +776,39 @@ async def update_school_inquiry(
                 workflow['timeline'] = timeline
                 update_data['onboarding_workflow'] = workflow
 
+    # Keep documents deduplicated by URL when explicitly supplied via PATCH,
+    # and clear onboarding_data.mou_url if the active MOU was deleted from documents.
+    if 'documents' in update_data and isinstance(update_data['documents'], list):
+        deduped_docs = []
+        seen_urls = set()
+        for d in update_data['documents']:
+            if not isinstance(d, dict):
+                continue
+            d_url = str(d.get('url') or '').strip()
+            if d_url:
+                if d_url in seen_urls:
+                    continue
+                seen_urls.add(d_url)
+            deduped_docs.append(d)
+        update_data['documents'] = deduped_docs
+
+        old_mou_urls = {
+            str(d.get('url') or '').strip()
+            for d in (current_inquiry.get('documents') or [])
+            if isinstance(d, dict) and str(d.get('type') or '').strip().lower() == 'mou' and d.get('url')
+        }
+        remaining_mous = [
+            d for d in deduped_docs
+            if str(d.get('type') or '').strip().lower() == 'mou' and str(d.get('url') or '').strip()
+        ]
+        cur_onboard_mou = str((current_inquiry.get('onboarding_data') or {}).get('mou_url') or '').strip()
+        if cur_onboard_mou and cur_onboard_mou in old_mou_urls and not any(
+            str(d.get('url') or '').strip() == cur_onboard_mou for d in remaining_mous
+        ) and 'onboarding_data' not in update_data:
+            eff_ob = dict(current_inquiry.get('onboarding_data') or {})
+            eff_ob['mou_url'] = str(remaining_mous[-1].get('url') or '').strip() if remaining_mous else ''
+            update_data['onboarding_data'] = eff_ob
+
     # Auto-mark MOU Signing step complete whenever an MOU URL/document is uploaded
     merged_for_mou = {**current_inquiry, **update_data}
     mou_url_found = _extract_mou_url(merged_for_mou)
@@ -3747,57 +3780,132 @@ async def send_mou_email(school_id: str, data: dict, user: dict = Depends(get_cu
 
 @router.post("/schools/{school_id}/add-document")
 async def add_school_document(school_id: str, data: dict, user: dict = Depends(get_current_user)):
-    """Atomically append a document to school's documents array"""
-    await _get_authorized_school_for_action(school_id, user)
-    
+    """Atomically append a document to school's documents array (deduplicated by URL)."""
+    school_doc = await _get_authorized_school_for_action(school_id, user)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
     doc_entry = {
-        "type": data.get("type", "General"),
-        "url": data.get("url"),
+        "type": (data.get("type") or "General").strip() or "General",
+        "url": str(data.get("url") or "").strip(),
         "name": data.get("name"),
-        "uploaded_at": data.get("uploaded_at", datetime.now(timezone.utc).isoformat()),
-        "uploaded_by": data.get("uploaded_by", user.get("name") or user.get("email", "Admin")),
+        "uploaded_at": data.get("uploaded_at") or now_iso,
+        "uploaded_by": data.get("uploaded_by") or user.get("name") or user.get("email", "Admin"),
     }
     if not doc_entry["url"]:
         raise HTTPException(status_code=400, detail="Document URL is required")
 
-    result = await db.school_inquiries.update_one(
-        {"id": school_id},
-        [{"$set": {
-            "documents": {
-                "$cond": {
-                    "if": {"$isArray": "$documents"},
-                    "then": {"$concatArrays": ["$documents", [doc_entry]]},
-                    "else": [doc_entry]
-                }
-            }
-        }}]
+    existing_docs = [
+        d for d in (school_doc.get("documents") or [])
+        if isinstance(d, dict)
+    ]
+    duplicate = next(
+        (d for d in existing_docs if str(d.get("url") or "").strip() == doc_entry["url"]),
+        None,
     )
-    if result.modified_count == 0:
-        raise HTTPException(status_code=404, detail="School not found")
+    if duplicate:
+        return {"success": True, "document": duplicate, "documents": existing_docs, "deduplicated": True}
+
+    updated_docs = [*existing_docs, doc_entry]
+    doc_patch: dict = {
+        "documents": updated_docs,
+        "updated_at": now_iso,
+    }
 
     if (doc_entry.get("type") or "").strip().lower() == "mou":
-        school_doc = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "onboarding_workflow": 1, "onboarding_data": 1, "status": 1})
-        if school_doc:
-            now_iso = datetime.now(timezone.utc).isoformat()
-            doc_patch = {"updated_at": now_iso}
-            onboard_data = dict(school_doc.get("onboarding_data") or {})
-            if not (onboard_data.get("mou_url") or "").strip():
-                onboard_data["mou_url"] = doc_entry["url"]
-                doc_patch["onboarding_data"] = onboard_data
-            if isinstance(school_doc.get("onboarding_workflow"), dict):
-                updated_wf, mou_changed = _apply_mou_completion(
-                    school_doc["onboarding_workflow"],
-                    doc_entry["url"],
-                    doc_entry.get("uploaded_by") or "Admin",
-                    now_iso,
-                )
-                if mou_changed:
-                    doc_patch["onboarding_workflow"] = updated_wf
-                    if all(s.get("completed", False) for s in updated_wf.get("steps", {}).values()) and school_doc.get("status") in ["converted", "renewed"]:
-                        doc_patch["status"] = "active"
-            await db.school_inquiries.update_one({"id": school_id}, {"$set": doc_patch})
+        onboard_data = dict(school_doc.get("onboarding_data") or {})
+        if not (onboard_data.get("mou_url") or "").strip():
+            onboard_data["mou_url"] = doc_entry["url"]
+            doc_patch["onboarding_data"] = onboard_data
+        if isinstance(school_doc.get("onboarding_workflow"), dict):
+            updated_wf, mou_changed = _apply_mou_completion(
+                school_doc["onboarding_workflow"],
+                doc_entry["url"],
+                doc_entry.get("uploaded_by") or "Admin",
+                now_iso,
+            )
+            if mou_changed:
+                doc_patch["onboarding_workflow"] = updated_wf
+                if all(s.get("completed", False) for s in updated_wf.get("steps", {}).values()) and school_doc.get("status") in ["converted", "renewed"]:
+                    doc_patch["status"] = "active"
 
-    return {"success": True, "document": doc_entry}
+    await db.school_inquiries.update_one({"id": school_id}, {"$set": doc_patch})
+    return {"success": True, "document": doc_entry, "documents": updated_docs}
+
+
+@router.delete("/schools/{school_id}/documents")
+async def delete_school_document(
+    school_id: str,
+    index: Optional[int] = None,
+    url: Optional[str] = None,
+    uploaded_at: Optional[str] = None,
+    name: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Atomically remove one document entry from a school's `documents` array and persist immediately."""
+    school_doc = await _get_authorized_school_for_action(school_id, user)
+    existing_docs = [d for d in (school_doc.get("documents") or []) if isinstance(d, dict)]
+
+    target_idx: Optional[int] = None
+    clean_url = (url or "").strip()
+    clean_at = (uploaded_at or "").strip()
+    clean_name = (name or "").strip()
+
+    if index is not None and 0 <= index < len(existing_docs):
+        cand = existing_docs[index]
+        cand_url = str(cand.get("url") or "").strip()
+        cand_name = str(cand.get("name") or "").strip()
+        if (not clean_url or cand_url == clean_url) and (not clean_name or cand_name == clean_name):
+            target_idx = index
+
+    if target_idx is None and clean_url and clean_at:
+        for i, d in enumerate(existing_docs):
+            if str(d.get("url") or "").strip() == clean_url and str(d.get("uploaded_at") or "").strip() == clean_at:
+                target_idx = i
+                break
+
+    if target_idx is None and clean_url:
+        for i, d in enumerate(existing_docs):
+            if str(d.get("url") or "").strip() == clean_url:
+                target_idx = i
+                break
+
+    if target_idx is None and index is not None and 0 <= index < len(existing_docs):
+        target_idx = index
+
+    if target_idx is None:
+        return {
+            "success": True,
+            "removed": False,
+            "documents": existing_docs,
+            "mou_url": (school_doc.get("onboarding_data") or {}).get("mou_url", ""),
+        }
+
+    removed_doc = existing_docs[target_idx]
+    updated_docs = [d for i, d in enumerate(existing_docs) if i != target_idx]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc_patch: dict = {
+        "documents": updated_docs,
+        "updated_at": now_iso,
+    }
+
+    onboard_data = dict(school_doc.get("onboarding_data") or {})
+    cur_mou_url = str(onboard_data.get("mou_url") or "").strip()
+    removed_url = str(removed_doc.get("url") or "").strip()
+    if cur_mou_url and removed_url and cur_mou_url == removed_url:
+        remaining_mous = [
+            d for d in updated_docs
+            if str(d.get("type") or "").strip().lower() == "mou" and str(d.get("url") or "").strip()
+        ]
+        onboard_data["mou_url"] = str(remaining_mous[-1].get("url") or "").strip() if remaining_mous else ""
+        doc_patch["onboarding_data"] = onboard_data
+
+    await db.school_inquiries.update_one({"id": school_id}, {"$set": doc_patch})
+    return {
+        "success": True,
+        "removed": True,
+        "documents": updated_docs,
+        "mou_url": onboard_data.get("mou_url", ""),
+    }
 
 
 @router.get("/schools/{school_id}/onboarding")

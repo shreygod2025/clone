@@ -1603,6 +1603,10 @@ const AdminSchoolCRM = () => {
   // Document upload states
   const [showDocumentsModal, setShowDocumentsModal] = useState(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [deletingDocIdx, setDeletingDocIdx] = useState(null);
+  const uploadingDocRef = useRef(false);
+  const deletingDocRef = useRef(false);
+  const uploadingWorkflowMouRef = useRef(false);
 
   // Send School Sample (Vendor Panel) states
   const [showSendSampleModal, setShowSendSampleModal] = useState(null);
@@ -2803,20 +2807,23 @@ ${FOOTER}</div></body></html>`
   // "loading…" state over the whole grid; the initial mount passes
   // background=false explicitly to still show the first-load spinner.
   const inquiriesInFlightRef = useRef(null);
-  const fetchInquiries = async ({ background = true } = {}) => {
-    if (inquiriesInFlightRef.current) return inquiriesInFlightRef.current;
+  const fetchInquiries = async ({ background = true, force = false } = {}) => {
+    if (!force && inquiriesInFlightRef.current) return inquiriesInFlightRef.current;
     if (!background) setLoading(true);
     const p = (async () => {
       try {
         const response = await fetchClient.get(`${API}/schools/inquiries`, {
-          headers: getAuthHeaders()
+          headers: getAuthHeaders(),
+          ...(force ? { skipCache: true } : {}),
         });
         setInquiries(response.data);
       } catch (error) {
         if (!background) toast.error('Failed to fetch inquiries');
       } finally {
         if (!background) setLoading(false);
-        inquiriesInFlightRef.current = null;
+        if (inquiriesInFlightRef.current === p) {
+          inquiriesInFlightRef.current = null;
+        }
       }
     })();
     inquiriesInFlightRef.current = p;
@@ -3750,23 +3757,24 @@ ${FOOTER}</div></body></html>`
     }
   };
 
-  // Document upload handler
+  // Document upload handler (atomic add-document + in-flight ref lock prevents duplicate uploads)
   const handleDocumentUpload = async (file, docType) => {
-    if (!file || !showDocumentsModal) return;
-    
+    if (!file || !showDocumentsModal || uploadingDocRef.current) return;
+    const schoolId = showDocumentsModal.id;
+    uploadingDocRef.current = true;
     setUploadingDoc(true);
     try {
       const formData = new FormData();
       formData.append('file', file);
-      
-      const uploadRes = await fetchClient.post(`${API}/upload`, formData, {
+
+      const uploadType = String(docType || '').trim().toLowerCase() === 'mou' ? 'mou' : 'general';
+      const uploadRes = await fetchClient.post(`${API}/upload?type=${uploadType}`, formData, {
         headers: getAuthHeaders()
       });
-      
-      const fileUrl = uploadRes.data.url;
-      
-      // Get existing documents
-      const existingDocs = showDocumentsModal.documents || [];
+
+      const fileUrl = uploadRes.data?.url;
+      if (!fileUrl) throw new Error('Upload returned no URL');
+
       const newDoc = {
         type: docType,
         url: fileUrl,
@@ -3774,51 +3782,82 @@ ${FOOTER}</div></body></html>`
         uploaded_at: new Date().toISOString(),
         uploaded_by: user?.name || user?.email || 'Admin'
       };
-      
-      // Update school with new document
-      await fetchClient.patch(`${API}/schools/inquiry/${showDocumentsModal.id}`, {
-        documents: [...existingDocs, newDoc]
-      }, {
+
+      const addRes = await fetchClient.post(`${API}/schools/${schoolId}/add-document`, newDoc, {
         headers: getAuthHeaders()
       });
-      
+      const updatedDocs = Array.isArray(addRes.data?.documents)
+        ? addRes.data.documents
+        : [...(showDocumentsModal.documents || []), newDoc];
+
+      invalidateCache('schools');
+      setShowDocumentsModal(prev => (prev && prev.id === schoolId ? { ...prev, documents: updatedDocs } : prev));
+      setInquiries(prev => prev.map(inq => (
+        inq.id === schoolId
+          ? {
+              ...inq,
+              documents: updatedDocs,
+              ...(uploadType === 'mou' && !inq.onboarding_data?.mou_url
+                ? { onboarding_data: { ...(inq.onboarding_data || {}), mou_url: fileUrl } }
+                : {}),
+            }
+          : inq
+      )));
       toast.success(`${docType} uploaded successfully`);
-      fetchInquiries();
-      
-      // Update local state
-      setShowDocumentsModal(prev => ({
-        ...prev,
-        documents: [...existingDocs, newDoc]
-      }));
+      fetchInquiries({ background: true, force: true });
     } catch (error) {
       console.error('Document upload error:', error);
-      toast.error('Failed to upload document');
+      toast.error(error?.response?.data?.detail || 'Failed to upload document');
     } finally {
+      uploadingDocRef.current = false;
       setUploadingDoc(false);
     }
   };
 
   const deleteDocument = async (docIndex) => {
-    if (!showDocumentsModal) return;
-    
+    if (!showDocumentsModal || deletingDocRef.current) return;
+    const schoolId = showDocumentsModal.id;
+    const existingDocs = showDocumentsModal.documents || [];
+    const targetDoc = existingDocs[docIndex];
+    if (!targetDoc) return;
+
+    deletingDocRef.current = true;
+    setDeletingDocIdx(docIndex);
     try {
-      const existingDocs = showDocumentsModal.documents || [];
-      const updatedDocs = existingDocs.filter((_, idx) => idx !== docIndex);
-      
-      await fetchClient.patch(`${API}/schools/inquiry/${showDocumentsModal.id}`, {
-        documents: updatedDocs
-      }, {
-        headers: getAuthHeaders()
+      const delRes = await fetchClient.delete(`${API}/schools/${schoolId}/documents`, {
+        headers: getAuthHeaders(),
+        params: {
+          index: docIndex,
+          url: targetDoc.url || undefined,
+          uploaded_at: targetDoc.uploaded_at || undefined,
+          name: targetDoc.name || undefined,
+        },
       });
-      
+      const updatedDocs = Array.isArray(delRes.data?.documents)
+        ? delRes.data.documents
+        : existingDocs.filter((_, idx) => idx !== docIndex);
+      const nextMouUrl = delRes.data?.mou_url;
+
+      invalidateCache('schools');
+      setShowDocumentsModal(prev => (prev && prev.id === schoolId ? { ...prev, documents: updatedDocs } : prev));
+      setInquiries(prev => prev.map(inq => (
+        inq.id === schoolId
+          ? {
+              ...inq,
+              documents: updatedDocs,
+              ...(nextMouUrl !== undefined
+                ? { onboarding_data: { ...(inq.onboarding_data || {}), mou_url: nextMouUrl } }
+                : {}),
+            }
+          : inq
+      )));
       toast.success('Document removed');
-      fetchInquiries();
-      setShowDocumentsModal(prev => ({
-        ...prev,
-        documents: updatedDocs
-      }));
+      fetchInquiries({ background: true, force: true });
     } catch (error) {
-      toast.error('Failed to remove document');
+      toast.error(error?.response?.data?.detail || 'Failed to remove document');
+    } finally {
+      deletingDocRef.current = false;
+      setDeletingDocIdx(null);
     }
   };
 
@@ -8403,9 +8442,10 @@ ${FOOTER}</div></body></html>`
                         </button>
                         <button
                           onClick={() => deleteDocument(idx)}
-                          className="text-xs px-2 py-1 bg-red-100 text-red-600 rounded hover:bg-red-200"
+                          disabled={deletingDocIdx !== null}
+                          className="text-xs px-2 py-1 bg-red-100 text-red-600 rounded hover:bg-red-200 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
-                          Delete
+                          {deletingDocIdx === idx ? 'Removing...' : 'Delete'}
                         </button>
                       </div>
                     </div>
@@ -10191,10 +10231,11 @@ ${FOOTER}</div></body></html>`
                   variant="outline"
                   size="sm"
                   onClick={() => generateMOUPDF(showRenewalConvertModal, renewalConvertData)}
+                  disabled={generatingMOU}
                   className="text-purple-600 border-purple-200 hover:bg-purple-50"
                   data-testid="renewal-generate-mou"
                 >
-                  <FileSignature className="w-4 h-4 mr-1" /> Generate MOU
+                  <FileSignature className="w-4 h-4 mr-1" /> {generatingMOU ? 'Generating...' : 'Generate MOU'}
                 </Button>
                 
                 {/* Generate Parent Circular - only when payment from student (online via Cashfree) */}
@@ -15741,7 +15782,8 @@ ${FOOTER}</div></body></html>`
                                     onChange={async (e) => {
                                       const file = e.target.files?.[0];
                                       e.target.value = '';
-                                      if (!file) return;
+                                      if (!file || uploadingWorkflowMouRef.current) return;
+                                      uploadingWorkflowMouRef.current = true;
                                       const schoolId = showOnboardingWorkflowModal.id;
                                       const formData = new FormData();
                                       formData.append('file', file);
@@ -15766,9 +15808,13 @@ ${FOOTER}</div></body></html>`
                                             mou_date: step.data?.mou_date || today,
                                           },
                                         });
+                                        invalidateCache('schools');
+                                        fetchInquiries({ background: true, force: true });
                                         toast.success('MOU uploaded & marked completed');
                                       } catch (err) {
                                         toast.error(err?.response?.data?.detail || err?.message || 'Failed to upload MOU');
+                                      } finally {
+                                        uploadingWorkflowMouRef.current = false;
                                       }
                                     }}
                                   />
