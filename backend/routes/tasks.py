@@ -668,6 +668,34 @@ async def _build_task_query(
     return query
 
 
+async def _filter_visible_top_or_orphan_subtasks(
+    docs: List[dict], visible_parent_ids: set
+) -> List[dict]:
+    """Keep top-level tasks and only open subtasks whose parent is NOT already in
+    `visible_parent_ids` AND NOT completed/rejected (prevents completed tasks'
+    subtasks from leaking into Pending/In-Progress lists and skewing counts)."""
+    if not docs:
+        return []
+    check_pids = list({
+        d["parent_task_id"]
+        for d in docs
+        if d.get("parent_task_id") and d["parent_task_id"] not in visible_parent_ids
+    })
+    closed_pids: set = set()
+    if check_pids:
+        async for p in db.tasks.find(
+            {"id": {"$in": check_pids}},
+            {"_id": 0, "id": 1, "status": 1},
+        ):
+            if p.get("status") in ("completed", "done", "rejected"):
+                closed_pids.add(p["id"])
+    return [
+        d for d in docs
+        if not d.get("parent_task_id")
+        or (d["parent_task_id"] not in visible_parent_ids and d["parent_task_id"] not in closed_pids)
+    ]
+
+
 @router.get("/feed")
 async def get_task_feed(
     filter: str = Query("my", pattern="^(my|by_me|team|all)$"),
@@ -705,14 +733,18 @@ async def get_task_feed(
         st = row.get("_id")
         if st in counts:
             counts[st] = int(row.get("count", 0))
-    counts["all"] = sum(counts.values())
 
     open_top_ids = {d.get("id") for d in open_docs if not d.get("parent_task_id")}
-    # Keep top-level open tasks + any open subtask whose parent is not already listed in open_docs
-    open_visible = [
-        d for d in open_docs
-        if not d.get("parent_task_id") or d.get("parent_task_id") not in open_top_ids
-    ]
+    # Keep top-level open tasks + orphan open subtasks whose parent is NOT open in view AND NOT completed/rejected
+    open_visible = await _filter_visible_top_or_orphan_subtasks(open_docs, open_top_ids)
+
+    # Keep counts synchronized with visible orphan subtasks so badge counts match the rendered list
+    for d in open_visible:
+        if d.get("parent_task_id"):
+            st = d.get("status")
+            if st in counts:
+                counts[st] += 1
+    counts["all"] = sum(counts.values())
 
     combined = open_visible + completed_docs
     enriched = await _batch_enrich_tasks(combined)
@@ -748,7 +780,7 @@ async def list_tasks(
     else:
         all_docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
         top_ids = {d.get("id") for d in all_docs if not d.get("parent_task_id")}
-        docs = [d for d in all_docs if not d.get("parent_task_id") or d.get("parent_task_id") not in top_ids]
+        docs = await _filter_visible_top_or_orphan_subtasks(all_docs, top_ids)
 
     return await _batch_enrich_tasks(docs)
 
@@ -896,6 +928,27 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
 
     if updates:
         await db.tasks.update_one({"id": task_id}, {"$set": updates})
+        if data.status == "completed":
+            # Cascade completion to any still-open child subtasks so they never stay pending/overdue
+            await db.tasks.update_many(
+                {"parent_task_id": task_id, "status": {"$in": _OPEN_STATUSES}},
+                {
+                    "$set": {
+                        "status": "completed",
+                        "completed_at": now_iso,
+                        "status_updated_at": now_iso,
+                        "auto_completed_with_parent": True,
+                    },
+                    "$push": {
+                        "status_history": {
+                            "status": "completed",
+                            "at": now_iso,
+                            "by": uid,
+                            "note": "Auto-completed with parent task",
+                        }
+                    },
+                },
+            )
         t = await db.tasks.find_one({"id": task_id})
 
     # Fire WhatsApp on reassignment (new assignee)
