@@ -4621,15 +4621,15 @@ async def get_public_tracking(tracking_token: str):
         except Exception as e:
             logging.error(f"Error fetching PO data for tracking: {str(e)}")
     
-    # Calculate progress
-    total_steps = len(steps)
-    completed_steps = sum(1 for s in steps.values() if s.get("completed", False))
+    # Calculate progress excluding internal payment step (not shown on public tracker)
+    all_step_keys = [k for k in steps.keys() if k != "payment_collection"]
+    visible_steps = [steps[k] for k in all_step_keys if steps.get(k)]
+    total_steps = len(visible_steps)
+    completed_steps = sum(1 for s in visible_steps if s.get("completed", False))
     progress_percent = int((completed_steps / total_steps) * 100) if total_steps > 0 else 0
     
     # Build public-safe response - MOU first, then rest in workflow order
     public_steps = []
-    # Use actual step keys from workflow (preserves dynamic order), put mou_signing first
-    all_step_keys = list(steps.keys())
     if "mou_signing" in all_step_keys:
         all_step_keys.remove("mou_signing")
         all_step_keys.insert(0, "mou_signing")
@@ -4637,7 +4637,7 @@ async def get_public_tracking(tracking_token: str):
     def _public_step_data(skey: str, sdata: dict) -> Optional[dict]:
         if not isinstance(sdata, dict):
             return None
-        cleaned = {k: v for k, v in sdata.items() if k not in ("students_list",)}
+        cleaned = {k: v for k, v in sdata.items() if k not in ("students_list", "payment_date")}
         if skey in ("kit_delivery", "book_delivery") and cleaned.get("tracking_link"):
             cleaned["tracking_link"] = transform_tracking_url(cleaned["tracking_link"])
         return cleaned
@@ -4658,7 +4658,6 @@ async def get_public_tracking(tracking_token: str):
             "approval_date",
             "confirmation_date",
             "mou_date",
-            "payment_date",
         ):
             val = sdata.get(dk)
             if val:
@@ -4697,18 +4696,20 @@ async def get_public_tracking(tracking_token: str):
             "tracking_link": kit_tracking_link if key in ("kit_delivery", "book_delivery") else None,
             "training_date": step_data.get("training_date") if key == "teacher_training" else None,
             "training_time": step_data.get("training_time") if key == "teacher_training" else None,
-            "payment_date": step_data.get("payment_date") if key == "payment_collection" else None,
             "mou_date": step_data.get("mou_date") if key == "mou_signing" else None,
             "data": _public_step_data(key, step_data),
             "po_info": kit_delivery_data if key == "kit_delivery" else None,
         })
     
-    # Public timeline (last 10 entries)
-    timeline = workflow.get("timeline", [])[-10:]
+    # Public timeline (last 10 non-payment entries)
+    timeline = workflow.get("timeline", [])
     public_timeline = [
         {"action": t.get("action"), "date": t.get("date")}
         for t in timeline
-    ]
+        if "payment" not in (t.get("action") or "").lower()
+        and "tranche" not in (t.get("action") or "").lower()
+        and "invoice" not in (t.get("action") or "").lower()
+    ][-10:]
     
     # Get assigned team member details
     assigned_team_member = None
@@ -4723,15 +4724,20 @@ async def get_public_tracking(tracking_token: str):
                 "role": team_member.get("role", "Account Manager")
             }
     
+    raw_current_step = workflow.get("current_step")
+    if raw_current_step == "payment_collection":
+        next_public = next((s["key"] for s in public_steps if not s.get("completed")), None)
+        raw_current_step = next_public or (public_steps[0]["key"] if public_steps else None)
+
     return {
-        "school_id": school.get("id"),  # Include school_id for payment links
+        "school_id": school.get("id"),
         "school_name": school.get("school_name"),
         "contact_name": school.get("contact_name"),
         "programs": school.get("programs_interested", []),
         "offerings": school.get("selected_offerings", school.get("programs_interested", [])),
         "started_at": workflow.get("started_at"),
         "completed_at": workflow.get("completed_at"),
-        "current_step": workflow.get("current_step"),
+        "current_step": raw_current_step,
         "progress_percent": progress_percent,
         "completed_steps": completed_steps,
         "total_steps": total_steps,
@@ -4745,10 +4751,9 @@ async def get_public_tracking(tracking_token: str):
         "mou_url": onboarding_data.get("mou_url"),
         # Is this a renewal onboarding?
         "is_renewal": workflow.get("is_renewal", False),
-        # Include onboarding details for display
+        # Include non-payment onboarding details for display
         "onboarding_details": {
             "offering": onboarding_data.get("offering"),
-            "total_amount": onboarding_data.get("total_amount"),
             "total_students": onboarding_data.get("total_students"),
             "contract_start": onboarding_data.get("contract_start"),
             "contract_end": onboarding_data.get("contract_end"),
@@ -4758,25 +4763,9 @@ async def get_public_tracking(tracking_token: str):
             "training_type": onboarding_data.get("training_type"),
             "mou_url": onboarding_data.get("mou_url"),
             "parent_circular_url": onboarding_data.get("parent_circular_url"),
-            "payment_link": onboarding_data.get("payment_link"),
-            "payment_mode": onboarding_data.get("payment_mode"),
-            "payment_method": onboarding_data.get("payment_method"),
-            "deadline_date": onboarding_data.get("deadline_date"),
         },
-        # Include documents
+        # Include non-payment documents
         "documents": school.get("documents", []),
-        # Include payment tranches and payment status
-        "payment_tranches": onboarding_data.get("payment_tranches", []),
-        "payments": [
-            {
-                "tranche_index": p.get("tranche_index"),
-                "status": p.get("status"),
-                "invoice_url": p.get("invoice_url"),
-                "payment_date": p.get("payment_date"),
-                "payment_link": p.get("payment_link")
-            }
-            for p in school.get("payments", [])
-        ]
     }
 
 # Support ticket from tracking page (no auth required)

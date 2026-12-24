@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import { CheckCircle2, Circle, Clock, Calendar, Package, Users, Settings, BookOpen, FileText, ThumbsUp, Truck, AlertCircle, HelpCircle, MessageSquare, Send, X, Share2, DollarSign, GraduationCap, Mail, Phone, MapPin, Download, User, Building2, ExternalLink } from 'lucide-react';
+import { CheckCircle2, Circle, Clock, Calendar, Package, Users, Settings, BookOpen, FileText, ThumbsUp, Truck, AlertCircle, HelpCircle, MessageSquare, Send, X, Share2, GraduationCap, Mail, Phone, MapPin, Download, User, Building2, ExternalLink } from 'lucide-react';
 import fetchClient from '@/utils/fetchClient';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -61,7 +61,6 @@ const downloadFile = async (url, filename) => {
 
 const STEP_ICONS = {
   mou_signing: <FileText className="w-5 h-5" />,
-  payment_collection: <DollarSign className="w-5 h-5" />,
   whatsapp_group: <MessageSquare className="w-5 h-5" />,
   rm_allocation: <User className="w-5 h-5" />,
   kit_delivery: <Package className="w-5 h-5" />,
@@ -86,12 +85,6 @@ const STEP_QUERIES = {
     { label: "MOU draft review", type: "mou_review", faq: "I would like to review the MOU document before signing. Please share the draft for my review." },
     { label: "Clarification on terms", type: "terms_clarification", faq: "I need clarification on some terms mentioned in the MOU document." },
     { label: "Request document copy", type: "document_copy", faq: "Please share a copy of the signed MOU document for our records." }
-  ],
-  payment_collection: [
-    { label: "When is payment due?", type: "payment_due_date", faq: "Could you please confirm the payment due date and share the payment schedule?" },
-    { label: "What payment methods are accepted?", type: "payment_methods", faq: "What payment methods are accepted? Do you accept cheque, NEFT, or online payment?" },
-    { label: "Request payment receipt", type: "payment_receipt", faq: "I have completed the payment. Please share the payment receipt." },
-    { label: "Payment plan inquiry", type: "payment_plan", faq: "Can we discuss a payment plan with instalments? Please advise on available options." }
   ],
   kit_delivery: [
     { label: "Track my shipment", type: "track_shipment", faq: "Please share the tracking details for the kit delivery shipment." },
@@ -144,24 +137,12 @@ const SchoolTrackingPage = () => {
   const [ticketForm, setTicketForm] = useState({ query_type: '', description: '' });
   const [submitting, setSubmitting] = useState(false);
   const [ticketSuccess, setTicketSuccess] = useState(null);
-  const [paymentStats, setPaymentStats] = useState(null);
 
   useEffect(() => {
     const fetchTracking = async () => {
       try {
         const response = await fetchClient.get(`${API}/track/${token}`);
         setTrackingData(response.data);
-        
-        // If school has online student payment, fetch payment stats
-        const onb = response.data?.onboarding_details;
-        if (onb?.payment_mode === 'online' && onb?.payment_method === 'student' && response.data?.school_id) {
-          try {
-            const statsResponse = await fetchClient.get(`${API}/school-payment/tracker-public/${response.data.school_id}`);
-            setPaymentStats(statsResponse.data);
-          } catch (e) {
-            console.log('No payment stats available');
-          }
-        }
       } catch (err) {
         setError(err.response?.data?.detail || 'Tracking not found');
       } finally {
@@ -232,8 +213,6 @@ const SchoolTrackingPage = () => {
     started_at, 
     completed_at, 
     onboarding_details, 
-    payment_tranches, 
-    payments,
     school_contacts,
     assigned_team_member,
     offerings,
@@ -242,12 +221,14 @@ const SchoolTrackingPage = () => {
     documents
   } = trackingData;
 
-  // Reorder steps to put MOU first
-  const reorderedSteps = [...steps].sort((a, b) => {
-    if (a.key === 'mou_signing') return -1;
-    if (b.key === 'mou_signing') return 1;
-    return 0;
-  });
+  // Exclude payment step and put MOU first
+  const reorderedSteps = [...(steps || [])]
+    .filter((s) => s.key !== 'payment_collection')
+    .sort((a, b) => {
+      if (a.key === 'mou_signing') return -1;
+      if (b.key === 'mou_signing') return 1;
+      return 0;
+    });
 
   return (
     <>
@@ -725,92 +706,6 @@ const SchoolTrackingPage = () => {
                         </div>
                       )}
 
-                      {/* Payment Collection - Online Student Payments */}
-                      {step.key === 'payment_collection' && onboarding_details?.payment_mode === 'online' && onboarding_details?.payment_method === 'student' && (
-                        <div className="mt-3 bg-green-50 border border-green-200 rounded-lg p-3">
-                          <p className="text-sm font-medium text-green-800 mb-2">Online Fee Collection</p>
-                          {onboarding_details?.deadline_date && (
-                            <p className="text-xs text-green-700 mb-2">
-                              Deadline: {format(new Date(onboarding_details.deadline_date), 'MMMM d, yyyy')}
-                            </p>
-                          )}
-                          <div className="flex flex-wrap gap-2">
-                            <a 
-                              href={`/school-pay/${trackingData?.school_id}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-green-600 text-white text-xs rounded-lg hover:bg-green-700 transition-colors"
-                            >
-                              <DollarSign className="w-3.5 h-3.5" /> Student Payment Link
-                            </a>
-                            <a 
-                              href={`/school-payment-tracker-public/${trackingData?.school_id}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs rounded-lg hover:bg-blue-700 transition-colors"
-                            >
-                              <Users className="w-3.5 h-3.5" /> View Payment Tracker
-                            </a>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Payment Collection - Show scheduled payment date if available */}
-                      {step.key === 'payment_collection' && step.payment_date && !payment_tranches?.length && onboarding_details?.payment_mode !== 'online' && (
-                        <p className="text-sm text-blue-600 mt-3 flex items-center gap-2">
-                          <Calendar className="w-4 h-4" />
-                          Payment Date: {format(new Date(step.payment_date), 'MMMM d, yyyy')}
-                        </p>
-                      )}
-
-                      {/* Payment Collection - Show Tranches */}
-                      {step.key === 'payment_collection' && payment_tranches && payment_tranches.length > 0 && onboarding_details?.payment_mode !== 'online' && (
-                        <div className="mt-3 space-y-2">
-                          <p className="text-xs font-medium text-slate-600">Payment Schedule:</p>
-                          {payment_tranches.map((tranche, tidx) => {
-                            const tranchePayment = payments?.find(p => p.tranche_index === tidx);
-                            return (
-                              <div 
-                                key={tidx} 
-                                className={`bg-white border rounded-lg p-3 ${
-                                  tranchePayment?.status === 'paid' ? 'border-green-200' : 'border-slate-200'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between mb-1">
-                                  <span className="text-sm font-medium">Tranche {tidx + 1}</span>
-                                  <span className={`text-xs px-2 py-0.5 rounded-full ${
-                                    tranchePayment?.status === 'paid' 
-                                      ? 'bg-green-100 text-green-700'
-                                      : 'bg-yellow-100 text-yellow-700'
-                                  }`}>
-                                    {tranchePayment?.status || 'pending'}
-                                  </span>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2 text-xs text-slate-600">
-                                  {tranche.percentage && (
-                                    <span>{tranche.percentage}%</span>
-                                  )}
-                                  <span className="font-medium text-green-600">
-                                    ₹{(tranche.amount || 0).toLocaleString()}
-                                  </span>
-                                  <span>
-                                    Due: {tranche.date ? format(new Date(tranche.date), 'MMM d') : '-'}
-                                  </span>
-                                </div>
-                                {tranchePayment?.invoice_url && (
-                                  <button 
-                                    onClick={() => downloadFile(tranchePayment.invoice_url, `Invoice_${school_name?.replace(/\s+/g, '_') || 'School'}_Tranche${tidx + 1}`)}
-                                    className="inline-flex items-center gap-1 mt-2 text-xs text-blue-600 hover:underline"
-                                  >
-                                    <Download className="w-3 h-3" /> Download Invoice
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
                       {/* LMS Setup - Show student credentials info */}
                       {step.key === 'lms_setup' && (
                         <div className="mt-3 space-y-3">
@@ -966,60 +861,8 @@ const SchoolTrackingPage = () => {
                 )}
               </div>
 
-              {/* Payment Collection Progress (for online student payments) */}
-              {paymentStats && (
-                <div className="bg-white rounded-xl shadow-lg p-4">
-                  <h3 className="font-semibold text-[#1E3A5F] mb-3 flex items-center gap-2">
-                    <DollarSign className="w-5 h-5" />
-                    Fee Collection Progress
-                  </h3>
-                  
-                  {/* Progress Bar */}
-                  <div className="mb-4">
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-slate-600">Collected</span>
-                      <span className="font-semibold text-green-600">{paymentStats.collection_percentage}%</span>
-                    </div>
-                    <div className="w-full bg-slate-200 rounded-full h-3">
-                      <div 
-                        className="bg-green-500 h-3 rounded-full transition-all duration-500"
-                        style={{ width: `${Math.min(paymentStats.collection_percentage, 100)}%` }}
-                      ></div>
-                    </div>
-                  </div>
-                  
-                  {/* Stats */}
-                  <div className="grid grid-cols-2 gap-3 mb-3">
-                    <div className="bg-green-50 rounded-lg p-3 text-center">
-                      <p className="text-2xl font-bold text-green-600">
-                        {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(paymentStats.total_collected)}
-                      </p>
-                      <p className="text-xs text-green-700">Collected</p>
-                    </div>
-                    <div className="bg-blue-50 rounded-lg p-3 text-center">
-                      <p className="text-2xl font-bold text-blue-600">{paymentStats.paid_count}</p>
-                      <p className="text-xs text-blue-700">Students Paid</p>
-                    </div>
-                  </div>
-                  
-                  {/* Grade-wise breakdown */}
-                  {paymentStats.grade_counts && Object.keys(paymentStats.grade_counts).length > 0 && (
-                    <div className="mt-3 pt-3 border-t border-slate-100">
-                      <p className="text-xs text-slate-500 mb-2">Grade-wise Payments</p>
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(paymentStats.grade_counts).map(([grade, count]) => (
-                          <span key={grade} className="bg-slate-100 text-slate-700 px-2 py-1 rounded-full text-xs">
-                            Grade {grade}: {count}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* Documents Section */}
-              {((documents && documents.length > 0) || onboarding_details?.parent_circular_url || onboarding_details?.payment_link || mou_url || onboarding_details?.mou_url || (payments && payments.some(p => p.invoice_url))) && (
+              {((documents && documents.length > 0) || onboarding_details?.parent_circular_url || mou_url || onboarding_details?.mou_url) && (
                 <div className="bg-white rounded-xl shadow-lg p-4">
                   <h3 className="font-semibold text-[#1E3A5F] mb-3 flex items-center gap-2">
                     <FileText className="w-5 h-5" />
@@ -1048,57 +891,6 @@ const SchoolTrackingPage = () => {
                         <span className="text-sm font-medium text-yellow-800">Parent Circular</span>
                         <Download className="w-4 h-4 text-yellow-600 ml-auto" />
                       </button>
-                    )}
-                    
-                    {/* Invoices from payments */}
-                    {payments?.filter(p => p.invoice_url).map((payment, idx) => (
-                      <button 
-                        key={`invoice-${idx}`}
-                        onClick={() => downloadFile(payment.invoice_url, `Invoice_${school_name?.replace(/\s+/g, '_') || 'School'}_Tranche${(payment.tranche_index || 0) + 1}`)}
-                        className="w-full flex items-center gap-2 p-3 bg-purple-50 rounded-lg border border-purple-200 hover:bg-purple-100 transition-colors text-left"
-                      >
-                        <FileText className="w-5 h-5 text-purple-600" />
-                        <div className="flex-1">
-                          <span className="text-sm font-medium text-purple-800">
-                            Invoice {payment.tranche_index !== undefined ? `- Tranche ${payment.tranche_index + 1}` : ''}
-                          </span>
-                          {payment.payment_date && (
-                            <span className="text-xs text-purple-500 block">{format(new Date(payment.payment_date), 'MMM d, yyyy')}</span>
-                          )}
-                        </div>
-                        <Download className="w-4 h-4 text-purple-600" />
-                      </button>
-                    ))}
-                    
-                    {/* Payment Link */}
-                    {onboarding_details?.payment_mode === 'from_student' && onboarding_details?.payment_link && (
-                      <a 
-                        href={onboarding_details.payment_link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-2 p-3 bg-green-50 rounded-lg border border-green-200 hover:bg-green-100 transition-colors"
-                      >
-                        <DollarSign className="w-5 h-5 text-green-600" />
-                        <span className="text-sm font-medium text-green-800">Online Payment Link</span>
-                        <ExternalLink className="w-4 h-4 text-green-600 ml-auto" />
-                      </a>
-                    )}
-                    
-                    {/* School Student Payment Link (Online student payments via Cashfree) */}
-                    {onboarding_details?.payment_mode === 'online' && onboarding_details?.payment_method === 'student' && (
-                      <a 
-                        href={`${window.location.origin}/school-pay/${trackingData?.school_id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-2 p-3 bg-green-50 rounded-lg border border-green-200 hover:bg-green-100 transition-colors"
-                      >
-                        <DollarSign className="w-5 h-5 text-green-600" />
-                        <div className="flex-1">
-                          <span className="text-sm font-medium text-green-800">Student Fee Payment Link</span>
-                          <span className="text-xs text-green-600 block">Share with parents for online payment</span>
-                        </div>
-                        <ExternalLink className="w-4 h-4 text-green-600" />
-                      </a>
                     )}
                     
                     {/* Other Documents */}
