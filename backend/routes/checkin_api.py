@@ -17,14 +17,25 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-CHECKIN_BASE_URL = (
-    os.environ.get("CHECKIN_BASE_URL")
-    or f"https://{os.environ.get('CHECKIN_PROJECT_ID', '')}.supabase.co/functions/v1/external-api"
-)
-CHECKIN_API_KEY  = os.environ.get("CHECKIN_API_KEY", "")
+CHECKIN_FALLBACK_BASE_URL = "https://checkin-aj7h.onrender.com/api"
+_RAW_CHECKIN_BASE_URL = (os.environ.get("CHECKIN_BASE_URL") or "").strip().rstrip("/")
+CHECKIN_BASE_URL = _RAW_CHECKIN_BASE_URL or CHECKIN_FALLBACK_BASE_URL
+_ACTIVE_CHECKIN_BASE_URL: Optional[str] = None
+CHECKIN_API_KEY = os.environ.get("CHECKIN_API_KEY", "")
+
 
 def _checkin_headers():
     return {"X-API-Key": CHECKIN_API_KEY, "Content-Type": "application/json"}
+
+
+def _is_html_response(r: httpx.Response) -> bool:
+    """Detect misrouted frontend SPA HTML (e.g. checkin.oll.co/api on Vercel)."""
+    ct = (r.headers.get("content-type") or "").lower()
+    if "text/html" in ct:
+        return True
+    head = (r.text or "").lstrip()[:32].lower()
+    return head.startswith("<!doctype") or head.startswith("<html")
+
 
 def _upstream_error(status_code: int, body_text: str, method: str, path: str) -> HTTPException:
     """Return a sanitized HTTPException while preserving the raw body only in logs.
@@ -62,52 +73,87 @@ def _upstream_error(status_code: int, body_text: str, method: str, path: str) ->
         detail=f"CheckIn API error ({status_code}): {upstream_detail or 'unexpected response'}",
     )
 
-async def _checkin_get(path: str, params: dict = None, client: Optional[httpx.AsyncClient] = None):
+
+async def _send_checkin(
+    c: httpx.AsyncClient,
+    base_url: str,
+    method: str,
+    path: str,
+    params: Optional[dict] = None,
+    json_body: Optional[dict] = None,
+) -> httpx.Response:
+    return await c.request(
+        method,
+        f"{base_url}{path}",
+        headers=_checkin_headers(),
+        params=params,
+        json=json_body,
+    )
+
+
+async def _checkin_request(
+    method: str,
+    path: str,
+    *,
+    params: Optional[dict] = None,
+    json_body: Optional[dict] = None,
+    client: Optional[httpx.AsyncClient] = None,
+):
+    """Execute a CheckIn API call, failing over if CHECKIN_BASE_URL serves SPA HTML."""
+    global _ACTIVE_CHECKIN_BASE_URL
+    base = _ACTIVE_CHECKIN_BASE_URL or CHECKIN_BASE_URL
+
+    async def _run(c: httpx.AsyncClient) -> httpx.Response:
+        nonlocal base
+        global _ACTIVE_CHECKIN_BASE_URL
+        r = await _send_checkin(c, base, method, path, params=params, json_body=json_body)
+        if _is_html_response(r) and base != CHECKIN_FALLBACK_BASE_URL:
+            logger.warning(
+                "CheckIn API %s returned HTML at %s%s — failing over to %s",
+                method, base, path, CHECKIN_FALLBACK_BASE_URL,
+            )
+            _ACTIVE_CHECKIN_BASE_URL = CHECKIN_FALLBACK_BASE_URL
+            base = CHECKIN_FALLBACK_BASE_URL
+            r = await _send_checkin(c, base, method, path, params=params, json_body=json_body)
+        return r
+
     try:
         if client is not None:
-            r = await client.get(f"{CHECKIN_BASE_URL}{path}", headers=_checkin_headers(), params=params)
+            r = await _run(client)
         else:
             async with httpx.AsyncClient(timeout=30) as c:
-                r = await c.get(f"{CHECKIN_BASE_URL}{path}", headers=_checkin_headers(), params=params)
+                r = await _run(c)
     except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
-        logger.exception("CheckIn API GET %s network error", path)
+        logger.exception("CheckIn API %s %s network error", method, path)
         raise HTTPException(status_code=400, detail=f"Could not reach CheckIn API: {e.__class__.__name__}")
+
+    if method == "DELETE" and r.status_code == 204:
+        return {"success": True}
     if r.status_code >= 400:
-        raise _upstream_error(r.status_code, r.text, "GET", path)
-    return r.json()
+        raise _upstream_error(r.status_code, r.text, method, path)
+    if _is_html_response(r):
+        raise HTTPException(status_code=400, detail="CheckIn API returned HTML instead of JSON")
+    try:
+        return r.json()
+    except ValueError:
+        logger.warning("CheckIn API %s %s returned non-JSON: %s", method, path, r.text[:250])
+        raise HTTPException(status_code=400, detail="CheckIn API returned invalid JSON")
+
+
+async def _checkin_get(path: str, params: dict = None, client: Optional[httpx.AsyncClient] = None):
+    return await _checkin_request("GET", path, params=params, client=client)
+
 
 async def _checkin_post(path: str, body: dict):
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.post(f"{CHECKIN_BASE_URL}{path}", headers=_checkin_headers(), json=body)
-    except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
-        logger.exception("CheckIn API POST %s network error", path)
-        raise HTTPException(status_code=400, detail=f"Could not reach CheckIn API: {e.__class__.__name__}")
-    if r.status_code >= 400:
-        raise _upstream_error(r.status_code, r.text, "POST", path)
-    return r.json()
+    return await _checkin_request("POST", path, json_body=body)
+
 
 async def _checkin_put(path: str, body: dict):
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.put(f"{CHECKIN_BASE_URL}{path}", headers=_checkin_headers(), json=body)
-    except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
-        logger.exception("CheckIn API PUT %s network error", path)
-        raise HTTPException(status_code=400, detail=f"Could not reach CheckIn API: {e.__class__.__name__}")
-    if r.status_code >= 400:
-        raise _upstream_error(r.status_code, r.text, "PUT", path)
-    return r.json()
+    return await _checkin_request("PUT", path, json_body=body)
+
 
 async def _checkin_delete(path: str):
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.delete(f"{CHECKIN_BASE_URL}{path}", headers=_checkin_headers())
-    except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
-        logger.exception("CheckIn API DELETE %s network error", path)
-        raise HTTPException(status_code=400, detail=f"Could not reach CheckIn API: {e.__class__.__name__}")
-    if r.status_code >= 400 and r.status_code != 204:
-        raise _upstream_error(r.status_code, r.text, "DELETE", path)
-    return {"success": True}
+    return await _checkin_request("DELETE", path)
 
 
 # ─── Day name mapping ────────────────────────────────────────────────────────

@@ -428,8 +428,12 @@ async def _sessions_block() -> Dict[str, Any]:
         return {"total": 0, "on_time": 0, "late": 0, "absent": 0, "upcoming": 0, "source": "error"}
 
     # Defensive: the upstream sometimes returns unfiltered rows when the filter
-    # is malformed. Belt-and-braces filter again on our side.
-    todays = [s for s in all_sessions if s.get("session_date") == today]
+    # is malformed, and marks holiday/cancelled sessions as session_date=today.
+    todays = [
+        s for s in all_sessions
+        if s.get("session_date") == today
+        and (s.get("status") or "").lower() not in ("holiday", "cancelled")
+    ]
 
     now_ist = _ist_now().replace(tzinfo=None)
     on_time = late = absent = upcoming = 0
@@ -583,21 +587,26 @@ async def _outreach_block() -> Dict[str, Any]:
         start_naive, end_naive = start_dt.replace(tzinfo=None).isoformat(), end_dt.replace(tzinfo=None).isoformat()
         today_str = _ist_now().strftime("%Y-%m-%d")
 
-        # Match strictly inside today's IST UTC window so UTC-dated `day` strings
-        # (e.g. calls logged at 00:00–05:30 IST) never bleed into or drop out of today.
-        ist_window_or = [
-            {"created_at": {"$gte": start_dt, "$lt": end_dt}},
-            {"created_at": {"$gte": start_iso, "$lt": end_iso}},
-            {"created_at": {"$gte": start_naive, "$lt": end_naive}},
+        # Match telecalling.py's explicit `day` field first so `/admin/live` agrees
+        # 100% with Telecalling Reports ("Today"); only fall back to created_at IST
+        # bounds if a legacy log doc lacks `day`.
+        today_or = [
+            {"day": today_str},
             {
                 "$and": [
-                    {"day": today_str},
-                    {"$or": [{"created_at": None}, {"created_at": {"$exists": False}}]},
+                    {"$or": [{"day": None}, {"day": ""}, {"day": {"$exists": False}}]},
+                    {
+                        "$or": [
+                            {"created_at": {"$gte": start_dt, "$lt": end_dt}},
+                            {"created_at": {"$gte": start_iso, "$lt": end_iso}},
+                            {"created_at": {"$gte": start_naive, "$lt": end_naive}},
+                        ]
+                    },
                 ]
             },
         ]
         ev_rows = await db.telecalling_activity.aggregate([
-            {"$match": {"$or": ist_window_or}},
+            {"$match": {"$or": today_or}},
             {"$group": {
                 "_id": "$event",
                 "contacts": {"$addToSet": {"$ifNull": ["$contact_id", "$id"]}},
