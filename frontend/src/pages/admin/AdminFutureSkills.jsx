@@ -3491,9 +3491,8 @@ const BatchFormModal = ({ batch, centers, onClose, onSaved, getAuthHeaders }) =>
 const ReportsPanel = ({ getAuthHeaders, kpi = {} }) => {
   const { user } = useAuth();
   const isCenterOwner = user?.role === 'fs_center_owner';
-  const currentMonth = new Date().toISOString().slice(0, 7);
   const [centerId, setCenterId] = useState('all');
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(''); // default All Time so added/historical revenue shows immediately
   const [centers, setCenters] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -3580,6 +3579,31 @@ const ReportsPanel = ({ getAuthHeaders, kpi = {} }) => {
             sub={`Revenue − Centre Costs = ${fmtMoney(revenue.profit || 0)}`}
             testid="kpi-profit-margin"
           />}
+        </div>
+      )}
+
+      {/* Revenue by Category Breakdown */}
+      {revenue.by_category && (
+        <div className="bg-white rounded-2xl border border-slate-100 p-5" data-testid="reports-revenue-by-category">
+          <div className="text-[11px] uppercase tracking-widest text-slate-500 font-bold mb-3 flex items-center gap-1.5">
+            <IndianRupee className="w-3.5 h-3.5 text-emerald-600" /> Revenue by category
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+            {REVENUE_CATEGORY_META.map(cat => {
+              const c = revenue.by_category[cat.key] || { label: cat.label, amount: 0 };
+              const pct = revenue.total > 0 ? Math.round((c.amount / revenue.total) * 100) : 0;
+              return (
+                <div key={cat.key} className="rounded-xl border border-slate-100 p-3">
+                  <div className="text-xs font-black text-[#0F1E33]">{cat.label}</div>
+                  <div className="text-lg font-black text-emerald-700 mt-1">{fmtMoney(c.amount)}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{pct}%</div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
+                    <div className="h-full" style={{ width: `${pct}%`, background: cat.color }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -4032,15 +4056,21 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
           {REVENUE_CATEGORY_META.map(cat => {
             const c = revByCat[cat.key] || { label: cat.label, amount: 0 };
             const pct = summary.revenue > 0 ? Math.round((c.amount / summary.revenue) * 100) : 0;
+            const active = revCategoryFilter === cat.key;
             return (
-              <div key={cat.key} className="rounded-xl border border-slate-100 p-3" data-testid={`econ-rev-cat-${cat.key}`}>
+              <button
+                type="button"
+                key={cat.key}
+                onClick={() => setRevCategoryFilter(active ? 'all' : cat.key)}
+                className={`text-left rounded-xl border p-3 transition-all ${active ? 'border-emerald-500 ring-2 ring-emerald-200 bg-emerald-50/40' : 'border-slate-100 hover:border-slate-200'}`}
+                data-testid={`econ-rev-cat-${cat.key}`}>
                 <div className="text-xs font-black text-[#0F1E33]">{cat.label}</div>
                 <div className="text-lg font-black text-emerald-700 mt-1">{fmtMoney(c.amount)}</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">{pct}%</div>
                 <div className="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
                   <div className="h-full" style={{ width: `${pct}%`, background: cat.color }} />
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -4332,9 +4362,14 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
           centers={isCenterOwner ? [] : centers}
           defaultCenterId={isCenterOwner ? (user?.center_id || '') : (centerId !== 'all' ? centerId : '')}
           onClose={() => setRevModal(null)}
-          onSaved={() => {
+          onSaved={(savedMonth) => {
             setRevModal(null);
-            load();
+            if (month && savedMonth !== month) {
+              // Saved revenue is for a different/multiple month — switch to All Time so totals update visibly
+              setMonth('');
+            } else {
+              load();
+            }
           }}
           getAuthHeaders={getAuthHeaders}
         />
@@ -4698,7 +4733,8 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
       const res = await fetchClient.post(`${API}/admin/future-skills/bulk-revenue/batch`, { entries: payloadEntries }, { headers: getAuthHeaders() });
       const d = res.data || {};
       toast.success(`Added ${d.inserted || payloadEntries.length} revenue entries (${fmtMoney(d.total_revenue_added || 0)})`);
-      onSaved();
+      const uniqueMonths = new Set(payloadEntries.map(p => p.month).filter(Boolean));
+      onSaved(uniqueMonths.size === 1 ? Array.from(uniqueMonths)[0] : '');
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Failed to save bulk revenue entries');
     } finally { setSaving(false); }
@@ -4747,7 +4783,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
           return;
         }
       }
-      onSaved();
+      onSaved('');
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Bulk revenue import failed');
     } finally { setSaving(false); }
@@ -4783,7 +4819,7 @@ const BulkRevenueModal = ({ type, entry, centers, defaultCenterId, onClose, onSa
         await fetchClient.post(`${API}/admin/future-skills/bulk-revenue`, payload, { headers: getAuthHeaders() });
         toast.success('Revenue entry added');
       }
-      onSaved();
+      onSaved(form.month || '');
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Save failed');
     } finally { setSaving(false); }

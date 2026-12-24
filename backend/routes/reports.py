@@ -1860,14 +1860,7 @@ async def _b2c_summer_camp_stats(start, end) -> dict:
 
 
 async def _b2c_future_skills_stats(start, end) -> dict:
-    """Future Skills: leads + trials + paid subs.
-
-    Lead-count reflects TOTAL funnel intake: every unique parent phone that
-    entered any of the three FS collections (leads, trials, subs) in the
-    window. This closes the gap where a trial or subscription created
-    directly by an admin (skipping the lead-capture stage) previously
-    wasn't counted as a lead — making the "FS Leads" metric read low.
-    """
+    """Future Skills: leads + trials + paid subs + manual/bulk centre revenue."""
     lead_phones: set = set()
     async for l in db.future_skills_leads.find({}, {"_id": 0, "phone": 1, "created_at": 1}):
         if _dt_between(l.get("created_at"), start, end):
@@ -1883,16 +1876,26 @@ async def _b2c_future_skills_stats(start, end) -> dict:
                 lead_phones.add(p)
     paying = 0
     revenue = 0.0
-    async for s in db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "parent_phone": 1, "payment_status": 1, "amount": 1}):
+    async for s in db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "parent_phone": 1, "payment_status": 1, "amount": 1, "amount_paid": 1}):
         if not _dt_between(s.get("created_at"), start, end):
             continue
         p = (s.get("parent_phone") or "").strip()
         if p:
             lead_phones.add(p)
-        if s.get("payment_status") == "paid":
+        amt = float(s.get("amount_paid") or s.get("amount") or 0)
+        if s.get("payment_status") == "paid" or float(s.get("amount_paid") or 0) > 0:
             paying += 1
-            revenue += float(s.get("amount") or 0)
-    return {"leads": len(lead_phones), "demos": trials, "customers": paying, "revenue": revenue}
+            revenue += amt
+    start_m, end_m = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+    async for br in db.future_skills_bulk_revenue.find({}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}):
+        ym = (br.get("month") or "").strip()[:7]
+        in_win = (start_m <= ym <= end_m) if len(ym) == 7 else _dt_between(br.get("created_at"), start, end)
+        if in_win:
+            b_amt = float(br.get("total_revenue") or 0)
+            if b_amt <= 0:
+                b_amt = float(br.get("demo_revenue") or 0) + float(br.get("regular_revenue") or 0)
+            revenue += b_amt
+    return {"leads": len(lead_phones), "demos": trials, "customers": paying, "revenue": round(revenue, 2)}
 
 
 async def _b2c_student_crm_stats(start, end) -> dict:
@@ -2056,9 +2059,22 @@ async def revenue_split_report(
 
     async def _get_cc_rev():
         rev = 0.0
-        async for s in db.future_skills_subscriptions.find({"payment_status": "paid"}, {"_id": 0, "created_at": 1, "amount": 1}):
+        async for s in db.future_skills_subscriptions.find(
+            {"$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}]},
+            {"_id": 0, "created_at": 1, "amount": 1, "amount_paid": 1},
+        ):
             if _dt_between(s.get("created_at"), start, end):
-                rev += float(s.get("amount") or 0)
+                rev += float(s.get("amount_paid") or s.get("amount") or 0)
+        start_m, end_m = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+        async for br in db.future_skills_bulk_revenue.find(
+            {}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}
+        ):
+            ym = (br.get("month") or "").strip()[:7]
+            if (start_m <= ym <= end_m) if len(ym) == 7 else _dt_between(br.get("created_at"), start, end):
+                b_amt = float(br.get("total_revenue") or 0)
+                if b_amt <= 0:
+                    b_amt = float(br.get("demo_revenue") or 0) + float(br.get("regular_revenue") or 0)
+                rev += b_amt
         return rev
 
     async def _get_hc_rev():
@@ -2271,6 +2287,7 @@ async def get_department_wise_report(
         all_fs_leads,
         all_fs_trials,
         all_fs_subs,
+        all_fs_bulk_rev,
         all_schools,
         all_telecalling,
         all_field_reports,
@@ -2294,7 +2311,8 @@ async def get_department_wise_report(
         db.student_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "payment_status": 1, "conversion_amount": 1, "amount_paid": 1}).to_list(10000),
         db.future_skills_leads.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
         db.future_skills_trials.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
-        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "payment_status": 1, "amount": 1}).to_list(10000),
+        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "payment_status": 1, "amount": 1, "amount_paid": 1}).to_list(10000),
+        db.future_skills_bulk_revenue.find({}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}).to_list(5000),
         db.school_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "conversion_amount": 1, "onboarding_data": 1, "amount_paid": 1, "quoted_price": 1}).to_list(10000),
         db.telecalling_activity.find({}, {"_id": 0, "day": 1, "timestamp": 1, "event_type": 1, "category": 1, "user_id": 1}).to_list(20000),
         db.field_reports.find({}, {"_id": 0, "date": 1, "created_at": 1, "user_id": 1, "school_visits": 1}).to_list(5000),
@@ -2306,7 +2324,7 @@ async def get_department_wise_report(
         db.support_tickets.find({}, {"_id": 0, "created_at": 1, "resolved_at": 1, "updated_at": 1, "assigned_to": 1, "status": 1, "priority": 1}).to_list(10000),
         db.expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1}).to_list(10000),
         db.future_skills_expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1}).to_list(10000),
-        db.school_expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1}).to_list(10000),
+        db.school_expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1, "expense_date": 1, "program_key": 1}).to_list(10000),
         db.social_media_snapshots.find({}, {"_id": 0}).sort("captured_at", -1).limit(50).to_list(50),
     )
 
@@ -2446,9 +2464,35 @@ async def get_department_wise_report(
     # 2. Future Skills
     fs_leads = [l for l in all_fs_leads if _norm_ts_in_range(l.get("created_at"), start, end)]
     fs_trials = [t for t in all_fs_trials if _norm_ts_in_range(t.get("created_at"), start, end)]
-    fs_subs = [s for s in all_fs_subs if _norm_ts_in_range(s.get("created_at"), start, end) and s.get("payment_status") == "paid"]
-    fs_rev = round(sum(float(s.get("amount") or 0) for s in fs_subs), 2)
-    fs_exp = round(sum(float(e.get("amount") or 0) for e in all_fs_expenses if _norm_ts_in_range(e.get("date"), start, end)), 2)
+    fs_subs = [
+        s for s in all_fs_subs
+        if _norm_ts_in_range(s.get("created_at"), start, end)
+        and (s.get("payment_status") == "paid" or float(s.get("amount_paid") or 0) > 0)
+    ]
+    start_ym, end_ym = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+    fs_bulk_rows = [
+        r for r in all_fs_bulk_rev
+        if (
+            (r.get("month") and start_ym <= str(r.get("month")) <= end_ym)
+            or (not r.get("month") and _norm_ts_in_range(r.get("created_at"), start, end))
+        )
+    ]
+    fs_sub_rev = sum(float(s.get("amount_paid") or s.get("amount") or 0) for s in fs_subs)
+    fs_bulk_rev = sum(
+        float(r.get("total_revenue") or (float(r.get("demo_revenue") or 0) + float(r.get("regular_revenue") or 0)) or 0)
+        for r in fs_bulk_rows
+    )
+    fs_rev = round(fs_sub_rev + fs_bulk_rev, 2)
+    fs_exp_direct = sum(
+        float(e.get("amount") or 0) for e in all_fs_expenses
+        if _norm_ts_in_range(e.get("date") or e.get("expense_date"), start, end)
+    )
+    fs_exp_program = sum(
+        float(e.get("amount") or 0) for e in all_school_expenses
+        if e.get("program_key") == "future_skills"
+        and _norm_ts_in_range(e.get("date") or e.get("expense_date"), start, end)
+    )
+    fs_exp = round(fs_exp_direct + fs_exp_program, 2)
 
     # 3. B2B — Schools + Telecalling + Field Ops
     schools = [
@@ -2459,7 +2503,11 @@ async def get_department_wise_report(
     sch_converted = [s for s in schools if s.get("status") in ("converted", "active", "renewed")]
     sch_all_active = len([s for s in all_schools if s.get("status") in ("converted", "active", "renewed")])
     sch_rev = round(sum(school_deal_amount(s) for s in sch_converted), 2)
-    sch_exp = round(sum(float(e.get("amount") or 0) for e in all_school_expenses if _norm_ts_in_range(e.get("date"), start, end)), 2)
+    sch_exp = round(sum(
+        float(e.get("amount") or 0) for e in all_school_expenses
+        if e.get("program_key") != "future_skills"
+        and _norm_ts_in_range(e.get("date") or e.get("expense_date"), start, end)
+    ), 2)
     tc_period = [
         ev for ev in all_telecalling
         if (_norm_ts_in_range(ev.get("day") or ev.get("timestamp"), start, end))

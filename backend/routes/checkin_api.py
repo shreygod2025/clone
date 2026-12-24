@@ -100,7 +100,6 @@ async def _checkin_request(
     client: Optional[httpx.AsyncClient] = None,
 ):
     """Execute a CheckIn API call, failing over if CHECKIN_BASE_URL serves SPA HTML."""
-    global _ACTIVE_CHECKIN_BASE_URL
     base = _ACTIVE_CHECKIN_BASE_URL or CHECKIN_BASE_URL
 
     async def _run(c: httpx.AsyncClient) -> httpx.Response:

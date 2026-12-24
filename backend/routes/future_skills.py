@@ -3737,8 +3737,15 @@ async def admin_future_skills_reports(
     ]
 
     # ── Revenue & Plan breakdown ──────────────────────────────────────
+    paid_sub_cond = {"$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}]}
+    rev_and = [paid_sub_cond]
+    if scope_q:
+        rev_and.append(scope_q)
+    pm_q = payment_month_q()
+    if pm_q:
+        rev_and.append(pm_q)
     plan_rows_cursor = db.future_skills_subscriptions.find(
-        {**rev_sub_q, "amount_paid": {"$gt": 0}},
+        {"$and": rev_and} if len(rev_and) > 1 else paid_sub_cond,
         {"_id": 0, "plan": 1, "amount_paid": 1, "amount": 1},
     )
     total_revenue = 0.0
@@ -3747,6 +3754,8 @@ async def admin_future_skills_reports(
     revenue_students = 0
     async for r in plan_rows_cursor:
         amt = float(r.get("amount_paid") or r.get("amount") or 0)
+        if amt <= 0:
+            continue
         total_revenue += amt
         revenue_students += 1
         pk = (r.get("plan") or "monthly").lower()
@@ -3762,9 +3771,11 @@ async def admin_future_skills_reports(
     bulk_demo_students = 0
     bulk_regular_students = 0
     bulk_entries_count = 0
+    rep_rev_totals = {k: 0.0 for k in FS_REVENUE_CATEGORIES.keys()}
+    rep_rev_totals["subscriptions"] += total_revenue
     async for br in db.future_skills_bulk_revenue.find(
         bulk_rev_q,
-        {"_id": 0, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1, "demo_count": 1, "regular_count": 1},
+        {"_id": 0, "category": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1, "demo_count": 1, "regular_count": 1},
     ):
         amt = float(br.get("total_revenue") or 0)
         if amt <= 0:
@@ -3773,6 +3784,8 @@ async def admin_future_skills_reports(
         bulk_demo_students += int(br.get("demo_count") or 0)
         bulk_regular_students += int(br.get("regular_count") or 0)
         bulk_entries_count += 1
+        cat_key, _ = _normalize_rev_category(br.get("category"))
+        rep_rev_totals[cat_key] = rep_rev_totals.get(cat_key, 0.0) + amt
 
     subscription_revenue = total_revenue
     total_revenue = subscription_revenue + bulk_revenue
@@ -3915,6 +3928,10 @@ async def admin_future_skills_reports(
             "cost": round(total_fs_cost, 2),
             "profit": round(fs_profit, 2),
             "profit_margin_pct": profit_margin_pct,
+            "by_category": {
+                k: {"label": label, "amount": round(rep_rev_totals.get(k, 0.0), 2)}
+                for k, label in FS_REVENUE_CATEGORIES.items()
+            },
         },
         "lost": {
             "leads":     lost_leads,
@@ -4237,9 +4254,10 @@ async def admin_centre_economics_list(
         total_cost += amt
 
     # ── Revenue lookup (from paid subs, respecting scope + month) ────
-    rev_q: dict = {"amount_paid": {"$gt": 0}}
+    paid_cond = {"$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}]}
+    rev_and: list = [paid_cond]
     if effective_cid:
-        rev_q["center_id"] = effective_cid
+        rev_and.append({"center_id": effective_cid})
     rev_month_or = None
     if month and re.match(r"^\d{4}-\d{2}$", month):
         try:
@@ -4252,17 +4270,23 @@ async def admin_centre_economics_list(
                     "payment_date": {"$gte": _iso(m_start), "$lt": _iso(m_end)},
                 },
             ]
-            rev_q["$or"] = rev_month_or
+            rev_and.append({"$or": rev_month_or})
         except Exception:
             pass
 
     subscription_revenue = 0.0
     paying_customers = 0
+    sub_docs_for_centre: list = []
     async for r in db.future_skills_subscriptions.find(
-        rev_q, {"_id": 0, "amount_paid": 1, "amount": 1}
+        {"$and": rev_and} if len(rev_and) > 1 else paid_cond,
+        {"_id": 0, "center_id": 1, "amount_paid": 1, "amount": 1},
     ):
-        subscription_revenue += float(r.get("amount_paid") or r.get("amount") or 0)
+        amt = float(r.get("amount_paid") or r.get("amount") or 0)
+        if amt <= 0:
+            continue
+        subscription_revenue += amt
         paying_customers += 1
+        sub_docs_for_centre.append({"center_id": r.get("center_id") or "", "amount": amt})
 
     # ── Bulk Revenue lookup (respecting scope + month) ───────────────
     bulk_q: dict = {}
@@ -4305,38 +4329,26 @@ async def admin_centre_economics_list(
             })
             slot["cost"] += float(e.get("amount") or 0)
 
-        # Subscription revenue per centre
-        rev_group: list = [
-            {"$match": {"amount_paid": {"$gt": 0}}},
-        ]
-        if rev_month_or:
-            rev_group[0]["$match"]["$or"] = rev_month_or
-        rev_group += [
-            {"$group": {"_id": "$center_id", "revenue": {"$sum": "$amount_paid"}}},
-        ]
-        async for r in db.future_skills_subscriptions.aggregate(rev_group):
-            cid = r.get("_id") or ""
-            if not cid:
-                continue
+        # Subscription revenue per centre (matches subscription_revenue 1:1)
+        for sr in sub_docs_for_centre:
+            cid = sr["center_id"] or "unassigned"
             slot = cost_by_centre.setdefault(cid, {
                 "center_id": cid,
-                "center_name": "Centre",
+                "center_name": "Online / Direct (No Centre)" if cid == "unassigned" else "Centre",
                 "cost": 0.0,
                 "revenue": 0.0,
             })
-            slot["revenue"] += float(r.get("revenue") or 0)
+            slot["revenue"] += sr["amount"]
 
         # Bulk revenue per centre
         for be in bulk_entries:
-            cid = be.get("center_id") or ""
-            if not cid:
-                continue
+            cid = be.get("center_id") or "unassigned"
             b_amt = float(be.get("total_revenue") or 0)
             if b_amt <= 0:
                 b_amt = float(be.get("demo_revenue") or 0) + float(be.get("regular_revenue") or 0)
             slot = cost_by_centre.setdefault(cid, {
                 "center_id": cid,
-                "center_name": be.get("center_name") or "Centre",
+                "center_name": be.get("center_name") or ("Online / Direct (No Centre)" if cid == "unassigned" else "Centre"),
                 "cost": 0.0,
                 "revenue": 0.0,
             })
@@ -4345,7 +4357,7 @@ async def admin_centre_economics_list(
             slot["revenue"] += b_amt
 
         # Fill in centre names for revenue-only entries
-        missing_ids = [k for k, v in cost_by_centre.items() if v["center_name"] == "Centre"]
+        missing_ids = [k for k, v in cost_by_centre.items() if v["center_name"] == "Centre" and k != "unassigned"]
         if missing_ids:
             async for c in db.centers.find({"id": {"$in": missing_ids}}, {"_id": 0, "id": 1, "name": 1}):
                 cost_by_centre[c["id"]]["center_name"] = c.get("name") or "Centre"
@@ -5107,7 +5119,12 @@ async def admin_bulk_revenue_update(
     if any(v is not None for v in (body.demo_revenue, body.regular_revenue, body.total_revenue)):
         d_in = body.demo_revenue if body.demo_revenue is not None else float(existing.get("demo_revenue") or 0)
         r_in = body.regular_revenue if body.regular_revenue is not None else float(existing.get("regular_revenue") or 0)
-        t_in = body.total_revenue if body.total_revenue is not None else 0.0
+        if body.total_revenue is not None:
+            t_in = body.total_revenue
+        elif body.demo_revenue is not None or body.regular_revenue is not None:
+            t_in = round(float(d_in or 0) + float(r_in or 0), 2)
+        else:
+            t_in = float(existing.get("total_revenue") or 0)
         d_rev, r_rev, t_rev = _resolve_bulk_revenue_amounts(d_in, r_in, t_in)
         update["demo_revenue"] = d_rev
         update["regular_revenue"] = r_rev

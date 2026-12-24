@@ -2493,17 +2493,42 @@ async def _compute_future_skills_metrics(start_iso: str, end_iso: str) -> dict:
 
     revenue = 0.0
     paying_orders = 0
-    async for r in db.future_skills_subscriptions.find(q_paid, {"_id": 0, "amount": 1}):
-        revenue += float(r.get("amount") or 0)
-        paying_orders += 1
+    paid_sub_q = {
+        "created_at": {"$gte": start_iso, "$lte": end_iso},
+        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}],
+    }
+    async for r in db.future_skills_subscriptions.find(paid_sub_q, {"_id": 0, "amount": 1, "amount_paid": 1}):
+        amt = float(r.get("amount_paid") or r.get("amount") or 0)
+        if amt > 0:
+            revenue += amt
+            paying_orders += 1
 
-    # Program-wide costs (from centre economics) for margin — same shape as the FS report.
-    cost_cursor = db.future_skills_expenses.find(
+    # Include manual / bulk centre revenue entries whose month falls in [start, end]
+    start_m, end_m = start_iso[:7], end_iso[:7]
+    async for br in db.future_skills_bulk_revenue.find(
+        {}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}
+    ):
+        ym = (br.get("month") or "").strip()[:7]
+        in_win = (start_m <= ym <= end_m) if len(ym) == 7 else (start_iso <= str(br.get("created_at") or "") <= end_iso)
+        if in_win:
+            b_amt = float(br.get("total_revenue") or 0)
+            if b_amt <= 0:
+                b_amt = float(br.get("demo_revenue") or 0) + float(br.get("regular_revenue") or 0)
+            revenue += b_amt
+            if b_amt > 0:
+                paying_orders += 1
+
+    # Program-wide costs (future_skills_expenses + centre-economics entries in school_expenses)
+    total_cost = 0.0
+    async for c in db.future_skills_expenses.find(
         {"date": {"$gte": start_iso[:10], "$lte": end_iso[:10]}},
         {"_id": 0, "amount": 1},
-    )
-    total_cost = 0.0
-    async for c in cost_cursor:
+    ):
+        total_cost += float(c.get("amount") or 0)
+    async for c in db.school_expenses.find(
+        {"program_key": "future_skills", "expense_date": {"$gte": start_iso[:10], "$lte": end_iso[:10]}},
+        {"_id": 0, "amount": 1},
+    ):
         total_cost += float(c.get("amount") or 0)
 
     def _pct(n, d): return round((n / d) * 100.0, 1) if d > 0 else 0.0
