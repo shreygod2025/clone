@@ -1881,7 +1881,7 @@ async def _b2c_future_skills_stats(start, end) -> dict:
     start_m, end_m = start.strftime("%Y-%m"), end.strftime("%Y-%m")
     async for s in db.future_skills_subscriptions.find(
         {},
-        {"_id": 0, "created_at": 1, "parent_phone": 1, "payment_status": 1, "amount": 1, "amount_paid": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1},
+        {"_id": 0, "created_at": 1, "parent_phone": 1, "crm_status": 1, "payment_status": 1, "amount": 1, "amount_paid": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1},
     ):
         if _dt_between(s.get("created_at"), start, end):
             p = (s.get("parent_phone") or "").strip()
@@ -2067,13 +2067,13 @@ async def revenue_split_report(
         return rev
 
     async def _get_cc_rev():
-        from .future_skills import iter_fs_sub_payment_slices
+        from .future_skills import FS_PAID_SUB_QUERY, iter_fs_sub_payment_slices
 
         rev = 0.0
         start_m, end_m = start.strftime("%Y-%m"), end.strftime("%Y-%m")
         async for s in db.future_skills_subscriptions.find(
-            {"payment_status": {"$ne": "refunded"}, "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}]},
-            {"_id": 0, "created_at": 1, "amount": 1, "amount_paid": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1},
+            FS_PAID_SUB_QUERY,
+            {"_id": 0, "created_at": 1, "amount": 1, "amount_paid": 1, "crm_status": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1},
         ):
             for sl in iter_fs_sub_payment_slices(s):
                 pm = sl["payment_month"]
@@ -2327,7 +2327,7 @@ async def get_department_wise_report(
         db.student_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "payment_status": 1, "conversion_amount": 1, "amount_paid": 1}).to_list(10000),
         db.future_skills_leads.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
         db.future_skills_trials.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
-        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "payment_status": 1, "amount": 1, "amount_paid": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1}).to_list(10000),
+        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "crm_status": 1, "payment_status": 1, "amount": 1, "amount_paid": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1}).to_list(10000),
         db.future_skills_bulk_revenue.find({}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}).to_list(5000),
         db.school_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "conversion_amount": 1, "onboarding_data": 1, "amount_paid": 1, "quoted_price": 1}).to_list(10000),
         db.telecalling_activity.find({}, {"_id": 0, "day": 1, "timestamp": 1, "event_type": 1, "category": 1, "user_id": 1}).to_list(20000),

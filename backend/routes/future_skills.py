@@ -1274,8 +1274,8 @@ async def admin_list_subs(
     total = await db.future_skills_subscriptions.count_documents(scope_q)
     active = await db.future_skills_subscriptions.count_documents({**scope_q, "crm_status": "active"})
     revenue_pipeline = await db.future_skills_subscriptions.aggregate([
-        {"$match": {**scope_q, "crm_status": "active"}},
-        {"$group": {"_id": None, "sum": {"$sum": "$amount"}}},
+        {"$match": {**scope_q, "crm_status": "active", "payment_status": {"$nin": ["refunded", "pending", "failed", "cancelled"]}}},
+        {"$group": {"_id": None, "sum": {"$sum": {"$ifNull": ["$amount_paid", "$amount"]}}}},
     ]).to_list(1)
     revenue = revenue_pipeline[0]["sum"] if revenue_pipeline else 0
     return {
@@ -1505,6 +1505,13 @@ def _derive_payment_month(payment_date_val, explicit_month: Optional[str] = None
     return ""
 
 
+FS_PAID_SUB_QUERY = {
+    "crm_status": {"$ne": "renewed_archived"},
+    "payment_status": {"$nin": ["refunded", "pending", "failed", "cancelled"]},
+    "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
+}
+
+
 def iter_fs_sub_payment_slices(sub: dict) -> list[dict]:
     """Return normalized payment slices for a Future Skills subscription.
 
@@ -1512,8 +1519,12 @@ def iter_fs_sub_payment_slices(sub: dict) -> list[dict]:
     `payment_ledger` when present (preserving initial + renewal payments across
     their respective months); falls back once to top-level `amount_paid` /
     `amount` for legacy records so historical totals are never double-counted.
+    Excludes archived duplicates (`renewed_archived`) and unpaid/pending/refunded rows.
     """
-    if str(sub.get("payment_status") or "").lower() == "refunded":
+    if str(sub.get("crm_status") or "").lower() == "renewed_archived":
+        return []
+    pay_st = str(sub.get("payment_status") or "").lower()
+    if pay_st in ("refunded", "pending", "failed", "cancelled"):
         return []
     ledger = sub.get("payment_ledger")
     if isinstance(ledger, list) and ledger:
@@ -1531,7 +1542,7 @@ def iter_fs_sub_payment_slices(sub: dict) -> list[dict]:
                 "plan": (p.get("plan") or sub.get("plan") or "monthly").lower(),
             })
         return out
-    if sub.get("payment_status") == "paid" or float(sub.get("amount_paid") or 0) > 0:
+    if pay_st == "paid" or float(sub.get("amount_paid") or 0) > 0:
         amt = float(sub.get("amount_paid") or sub.get("amount") or 0)
         if amt <= 0:
             return []
@@ -3899,16 +3910,13 @@ async def admin_future_skills_reports(
     ]
 
     # ── Revenue & Plan breakdown ──────────────────────────────────────
-    paid_sub_cond = {
-        "payment_status": {"$ne": "refunded"},
-        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
-    }
+    paid_sub_cond = FS_PAID_SUB_QUERY
     rev_and = [paid_sub_cond]
     if scope_q:
         rev_and.append(scope_q)
     plan_rows_cursor = db.future_skills_subscriptions.find(
         {"$and": rev_and} if len(rev_and) > 1 else paid_sub_cond,
-        {"_id": 0, "id": 1, "plan": 1, "amount_paid": 1, "amount": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "created_at": 1, "payment_ledger": 1},
+        {"_id": 0, "id": 1, "plan": 1, "crm_status": 1, "amount_paid": 1, "amount": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "created_at": 1, "payment_ledger": 1},
     )
     total_revenue = 0.0
     plan_counts: dict = {"monthly": 0, "half_yearly": 0, "yearly": 0}
@@ -4434,10 +4442,7 @@ async def admin_centre_economics_list(
         total_cost += amt
 
     # ── Revenue lookup (from paid subs + payment_ledger, respecting scope + month) ────
-    paid_cond = {
-        "payment_status": {"$ne": "refunded"},
-        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
-    }
+    paid_cond = FS_PAID_SUB_QUERY
     rev_and: list = [paid_cond]
     if effective_cid:
         rev_and.append({"center_id": effective_cid})
@@ -4451,7 +4456,7 @@ async def admin_centre_economics_list(
         {
             "_id": 0, "id": 1, "subscription_ref": 1, "student_name": 1,
             "center_id": 1, "center_name": 1, "preferred_center": 1,
-            "plan": 1, "plan_label": 1, "payment_status": 1,
+            "plan": 1, "plan_label": 1, "crm_status": 1, "payment_status": 1,
             "amount_paid": 1, "amount": 1, "payment_date": 1, "payment_month": 1,
             "paid_at": 1, "created_at": 1, "payment_ledger": 1,
         },

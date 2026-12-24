@@ -2534,18 +2534,15 @@ async def _compute_future_skills_metrics(start_iso: str, end_iso: str) -> dict:
             lead_phones.add(p)
     leads_total = max(leads_total_raw, len(lead_phones))
 
-    from .future_skills import iter_fs_sub_payment_slices
+    from .future_skills import FS_PAID_SUB_QUERY, iter_fs_sub_payment_slices
 
     revenue = 0.0
     paying_orders = 0
     start_m, end_m = start_iso[:7], end_iso[:7]
-    paid_sub_q = {
-        "payment_status": {"$ne": "refunded"},
-        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
-    }
+    paid_sub_q = FS_PAID_SUB_QUERY
     async for r in db.future_skills_subscriptions.find(
         paid_sub_q,
-        {"_id": 0, "amount": 1, "amount_paid": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "created_at": 1, "payment_ledger": 1},
+        {"_id": 0, "amount": 1, "amount_paid": 1, "crm_status": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "created_at": 1, "payment_ledger": 1},
     ):
         for sl in iter_fs_sub_payment_slices(r):
             pm = sl["payment_month"]
