@@ -134,12 +134,17 @@ async def send_whatsapp_notification(
             print(f"[WhatsApp] Skipped {template_key} - phone too short after normalisation: {phone}")
             return {"success": False, "message": "Phone number too short"}
 
+        clean_params = [
+            _clean_wa_param(p, fallback="-", max_len=500)
+            for p in (params or [])
+        ]
+
         payload = {
             "apiKey": AISENSY_API_KEY,
             "campaignName": campaign_name,
             "destination": phone_number,
             "userName": "Clone Futura Live Solutions Ltd",
-            "templateParams": params or [],
+            "templateParams": clean_params,
             "source": "OLL Platform",
             "media": media if media else {},
             "buttons": [],

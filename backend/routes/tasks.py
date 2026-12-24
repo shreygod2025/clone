@@ -24,7 +24,7 @@ from routes.shared import (
     db, get_current_user, can_manage_user, get_managed_user_ids, get_assignable_users
 )
 from routes.inapp_notifications import create_notification
-from routes.notifications import send_whatsapp_notification
+from routes.notifications import send_whatsapp_notification, _clean_wa_param
 try:
     from routes.scheduled_tasks import run_materializer
 except Exception:
@@ -194,7 +194,10 @@ async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str)
             return
 
         pid = task.get("project_id")
-        tu_role_coro = db.team_users.find_one({"id": assignee_id}, {"_id": 0, "role": 1, "department": 1, "name": 1, "phone": 1})
+        tu_role_coro = db.team_users.find_one(
+            {"id": assignee_id},
+            {"_id": 0, "role": 1, "role_name": 1, "department": 1, "name": 1, "phone": 1},
+        )
         adm_role_coro = db.admins.find_one({"id": assignee_id}, {"_id": 0, "role": 1, "name": 1, "phone": 1})
         assigner_coro = _find_user_display(assigner_id) if assigner_id else asyncio.sleep(0, result={"name": "OLL Admin"})
         proj_coro = db.projects.find_one({"id": pid}, {"_id": 0, "name": 1}) if pid else asyncio.sleep(0, result=None)
@@ -208,7 +211,7 @@ async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str)
         base_url = os.environ.get("FRONTEND_URL", "https://oll.co").rstrip("/")
         task_link = f"{base_url}/admin/tasks?open={task.get('id')}"
 
-        raw_title = task.get("title") or "New Task"
+        raw_title = (task.get("title") or "New Task").strip()
         if template_key == "task_reassigned":
             display_title = f"Reassigned: {raw_title}"
         elif template_key == "task_due_date_updated":
@@ -216,20 +219,36 @@ async def _notify_task_whatsapp(task: dict, template_key: str, assigner_id: str)
         else:
             display_title = raw_title
 
-        priority = (task.get("priority") or "medium").upper()
-        due = task.get("due_date") or "no deadline"
-        by = (assigner or {}).get("name") or "OLL Admin"
-        project_name = (proj or {}).get("name") or "General"
+        priority = _clean_wa_param((task.get("priority") or "medium").upper(), fallback="MEDIUM", max_len=30)
+        raw_due = (task.get("due_date") or "").strip()
+        if raw_due:
+            try:
+                due_dt = datetime.fromisoformat(raw_due.replace("Z", "+00:00"))
+                due = due_dt.strftime("%d %b %Y").lstrip("0")
+            except Exception:
+                due = raw_due[:10] if len(raw_due) >= 10 else raw_due
+        else:
+            due = "no deadline"
+        by = _clean_wa_param((assigner or {}).get("name") or "OLL Admin", fallback="OLL Admin", max_len=80)
+        project_name = _clean_wa_param((proj or {}).get("name") or "General", fallback="General", max_len=80)
 
-        assignee_role = (tu.get("role") or tu.get("department")) if tu else ((adm or {}).get("role"))
-        user_type = str(assignee_role).replace("_", " ").title() if assignee_role else "Team Member"
+        assignee_role = (
+            (tu.get("role_name") or tu.get("role") or tu.get("department"))
+            if tu else ((adm or {}).get("role"))
+        )
+        user_type = _clean_wa_param(
+            str(assignee_role).replace("_", " ").title() if assignee_role else "Team Member",
+            fallback="Team Member",
+            max_len=60,
+        )
 
-        details = (task.get("description") or "").strip() or f"Open the task to see full details: {task_link}"
-        if len(details) > 250:
-            details = details[:247] + "…"
+        # Collapse newlines/tabs/excess spaces so Meta WhatsApp API does not drop the template message
+        raw_details = (task.get("description") or "").strip() or f"Open the task to see full details: {task_link}"
+        details = _clean_wa_param(raw_details, fallback="Open task for details", max_len=250)
+        clean_title = _clean_wa_param(display_title, fallback="New Task", max_len=120)
 
         # Matches the "New Task" campaign body (7 vars) across all task events
-        params = [display_title, priority, user_type, project_name, details, by, due]
+        params = [clean_title, priority, user_type, project_name, details, by, _clean_wa_param(due, fallback="no deadline", max_len=40)]
 
         result = await send_whatsapp_notification(
             phone=assignee_phone,
