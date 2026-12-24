@@ -2515,7 +2515,10 @@ const RenewModal = ({ customer, onClose, onSaved, getAuthHeaders }) => {
 
   return (
     <Modal title={`Renew ${customer.student_name || customer.subscription_ref}`} onClose={onClose} testid="renew-modal">
-      <div className="text-xs text-slate-500 mb-3">Current renewal date: <span className="font-bold text-[#0F1E33]">{fmtDate(customer.renewal_date)}</span></div>
+      <div className="text-xs text-slate-500 mb-3">
+        Current renewal date: <span className="font-bold text-[#0F1E33]">{fmtDate(customer.renewal_date)}</span>
+        <div className="text-[11px] text-emerald-700 mt-1">This renewal amount will be added as a new payment under the selected Payment Month while preserving previous payments.</div>
+      </div>
       <FieldGroup>
         <SelectField label="Plan" value={f.plan} onChange={onPlanChange} options={PLAN_OPTIONS} testid="renew-plan-select" />
         <TextField label="Amount Paid (₹)" type="number" value={f.amount_paid} onChange={v => setF({ ...f, amount_paid: parseFloat(v) || 0 })} required testid="renew-amount-input" />
@@ -3972,13 +3975,15 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
   }
   if (!data) return null;
 
-  const { entries = [], bulk_revenue_entries = [], summary = {}, per_centre = [] } = data;
+  const { entries = [], bulk_revenue_entries = [], subscription_revenue_entries = [], summary = {}, per_centre = [] } = data;
   const costByCat = summary.cost_by_category || {};
   const revByCat = summary.revenue_by_category || {};
   const showPerCentre = !isCenterOwner && (centerId === 'all') && per_centre.length > 0;
+  const showingSubscriptions = revCategoryFilter === 'subscriptions';
   const filteredRevenueEntries = revCategoryFilter === 'all'
     ? bulk_revenue_entries
     : bulk_revenue_entries.filter(r => (r.category || 'b2c_batches') === revCategoryFilter);
+  const subRevTotal = subscription_revenue_entries.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
   const bulkTotals = filteredRevenueEntries.reduce(
     (acc, r) => ({
       demo_count: acc.demo_count + (Number(r.demo_count) || 0),
@@ -4150,7 +4155,11 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
                 <option key={c.key} value={c.key}>{c.label}</option>
               ))}
             </select>
-            <span className="text-xs text-slate-500">{filteredRevenueEntries.length} entries · {fmtMoney(bulkTotals.total_revenue)}</span>
+            <span className="text-xs text-slate-500">
+              {showingSubscriptions
+                ? `${subscription_revenue_entries.length} subscription payment${subscription_revenue_entries.length === 1 ? '' : 's'} · ${fmtMoney(subRevTotal)}`
+                : `${filteredRevenueEntries.length} added entr${filteredRevenueEntries.length === 1 ? 'y' : 'ies'} · ${fmtMoney(bulkTotals.total_revenue)}${revCategoryFilter === 'all' && subscription_revenue_entries.length > 0 ? ` (+ ${subscription_revenue_entries.length} subs · ${fmtMoney(subRevTotal)})` : ''}`}
+            </span>
             <button
               onClick={() => setRevModal({ type: 'add' })}
               className="text-[11px] px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 font-bold flex items-center gap-1"
@@ -4159,7 +4168,46 @@ const CentreEconomicsPanel = ({ getAuthHeaders }) => {
             </button>
           </div>
         </div>
-        {filteredRevenueEntries.length === 0 ? (
+        {showingSubscriptions ? (
+          subscription_revenue_entries.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 text-sm">
+              No subscription payments found for this filter.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider">
+                  <tr>
+                    <Th>Ref</Th>
+                    <Th>Student</Th>
+                    <Th>Centre</Th>
+                    <Th>Plan</Th>
+                    <Th>Payment Month</Th>
+                    <Th className="text-right">Amount</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {subscription_revenue_entries.map(s => (
+                    <tr key={s.id} className="border-t border-slate-100">
+                      <td className="px-4 py-2.5 text-xs font-mono font-bold text-[#1E3A5F]">{s.subscription_ref || '—'}</td>
+                      <td className="px-4 py-2.5 text-xs font-bold text-[#0F1E33]">{s.student_name}</td>
+                      <td className="px-4 py-2.5 text-xs text-slate-700">{s.center_name || 'Online / Direct'}</td>
+                      <td className="px-4 py-2.5 text-xs text-slate-700">{s.plan_label || '—'}</td>
+                      <td className="px-4 py-2.5 text-xs font-semibold text-indigo-700">{fmtMonth(s.payment_month) || fmtDate(s.payment_date)}</td>
+                      <td className="px-4 py-2.5 text-xs text-right font-black text-emerald-700">{fmtMoney(s.amount || 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs font-black text-[#0F1E33]">
+                  <tr>
+                    <td colSpan={5} className="px-4 py-2.5">Total Subscriptions ({subscription_revenue_entries.length} payments)</td>
+                    <td className="px-4 py-2.5 text-right text-emerald-700">{fmtMoney(subRevTotal)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )
+        ) : filteredRevenueEntries.length === 0 ? (
           <div className="p-8 text-center text-slate-400 text-sm" data-testid="bulk-revenue-empty">
             No revenue entries yet. Click &quot;Add Revenue&quot; to add an individual revenue entry or upload a bulk Excel / CSV sheet.
           </div>

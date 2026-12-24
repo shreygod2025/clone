@@ -1061,13 +1061,24 @@ async def verify_payment(subscription_id: str):
         if resp.data:
             order_status = resp.data.order_status
             if order_status == "PAID" and sub.get("crm_status") != "active":
+                now_iso = datetime.now(timezone.utc).isoformat()
+                pay_m = _derive_payment_month(now_iso, sub.get("payment_month"))
                 update = {
                     "payment_status": "paid",
                     "crm_status": "active",
                     "amount_paid": sub["amount"],
-                    "paid_at": datetime.now(timezone.utc).isoformat(),
-                    "subscription_start": datetime.now(timezone.utc).isoformat(),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "payment_date": now_iso,
+                    "payment_month": pay_m,
+                    "paid_at": now_iso,
+                    "subscription_start": now_iso,
+                    "payment_ledger": [{
+                        "amount": float(sub.get("amount") or 0),
+                        "payment_date": now_iso,
+                        "payment_month": pay_m,
+                        "plan": sub.get("plan") or "monthly",
+                        "type": "initial",
+                    }],
+                    "updated_at": now_iso,
                 }
                 await db.future_skills_subscriptions.update_one({"id": subscription_id}, {"$set": update})
                 sub.update(update)
@@ -1382,10 +1393,47 @@ async def admin_update_sub(sub_id: str, data: SubscriptionUpdate, user: dict = D
         derived = _derive_payment_month(update["payment_date"])
         if derived:
             update["payment_month"] = derived
-    update["updated_at"] = datetime.now(timezone.utc).isoformat()
-    res = await db.future_skills_subscriptions.update_one({"id": sub_id}, {"$set": update})
-    if res.matched_count == 0:
+
+    existing = await db.future_skills_subscriptions.find_one({"id": sub_id}, {"_id": 0})
+    if not existing:
         raise HTTPException(status_code=404, detail="Subscription not found")
+
+    ledger = existing.get("payment_ledger")
+    if isinstance(ledger, list) and ledger and any(k in update for k in ("amount_paid", "payment_date", "payment_month", "plan")):
+        if len(ledger) == 1:
+            entry = dict(ledger[0])
+            if "amount_paid" in update:
+                entry["amount"] = float(update["amount_paid"] or 0)
+            if "payment_date" in update:
+                entry["payment_date"] = update["payment_date"]
+            if "payment_month" in update:
+                entry["payment_month"] = update["payment_month"]
+            if "plan" in update:
+                entry["plan"] = update["plan"]
+            update["payment_ledger"] = [entry]
+        elif "amount_paid" in update:
+            new_tot = float(update["amount_paid"] or 0)
+            prior_sum = sum(float(p.get("amount") or 0) for p in ledger[:-1])
+            if new_tot >= prior_sum:
+                last_entry = dict(ledger[-1])
+                last_entry["amount"] = round(new_tot - prior_sum, 2)
+                if "payment_date" in update:
+                    last_entry["payment_date"] = update["payment_date"]
+                if "payment_month" in update:
+                    last_entry["payment_month"] = update["payment_month"]
+                update["payment_ledger"] = [*ledger[:-1], last_entry]
+            else:
+                # Manual override reduced below prior ledger sum — reset to single entry
+                update["payment_ledger"] = [{
+                    "amount": new_tot,
+                    "payment_date": update.get("payment_date") or existing.get("payment_date"),
+                    "payment_month": update.get("payment_month") or existing.get("payment_month") or "",
+                    "plan": update.get("plan") or existing.get("plan") or "monthly",
+                    "type": "manual",
+                }]
+
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.future_skills_subscriptions.update_one({"id": sub_id}, {"$set": update})
     sub = await db.future_skills_subscriptions.find_one({"id": sub_id}, {"_id": 0})
     return {"subscription": sub}
 
@@ -1455,6 +1503,60 @@ def _derive_payment_month(payment_date_val, explicit_month: Optional[str] = None
         if dt:
             return dt.strftime("%Y-%m")
     return ""
+
+
+def iter_fs_sub_payment_slices(sub: dict) -> list[dict]:
+    """Return normalized payment slices for a Future Skills subscription.
+
+    Each slice is `{amount, payment_month, payment_date, plan}`. Uses
+    `payment_ledger` when present (preserving initial + renewal payments across
+    their respective months); falls back once to top-level `amount_paid` /
+    `amount` for legacy records so historical totals are never double-counted.
+    """
+    if str(sub.get("payment_status") or "").lower() == "refunded":
+        return []
+    ledger = sub.get("payment_ledger")
+    if isinstance(ledger, list) and ledger:
+        out = []
+        for p in ledger:
+            amt = float(p.get("amount") or 0)
+            if amt <= 0:
+                continue
+            p_date = p.get("payment_date") or sub.get("payment_date") or sub.get("paid_at") or sub.get("created_at")
+            p_month = (p.get("payment_month") or "").strip() or _derive_payment_month(p_date)
+            out.append({
+                "amount": amt,
+                "payment_month": p_month,
+                "payment_date": p_date,
+                "plan": (p.get("plan") or sub.get("plan") or "monthly").lower(),
+            })
+        return out
+    if sub.get("payment_status") == "paid" or float(sub.get("amount_paid") or 0) > 0:
+        amt = float(sub.get("amount_paid") or sub.get("amount") or 0)
+        if amt <= 0:
+            return []
+        p_date = sub.get("payment_date") or sub.get("paid_at") or sub.get("created_at")
+        p_month = (sub.get("payment_month") or "").strip() or _derive_payment_month(p_date)
+        return [{
+            "amount": amt,
+            "payment_month": p_month,
+            "payment_date": p_date,
+            "plan": (sub.get("plan") or "monthly").lower(),
+        }]
+    return []
+
+
+def _cost_month_q(month: Optional[str]) -> dict:
+    """Match Future Skills expenses in `school_expenses` for YYYY-MM using
+    `payment_month` when set, falling back to `expense_date` prefix."""
+    if not month or not re.match(r"^\d{4}-\d{2}$", month):
+        return {}
+    return {
+        "$or": [
+            {"payment_month": month},
+            {"payment_month": {"$in": [None, ""]}, "expense_date": {"$regex": f"^{month}"}},
+        ]
+    }
 
 
 def _compute_hourly_travel_cost(hours: float, hourly_rate: float, travel_expense: float) -> tuple[float, float]:
@@ -2762,6 +2864,17 @@ async def admin_trial_convert(trial_id: str, data: TrialConvertBody, user: dict 
         "crm_status": "active",
         "paid_at": _iso(pay_dt),
         "subscription_start": _iso(pay_dt),
+        "payment_ledger": (
+            [{
+                "amount": float(data.amount_paid or 0),
+                "payment_date": _iso(pay_dt),
+                "payment_month": pay_month,
+                "plan": data.plan,
+                "type": "initial",
+            }]
+            if float(data.amount_paid or 0) > 0 and (data.payment_status or "paid").strip() != "refunded"
+            else []
+        ),
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
         "created_by": user.get("email"),
@@ -2872,6 +2985,17 @@ async def admin_create_customer(data: CustomerCreateAdmin, user: dict = Depends(
         "crm_status": "active",
         "paid_at": _iso(pay_dt),
         "subscription_start": _iso(pay_dt),
+        "payment_ledger": (
+            [{
+                "amount": float(data.amount_paid or 0),
+                "payment_date": _iso(pay_dt),
+                "payment_month": pay_month,
+                "plan": data.plan,
+                "type": "initial",
+            }]
+            if float(data.amount_paid or 0) > 0
+            else []
+        ),
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
         "created_by": user.get("email"),
@@ -2926,18 +3050,45 @@ async def admin_customer_renew(sub_id: str, data: RenewBody, user: dict = Depend
         "notes": (data.notes or "").strip(),
     }
 
+    ledger = list(sub.get("payment_ledger") or [])
+    if not ledger:
+        prev_amt = float(sub.get("amount_paid") or (sub.get("amount") if sub.get("payment_status") == "paid" else 0) or 0)
+        if prev_amt > 0 and str(sub.get("payment_status") or "").lower() != "refunded":
+            prev_dt = sub.get("payment_date") or sub.get("paid_at") or sub.get("created_at")
+            ledger.append({
+                "amount": prev_amt,
+                "payment_date": prev_dt,
+                "payment_month": (sub.get("payment_month") or "").strip() or _derive_payment_month(prev_dt),
+                "plan": sub.get("plan") or "monthly",
+                "type": "initial",
+            })
+    if float(data.amount_paid or 0) > 0:
+        ledger.append({
+            "amount": float(data.amount_paid),
+            "payment_date": _iso(pay_dt),
+            "payment_month": pay_month,
+            "plan": plan_key,
+            "type": "renewal",
+            "renewed_at": _now_iso(),
+            "renewed_by": user.get("email"),
+            "notes": (data.notes or "").strip(),
+        })
+    cumulative_paid = round(sum(float(p.get("amount") or 0) for p in ledger), 2) if ledger else float(data.amount_paid or 0)
+
     update = {
         "plan": plan_key,
         "plan_label": plan_info["label"],
         "billing_cycle": plan_info["billing_cycle"],
         "amount": plan_info["price"],
         "monthly_equivalent": plan_info["monthly_equivalent"],
-        "amount_paid": data.amount_paid,
+        "amount_paid": cumulative_paid,
+        "last_payment_amount": data.amount_paid,
         "payment_date": _iso(pay_dt),
         "payment_month": pay_month,
         "renewal_date": _iso(ren_dt),
         "payment_status": "paid",
         "crm_status": "active",
+        "payment_ledger": ledger,
         "renewed_at": _now_iso(),
         "updated_at": _now_iso(),
     }
@@ -3548,6 +3699,17 @@ async def admin_import_customers(
                 "crm_status": "active",
                 "paid_at": _iso(pay_dt),
                 "subscription_start": _iso(pay_dt),
+                "payment_ledger": (
+                    [{
+                        "amount": float(amount_paid or 0),
+                        "payment_date": _iso(pay_dt),
+                        "payment_month": pay_month,
+                        "plan": plan,
+                        "type": "initial",
+                    }]
+                    if float(amount_paid or 0) > 0
+                    else []
+                ),
                 "created_at": _now_iso(),
                 "updated_at": _now_iso(),
                 "created_by": user.get("email"),
@@ -3737,31 +3899,42 @@ async def admin_future_skills_reports(
     ]
 
     # ── Revenue & Plan breakdown ──────────────────────────────────────
-    paid_sub_cond = {"$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}]}
+    paid_sub_cond = {
+        "payment_status": {"$ne": "refunded"},
+        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
+    }
     rev_and = [paid_sub_cond]
     if scope_q:
         rev_and.append(scope_q)
-    pm_q = payment_month_q()
-    if pm_q:
-        rev_and.append(pm_q)
     plan_rows_cursor = db.future_skills_subscriptions.find(
         {"$and": rev_and} if len(rev_and) > 1 else paid_sub_cond,
-        {"_id": 0, "plan": 1, "amount_paid": 1, "amount": 1},
+        {"_id": 0, "id": 1, "plan": 1, "amount_paid": 1, "amount": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "created_at": 1, "payment_ledger": 1},
     )
     total_revenue = 0.0
     plan_counts: dict = {"monthly": 0, "half_yearly": 0, "yearly": 0}
     plan_revenue: dict = {"monthly": 0.0, "half_yearly": 0.0, "yearly": 0.0}
-    revenue_students = 0
+    seen_sub_ids: set = set()
+    sub_payment_orders = 0
     async for r in plan_rows_cursor:
-        amt = float(r.get("amount_paid") or r.get("amount") or 0)
-        if amt <= 0:
+        slices = iter_fs_sub_payment_slices(r)
+        if month and re.match(r"^\d{4}-\d{2}$", month):
+            slices = [sl for sl in slices if sl["payment_month"] == month]
+        if not slices:
             continue
-        total_revenue += amt
-        revenue_students += 1
-        pk = (r.get("plan") or "monthly").lower()
-        if pk in plan_counts:
-            plan_counts[pk] += 1
-            plan_revenue[pk] += amt
+        sub_id = r.get("id")
+        if sub_id:
+            seen_sub_ids.add(sub_id)
+        for sl in slices:
+            amt = sl["amount"]
+            total_revenue += amt
+            sub_payment_orders += 1
+            pk = sl["plan"]
+            if pk in plan_counts:
+                plan_revenue[pk] += amt
+        latest_pk = slices[-1]["plan"]
+        if latest_pk in plan_counts:
+            plan_counts[latest_pk] += 1
+    revenue_students = len(seen_sub_ids) or sub_payment_orders
 
     # ── Bulk revenue lookup (from future_skills_bulk_revenue) ──────────
     bulk_rev_q: dict = {**scope_q}
@@ -3789,8 +3962,9 @@ async def admin_future_skills_reports(
 
     subscription_revenue = total_revenue
     total_revenue = subscription_revenue + bulk_revenue
-    total_rev_students = revenue_students + bulk_demo_students + bulk_regular_students
-    total_rev_orders = revenue_students + bulk_entries_count
+    bulk_students = bulk_demo_students + bulk_regular_students
+    total_rev_students = revenue_students + bulk_students
+    total_rev_orders = sub_payment_orders + bulk_entries_count
 
     plan_breakdown = [
         {
@@ -3801,7 +3975,12 @@ async def admin_future_skills_reports(
         }
         for k in ("monthly", "half_yearly", "yearly")
     ]
-    revenue_per_student = round(total_revenue / total_rev_students, 2) if total_rev_students else 0.0
+    # Avoid dividing uncounted lump bulk batch revenue by subscription-only student count
+    revenue_per_student = (
+        round(total_revenue / total_rev_students, 2)
+        if (bulk_students > 0 and total_rev_students > 0)
+        else (round(subscription_revenue / revenue_students, 2) if revenue_students > 0 else 0.0)
+    )
 
     # ── AOV (avg order value) + Profit Margin ─────────────────────────
     # AOV = total revenue / number of paying orders
@@ -3813,8 +3992,8 @@ async def admin_future_skills_reports(
     cost_q: dict = {"program_key": PROGRAM_KEY}
     if effective_cid:
         cost_q["fs_center_id"] = effective_cid
-    if month:
-        cost_q["expense_date"] = {"$regex": f"^{month}"}
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        cost_q.update(_cost_month_q(month))
     total_fs_cost = 0.0
     async for c in db.school_expenses.find(cost_q, {"_id": 0, "amount": 1}):
         total_fs_cost += float(c.get("amount") or 0)
@@ -3857,8 +4036,8 @@ async def admin_future_skills_reports(
     marketing_cost_q: dict = {"program_key": PROGRAM_KEY, "fs_category": "marketing"}
     if effective_cid:
         marketing_cost_q["fs_center_id"] = effective_cid
-    if month:
-        marketing_cost_q["expense_date"] = {"$regex": f"^{month}"}
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        marketing_cost_q.update(_cost_month_q(month))
     marketing_total = 0.0
     async for c in db.school_expenses.find(marketing_cost_q, {"_id": 0, "amount": 1}):
         marketing_total += float(c.get("amount") or 0)
@@ -4236,9 +4415,10 @@ async def admin_centre_economics_list(
     if effective_cid:
         q["fs_center_id"] = effective_cid
 
-    # Optional month filter (YYYY-MM prefix match on expense_date string)
-    if month and re.match(r"^\d{4}-\d{2}$", month):
-        q["expense_date"] = {"$regex": f"^{month}"}
+    # Optional month filter (uses payment_month with expense_date fallback to match revenue attribution)
+    has_valid_month = bool(month and re.match(r"^\d{4}-\d{2}$", month))
+    if has_valid_month:
+        q.update(_cost_month_q(month))
 
     cursor = db.school_expenses.find(q, {"_id": 0}).sort("expense_date", -1).limit(2000)
     entries = await cursor.to_list(length=None)
@@ -4253,40 +4433,55 @@ async def admin_centre_economics_list(
             cost_totals[cat] += amt
         total_cost += amt
 
-    # ── Revenue lookup (from paid subs, respecting scope + month) ────
-    paid_cond = {"$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}]}
+    # ── Revenue lookup (from paid subs + payment_ledger, respecting scope + month) ────
+    paid_cond = {
+        "payment_status": {"$ne": "refunded"},
+        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
+    }
     rev_and: list = [paid_cond]
     if effective_cid:
         rev_and.append({"center_id": effective_cid})
-    rev_month_or = None
-    if month and re.match(r"^\d{4}-\d{2}$", month):
-        try:
-            m_start = datetime.strptime(month + "-01", "%Y-%m-%d").replace(tzinfo=timezone.utc)
-            m_end = m_start.replace(year=m_start.year + 1, month=1) if m_start.month == 12 else m_start.replace(month=m_start.month + 1)
-            rev_month_or = [
-                {"payment_month": month},
-                {
-                    "payment_month": {"$in": [None, ""]},
-                    "payment_date": {"$gte": _iso(m_start), "$lt": _iso(m_end)},
-                },
-            ]
-            rev_and.append({"$or": rev_month_or})
-        except Exception:
-            pass
 
     subscription_revenue = 0.0
-    paying_customers = 0
+    paying_sub_ids: set = set()
     sub_docs_for_centre: list = []
+    subscription_revenue_entries: list = []
     async for r in db.future_skills_subscriptions.find(
         {"$and": rev_and} if len(rev_and) > 1 else paid_cond,
-        {"_id": 0, "center_id": 1, "amount_paid": 1, "amount": 1},
+        {
+            "_id": 0, "id": 1, "subscription_ref": 1, "student_name": 1,
+            "center_id": 1, "center_name": 1, "preferred_center": 1,
+            "plan": 1, "plan_label": 1, "payment_status": 1,
+            "amount_paid": 1, "amount": 1, "payment_date": 1, "payment_month": 1,
+            "paid_at": 1, "created_at": 1, "payment_ledger": 1,
+        },
     ):
-        amt = float(r.get("amount_paid") or r.get("amount") or 0)
-        if amt <= 0:
+        slices = iter_fs_sub_payment_slices(r)
+        if has_valid_month:
+            slices = [sl for sl in slices if sl["payment_month"] == month]
+        if not slices:
             continue
-        subscription_revenue += amt
-        paying_customers += 1
-        sub_docs_for_centre.append({"center_id": r.get("center_id") or "", "amount": amt})
+        if r.get("id"):
+            paying_sub_ids.add(r["id"])
+        cid = r.get("center_id") or ""
+        cname = r.get("center_name") or r.get("preferred_center") or ""
+        for idx_sl, sl in enumerate(slices):
+            amt = sl["amount"]
+            subscription_revenue += amt
+            sub_docs_for_centre.append({"center_id": cid, "center_name": cname, "amount": amt})
+            subscription_revenue_entries.append({
+                "id": f"{r.get('id')}-{idx_sl}",
+                "subscription_id": r.get("id"),
+                "subscription_ref": r.get("subscription_ref") or "",
+                "student_name": r.get("student_name") or "Student",
+                "center_id": cid,
+                "center_name": cname,
+                "plan_label": PLANS.get(sl["plan"], {}).get("label") or r.get("plan_label") or sl["plan"],
+                "payment_month": sl["payment_month"],
+                "payment_date": sl["payment_date"],
+                "amount": round(amt, 2),
+            })
+    paying_customers = len(paying_sub_ids) or len(subscription_revenue_entries)
 
     # ── Bulk Revenue lookup (respecting scope + month) ───────────────
     bulk_q: dict = {}
@@ -4334,10 +4529,12 @@ async def admin_centre_economics_list(
             cid = sr["center_id"] or "unassigned"
             slot = cost_by_centre.setdefault(cid, {
                 "center_id": cid,
-                "center_name": "Online / Direct (No Centre)" if cid == "unassigned" else "Centre",
+                "center_name": sr.get("center_name") or ("Online / Direct (No Centre)" if cid == "unassigned" else "Centre"),
                 "cost": 0.0,
                 "revenue": 0.0,
             })
+            if slot["center_name"] == "Centre" and sr.get("center_name"):
+                slot["center_name"] = sr["center_name"]
             slot["revenue"] += sr["amount"]
 
         # Bulk revenue per centre
@@ -4369,9 +4566,22 @@ async def admin_centre_economics_list(
             v["revenue"] = round(v["revenue"], 2)
         per_centre = sorted(cost_by_centre.values(), key=lambda x: -x["revenue"])
 
+    # Fill centre names on subscription revenue entries too
+    if subscription_revenue_entries:
+        need_cids = list({e["center_id"] for e in subscription_revenue_entries if e.get("center_id") and not e.get("center_name")})
+        cname_map: dict = {}
+        if need_cids:
+            async for c in db.centers.find({"id": {"$in": need_cids}}, {"_id": 0, "id": 1, "name": 1}):
+                cname_map[c["id"]] = c.get("name") or ""
+        for e in subscription_revenue_entries:
+            if not e.get("center_name") and e.get("center_id"):
+                e["center_name"] = cname_map.get(e["center_id"], "")
+        subscription_revenue_entries.sort(key=lambda x: (x.get("payment_month") or "", x.get("student_name") or ""), reverse=True)
+
     return {
         "entries": entries,
         "bulk_revenue_entries": bulk_entries,
+        "subscription_revenue_entries": subscription_revenue_entries,
         "summary": {
             "revenue": round(revenue, 2),
             "subscription_revenue": round(subscription_revenue, 2),
@@ -4393,7 +4603,7 @@ async def admin_centre_economics_list(
         "per_centre": per_centre,
         "filters": {
             "center_id": effective_cid,
-            "month": month if q.get("expense_date") else None,
+            "month": month if has_valid_month else None,
         },
         "scope": {"center_id": scope_cid or None},
     }

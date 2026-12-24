@@ -1861,6 +1861,8 @@ async def _b2c_summer_camp_stats(start, end) -> dict:
 
 async def _b2c_future_skills_stats(start, end) -> dict:
     """Future Skills: leads + trials + paid subs + manual/bulk centre revenue."""
+    from .future_skills import iter_fs_sub_payment_slices
+
     lead_phones: set = set()
     async for l in db.future_skills_leads.find({}, {"_id": 0, "phone": 1, "created_at": 1}):
         if _dt_between(l.get("created_at"), start, end):
@@ -1876,17 +1878,24 @@ async def _b2c_future_skills_stats(start, end) -> dict:
                 lead_phones.add(p)
     paying = 0
     revenue = 0.0
-    async for s in db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "parent_phone": 1, "payment_status": 1, "amount": 1, "amount_paid": 1}):
-        if not _dt_between(s.get("created_at"), start, end):
-            continue
-        p = (s.get("parent_phone") or "").strip()
-        if p:
-            lead_phones.add(p)
-        amt = float(s.get("amount_paid") or s.get("amount") or 0)
-        if s.get("payment_status") == "paid" or float(s.get("amount_paid") or 0) > 0:
-            paying += 1
-            revenue += amt
     start_m, end_m = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+    async for s in db.future_skills_subscriptions.find(
+        {},
+        {"_id": 0, "created_at": 1, "parent_phone": 1, "payment_status": 1, "amount": 1, "amount_paid": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1},
+    ):
+        if _dt_between(s.get("created_at"), start, end):
+            p = (s.get("parent_phone") or "").strip()
+            if p:
+                lead_phones.add(p)
+        sub_matched = False
+        for sl in iter_fs_sub_payment_slices(s):
+            pm = sl["payment_month"]
+            in_win = (start_m <= pm <= end_m) if len(pm) == 7 else _dt_between(sl["payment_date"], start, end)
+            if in_win:
+                revenue += sl["amount"]
+                sub_matched = True
+        if sub_matched:
+            paying += 1
     async for br in db.future_skills_bulk_revenue.find({}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}):
         ym = (br.get("month") or "").strip()[:7]
         in_win = (start_m <= ym <= end_m) if len(ym) == 7 else _dt_between(br.get("created_at"), start, end)
@@ -2058,14 +2067,18 @@ async def revenue_split_report(
         return rev
 
     async def _get_cc_rev():
+        from .future_skills import iter_fs_sub_payment_slices
+
         rev = 0.0
-        async for s in db.future_skills_subscriptions.find(
-            {"$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}]},
-            {"_id": 0, "created_at": 1, "amount": 1, "amount_paid": 1},
-        ):
-            if _dt_between(s.get("created_at"), start, end):
-                rev += float(s.get("amount_paid") or s.get("amount") or 0)
         start_m, end_m = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+        async for s in db.future_skills_subscriptions.find(
+            {"payment_status": {"$ne": "refunded"}, "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}]},
+            {"_id": 0, "created_at": 1, "amount": 1, "amount_paid": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1},
+        ):
+            for sl in iter_fs_sub_payment_slices(s):
+                pm = sl["payment_month"]
+                if (start_m <= pm <= end_m) if len(pm) == 7 else _dt_between(sl["payment_date"], start, end):
+                    rev += sl["amount"]
         async for br in db.future_skills_bulk_revenue.find(
             {}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}
         ):
@@ -2314,7 +2327,7 @@ async def get_department_wise_report(
         db.student_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "payment_status": 1, "conversion_amount": 1, "amount_paid": 1}).to_list(10000),
         db.future_skills_leads.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
         db.future_skills_trials.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
-        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "payment_status": 1, "amount": 1, "amount_paid": 1}).to_list(10000),
+        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "payment_status": 1, "amount": 1, "amount_paid": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "payment_ledger": 1}).to_list(10000),
         db.future_skills_bulk_revenue.find({}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}).to_list(5000),
         db.school_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "conversion_amount": 1, "onboarding_data": 1, "amount_paid": 1, "quoted_price": 1}).to_list(10000),
         db.telecalling_activity.find({}, {"_id": 0, "day": 1, "timestamp": 1, "event_type": 1, "category": 1, "user_id": 1}).to_list(20000),
@@ -2468,14 +2481,23 @@ async def get_department_wise_report(
     stu_conv_rate = round((len(stu_paid) / len(students)) * 100, 1) if students else 0.0
 
     # 2. Future Skills
+    from .future_skills import iter_fs_sub_payment_slices
+
     fs_leads = [l for l in all_fs_leads if _norm_ts_in_range(l.get("created_at"), start, end)]
     fs_trials = [t for t in all_fs_trials if _norm_ts_in_range(t.get("created_at"), start, end)]
-    fs_subs = [
-        s for s in all_fs_subs
-        if _norm_ts_in_range(s.get("created_at"), start, end)
-        and (s.get("payment_status") == "paid" or float(s.get("amount_paid") or 0) > 0)
-    ]
     start_ym, end_ym = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+    fs_subs = []
+    fs_sub_rev = 0.0
+    for s in all_fs_subs:
+        matched_amt = 0.0
+        for sl in iter_fs_sub_payment_slices(s):
+            pm = sl["payment_month"]
+            in_win = (start_ym <= pm <= end_ym) if len(pm) == 7 else _norm_ts_in_range(sl["payment_date"], start, end)
+            if in_win:
+                matched_amt += sl["amount"]
+        if matched_amt > 0:
+            fs_subs.append(s)
+            fs_sub_rev += matched_amt
     fs_bulk_rows = [
         r for r in all_fs_bulk_rev
         if (
@@ -2483,7 +2505,6 @@ async def get_department_wise_report(
             or (not r.get("month") and _norm_ts_in_range(r.get("created_at"), start, end))
         )
     ]
-    fs_sub_rev = sum(float(s.get("amount_paid") or s.get("amount") or 0) for s in fs_subs)
     fs_bulk_rev = sum(
         float(r.get("total_revenue") or (float(r.get("demo_revenue") or 0) + float(r.get("regular_revenue") or 0)) or 0)
         for r in fs_bulk_rows

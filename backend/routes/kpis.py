@@ -2534,20 +2534,27 @@ async def _compute_future_skills_metrics(start_iso: str, end_iso: str) -> dict:
             lead_phones.add(p)
     leads_total = max(leads_total_raw, len(lead_phones))
 
+    from .future_skills import iter_fs_sub_payment_slices
+
     revenue = 0.0
     paying_orders = 0
+    start_m, end_m = start_iso[:7], end_iso[:7]
     paid_sub_q = {
-        "created_at": {"$gte": start_iso, "$lte": end_iso},
-        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}],
+        "payment_status": {"$ne": "refunded"},
+        "$or": [{"payment_status": "paid"}, {"amount_paid": {"$gt": 0}}, {"payment_ledger.0": {"$exists": True}}],
     }
-    async for r in db.future_skills_subscriptions.find(paid_sub_q, {"_id": 0, "amount": 1, "amount_paid": 1}):
-        amt = float(r.get("amount_paid") or r.get("amount") or 0)
-        if amt > 0:
-            revenue += amt
-            paying_orders += 1
+    async for r in db.future_skills_subscriptions.find(
+        paid_sub_q,
+        {"_id": 0, "amount": 1, "amount_paid": 1, "payment_status": 1, "payment_date": 1, "payment_month": 1, "paid_at": 1, "created_at": 1, "payment_ledger": 1},
+    ):
+        for sl in iter_fs_sub_payment_slices(r):
+            pm = sl["payment_month"]
+            in_win = (start_m <= pm <= end_m) if len(pm) == 7 else (start_iso <= str(sl["payment_date"] or "") <= end_iso)
+            if in_win:
+                revenue += sl["amount"]
+                paying_orders += 1
 
     # Include manual / bulk centre revenue entries whose month falls in [start, end]
-    start_m, end_m = start_iso[:7], end_iso[:7]
     async for br in db.future_skills_bulk_revenue.find(
         {}, {"_id": 0, "month": 1, "created_at": 1, "total_revenue": 1, "demo_revenue": 1, "regular_revenue": 1}
     ):
@@ -2569,7 +2576,16 @@ async def _compute_future_skills_metrics(start_iso: str, end_iso: str) -> dict:
     ):
         total_cost += float(c.get("amount") or 0)
     async for c in db.school_expenses.find(
-        {"program_key": "future_skills", "expense_date": {"$gte": start_iso[:10], "$lte": end_iso[:10]}},
+        {
+            "program_key": "future_skills",
+            "$or": [
+                {"payment_month": {"$gte": start_m, "$lte": end_m}},
+                {
+                    "payment_month": {"$in": [None, ""]},
+                    "expense_date": {"$gte": start_iso[:10], "$lte": end_iso[:10]},
+                },
+            ],
+        },
         {"_id": 0, "amount": 1},
     ):
         total_cost += float(c.get("amount") or 0)
