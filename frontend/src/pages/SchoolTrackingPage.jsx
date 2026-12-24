@@ -28,6 +28,18 @@ const getProxyUrl = (url, { download = false, name } = {}) => {
   return `${baseUrl}/api/files/proxy?${params.toString()}`;
 };
 
+// Safe date formatter so empty/invalid date strings never throw RangeError
+const fmtDate = (val, fmtStr = 'MMMM d, yyyy') => {
+  if (!val) return '';
+  try {
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val);
+    return format(d, fmtStr);
+  } catch {
+    return String(val);
+  }
+};
+
 // Download file utility — uses backend proxy for proper Content-Type & filename.
 const downloadFile = async (url, filename) => {
   try {
@@ -364,11 +376,11 @@ const SchoolTrackingPage = () => {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between flex-wrap gap-2">
                         <h3 className={`font-medium ${step.completed ? 'text-green-800' : 'text-slate-800'}`}>
-                          {idx + 1}. {step.title}
+                          {idx + 1}. {step.key === 'book_allocation' && step.title === 'Book Allocation' ? 'Book Distribution' : step.title}
                         </h3>
                         {step.completed && step.completed_date && (
                           <span className="text-xs text-green-600 bg-green-100 px-2 py-1 rounded-full">
-                            Completed {format(new Date(step.completed_date), 'MMM d')}
+                            Completed {fmtDate(step.completed_date, 'MMM d')}
                           </span>
                         )}
                         {current_step === step.key && !step.completed && (
@@ -379,16 +391,122 @@ const SchoolTrackingPage = () => {
                       </div>
                       <p className="text-sm text-slate-500 mt-1">{step.description}</p>
                       
-                      {/* MOU Download - Step 1 */}
-                      {step.key === 'mou_signing' && (mou_url || onboarding_details?.mou_url) && (
-                        <button 
-                          onClick={() => downloadFile(mou_url || onboarding_details?.mou_url, `MOU_${school_name?.replace(/\s+/g, '_') || 'School'}.pdf`)}
-                          className="inline-flex items-center gap-2 mt-3 px-4 py-2 bg-[#1E3A5F] text-white text-sm rounded-lg hover:bg-[#2d4a6f] transition-colors"
-                        >
-                          <Download className="w-4 h-4" /> Download MOU Document
-                        </button>
+                      {/* MOU Download & Date - Step 1 */}
+                      {step.key === 'mou_signing' && (
+                        <div className="mt-2 space-y-2">
+                          {(step.mou_date || step.data?.mou_date) && (
+                            <p className="text-sm text-blue-600 flex items-center gap-2">
+                              <Calendar className="w-4 h-4" />
+                              MOU Date: {fmtDate(step.mou_date || step.data?.mou_date)}
+                            </p>
+                          )}
+                          {(mou_url || onboarding_details?.mou_url || step.data?.document_link) && (
+                            <button
+                              onClick={() => downloadFile(mou_url || onboarding_details?.mou_url || step.data?.document_link, `MOU_${school_name?.replace(/\s+/g, '_') || 'School'}.pdf`)}
+                              className="inline-flex items-center gap-2 px-4 py-2 bg-[#1E3A5F] text-white text-sm rounded-lg hover:bg-[#2d4a6f] transition-colors"
+                            >
+                              <Download className="w-4 h-4" /> Download MOU Document
+                            </button>
+                          )}
+                        </div>
                       )}
-                      
+
+                      {/* WhatsApp Group Creation */}
+                      {step.key === 'whatsapp_group' && (step.data?.group_name || step.data?.created_date || step.data?.group_link || step.data?.members_added || step.data?.notes) && (
+                        <div className="mt-3 bg-emerald-50/70 border border-emerald-200 rounded-lg p-3 space-y-1.5 text-sm">
+                          {step.data?.group_name && (
+                            <p className="font-medium text-emerald-900">Group: {step.data.group_name}</p>
+                          )}
+                          {step.data?.created_date && (
+                            <p className="text-emerald-700 flex items-center gap-1.5 text-xs">
+                              <Calendar className="w-3.5 h-3.5" /> Created: {fmtDate(step.data.created_date)}
+                            </p>
+                          )}
+                          {step.data?.members_added && (
+                            <p className="text-slate-600 text-xs">Members: {step.data.members_added}</p>
+                          )}
+                          {step.data?.group_link && (
+                            <a
+                              href={step.data.group_link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 mt-1 px-3 py-1.5 bg-emerald-600 text-white text-xs rounded-lg hover:bg-emerald-700"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" /> Join WhatsApp Group
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {/* RM Allocation */}
+                      {step.key === 'rm_allocation' && (step.data?.rm_name || step.data?.allocation_date || step.data?.notes) && (
+                        <div className="mt-3 bg-indigo-50/70 border border-indigo-200 rounded-lg p-3 space-y-1 text-sm">
+                          {step.data?.rm_name && (
+                            <p className="font-medium text-indigo-900">Relationship Manager: {step.data.rm_name}</p>
+                          )}
+                          {step.data?.allocation_date && (
+                            <p className="text-indigo-700 flex items-center gap-1.5 text-xs">
+                              <Calendar className="w-3.5 h-3.5" /> Assigned: {fmtDate(step.data.allocation_date)}
+                            </p>
+                          )}
+                          {step.data?.notes && (
+                            <p className="text-slate-600 text-xs">{step.data.notes}</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Book Delivery */}
+                      {step.key === 'book_delivery' && (step.data?.dispatch_date || step.data?.delivery_date || step.data?.books_count || step.tracking_link || step.data?.tracking_link || step.data?.notes || step.scheduled_date) && (
+                        <div className="mt-3 bg-blue-50/70 border border-blue-200 rounded-lg p-3 space-y-1.5 text-sm">
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+                            {step.data?.dispatch_date && (
+                              <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5 text-blue-600" /> Dispatched: {fmtDate(step.data.dispatch_date, 'MMM d, yyyy')}</span>
+                            )}
+                            {(step.data?.delivery_date || (!step.data?.dispatch_date && step.scheduled_date)) && (
+                              <span className="flex items-center gap-1 text-blue-700 font-medium"><Calendar className="w-3.5 h-3.5" /> Delivery: {fmtDate(step.data?.delivery_date || step.scheduled_date)}</span>
+                            )}
+                            {step.data?.books_count && (
+                              <span className="font-medium text-slate-800">Books: {step.data.books_count}</span>
+                            )}
+                          </div>
+                          {step.data?.notes && (
+                            <p className="text-xs text-slate-600">{step.data.notes}</p>
+                          )}
+                          {(step.tracking_link || step.data?.tracking_link) && (
+                            <a
+                              href={step.tracking_link || step.data?.tracking_link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 mt-1 px-3 py-1.5 bg-[#1E3A5F] text-white text-xs rounded-lg hover:bg-[#2d4a6f] transition-colors"
+                            >
+                              <Truck className="w-3.5 h-3.5" /> Track Book Shipment
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Book Distribution */}
+                      {step.key === 'book_allocation' && (step.data?.allocation_date || step.data?.distribution_date || step.scheduled_date || step.data?.books_allocated || step.data?.books_distributed || step.data?.grades_covered || step.data?.notes) && (
+                        <div className="mt-3 bg-blue-50/70 border border-blue-200 rounded-lg p-3 space-y-1 text-sm">
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+                            {(step.data?.allocation_date || step.data?.distribution_date || step.scheduled_date) && (
+                              <span className="flex items-center gap-1 text-blue-700 font-medium">
+                                <Calendar className="w-3.5 h-3.5" /> Distribution Date: {fmtDate(step.data?.allocation_date || step.data?.distribution_date || step.scheduled_date)}
+                              </span>
+                            )}
+                            {(step.data?.books_allocated ?? step.data?.books_distributed) && (
+                              <span className="font-medium text-slate-800">Books Distributed: {step.data?.books_allocated ?? step.data?.books_distributed}</span>
+                            )}
+                            {step.data?.grades_covered && (
+                              <span className="text-slate-700">Grades: {step.data.grades_covered}</span>
+                            )}
+                          </div>
+                          {step.data?.notes && (
+                            <p className="text-xs text-slate-600">{step.data.notes}</p>
+                          )}
+                        </div>
+                      )}
+
                       {/* Kit Delivery - Show scheduled date and PO info */}
                       {step.key === 'kit_delivery' && (
                         <div className="mt-3 space-y-2">
@@ -410,44 +528,51 @@ const SchoolTrackingPage = () => {
                                 {step.po_info.delivery_date && (
                                   <div className="flex items-center gap-1 text-slate-600">
                                     <Calendar className="w-3 h-3" />
-                                    <span>Delivery: {format(new Date(step.po_info.delivery_date), 'MMM d, yyyy')}</span>
+                                    <span>Delivery: {fmtDate(step.po_info.delivery_date, 'MMM d, yyyy')}</span>
                                   </div>
                                 )}
                                 {step.po_info.dispatch_date && (
                                   <div className="flex items-center gap-1 text-slate-600">
                                     <Truck className="w-3 h-3" />
-                                    <span>Dispatched: {format(new Date(step.po_info.dispatch_date), 'MMM d, yyyy')}</span>
+                                    <span>Dispatched: {fmtDate(step.po_info.dispatch_date, 'MMM d, yyyy')}</span>
                                   </div>
                                 )}
                               </div>
                             </div>
                           )}
-                          
-                          {/* Fallback to scheduled_date if no PO info */}
-                          {!step.po_info && step.scheduled_date && (
-                            <p className="text-sm text-blue-600 flex items-center gap-2">
-                              <Calendar className="w-4 h-4" />
-                              Scheduled: {format(new Date(step.scheduled_date), 'MMMM d, yyyy')}
-                            </p>
+
+                          {/* Manual Dispatch / Delivery dates when entered on Kit Delivery */}
+                          {!step.po_info && (step.data?.dispatch_date || step.data?.delivery_date || step.scheduled_date) && (
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-blue-600">
+                              {step.data?.dispatch_date && (
+                                <span className="flex items-center gap-1.5">
+                                  <Truck className="w-4 h-4" /> Dispatched: {fmtDate(step.data.dispatch_date)}
+                                </span>
+                              )}
+                              {(step.data?.delivery_date || (!step.data?.dispatch_date && step.scheduled_date)) && (
+                                <span className="flex items-center gap-1.5">
+                                  <Calendar className="w-4 h-4" /> Delivery: {fmtDate(step.data?.delivery_date || step.scheduled_date)}
+                                </span>
+                              )}
+                            </div>
                           )}
-                          
-                          {/* Tracking Link - Styled like MOU button */}
+
+                          {/* Tracking Link */}
                           {step.tracking_link && (
-                            <a 
-                              href={step.tracking_link} 
-                              target="_blank" 
+                            <a
+                              href={step.tracking_link}
+                              target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-2 mt-2 px-4 py-2 bg-[#1E3A5F] text-white text-sm rounded-lg hover:bg-[#2d4a6f] transition-colors"
                             >
                               <Truck className="w-4 h-4" /> Track Shipment
                             </a>
                           )}
-                          
-                          {/* Public Tracking URL from PO - Also styled as button */}
+
                           {step.po_info?.public_tracking_url && !step.tracking_link && (
-                            <a 
-                              href={step.po_info.public_tracking_url} 
-                              target="_blank" 
+                            <a
+                              href={step.po_info.public_tracking_url}
+                              target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-2 mt-2 px-4 py-2 bg-[#1E3A5F] text-white text-sm rounded-lg hover:bg-[#2d4a6f] transition-colors"
                             >
@@ -456,22 +581,148 @@ const SchoolTrackingPage = () => {
                           )}
                         </div>
                       )}
-                      
-                      {/* Distribution Checking - Show scheduled date */}
-                      {step.key === 'distribution_checking' && step.scheduled_date && (
-                        <p className="text-sm text-blue-600 mt-3 flex items-center gap-2">
-                          <Calendar className="w-4 h-4" />
-                          Scheduled: {format(new Date(step.scheduled_date), 'MMMM d, yyyy')}
-                        </p>
+
+                      {/* Kit Distribution (distribution_checking) */}
+                      {step.key === 'distribution_checking' && (step.scheduled_date || step.data?.distribution_date || step.data?.students_count || step.data?.notes) && (
+                        <div className="mt-3 text-sm space-y-1">
+                          {(step.data?.distribution_date || step.scheduled_date) && (
+                            <p className="text-blue-600 flex items-center gap-2">
+                              <Calendar className="w-4 h-4" />
+                              Scheduled: {fmtDate(step.data?.distribution_date || step.scheduled_date)}
+                            </p>
+                          )}
+                          {step.data?.students_count && (
+                            <p className="text-xs text-slate-600">Students Covered: {step.data.students_count}</p>
+                          )}
+                          {step.data?.notes && (
+                            <p className="text-xs text-slate-600">{step.data.notes}</p>
+                          )}
+                        </div>
                       )}
-                      
-                      {/* Teacher Training - Show scheduled date */}
-                      {step.key === 'teacher_training' && (step.training_date || step.scheduled_date) && (
-                        <p className="text-sm text-blue-600 mt-3 flex items-center gap-2">
-                          <Calendar className="w-4 h-4" />
-                          Scheduled: {format(new Date(step.training_date || step.scheduled_date), 'MMMM d, yyyy')}
-                          {step.training_time && ` at ${step.training_time}`}
-                        </p>
+
+                      {/* Lab Setup / Kits Refilling */}
+                      {(step.key === 'lab_setup' || step.key === 'lab_refilling') && (step.data?.setup_date || step.data?.check_date || step.data?.technician_name || step.data?.notes || step.scheduled_date) && (
+                        <div className="mt-3 text-sm space-y-1">
+                          {(step.data?.setup_date || step.data?.check_date || step.scheduled_date) && (
+                            <p className="text-blue-600 flex items-center gap-2">
+                              <Calendar className="w-4 h-4" />
+                              Date: {fmtDate(step.data?.setup_date || step.data?.check_date || step.scheduled_date)}
+                            </p>
+                          )}
+                          {step.data?.technician_name && (
+                            <p className="text-xs text-slate-600">Technician: {step.data.technician_name}</p>
+                          )}
+                          {step.data?.notes && (
+                            <p className="text-xs text-slate-600">{step.data.notes}</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Technical Check */}
+                      {step.key === 'technical_check' && (step.data?.checklist?.some(c => c.checked) || step.data?.notes) && (
+                        <div className="mt-2 space-y-1 text-xs text-slate-600">
+                          {Array.isArray(step.data?.checklist) && step.data.checklist.length > 0 && (
+                            <p className="text-blue-700 font-medium">
+                              Checklist: {step.data.checklist.filter(c => c.checked).length} of {step.data.checklist.length} verified
+                            </p>
+                          )}
+                          {step.data?.notes && <p>{step.data.notes}</p>}
+                        </div>
+                      )}
+
+                      {/* Teacher Training */}
+                      {step.key === 'teacher_training' && (step.training_date || step.scheduled_date || step.data?.training_date || step.data?.teachers_count || step.data?.notes) && (
+                        <div className="mt-3 space-y-1">
+                          {(step.training_date || step.data?.training_date || step.scheduled_date) && (
+                            <p className="text-sm text-blue-600 flex items-center gap-2">
+                              <Calendar className="w-4 h-4" />
+                              Scheduled: {fmtDate(step.training_date || step.data?.training_date || step.scheduled_date)}
+                              {(step.training_time || step.data?.training_time) && ` at ${step.training_time || step.data?.training_time}`}
+                            </p>
+                          )}
+                          {step.data?.teachers_count && (
+                            <p className="text-xs text-slate-600">Teachers: {step.data.teachers_count}{step.data?.training_mode ? ` (${step.data.training_mode})` : ''}</p>
+                          )}
+                          {step.data?.notes && <p className="text-xs text-slate-600">{step.data.notes}</p>}
+                        </div>
+                      )}
+
+                      {/* Teacher Allocation */}
+                      {step.key === 'teacher_allocation' && (step.data?.educator_name || step.data?.allocation_date || step.data?.grades_assigned?.length > 0 || step.data?.notes) && (
+                        <div className="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-xs text-slate-700">
+                          {step.data?.educator_name && <p className="font-medium text-slate-900">Educator: {step.data.educator_name}</p>}
+                          {step.data?.allocation_date && (
+                            <p className="text-blue-700 flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Allocated: {fmtDate(step.data.allocation_date)}</p>
+                          )}
+                          {Array.isArray(step.data?.grades_assigned) && step.data.grades_assigned.length > 0 && (
+                            <p>Grades: {step.data.grades_assigned.join(', ')}</p>
+                          )}
+                          {step.data?.notes && <p className="text-slate-600">{step.data.notes}</p>}
+                        </div>
+                      )}
+
+                      {/* Teacher Approval */}
+                      {step.key === 'teacher_approval' && (step.data?.approval_date || step.data?.approved_by || step.data?.notes) && (
+                        <div className="mt-3 space-y-1 text-xs text-slate-600">
+                          {step.data?.approval_date && (
+                            <p className="text-blue-700 flex items-center gap-1.5 text-sm"><Calendar className="w-4 h-4" /> Approval Date: {fmtDate(step.data.approval_date)}</p>
+                          )}
+                          {step.data?.approved_by && <p>Approved By: {step.data.approved_by}</p>}
+                          {step.data?.notes && <p>{step.data.notes}</p>}
+                        </div>
+                      )}
+
+                      {/* Timetable Creation */}
+                      {step.key === 'timetable_finalization' && (step.data?.sessions_per_week || step.data?.grades?.length > 0 || step.data?.notes) && (
+                        <div className="mt-2 space-y-1 text-xs text-slate-600">
+                          {step.data?.sessions_per_week && <p>Sessions / week: {step.data.sessions_per_week}</p>}
+                          {Array.isArray(step.data?.grades) && step.data.grades.length > 0 && <p>Grades: {step.data.grades.join(', ')}</p>}
+                          {step.data?.notes && <p>{step.data.notes}</p>}
+                        </div>
+                      )}
+
+                      {/* Calendar Making */}
+                      {step.key === 'calendar_making' && ((step.data?.events?.length > 0) || step.data?.calendar_file?.url || step.data?.notes) && (
+                        <div className="mt-3 space-y-2 text-xs">
+                          {Array.isArray(step.data?.events) && step.data.events.length > 0 && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 space-y-1">
+                              <p className="font-semibold text-slate-700">Scheduled Calendar Events ({step.data.events.length})</p>
+                              {step.data.events.slice(0, 6).map((evt, eidx) => (
+                                <div key={eidx} className="flex items-center justify-between gap-2 text-slate-600">
+                                  <span className="capitalize font-medium">{String(evt.type || 'Event').replace(/_/g, ' ')}{evt.title ? `: ${evt.title}` : ''}</span>
+                                  <span>
+                                    {Array.isArray(evt.dates) && evt.dates.length > 0
+                                      ? evt.dates.map(d => fmtDate(d, 'MMM d, yyyy')).join(', ')
+                                      : ''}
+                                    {evt.time ? ` · ${evt.time}` : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {step.data?.calendar_file?.url && (
+                            <a
+                              href={step.data.calendar_file.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-blue-600 hover:underline font-medium"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" /> View Academic Calendar
+                            </a>
+                          )}
+                          {step.data?.notes && <p className="text-slate-600">{step.data.notes}</p>}
+                        </div>
+                      )}
+
+                      {/* School Finalization */}
+                      {step.key === 'school_confirmation' && (step.data?.confirmation_date || step.data?.confirmed_by || step.data?.feedback || step.data?.notes) && (
+                        <div className="mt-3 space-y-1 text-xs text-slate-600">
+                          {step.data?.confirmation_date && (
+                            <p className="text-blue-700 flex items-center gap-1.5 text-sm"><Calendar className="w-4 h-4" /> Confirmation Date: {fmtDate(step.data.confirmation_date)}</p>
+                          )}
+                          {step.data?.confirmed_by && <p>Confirmed By: {step.data.confirmed_by}</p>}
+                          {step.data?.feedback && <p>Feedback: {step.data.feedback}</p>}
+                        </div>
                       )}
 
                       {/* Payment Collection - Online Student Payments */}

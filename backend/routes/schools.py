@@ -2374,8 +2374,8 @@ DEFAULT_ONBOARDING_STEPS = {
         "data": {"dispatch_date": None, "delivery_date": None, "tracking_link": "", "books_count": None, "notes": ""}
     },
     "book_allocation": {
-        "title": "Book Allocation",
-        "description": "Books distributed and allocated to students/teachers",
+        "title": "Book Distribution",
+        "description": "Books distributed to students and teachers",
         "completed": False, "completed_date": None,
         "data": {"allocation_date": None, "books_allocated": None, "grades_covered": "", "notes": ""}
     },
@@ -2571,9 +2571,9 @@ def generate_dynamic_onboarding_steps(onboarding_data: dict, is_renewal: bool = 
         "payment_collection",
         "whatsapp_group",
         "rm_allocation",
-        "kit_delivery",
         "book_delivery",
         "book_allocation",
+        "kit_delivery",
     ]
 
     if kit_type in ("individual", "student_kit", "individual_books"):
@@ -2617,15 +2617,15 @@ def _merge_missing_onboarding_steps(workflow: dict, school_doc: Optional[dict] =
         return workflow
 
     desired_early = ["mou_signing", "payment_collection", "whatsapp_group", "rm_allocation"]
-    desired_mid = ["kit_delivery", "book_delivery", "book_allocation"]
+    desired_mid = ["book_delivery", "book_allocation", "kit_delivery"]
     merged = OrderedDict()
 
     def _with_defaults(sk: str, raw_step: dict) -> dict:
         s = copy.deepcopy(raw_step) if isinstance(raw_step, dict) else copy.deepcopy(DEFAULT_ONBOARDING_STEPS[sk])
         if sk in DEFAULT_ONBOARDING_STEPS:
-            if not s.get("title"):
+            if not s.get("title") or (sk == "book_allocation" and str(s.get("title")).strip() == "Book Allocation"):
                 s["title"] = DEFAULT_ONBOARDING_STEPS[sk]["title"]
-            if not s.get("description"):
+            if not s.get("description") or (sk == "book_allocation" and "allocated" in str(s.get("description")).lower()):
                 s["description"] = DEFAULT_ONBOARDING_STEPS[sk]["description"]
         return s
 
@@ -4576,6 +4576,8 @@ async def get_public_tracking(tracking_token: str):
         raise HTTPException(status_code=404, detail="Tracking not found")
     
     workflow = school.get("onboarding_workflow", {})
+    if workflow:
+        workflow = _merge_missing_onboarding_steps(workflow, school)
     steps = workflow.get("steps", {})
     onboarding_data = school.get("onboarding_data") or {}
     
@@ -4632,49 +4634,72 @@ async def get_public_tracking(tracking_token: str):
         all_step_keys.remove("mou_signing")
         all_step_keys.insert(0, "mou_signing")
     
+    def _public_step_data(skey: str, sdata: dict) -> Optional[dict]:
+        if not isinstance(sdata, dict):
+            return None
+        cleaned = {k: v for k, v in sdata.items() if k not in ("students_list",)}
+        if skey in ("kit_delivery", "book_delivery") and cleaned.get("tracking_link"):
+            cleaned["tracking_link"] = transform_tracking_url(cleaned["tracking_link"])
+        return cleaned
+
+    def _step_primary_date(sdata: dict) -> Optional[str]:
+        if not isinstance(sdata, dict):
+            return None
+        for dk in (
+            "scheduled_date",
+            "delivery_date",
+            "dispatch_date",
+            "distribution_date",
+            "allocation_date",
+            "created_date",
+            "setup_date",
+            "check_date",
+            "training_date",
+            "approval_date",
+            "confirmation_date",
+            "mou_date",
+            "payment_date",
+        ):
+            val = sdata.get(dk)
+            if val:
+                return val
+        return None
+
     for key in all_step_keys:
         step = steps.get(key, {})
         if not step:
             continue
         step_data = step.get("data", {})
-        
+
         # For kit_delivery, include PO info
         kit_delivery_data = None
         kit_tracking_link = step_data.get("tracking_link")
-        kit_scheduled_date = step_data.get("scheduled_date") or step_data.get("delivery_date") or step_data.get("dispatch_date") or step_data.get("distribution_date")
-        
+        step_primary_date = _step_primary_date(step_data)
+
         if key == "kit_delivery" and po_info:
             kit_delivery_data = po_info
-            # Use PO tracking link if not manually set
             if not kit_tracking_link:
                 kit_tracking_link = po_info.get("tracking_link") or po_info.get("public_tracking_url")
             else:
-                # Transform any preview URL in the stored tracking link
                 kit_tracking_link = transform_tracking_url(kit_tracking_link)
-            # Use PO delivery date if not manually set
-            if not kit_scheduled_date:
-                kit_scheduled_date = po_info.get("delivery_date")
-        elif key == "kit_delivery" and kit_tracking_link:
-            # Transform tracking link even if no PO info
+            if not step_primary_date:
+                step_primary_date = po_info.get("delivery_date")
+        elif key in ("kit_delivery", "book_delivery") and kit_tracking_link:
             kit_tracking_link = transform_tracking_url(kit_tracking_link)
-        
+
         public_steps.append({
             "key": key,
             "title": step.get("title", key.replace("_", " ").title()),
             "description": step.get("description", ""),
             "completed": step.get("completed", False),
             "completed_date": step.get("completed_date"),
-            # Include scheduled dates for upcoming steps - also check for various date field names
-            "scheduled_date": kit_scheduled_date if key == "kit_delivery" else (step_data.get("scheduled_date") or step_data.get("delivery_date") or step_data.get("dispatch_date") or step_data.get("distribution_date")),
-            "tracking_link": kit_tracking_link if key == "kit_delivery" else None,
+            "scheduled_date": step_primary_date,
+            "tracking_link": kit_tracking_link if key in ("kit_delivery", "book_delivery") else None,
             "training_date": step_data.get("training_date") if key == "teacher_training" else None,
             "training_time": step_data.get("training_time") if key == "teacher_training" else None,
-            # Additional date fields for other steps
             "payment_date": step_data.get("payment_date") if key == "payment_collection" else None,
             "mou_date": step_data.get("mou_date") if key == "mou_signing" else None,
-            # LMS data
-            "data": step_data if key == "lms_setup" else None,
-            # PO data for kit_delivery
+            "data": _public_step_data(key, step_data),
             "po_info": kit_delivery_data if key == "kit_delivery" else None,
         })
     

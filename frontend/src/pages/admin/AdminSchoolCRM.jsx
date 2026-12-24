@@ -4774,7 +4774,7 @@ ${FOOTER}</div></body></html>`
     rm_allocation: { title: 'RM Allocation', description: 'Relationship Manager assigned to manage school execution' },
     kit_delivery: { title: 'Kit Delivery & Tracking', description: 'Kits dispatched and delivered to school' },
     book_delivery: { title: 'Book Delivery', description: 'Books dispatched and delivered to school' },
-    book_allocation: { title: 'Book Allocation', description: 'Books distributed and allocated to students/teachers' },
+    book_allocation: { title: 'Book Distribution', description: 'Books distributed to students and teachers' },
     distribution_checking: { title: 'Kit Distribution', description: 'Kits distributed to students and verified' },
     lab_setup: { title: 'Lab Setup', description: 'School lab installed and configured' },
     lab_refilling: { title: 'Kits Checking & Refilling', description: 'Existing lab kits inspected and refilled for renewal' },
@@ -14398,9 +14398,12 @@ ${FOOTER}</div></body></html>`
                   const trainingType = showOnboardingWorkflowModal.onboarding_data?.training_type;
                   const isStudentTraining = ['student_training', 'oll_teacher_training'].includes(trainingType);
                   const stepDefault = ONBOARDING_STEP_DEFAULTS[key] || {};
+                  const rawStepTitle = (key === 'book_allocation' && step.title === 'Book Allocation')
+                    ? 'Book Distribution'
+                    : step.title;
                   const displayTitle = (key === 'teacher_training' && isStudentTraining)
                     ? 'Teacher Allocation and School Approval'
-                    : (step.title || stepDefault.title || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+                    : (rawStepTitle || stepDefault.title || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
                   const displayDesc = (key === 'teacher_training' && isStudentTraining)
                     ? 'School allocates teachers and provides formal approval for program execution'
                     : (step.description || stepDefault.description || '');
@@ -15033,15 +15036,15 @@ ${FOOTER}</div></body></html>`
                         </div>
                       )}
 
-                      {/* Book Allocation */}
+                      {/* Book Distribution */}
                       {key === 'book_allocation' && (
                         <div className="space-y-3">
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                             <div>
-                              <label className="text-xs text-slate-600 font-medium">Allocation Date</label>
+                              <label className="text-xs text-slate-600 font-medium">Distribution Date</label>
                               <Input
                                 type="date"
-                                value={step.data?.allocation_date || ''}
+                                value={step.data?.allocation_date || step.data?.distribution_date || ''}
                                 onChange={(e) => handleStepFieldChange(
                                   showOnboardingWorkflowModal.id, key,
                                   'allocation_date', e.target.value,
@@ -15050,11 +15053,11 @@ ${FOOTER}</div></body></html>`
                               />
                             </div>
                             <div>
-                              <label className="text-xs text-slate-600 font-medium">Books Allocated</label>
+                              <label className="text-xs text-slate-600 font-medium">Books Distributed</label>
                               <Input
                                 type="number"
                                 min="0"
-                                value={step.data?.books_allocated ?? ''}
+                                value={step.data?.books_allocated ?? step.data?.books_distributed ?? ''}
                                 onChange={(e) => handleStepFieldChange(
                                   showOnboardingWorkflowModal.id, key,
                                   'books_allocated', e.target.value,
@@ -15084,7 +15087,7 @@ ${FOOTER}</div></body></html>`
                                 showOnboardingWorkflowModal.id, key,
                                 'notes', e.target.value,
                               )}
-                              placeholder="Student/teacher allocation remarks..."
+                              placeholder="Student/teacher book distribution remarks..."
                               className="h-9"
                             />
                           </div>
