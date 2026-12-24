@@ -2304,7 +2304,10 @@ async def get_department_wise_report(
     ) = await asyncio.gather(
         db.team_users.find({}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_name": 1, "department": 1, "is_active": 1}).to_list(1000),
         db.tasks.find(
-            {"_source_collection": {"$nin": ["task_comments", "milestones"]}},
+            {
+                "_source_collection": {"$nin": ["task_comments", "milestones"]},
+                "parent_task_id": {"$in": [None, ""]},
+            },
             {"_id": 0, "id": 1, "assigned_to": 1, "status": 1, "due_date": 1, "created_at": 1, "completed_at": 1},
         ).to_list(15000),
         db.projects.find({}, {"_id": 0, "id": 1, "status": 1, "lead_id": 1, "member_ids": 1}).to_list(1000),

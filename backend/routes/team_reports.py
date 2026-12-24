@@ -293,12 +293,15 @@ async def _role_kpi_series(uid: str, start: datetime, end: datetime,
 async def _bucket_counts(uid: str, buckets: List[tuple[str, datetime, datetime]]) -> List[Dict[str, Any]]:
     """For each bucket, roll up per-bucket metrics (including full telecalling outcomes)."""
     out = []
+    _top_task_extra = {"_source_collection": {"$nin": ["task_comments", "milestones"]}, "parent_task_id": {"$in": [None, ""]}}
     for key, b_start, b_end in buckets:
         tasks_assigned = await _count_in_window(
             "tasks", "assigned_to", uid, "created_at", b_start, b_end,
+            extra=_top_task_extra,
         )
         tasks_completed = await _count_in_window(
             "tasks", "assigned_to", uid, "completed_at", b_start, b_end,
+            extra={**_top_task_extra, "status": {"$in": ["completed", "done"]}},
         )
         queries_assigned = await _count_in_window(
             "support_queries", "assigned_to", uid, "created_at", b_start, b_end,
@@ -475,19 +478,20 @@ async def team_member_report(
         "created_at": 1, "assigned_at": 1, "completed_at": 1, "due_date": 1,
         "assigned_by": 1, "assigned_by_name": 1, "project_name": 1,
     }
+    _top_task_extra = {"_source_collection": {"$nin": ["task_comments", "milestones"]}, "parent_task_id": {"$in": [None, ""]}}
     tasks_assigned = await _fetch_in_window(
         "tasks", "assigned_to", user_id, "created_at", start, end,
-        projection=task_proj,
+        projection=task_proj, extra=_top_task_extra,
     )
     tasks_completed = await _fetch_in_window(
         "tasks", "assigned_to", user_id, "completed_at", start, end,
-        projection=task_proj,
+        projection=task_proj, extra={**_top_task_extra, "status": {"$in": ["completed", "done"]}},
     )
     today_ist = datetime.now(IST).date().isoformat()
     open_tasks_all = await db.tasks.find(
         {
             "assigned_to": user_id,
-            "_source_collection": {"$nin": ["task_comments", "milestones"]},
+            **_top_task_extra,
             "status": {"$ne": "completed"},
         },
         task_proj,

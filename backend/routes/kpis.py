@@ -656,8 +656,10 @@ async def _compute_hr_metrics(user_id: str, start_iso: str, end_iso: str) -> dic
         meeting_attendance_rate = 0.0
 
     # 6. Overall employee productivity & KPI achievement (task completion across employees in period)
-    org_tasks_assigned = await db.tasks.count_documents({"created_at": {"$gte": start_iso, "$lte": end_iso}})
+    task_top_scope = {"_source_collection": {"$nin": ["task_comments", "milestones"]}, "parent_task_id": {"$in": [None, ""]}}
+    org_tasks_assigned = await db.tasks.count_documents({**task_top_scope, "created_at": {"$gte": start_iso, "$lte": end_iso}})
     org_tasks_completed = await db.tasks.count_documents({
+        **task_top_scope,
         "status": "completed",
         "completed_at": {"$gte": start_iso, "$lte": end_iso},
     })
@@ -812,7 +814,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
     - tasks_carry_over_completed: tasks completed in period that were created before start_iso
     - projects_member_of / projects_leading: active window overlap with period
     """
-    task_scope = {"_source_collection": {"$nin": ["task_comments", "milestones"]}}
+    task_scope = {"_source_collection": {"$nin": ["task_comments", "milestones"]}, "parent_task_id": {"$in": [None, ""]}}
     tasks_assigned = await db.tasks.count_documents({
         **task_scope,
         "assigned_to": user_id,
@@ -960,7 +962,7 @@ async def _resolve_user_kpis(target_user: dict, role_doc: Optional[dict]) -> lis
         tc_doc, fr_doc, task_doc, proj_doc, b2b_doc, gp_doc = await asyncio.gather(
             db.telecalling_activity.find_one({"user_id": uid}, {"_id": 1}) if has_tc_perm else asyncio.sleep(0, result=None),
             db.field_reports.find_one({"user_id": uid}, {"_id": 1}) if has_field_perm else asyncio.sleep(0, result=None),
-            db.tasks.find_one({"assigned_to": uid}, {"_id": 1}),
+            db.tasks.find_one({"assigned_to": uid, "_source_collection": {"$nin": ["task_comments", "milestones"]}, "parent_task_id": {"$in": [None, ""]}}, {"_id": 1}),
             db.projects.find_one({"$or": [{"lead_id": uid}, {"member_ids": uid}]}, {"_id": 1}),
             db.school_inquiries.find_one({"assigned_to": uid}, {"_id": 1}) if has_b2b_perm else asyncio.sleep(0, result=None),
             db.growth_partners.find_one({"assigned_to": uid}, {"_id": 1}) if has_gp_perm else asyncio.sleep(0, result=None),
@@ -1266,7 +1268,11 @@ async def _build_category_summaries(
 
     task_docs, b2b_docs, gp_docs, b2c_docs, tc_docs, fr_docs, hr_reqs, hr_apps, edu_reqs, edu_onb, fs_leads, fs_trials, fs_subs = await asyncio.gather(
         db.tasks.find(
-            {"assigned_to": uid, "_source_collection": {"$nin": ["task_comments", "milestones"]}},
+            {
+                "assigned_to": uid,
+                "_source_collection": {"$nin": ["task_comments", "milestones"]},
+                "parent_task_id": {"$in": [None, ""]},
+            },
             {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "due_date": 1, "created_at": 1, "completed_at": 1, "submitted_for_approval_at": 1},
         ).sort("created_at", -1).to_list(1000) if "Tasks & Responsibilities" in present_cats else _empty(),
         db.school_inquiries.find(

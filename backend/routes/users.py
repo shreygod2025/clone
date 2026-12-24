@@ -1684,7 +1684,11 @@ async def get_my_team(user: dict = Depends(get_current_user)):
     )
     tasks_agg_task = (
         db.tasks.aggregate([
-            {"$match": {"assigned_to": {"$in": member_ids}, "_source_collection": {"$nin": ["task_comments", "milestones"]}}},
+            {"$match": {
+                "assigned_to": {"$in": member_ids},
+                "_source_collection": {"$nin": ["task_comments", "milestones"]},
+                "parent_task_id": {"$in": [None, ""]},
+            }},
             {"$group": {
                 "_id": "$assigned_to",
                 "open": {"$sum": {"$cond": [{"$in": ["$status", ["pending", "in_progress", "rejected"]]}, 1, 0]}},

@@ -668,6 +668,34 @@ async def _build_task_query(
     return query
 
 
+_TOP_LEVEL_FILTER = {
+    "$or": [{"parent_task_id": None}, {"parent_task_id": ""}, {"parent_task_id": {"$exists": False}}]
+}
+
+
+async def _cascade_complete_subtasks(task_id: str, now_iso: str, actor_id: str) -> None:
+    """Cascade parent completion to any still-open child subtasks so they never stay pending/overdue."""
+    await db.tasks.update_many(
+        {"parent_task_id": task_id, "status": {"$in": _OPEN_STATUSES}},
+        {
+            "$set": {
+                "status": "completed",
+                "completed_at": now_iso,
+                "status_updated_at": now_iso,
+                "auto_completed_with_parent": True,
+            },
+            "$push": {
+                "status_history": {
+                    "status": "completed",
+                    "at": now_iso,
+                    "by": actor_id,
+                    "note": "Auto-completed with parent task",
+                }
+            },
+        },
+    )
+
+
 async def _filter_visible_top_or_orphan_subtasks(
     docs: List[dict], visible_parent_ids: set
 ) -> List[dict]:
@@ -706,7 +734,7 @@ async def get_task_feed(
 ):
     """Fast task feed returning all open tasks + recent completed tasks + server-computed status counts."""
     base_query = await _build_task_query(filter, None, project_id, assignee, user)
-    top_level_filter = {"$or": [{"parent_task_id": None}, {"parent_task_id": ""}, {"parent_task_id": {"$exists": False}}]}
+    top_level_filter = _TOP_LEVEL_FILTER
 
     # 1. Server-side $group count for top-level tasks (~50ms vs transferring 3k docs)
     top_match = {"$and": [base_query, top_level_filter]}
@@ -777,6 +805,9 @@ async def list_tasks(
         docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
     elif include_subtasks:
         docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
+    elif status == "completed":
+        completed_q = {"$and": [query, _TOP_LEVEL_FILTER]}
+        docs = await db.tasks.find(completed_q, _LIST_PROJECTION).sort([("completed_at", -1), ("created_at", -1)]).to_list(limit)
     else:
         all_docs = await db.tasks.find(query, _LIST_PROJECTION).sort("created_at", -1).to_list(limit)
         top_ids = {d.get("id") for d in all_docs if not d.get("parent_task_id")}
@@ -826,6 +857,14 @@ async def list_todays_tasks(user: dict = Depends(get_current_user)):
             "due_date": {"$lt": today_str, "$gt": ""},
             "status": {"$ne": "completed"},
         }).sort("due_date", 1).to_list(500),
+    )
+
+    due_today = [d for d in due_today if not (d.get("parent_task_id") and d.get("status") in ("completed", "done"))]
+    top_ids = {d.get("id") for d in (due_today + this_week + overdue) if not d.get("parent_task_id")}
+    due_today, this_week, overdue = await asyncio.gather(
+        _filter_visible_top_or_orphan_subtasks(due_today, top_ids),
+        _filter_visible_top_or_orphan_subtasks(this_week, top_ids),
+        _filter_visible_top_or_orphan_subtasks(overdue, top_ids),
     )
 
     all_tasks = due_today + this_week + overdue
@@ -929,26 +968,7 @@ async def update_task(task_id: str, data: TaskUpdate, user: dict = Depends(get_c
     if updates:
         await db.tasks.update_one({"id": task_id}, {"$set": updates})
         if data.status == "completed":
-            # Cascade completion to any still-open child subtasks so they never stay pending/overdue
-            await db.tasks.update_many(
-                {"parent_task_id": task_id, "status": {"$in": _OPEN_STATUSES}},
-                {
-                    "$set": {
-                        "status": "completed",
-                        "completed_at": now_iso,
-                        "status_updated_at": now_iso,
-                        "auto_completed_with_parent": True,
-                    },
-                    "$push": {
-                        "status_history": {
-                            "status": "completed",
-                            "at": now_iso,
-                            "by": uid,
-                            "note": "Auto-completed with parent task",
-                        }
-                    },
-                },
-            )
+            await _cascade_complete_subtasks(task_id, now_iso, uid)
         t = await db.tasks.find_one({"id": task_id})
 
     # Fire WhatsApp on reassignment (new assignee)
@@ -1072,6 +1092,7 @@ async def approve_task(task_id: str, user: dict = Depends(get_current_user)):
             "rejection_reason": None,
         }},
     )
+    await _cascade_complete_subtasks(task_id, now_iso, uid)
     t = await db.tasks.find_one({"id": task_id})
     await create_notification(
         user_id=t.get("assigned_to") or "",

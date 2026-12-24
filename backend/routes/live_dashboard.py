@@ -480,7 +480,10 @@ async def _sessions_block() -> Dict[str, Any]:
 async def _tasks_projects_block() -> Dict[str, Any]:
     today = _today_iso_date()
     # db.tasks also holds task_comments and milestones (COLLECTION_MAPPING).
-    task_scope = {"_source_collection": {"$nin": ["task_comments", "milestones"]}}
+    task_scope = {
+        "_source_collection": {"$nin": ["task_comments", "milestones"]},
+        "parent_task_id": {"$in": [None, ""]},
+    }
 
     # New tasks created today (UTC ISO or datetime)
     new_today = await _count_by_date_field("tasks", "created_at", task_scope)
