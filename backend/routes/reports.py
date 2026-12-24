@@ -2308,7 +2308,7 @@ async def get_department_wise_report(
                 "_source_collection": {"$nin": ["task_comments", "milestones"]},
                 "parent_task_id": {"$in": [None, ""]},
             },
-            {"_id": 0, "id": 1, "assigned_to": 1, "status": 1, "due_date": 1, "created_at": 1, "completed_at": 1},
+            {"_id": 0, "id": 1, "assigned_to": 1, "status": 1, "due_date": 1, "created_at": 1, "completed_at": 1, "pending_approval_at": 1, "submitted_for_approval_at": 1, "status_updated_at": 1},
         ).to_list(15000),
         db.projects.find({}, {"_id": 0, "id": 1, "status": 1, "lead_id": 1, "member_ids": 1}).to_list(1000),
         db.student_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "payment_status": 1, "conversion_amount": 1, "amount_paid": 1}).to_list(10000),
@@ -2409,9 +2409,12 @@ async def get_department_wise_report(
             if target_grp:
                 target_grp["tasks_in_progress"] += 1
         elif st == "pending_approval" and created_before_end:
-            org_t["pending_approval"] += 1
-            if target_grp:
-                target_grp["tasks_pending_approval"] += 1
+            pa_raw = t.get("pending_approval_at") or t.get("submitted_for_approval_at") or t.get("status_updated_at")
+            pa_dt = parse_date_field(pa_raw) if pa_raw else None
+            if pa_dt is None or pa_dt <= end:
+                org_t["pending_approval"] += 1
+                if target_grp:
+                    target_grp["tasks_pending_approval"] += 1
         if is_overdue:
             org_t["overdue"] += 1
             if target_grp:

@@ -802,6 +802,44 @@ async def _compute_b2c_metrics(user_id: str, start_iso: str, end_iso: str) -> di
     }
 
 
+def _pending_approval_as_of_cond(end_iso: str) -> dict:
+    """Match tasks whose approval submission timestamp is at or before `end_iso`
+    (checking `pending_approval_at`, legacy `submitted_for_approval_at`, and `status_updated_at`)."""
+    return {
+        "$or": [
+            {"pending_approval_at": {"$lte": end_iso}},
+            {
+                "pending_approval_at": {"$in": [None, ""]},
+                "submitted_for_approval_at": {"$lte": end_iso},
+            },
+            {
+                "pending_approval_at": {"$in": [None, ""]},
+                "submitted_for_approval_at": {"$in": [None, ""]},
+                "status_updated_at": {"$lte": end_iso},
+            },
+            {
+                "pending_approval_at": {"$in": [None, ""]},
+                "submitted_for_approval_at": {"$in": [None, ""]},
+                "status_updated_at": {"$in": [None, ""]},
+            },
+        ]
+    }
+
+
+def _task_approval_submitted_at(t: dict) -> str:
+    """Return the ISO timestamp when a task was submitted/uploaded for approval, if known."""
+    if t.get("pending_approval_at"):
+        return str(t["pending_approval_at"])
+    if t.get("submitted_for_approval_at"):
+        return str(t["submitted_for_approval_at"])
+    for ev in reversed(t.get("status_history") or []):
+        if isinstance(ev, dict) and (ev.get("status") or "").lower() == "pending_approval" and ev.get("at"):
+            return str(ev["at"])
+    if str(t.get("status") or "").lower() == "pending_approval" and t.get("status_updated_at"):
+        return str(t["status_updated_at"])
+    return ""
+
+
 async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> dict:
     """Task & Project Delivery metrics.
 
@@ -873,6 +911,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
                 "assigned_to": user_id,
                 "created_at": {"$lte": end_iso},
                 "status": "pending_approval",
+                **_pending_approval_as_of_cond(end_iso),
             })
         else:
             # Historical bucket — include tasks created by end_iso that were still open as of end_iso
@@ -896,11 +935,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
                 "assigned_to": user_id,
                 "created_at": {"$lte": end_iso},
                 "status": "pending_approval",
-                "$or": [
-                    {"submitted_for_approval_at": None},
-                    {"submitted_for_approval_at": {"$exists": False}},
-                    {"submitted_for_approval_at": {"$lte": end_iso}},
-                ],
+                **_pending_approval_as_of_cond(end_iso),
             })
 
     # Project overlap — dates in `projects` are stored as ISO date strings (YYYY-MM-DD)
@@ -1273,7 +1308,7 @@ async def _build_category_summaries(
                 "_source_collection": {"$nin": ["task_comments", "milestones"]},
                 "parent_task_id": {"$in": [None, ""]},
             },
-            {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "due_date": 1, "created_at": 1, "completed_at": 1, "submitted_for_approval_at": 1},
+            {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "due_date": 1, "created_at": 1, "completed_at": 1, "pending_approval_at": 1, "submitted_for_approval_at": 1, "status_updated_at": 1, "status_history": 1},
         ).sort("created_at", -1).to_list(1000) if "Tasks & Responsibilities" in present_cats else _empty(),
         db.school_inquiries.find(
             {
@@ -1387,18 +1422,17 @@ async def _build_category_summaries(
                     in_pend = False
                     in_pend_app = False
                     if b_start_d <= today_ist and created_before_end:
+                        sub_app = _task_approval_submitted_at(t)
+                        in_pend_app = (t_status == "pending_approval") and (not sub_app or sub_app <= be)
                         if is_current_bucket or b_end_d >= today_ist:
                             in_in_prog = t_status == "in_progress"
                             in_pend = t_status in ("pending", "todo")
-                            in_pend_app = t_status == "pending_approval"
                         else:
                             in_in_prog = t_status == "in_progress"
                             in_pend = (
                                 t_status in ("pending", "todo")
                                 or (t_status in ("completed", "done") and str(t.get("completed_at") or "") > be)
                             )
-                            sub_app = str(t.get("submitted_for_approval_at") or "")
-                            in_pend_app = (t_status == "pending_approval") and (not sub_app or sub_app <= be)
                     is_od = (
                         b_cutoff is not None
                         and (t_status not in ("completed", "done", "rejected"))
@@ -1442,6 +1476,9 @@ async def _build_category_summaries(
                         t_dates = []
                         if t.get("created_at"):
                             t_dates.append({"label": "Assigned", "value": _fmt_ist_dt(t.get("created_at"))})
+                        pa_ts = _task_approval_submitted_at(t)
+                        if pa_ts and (t_status == "pending_approval" or t.get("pending_approval_at") or t.get("submitted_for_approval_at")):
+                            t_dates.append({"label": "Submitted", "value": _fmt_ist_dt(pa_ts)})
                         if t.get("due_date"):
                             t_dates.append({"label": "Due", "value": str(t["due_date"])[:10]})
                         if t.get("completed_at"):
