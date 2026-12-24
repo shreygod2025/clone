@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Fragment } from 'react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import { 
@@ -278,6 +278,7 @@ const AdminReports = () => {
   
   // Data states
   const [reportData, setReportData] = useState({});
+  const [expandedDept, setExpandedDept] = useState(null);
   
   // Expense management
   const [showExpenseModal, setShowExpenseModal] = useState(false);
@@ -479,7 +480,7 @@ const AdminReports = () => {
     
     try {
       const [overviewRes, studentFunnelRes, schoolFunnelRes, educatorRes, supportRes, stagesRes, expensesRes, categoriesRes, b2cInsightsRes, b2bInsightsRes, supportInsightsRes, supportTimelineRes, cashflowRes,
-        b2cConsolidatedRes, centersBatchesRes, revenueSplitRes, expensesSummaryRes] = await Promise.all([
+        b2cConsolidatedRes, centersBatchesRes, revenueSplitRes, expensesSummaryRes, departmentsRes] = await Promise.all([
         fetchClient.get(`${API}/admin/reports/overview`, { params, headers }).catch(() => ({ data: null })),
         fetchClient.get(`${API}/admin/reports/sales-funnel`, { params: { ...params, user_type: 'students' }, headers }).catch(() => ({ data: null })),
         fetchClient.get(`${API}/admin/reports/sales-funnel`, { params: { ...params, user_type: 'schools' }, headers }).catch(() => ({ data: null })),
@@ -497,6 +498,7 @@ const AdminReports = () => {
         fetchClient.get(`${API}/admin/reports/centers-batches`, { headers }).catch(() => ({ data: null })),
         fetchClient.get(`${API}/admin/reports/revenue-split`, { params, headers }).catch(() => ({ data: null })),
         fetchClient.get(`${API}/admin/reports/expenses-summary`, { params, headers }).catch(() => ({ data: null })),
+        fetchClient.get(`${API}/admin/reports/departments`, { params, headers }).catch(() => ({ data: null })),
       ]);
       
       setReportData({
@@ -514,6 +516,7 @@ const AdminReports = () => {
         centersBatches: centersBatchesRes.data,
         revenueSplit: revenueSplitRes.data,
         expensesSummary: expensesSummaryRes.data,
+        departments: departmentsRes.data,
       });
       setSupportTimeline(supportTimelineRes.data?.timeline || []);
       setExpenses(expensesRes.data?.expenses || []);
@@ -529,7 +532,7 @@ const AdminReports = () => {
   useEffect(() => {
     fetchAllData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateFilterType, customDateRange, selectedMonth, selectedYear, selectedTeamMember]);
+  }, [dateFilterType, customDateRange, selectedWeek, selectedMonth, selectedYear, selectedTeamMember]);
 
   const handleSaveExpense = async () => {
     if (!expenseForm.title || !expenseForm.amount || !expenseForm.category || !expenseForm.date) {
@@ -791,7 +794,18 @@ const AdminReports = () => {
     </div>
   );
 
-  const renderOverviewTab = () => (
+  const renderOverviewTab = () => {
+    const deptReport = reportData.departments;
+    const deptRows = deptReport?.departments || [];
+    const roleRows = deptReport?.team_role_breakdown || [];
+    const deptSummary = deptReport?.summary || {};
+    const statusBadge = {
+      healthy: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      watch: 'bg-amber-50 text-amber-700 border-amber-200',
+      attention: 'bg-red-50 text-red-700 border-red-200',
+    };
+
+    return (
     <div className="space-y-6">
       {/* Key Metrics */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
@@ -802,6 +816,17 @@ const AdminReports = () => {
         <StatCard title="Converted Schools" value={convertedSchools} subtitle={`of ${totalSchools}`} icon={Building2} color="purple" small />
         <StatCard title="Active Educators" value={overview?.overview?.active_educators || 0} icon={GraduationCap} color="orange" small />
       </div>
+
+      {/* Team & Task Operations Summary */}
+      {deptReport && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4" data-testid="overview-ops-summary">
+          <StatCard title="Active Team" value={deptSummary.active_team_members || 0} subtitle={`${deptSummary.total_departments || 0} departments tracked`} icon={Briefcase} color="indigo" small />
+          <StatCard title="Tasks Assigned" value={deptSummary.tasks_assigned || 0} subtitle={`${deptSummary.tasks_completed || 0} completed (${deptSummary.overall_task_completion_rate || 0}%)`} icon={CheckCircle2} color="blue" small />
+          <StatCard title="Pending / Active Tasks" value={deptSummary.tasks_pending || 0} subtitle="Pending + In Progress" icon={Clock} color="orange" small />
+          <StatCard title="Pending Approval" value={deptSummary.tasks_pending_approval || 0} subtitle="Awaiting review" icon={Target} color="purple" small />
+          <StatCard title="Overdue Tasks" value={deptSummary.tasks_overdue || 0} subtitle="Requires attention" icon={AlertCircle} color={deptSummary.tasks_overdue > 0 ? 'red' : 'green'} small />
+        </div>
+      )}
 
       {/* Pipelines */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -842,8 +867,178 @@ const AdminReports = () => {
           ]}
         />
       </div>
+
+      {/* Overall Department-Wise Report Matrix */}
+      {deptRows.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-100 p-5" data-testid="department-wise-report-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="font-semibold text-[#1E3A5F] text-base flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-blue-600" />
+                Overall Department-Wise Report
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Cross-department performance, pipelines, pending workload, and financial impact. Click any department to inspect details.
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+                  <th className="py-2.5 px-2 font-semibold">Department</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Team</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Volume</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Outcome</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Pending</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Key Indicator</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Rate</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Revenue</th>
+                  <th className="py-2.5 px-2 font-semibold text-center">Status</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {deptRows.map((dept) => {
+                  const isExpanded = expandedDept === dept.id;
+                  return (
+                    <Fragment key={dept.id}>
+                      <tr
+                        onClick={() => setExpandedDept(isExpanded ? null : dept.id)}
+                        className="hover:bg-slate-50/80 cursor-pointer transition-colors"
+                        data-testid={`dept-row-${dept.id}`}
+                      >
+                        <td className="py-3 px-2 font-medium text-[#1E3A5F] flex items-center gap-2">
+                          {isExpanded ? <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
+                          <span>{dept.name}</span>
+                        </td>
+                        <td className="py-3 px-2 text-right text-slate-600">{dept.headcount || '—'}</td>
+                        <td className="py-3 px-2 text-right font-semibold text-slate-800">{(dept.total_volume || 0).toLocaleString()}</td>
+                        <td className="py-3 px-2 text-right">
+                          <span className="font-semibold text-emerald-700">{(dept.primary_value || 0).toLocaleString()}</span>
+                          <span className="block text-[10px] text-slate-400">{dept.primary_metric_label}</span>
+                        </td>
+                        <td className="py-3 px-2 text-right text-amber-700 font-medium">{(dept.pending_count || 0).toLocaleString()}</td>
+                        <td className="py-3 px-2 text-right">
+                          <span className="font-medium text-slate-700">{(dept.attention_count || 0).toLocaleString()}</span>
+                          <span className="block text-[10px] text-slate-400">{dept.attention_label}</span>
+                        </td>
+                        <td className="py-3 px-2 text-right font-semibold text-blue-700">
+                          {dept.conversion_rate > 0 ? `${dept.conversion_rate}%` : '—'}
+                        </td>
+                        <td className="py-3 px-2 text-right font-semibold text-slate-800">
+                          {dept.revenue > 0 ? `₹${Math.round(dept.revenue).toLocaleString()}` : '—'}
+                        </td>
+                        <td className="py-3 px-2 text-center">
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${statusBadge[dept.status] || statusBadge.healthy}`}>
+                            {dept.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-2 text-right" onClick={(e) => e.stopPropagation()}>
+                          {dept.tab_id && dept.tab_id !== 'overview' ? (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab(dept.tab_id)}
+                              className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline"
+                            >
+                              Open Tab →
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedDept(isExpanded ? null : dept.id)}
+                              className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                            >
+                              {isExpanded ? 'Hide' : 'Details'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr key={`${dept.id}-details`} className="bg-slate-50/70">
+                          <td colSpan={10} className="p-3">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                              {(dept.highlights || []).map((hl, hi) => (
+                                <div key={hi} className="bg-white rounded-xl border border-slate-200/80 px-3 py-2">
+                                  <div className="text-[11px] text-slate-500">{hl.label}</div>
+                                  <div className="text-sm font-bold text-[#1E3A5F] mt-0.5">{String(hl.value ?? '—')}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Team Department / Role Execution Breakdown */}
+      {roleRows.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-100 p-5" data-testid="team-department-breakdown-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="font-semibold text-[#1E3A5F] text-base flex items-center gap-2">
+                <Users className="w-5 h-5 text-indigo-600" />
+                Team Department Execution &amp; Task Breakdown
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Task velocity, active workload, pending approvals, overdue items, and completion rate across every functional team group.
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+                  <th className="py-2.5 px-2 font-semibold">Team Department</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Members</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Active Projects</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Assigned</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Completed</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Pending</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Pending Approval</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Overdue</th>
+                  <th className="py-2.5 px-2 font-semibold text-right">Completion Rate</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {roleRows.map((row) => (
+                  <tr key={row.department} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-2 font-medium text-[#1E3A5F]">{row.department}</td>
+                    <td className="py-2.5 px-2 text-right text-slate-600">
+                      {row.active_members}
+                      {row.members !== row.active_members && <span className="text-xs text-slate-400"> / {row.members}</span>}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-indigo-700 font-medium">{row.active_projects}</td>
+                    <td className="py-2.5 px-2 text-right text-slate-700 font-medium">{row.tasks_assigned}</td>
+                    <td className="py-2.5 px-2 text-right text-emerald-700 font-semibold">{row.tasks_completed}</td>
+                    <td className="py-2.5 px-2 text-right text-amber-700 font-medium">{row.tasks_pending}</td>
+                    <td className="py-2.5 px-2 text-right text-purple-700 font-medium">{row.tasks_pending_approval}</td>
+                    <td className="py-2.5 px-2 text-right">
+                      <span className={`font-semibold ${row.tasks_overdue > 0 ? 'text-red-600' : 'text-slate-400'}`}>
+                        {row.tasks_overdue}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 text-right">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700">
+                        {row.completion_rate}%
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
-  );
+    );
+  };
 
   const renderB2CTab = () => {
     const b2cInsights = reportData.b2cInsights;

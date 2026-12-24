@@ -15420,38 +15420,64 @@ ${FOOTER}</div></body></html>`
                                         <label className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold block mb-1">
                                           {evt.date_mode === 'multiple' ? 'Pick Dates' : 'Pick Date'}
                                         </label>
-                                        <Popover>
-                                          <PopoverTrigger asChild>
-                                            <Button
-                                              type="button" variant="outline" size="sm"
-                                              className="w-full justify-start text-xs h-8 font-normal"
-                                              data-testid={`cal-event-datepicker-${idx}`}
-                                            >
-                                              <Calendar className="w-3 h-3 mr-1.5" />
-                                              {dates.length === 0
-                                                ? <span className="text-slate-400">Select date{evt.date_mode === 'multiple' ? 's' : ''}...</span>
-                                                : dates.length <= 3
-                                                  ? dates.map(d => format(new Date(d), 'MMM d')).join(', ')
-                                                  : `${dates.length} dates selected`}
-                                            </Button>
-                                          </PopoverTrigger>
-                                          <PopoverContent align="start" className="p-0 w-auto">
-                                            <CalendarComponent
-                                              mode={evt.date_mode === 'multiple' ? 'multiple' : 'single'}
-                                              selected={evt.date_mode === 'multiple'
-                                                ? dates.map(d => new Date(d))
-                                                : (dates[0] ? new Date(dates[0]) : undefined)}
-                                              onSelect={(v) => {
-                                                if (!v) return updateEvent(idx, { dates: [] });
-                                                const list = Array.isArray(v) ? v : [v];
-                                                const iso = list
-                                                  .filter(Boolean)
-                                                  .map(d => format(d, 'yyyy-MM-dd'));
-                                                updateEvent(idx, { dates: iso });
+                                        {(() => {
+                                          const parseYmd = (s) => {
+                                            const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+                                            return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : undefined;
+                                          };
+                                          return (
+                                        <div className="flex items-center gap-2">
+                                          <Popover>
+                                            <PopoverTrigger asChild>
+                                              <Button
+                                                type="button" variant="outline" size="sm"
+                                                className="flex-1 justify-start text-xs h-8 font-normal"
+                                                data-testid={`cal-event-datepicker-${idx}`}
+                                              >
+                                                <Calendar className="w-3 h-3 mr-1.5" />
+                                                {dates.length === 0
+                                                  ? <span className="text-slate-400">Select date{evt.date_mode === 'multiple' ? 's' : ''}...</span>
+                                                  : dates.length <= 3
+                                                    ? dates.map(d => {
+                                                        const parsed = parseYmd(d);
+                                                        return parsed ? format(parsed, 'MMM d') : d;
+                                                      }).join(', ')
+                                                    : `${dates.length} dates selected`}
+                                              </Button>
+                                            </PopoverTrigger>
+                                            <PopoverContent portal={false} align="start" className="p-0 w-auto z-[120] bg-white shadow-xl border border-slate-200">
+                                              <CalendarComponent
+                                                mode={evt.date_mode === 'multiple' ? 'multiple' : 'single'}
+                                                selected={evt.date_mode === 'multiple'
+                                                  ? dates.map(parseYmd).filter(Boolean)
+                                                  : (dates[0] ? parseYmd(dates[0]) : undefined)}
+                                                onSelect={(v) => {
+                                                  if (!v) return updateEvent(idx, { dates: [] });
+                                                  const list = Array.isArray(v) ? v : [v];
+                                                  const iso = list
+                                                    .filter(Boolean)
+                                                    .map(d => format(d, 'yyyy-MM-dd'));
+                                                  updateEvent(idx, { dates: iso });
+                                                }}
+                                              />
+                                            </PopoverContent>
+                                          </Popover>
+                                          {evt.date_mode !== 'multiple' && (
+                                            <input
+                                              type="date"
+                                              value={dates[0] || ''}
+                                              onChange={(e) => {
+                                                const v = e.target.value;
+                                                updateEvent(idx, { dates: v ? [v] : [] });
                                               }}
+                                              className="h-8 px-2 rounded border border-slate-200 text-xs text-slate-700 bg-white"
+                                              data-testid={`cal-event-date-input-${idx}`}
+                                              title="Direct date entry"
                                             />
-                                          </PopoverContent>
-                                        </Popover>
+                                          )}
+                                        </div>
+                                          );
+                                        })()}
                                         {dates.length > 0 && (
                                           <div className="mt-1 flex flex-wrap gap-1">
                                             {dates.slice(0, 8).map(d => (

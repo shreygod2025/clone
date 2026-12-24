@@ -463,11 +463,39 @@ const getBucketMetricMeta = (row, sc, seriesConfig, periodTotals) => {
 
   // Paired denominators inside the same bucket
   const assigned = Number(row?.assigned ?? row?.tasks_assigned ?? 0);
+  const carryOver = Number(row?.carry_over_completed ?? 0);
+  const completedVal = Number(row?.completed ?? row?.tasks_completed ?? 0);
+  const pendingVal = Number(row?.pending ?? row?.tasks_pending ?? 0);
+  const pendingAppVal = Number(row?.pending_approval ?? row?.tasks_pending_approval ?? 0);
+  const activeTaskPool = completedVal + pendingVal + pendingAppVal;
+  const isTaskRow =
+    row?.pending !== undefined ||
+    row?.pending_approval !== undefined ||
+    row?.carry_over_completed !== undefined;
+
   const leadsTotal = Number(row?.new_leads ?? 0) + Number(row?.existing_leads ?? 0);
   const callsMade = Number(row?.calls_made ?? row?.made ?? 0);
 
-  if ((k === 'completed' || k === 'overdue' || k === 'resolved' || k === 'on_hold') && assigned > 0) {
-    return { count: val, pct: fmtPct(val, assigned), basis: 'of assigned' };
+  if (k === 'completed') {
+    const workloadDen = carryOver > 0
+      ? Math.max(assigned + carryOver, completedVal)
+      : Math.max(assigned, completedVal);
+    if (workloadDen > 0) {
+      const basis = carryOver > 0 ? 'of workload (incl. prior)' : (completedVal > assigned && assigned > 0 ? 'of workload' : 'of assigned');
+      return { count: val, pct: fmtPct(Math.min(val, workloadDen), workloadDen), basis };
+    }
+  }
+  if ((k === 'pending' || k === 'pending_approval') && (activeTaskPool > 0 || assigned > 0)) {
+    const den = Math.max(activeTaskPool, assigned, val);
+    return { count: val, pct: fmtPct(val, den), basis: 'of active tasks' };
+  }
+  if (k === 'overdue' && (isTaskRow ? (activeTaskPool > 0 || assigned > 0) : assigned > 0)) {
+    const den = isTaskRow ? Math.max(activeTaskPool, assigned, val) : Math.max(assigned, val);
+    return { count: val, pct: fmtPct(val, den), basis: isTaskRow ? 'of active tasks' : 'of assigned' };
+  }
+  if ((k === 'resolved' || k === 'on_hold') && assigned > 0) {
+    const den = Math.max(assigned, val);
+    return { count: val, pct: fmtPct(val, den), basis: val > assigned ? 'of workload' : 'of assigned' };
   }
   if ((k === 'new_leads' || k === 'existing_leads' || k === 'onboarded' || k === 'conversions' || k === 'closed') && leadsTotal > 0) {
     return { count: val, pct: fmtPct(val, leadsTotal), basis: 'of leads' };
@@ -485,7 +513,7 @@ const getBucketMetricMeta = (row, sc, seriesConfig, periodTotals) => {
   return { count: val, pct: bucketSum > 0 ? fmtPct(val, bucketSum) : '0%', basis: '' };
 };
 
-const getPillPctSuffix = (pill, pills, sup) => {
+const getPillPctSuffix = (pill, pills, sup, tasksSummary) => {
   const rawVal = String(pill?.value ?? '');
   if (!rawVal || rawVal.includes('%') || rawVal.includes('₹') || rawVal.includes('hrs') || rawVal.includes('d')) {
     return '';
@@ -505,9 +533,29 @@ const getPillPctSuffix = (pill, pills, sup) => {
     return 0;
   };
 
-  if (k === 'tasks_completed' || k === 'tasks_overdue') {
-    const den = findPillNum('tasks_assigned');
+  if (k === 'tasks_completed') {
+    if (tasksSummary && tasksSummary.workload_total > 0) {
+      const priorNote = tasksSummary.carry_over_completed > 0
+        ? `, incl. ${tasksSummary.carry_over_completed} prior`
+        : '';
+      return ` (${tasksSummary.completion_rate}%${priorNote})`;
+    }
+    const den = Math.max(findPillNum('tasks_assigned'), numVal);
     return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
+  }
+  if (k === 'tasks_pending' || k === 'tasks_pending_approval' || k === 'tasks_overdue') {
+    const activePool = tasksSummary
+      ? Math.max(
+          (tasksSummary.completed || 0) + (tasksSummary.pending || 0) + (tasksSummary.pending_approval || 0),
+          tasksSummary.assigned || 0,
+          numVal
+        )
+      : Math.max(
+          findPillNum('tasks_completed') + findPillNum('tasks_pending') + findPillNum('tasks_pending_approval'),
+          findPillNum('tasks_assigned'),
+          numVal
+        );
+    return activePool > 0 ? ` (${fmtPct(numVal, activePool)})` : '';
   }
   if (k === 'b2b_new_leads' || k === 'b2b_existing_leads' || k === 'b2b_schools_onboarded') {
     const den = findPillNum('b2b_new_leads') + findPillNum('b2b_existing_leads');
@@ -522,7 +570,7 @@ const getPillPctSuffix = (pill, pills, sup) => {
     return den > 0 ? ` (${fmtPct(numVal, den)})` : '';
   }
   if (sup && k === 'support_overdue_queries' && (sup.total_assigned ?? 0) > 0) {
-    return ` (${fmtPct(numVal, sup.total_assigned)})`;
+    return ` (${fmtPct(numVal, Math.max(sup.total_assigned, numVal))})`;
   }
   return '';
 };
@@ -682,6 +730,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
   const chartData = effective.series || [];
   const seriesConfig = effective.series_config || [];
   const sup = effective.support_summary || supportSummary;
+  const tasksSummary = effective.tasks_summary || null;
   const onHoldTickets = sup?.on_hold_tickets || [];
   const onHoldCount = sup?.on_hold_count ?? onHoldTickets.length;
   const catSlug = cat.toLowerCase().replace(/\W+/g, '-');
@@ -822,7 +871,7 @@ const CategoryOverviewCard = ({ cat, summary, fallbackKpis, supportSummary, scop
         ) : (
           <div className="flex items-center gap-2 flex-wrap text-xs">
             {(effective.summary_pills || []).map((p) => {
-              const pctSuffix = getPillPctSuffix(p, effective.summary_pills, sup);
+              const pctSuffix = getPillPctSuffix(p, effective.summary_pills, sup, tasksSummary);
               return (
                 <span
                   key={p.key}

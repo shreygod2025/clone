@@ -2211,3 +2211,566 @@ async def expenses_summary_report(
         "all_time_by_category": all_time_breakdown,
     }
 
+
+def _map_role_to_department(user_doc: dict) -> str:
+    """Group team member role_name / department into clear functional departments."""
+    raw = (
+        (user_doc.get("department") or "").strip()
+        or (user_doc.get("role_name") or "").strip()
+        or (user_doc.get("role") or "").strip()
+    )
+    low = raw.lower()
+    if any(k in low for k in ("b2c", "student", "sales head", "sales manager", "business development", "center partner")):
+        return "B2C & Sales"
+    if any(k in low for k in ("relationship", "city manager", "school", "b2b")):
+        return "B2B — Schools"
+    if any(k in low for k in ("growth partner", "gp", "franchise")):
+        return "Growth Partners & Franchise"
+    if "educator" in low or "trainer" in low:
+        return "Educator HR"
+    if "hr" in low:
+        return "HR — Team"
+    if "support" in low or "quality" in low:
+        return "Support Center"
+    if any(k in low for k in ("marketing", "content", "creative", "social")):
+        return "Marketing, Social & Content"
+    if any(k in low for k in ("account", "finance", "vendor")):
+        return "Finance & Procurement"
+    if any(k in low for k in ("tech", "operations", "office", "admin", "chairperson", "event")):
+        return "Operations, Tech & Admin"
+    return raw or "General"
+
+
+def _norm_ts_in_range(val, start: datetime, end: datetime) -> bool:
+    dt = parse_date_field(val)
+    return bool(dt and start <= dt <= end)
+
+
+@router.get("/admin/reports/departments")
+async def get_department_wise_report(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    period: Optional[str] = None,
+    assigned_to: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Comprehensive overall department-wise report across all OLL departments & team roles."""
+    start, end = get_date_range(start_date, end_date, period)
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    today_ist = datetime.now(ist_tz).date().isoformat()
+    end_day_ist = end.astimezone(ist_tz).date().isoformat()
+    overdue_cutoff = today_ist if end_day_ist >= today_ist else (
+        datetime.strptime(end_day_ist, "%Y-%m-%d").date() + timedelta(days=1)
+    ).isoformat()
+
+    (
+        team_users,
+        all_tasks,
+        all_projects,
+        all_students,
+        all_fs_leads,
+        all_fs_trials,
+        all_fs_subs,
+        all_schools,
+        all_telecalling,
+        all_field_reports,
+        all_educators,
+        all_team_apps,
+        all_team_reqs,
+        all_gps,
+        all_franchise,
+        all_tickets,
+        all_expenses,
+        all_fs_expenses,
+        all_school_expenses,
+        social_docs,
+    ) = await asyncio.gather(
+        db.team_users.find({}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "role_name": 1, "department": 1, "is_active": 1}).to_list(1000),
+        db.tasks.find(
+            {"_source_collection": {"$nin": ["task_comments", "milestones"]}},
+            {"_id": 0, "id": 1, "assigned_to": 1, "status": 1, "due_date": 1, "created_at": 1, "completed_at": 1},
+        ).to_list(15000),
+        db.projects.find({}, {"_id": 0, "id": 1, "status": 1, "lead_id": 1, "member_ids": 1}).to_list(1000),
+        db.student_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "payment_status": 1, "conversion_amount": 1, "amount_paid": 1}).to_list(10000),
+        db.future_skills_leads.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
+        db.future_skills_trials.find({}, {"_id": 0, "created_at": 1, "status": 1}).to_list(10000),
+        db.future_skills_subscriptions.find({}, {"_id": 0, "created_at": 1, "payment_status": 1, "amount": 1}).to_list(10000),
+        db.school_inquiries.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1, "conversion_amount": 1, "onboarding_data": 1, "amount_paid": 1, "quoted_price": 1}).to_list(10000),
+        db.telecalling_activity.find({}, {"_id": 0, "day": 1, "timestamp": 1, "event_type": 1, "category": 1, "user_id": 1}).to_list(20000),
+        db.field_reports.find({}, {"_id": 0, "date": 1, "created_at": 1, "user_id": 1, "school_visits": 1}).to_list(5000),
+        db.educator_applications.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1}).to_list(10000),
+        db.team_applications.find({}, {"_id": 0, "created_at": 1, "status": 1, "department": 1}).to_list(10000),
+        db.team_requirements.find({}, {"_id": 0, "created_at": 1, "department": 1, "status": 1, "positions": 1}).to_list(1000),
+        db.growth_partners.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "status": 1}).to_list(10000),
+        db.franchise_leads.find({}, {"_id": 0, "created_at": 1, "assigned_to": 1, "stage": 1, "status": 1}).to_list(10000),
+        db.support_tickets.find({}, {"_id": 0, "created_at": 1, "resolved_at": 1, "updated_at": 1, "assigned_to": 1, "status": 1, "priority": 1}).to_list(10000),
+        db.expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1}).to_list(10000),
+        db.future_skills_expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1}).to_list(10000),
+        db.school_expenses.find({}, {"_id": 0, "amount": 1, "category": 1, "date": 1}).to_list(10000),
+        db.social_media_snapshots.find({}, {"_id": 0}).sort("captured_at", -1).limit(50).to_list(50),
+    )
+
+    # Index team users by id and department
+    user_dept_map: dict = {}
+    role_groups: dict = {}
+    active_members_total = 0
+    for u in team_users:
+        uid = u.get("id")
+        dept_label = _map_role_to_department(u)
+        if uid:
+            user_dept_map[uid] = dept_label
+        is_act = u.get("is_active", True) is not False
+        if is_act:
+            active_members_total += 1
+        grp = role_groups.setdefault(dept_label, {
+            "department": dept_label,
+            "members": 0,
+            "active_members": 0,
+            "user_ids": set(),
+            "tasks_assigned": 0,
+            "tasks_completed": 0,
+            "tasks_carry_over_completed": 0,
+            "tasks_pending": 0,
+            "tasks_in_progress": 0,
+            "tasks_pending_approval": 0,
+            "tasks_overdue": 0,
+            "active_projects": 0,
+        })
+        grp["members"] += 1
+        if is_act:
+            grp["active_members"] += 1
+        if uid:
+            grp["user_ids"].add(uid)
+
+    # Task stats across org and per role-department
+    org_t = {
+        "assigned": 0,
+        "completed": 0,
+        "carry_over_completed": 0,
+        "pending": 0,
+        "in_progress": 0,
+        "pending_approval": 0,
+        "overdue": 0,
+    }
+    for t in all_tasks:
+        uid = t.get("assigned_to")
+        if assigned_to and uid != assigned_to:
+            continue
+        st = str(t.get("status") or "pending").lower()
+        created_in = _norm_ts_in_range(t.get("created_at"), start, end)
+        is_done = st in ("completed", "done")
+        completed_in = is_done and _norm_ts_in_range(t.get("completed_at") or t.get("updated_at"), start, end)
+        due_str = str(t.get("due_date") or "")[:10]
+        created_dt = parse_date_field(t.get("created_at"))
+        created_before_end = (created_dt is None) or (created_dt <= end)
+        is_overdue = bool(created_before_end and not is_done and st != "rejected" and due_str and due_str < overdue_cutoff)
+
+        target_grp = role_groups.get(user_dept_map.get(uid, "General")) if uid else None
+
+        if created_in:
+            org_t["assigned"] += 1
+            if target_grp:
+                target_grp["tasks_assigned"] += 1
+        if completed_in:
+            org_t["completed"] += 1
+            if target_grp:
+                target_grp["tasks_completed"] += 1
+            if created_dt and created_dt < start:
+                org_t["carry_over_completed"] += 1
+                if target_grp:
+                    target_grp["tasks_carry_over_completed"] += 1
+        if st in ("pending", "todo") and created_before_end:
+            org_t["pending"] += 1
+            if target_grp:
+                target_grp["tasks_pending"] += 1
+        elif st == "in_progress" and created_before_end:
+            org_t["in_progress"] += 1
+            if target_grp:
+                target_grp["tasks_in_progress"] += 1
+        elif st == "pending_approval" and created_before_end:
+            org_t["pending_approval"] += 1
+            if target_grp:
+                target_grp["tasks_pending_approval"] += 1
+        if is_overdue:
+            org_t["overdue"] += 1
+            if target_grp:
+                target_grp["tasks_overdue"] += 1
+
+    active_projects_count = 0
+    for p in all_projects:
+        if (p.get("status") or "").lower() != "active":
+            continue
+        active_projects_count += 1
+        pids = set(p.get("member_ids") or [])
+        if p.get("lead_id"):
+            pids.add(p["lead_id"])
+        for grp in role_groups.values():
+            if pids & grp["user_ids"]:
+                grp["active_projects"] += 1
+
+    def _safe_rate(comp: int, assigned: int, carry_over: int) -> float:
+        denom = assigned + carry_over
+        if denom <= 0:
+            return 0.0
+        return round(min(100.0, (comp / denom) * 100.0), 1)
+
+    team_role_breakdown = []
+    for grp in sorted(role_groups.values(), key=lambda g: (-g["active_members"], -g["tasks_assigned"], g["department"])):
+        pending_total = grp["tasks_pending"] + grp["tasks_in_progress"]
+        team_role_breakdown.append({
+            "department": grp["department"],
+            "members": grp["members"],
+            "active_members": grp["active_members"],
+            "tasks_assigned": grp["tasks_assigned"],
+            "tasks_completed": grp["tasks_completed"],
+            "tasks_pending": pending_total,
+            "tasks_in_progress": grp["tasks_in_progress"],
+            "tasks_pending_approval": grp["tasks_pending_approval"],
+            "tasks_overdue": grp["tasks_overdue"],
+            "active_projects": grp["active_projects"],
+            "completion_rate": _safe_rate(grp["tasks_completed"], grp["tasks_assigned"], grp["tasks_carry_over_completed"]),
+        })
+
+    # 1. B2C — Student Sales
+    students = [
+        s for s in all_students
+        if _norm_ts_in_range(s.get("created_at"), start, end)
+        and (not assigned_to or s.get("assigned_to") == assigned_to)
+    ]
+    stu_paid = [s for s in students if s.get("status") == "converted" or s.get("payment_status") == "paid"]
+    stu_demo_sched = len([s for s in students if s.get("status") == "demo_scheduled"])
+    stu_demo_done = len([s for s in students if s.get("status") == "demo_completed"])
+    stu_rev = round(sum(float(s.get("conversion_amount") or s.get("amount_paid") or 0) for s in stu_paid), 2)
+    stu_conv_rate = round((len(stu_paid) / len(students)) * 100, 1) if students else 0.0
+
+    # 2. Future Skills
+    fs_leads = [l for l in all_fs_leads if _norm_ts_in_range(l.get("created_at"), start, end)]
+    fs_trials = [t for t in all_fs_trials if _norm_ts_in_range(t.get("created_at"), start, end)]
+    fs_subs = [s for s in all_fs_subs if _norm_ts_in_range(s.get("created_at"), start, end) and s.get("payment_status") == "paid"]
+    fs_rev = round(sum(float(s.get("amount") or 0) for s in fs_subs), 2)
+    fs_exp = round(sum(float(e.get("amount") or 0) for e in all_fs_expenses if _norm_ts_in_range(e.get("date"), start, end)), 2)
+
+    # 3. B2B — Schools + Telecalling + Field Ops
+    schools = [
+        s for s in all_schools
+        if _norm_ts_in_range(s.get("created_at"), start, end)
+        and (not assigned_to or s.get("assigned_to") == assigned_to)
+    ]
+    sch_converted = [s for s in schools if s.get("status") in ("converted", "active", "renewed")]
+    sch_all_active = len([s for s in all_schools if s.get("status") in ("converted", "active", "renewed")])
+    sch_rev = round(sum(school_deal_amount(s) for s in sch_converted), 2)
+    sch_exp = round(sum(float(e.get("amount") or 0) for e in all_school_expenses if _norm_ts_in_range(e.get("date"), start, end)), 2)
+    tc_period = [
+        ev for ev in all_telecalling
+        if (_norm_ts_in_range(ev.get("day") or ev.get("timestamp"), start, end))
+        and (not assigned_to or ev.get("user_id") == assigned_to)
+    ]
+    tc_calls = len([ev for ev in tc_period if (ev.get("event_type") or "").lower() in ("call_made", "call", "dialed")])
+    tc_picked = len([ev for ev in tc_period if (ev.get("event_type") or "").lower() in ("call_picked", "connected", "answered")])
+    fr_period = [
+        r for r in all_field_reports
+        if _norm_ts_in_range(r.get("date") or r.get("created_at"), start, end)
+        and (not assigned_to or r.get("user_id") == assigned_to)
+    ]
+    field_visits = sum(len(r.get("school_visits") or []) for r in fr_period)
+    field_interested = sum(
+        len([v for v in (r.get("school_visits") or []) if v.get("lead_interested") == "yes"])
+        for r in fr_period
+    )
+
+    # 4. Growth Partners & Franchise CRM
+    gps = [
+        g for g in all_gps
+        if _norm_ts_in_range(g.get("created_at"), start, end)
+        and (not assigned_to or g.get("assigned_to") == assigned_to)
+    ]
+    gp_conv = len([g for g in gps if g.get("status") in ("converted", "active", "onboarded")])
+    fr_leads = [
+        f for f in all_franchise
+        if _norm_ts_in_range(f.get("created_at"), start, end)
+        and (not assigned_to or f.get("assigned_to") == assigned_to)
+    ]
+    fr_conv = len([f for f in fr_leads if (f.get("stage") or f.get("status") or "").lower() in ("converted", "active", "onboarded", "signed")])
+
+    # 5. HR — Team Hiring
+    team_apps = [a for a in all_team_apps if _norm_ts_in_range(a.get("created_at"), start, end)]
+    team_hired = len([a for a in team_apps if (a.get("status") or "").lower() == "hired"])
+    open_reqs = [r for r in all_team_reqs if (r.get("status") or "open").lower() in ("open", "active", "in_progress")]
+    open_positions = sum(int(r.get("positions") or 1) for r in open_reqs)
+
+    # 6. Educator HR
+    educators = [
+        e for e in all_educators
+        if _norm_ts_in_range(e.get("created_at"), start, end)
+        and (not assigned_to or e.get("assigned_to") == assigned_to)
+    ]
+    edu_active = len([e for e in all_educators if (e.get("status") or "").lower() == "active"])
+    edu_onboarding = len([e for e in all_educators if (e.get("status") or "").lower() == "onboarding"])
+
+    # 7. Support Center
+    tickets = [
+        t for t in all_tickets
+        if _norm_ts_in_range(t.get("created_at"), start, end)
+        and (not assigned_to or t.get("assigned_to") == assigned_to)
+    ]
+    t_resolved = len([t for t in tickets if (t.get("status") or "").lower() in ("resolved", "closed")])
+    t_hold = len([t for t in tickets if (t.get("status") or "").lower() == "on_hold"])
+    t_open = len([t for t in tickets if (t.get("status") or "").lower() not in ("resolved", "closed", "on_hold")])
+    t_res_rate = round((t_resolved / len(tickets)) * 100, 1) if tickets else 0.0
+
+    # 8. Social Media
+    ig_latest = next((s for s in social_docs if (s.get("provider") or "").lower() == "instagram"), {})
+    yt_latest = next((s for s in social_docs if (s.get("provider") or "").lower() == "youtube"), {})
+    ig_followers = int(ig_latest.get("followers") or 0)
+    yt_subs = int(yt_latest.get("subscribers") or 0)
+
+    # 9. Finance / Expenses
+    gen_exp = round(sum(float(e.get("amount") or 0) for e in all_expenses if _norm_ts_in_range(e.get("date"), start, end)), 2)
+    total_exp = round(gen_exp + fs_exp + sch_exp, 2)
+    total_rev = round(stu_rev + fs_rev + sch_rev, 2)
+    net_profit = round(total_rev - total_exp, 2)
+
+    dept_rows = [
+        {
+            "id": "b2c",
+            "name": "B2C — Student Sales",
+            "tab_id": "b2c",
+            "headcount": role_groups.get("B2C & Sales", {}).get("active_members", 0),
+            "total_volume": len(students),
+            "primary_metric_label": "Converted",
+            "primary_value": len(stu_paid),
+            "pending_count": len([s for s in students if s.get("status") in ("new", "demo_scheduled", "demo_completed")]),
+            "attention_count": stu_demo_sched,
+            "attention_label": "Demos Scheduled",
+            "conversion_rate": stu_conv_rate,
+            "revenue": stu_rev,
+            "expenses": 0,
+            "status": "healthy" if stu_conv_rate >= 15 else ("watch" if students else "healthy"),
+            "highlights": [
+                {"label": "Total Leads", "value": len(students)},
+                {"label": "Demo Scheduled", "value": stu_demo_sched},
+                {"label": "Demo Done", "value": stu_demo_done},
+                {"label": "Paid / Converted", "value": len(stu_paid)},
+            ],
+        },
+        {
+            "id": "future_skills",
+            "name": "Future Skills",
+            "tab_id": "b2c",
+            "headcount": 0,
+            "total_volume": len(fs_leads),
+            "primary_metric_label": "Paid Subs",
+            "primary_value": len(fs_subs),
+            "pending_count": len(fs_trials),
+            "attention_count": len(fs_trials),
+            "attention_label": "Trials Active",
+            "conversion_rate": round((len(fs_subs) / len(fs_leads)) * 100, 1) if fs_leads else 0.0,
+            "revenue": fs_rev,
+            "expenses": fs_exp,
+            "status": "healthy" if fs_rev >= fs_exp else "watch",
+            "highlights": [
+                {"label": "FS Leads", "value": len(fs_leads)},
+                {"label": "Trials Booked", "value": len(fs_trials)},
+                {"label": "Paid Subscriptions", "value": len(fs_subs)},
+                {"label": "Program Expenses", "value": f"₹{int(round(fs_exp)):,}"},
+            ],
+        },
+        {
+            "id": "b2b",
+            "name": "B2B — Schools, Telecalling & Field",
+            "tab_id": "b2b",
+            "headcount": role_groups.get("B2B — Schools", {}).get("active_members", 0),
+            "total_volume": len(schools),
+            "primary_metric_label": "Converted (Period)",
+            "primary_value": len(sch_converted),
+            "pending_count": len([s for s in schools if s.get("status") not in ("converted", "active", "renewed", "lost", "lost_lead", "lost_customer")]),
+            "attention_count": field_visits,
+            "attention_label": "Field Visits",
+            "conversion_rate": round((len(sch_converted) / len(schools)) * 100, 1) if schools else 0.0,
+            "revenue": sch_rev,
+            "expenses": sch_exp,
+            "status": "healthy" if len(sch_converted) > 0 or sch_all_active > 0 else "watch",
+            "highlights": [
+                {"label": "School Leads (Period)", "value": len(schools)},
+                {"label": "Active Schools (All-Time)", "value": sch_all_active},
+                {"label": "Telecalling Calls / Picked", "value": f"{tc_calls} / {tc_picked}"},
+                {"label": "Field Visits / Interested", "value": f"{field_visits} / {field_interested}"},
+            ],
+        },
+        {
+            "id": "growth_partners",
+            "name": "Growth Partners & Franchise CRM",
+            "tab_id": "growth_partners",
+            "headcount": role_groups.get("Growth Partners & Franchise", {}).get("active_members", 0),
+            "total_volume": len(gps) + len(fr_leads),
+            "primary_metric_label": "Onboarded",
+            "primary_value": gp_conv + fr_conv,
+            "pending_count": (len(gps) - gp_conv) + (len(fr_leads) - fr_conv),
+            "attention_count": len(fr_leads),
+            "attention_label": "Franchise Leads",
+            "conversion_rate": round(((gp_conv + fr_conv) / (len(gps) + len(fr_leads))) * 100, 1) if (gps or fr_leads) else 0.0,
+            "revenue": 0,
+            "expenses": 0,
+            "status": "healthy" if (gp_conv + fr_conv) > 0 else "watch",
+            "highlights": [
+                {"label": "GP Inquiries (Period)", "value": len(gps)},
+                {"label": "GP Converted", "value": gp_conv},
+                {"label": "Franchise Leads (Period)", "value": len(fr_leads)},
+                {"label": "Franchise Converted", "value": fr_conv},
+            ],
+        },
+        {
+            "id": "operations",
+            "name": "Team Operations — Tasks & Projects",
+            "tab_id": "overview",
+            "headcount": active_members_total,
+            "total_volume": org_t["assigned"],
+            "primary_metric_label": "Completed",
+            "primary_value": org_t["completed"],
+            "pending_count": org_t["pending"] + org_t["in_progress"] + org_t["pending_approval"],
+            "attention_count": org_t["overdue"],
+            "attention_label": "Overdue Tasks",
+            "conversion_rate": _safe_rate(org_t["completed"], org_t["assigned"], org_t["carry_over_completed"]),
+            "revenue": 0,
+            "expenses": 0,
+            "status": "attention" if org_t["overdue"] > 15 else ("watch" if org_t["pending_approval"] > 10 else "healthy"),
+            "highlights": [
+                {"label": "Pending / In Progress", "value": f"{org_t['pending']} / {org_t['in_progress']}"},
+                {"label": "Pending Approval", "value": org_t["pending_approval"]},
+                {"label": "Overdue Tasks", "value": org_t["overdue"]},
+                {"label": "Active Projects", "value": active_projects_count},
+            ],
+        },
+        {
+            "id": "hr_team",
+            "name": "HR — Team Hiring",
+            "tab_id": "hr_team",
+            "headcount": role_groups.get("HR — Team", {}).get("active_members", 0),
+            "total_volume": len(team_apps),
+            "primary_metric_label": "Hired",
+            "primary_value": team_hired,
+            "pending_count": len([a for a in team_apps if (a.get("status") or "").lower() not in ("hired", "rejected", "archived")]),
+            "attention_count": open_positions,
+            "attention_label": "Open Positions",
+            "conversion_rate": round((team_hired / len(team_apps)) * 100, 1) if team_apps else 0.0,
+            "revenue": 0,
+            "expenses": 0,
+            "status": "watch" if open_positions > 0 else "healthy",
+            "highlights": [
+                {"label": "Open Reqs", "value": len(open_reqs)},
+                {"label": "Open Positions", "value": open_positions},
+                {"label": "Applications (Period)", "value": len(team_apps)},
+                {"label": "Hired (Period)", "value": team_hired},
+            ],
+        },
+        {
+            "id": "educator_hr",
+            "name": "Educator HR",
+            "tab_id": "educator_hr",
+            "headcount": role_groups.get("Educator HR", {}).get("active_members", 0),
+            "total_volume": len(educators),
+            "primary_metric_label": "Active (Total)",
+            "primary_value": edu_active,
+            "pending_count": edu_onboarding,
+            "attention_count": edu_onboarding,
+            "attention_label": "In Onboarding",
+            "conversion_rate": round((edu_active / len(all_educators)) * 100, 1) if all_educators else 0.0,
+            "revenue": 0,
+            "expenses": 0,
+            "status": "healthy" if edu_active > 0 else "watch",
+            "highlights": [
+                {"label": "New Applicants (Period)", "value": len(educators)},
+                {"label": "In Onboarding", "value": edu_onboarding},
+                {"label": "Active Educators", "value": edu_active},
+                {"label": "Total Pipeline", "value": len(all_educators)},
+            ],
+        },
+        {
+            "id": "support",
+            "name": "Support Center",
+            "tab_id": "support",
+            "headcount": role_groups.get("Support Center", {}).get("active_members", 0),
+            "total_volume": len(tickets),
+            "primary_metric_label": "Resolved",
+            "primary_value": t_resolved,
+            "pending_count": t_open + t_hold,
+            "attention_count": t_hold,
+            "attention_label": "On Hold",
+            "conversion_rate": t_res_rate,
+            "revenue": 0,
+            "expenses": 0,
+            "status": "attention" if (tickets and t_res_rate < 60) else "healthy",
+            "highlights": [
+                {"label": "Tickets (Period)", "value": len(tickets)},
+                {"label": "Open / In Progress", "value": t_open},
+                {"label": "On Hold", "value": t_hold},
+                {"label": "Resolved", "value": t_resolved},
+            ],
+        },
+        {
+            "id": "social",
+            "name": "Marketing & Social Media",
+            "tab_id": "social",
+            "headcount": role_groups.get("Marketing, Social & Content", {}).get("active_members", 0),
+            "total_volume": ig_followers + yt_subs,
+            "primary_metric_label": "Total Reach",
+            "primary_value": ig_followers + yt_subs,
+            "pending_count": 0,
+            "attention_count": yt_subs,
+            "attention_label": "YouTube Subs",
+            "conversion_rate": 0.0,
+            "revenue": 0,
+            "expenses": 0,
+            "status": "healthy",
+            "highlights": [
+                {"label": "Instagram Followers", "value": ig_followers},
+                {"label": "YouTube Subscribers", "value": yt_subs},
+                {"label": "Combined Audience", "value": ig_followers + yt_subs},
+            ],
+        },
+        {
+            "id": "pnl",
+            "name": "Accounts, Finance & P&L",
+            "tab_id": "pnl",
+            "headcount": role_groups.get("Finance & Procurement", {}).get("active_members", 0),
+            "total_volume": round(total_rev + total_exp, 2),
+            "primary_metric_label": "Net Profit",
+            "primary_value": net_profit,
+            "pending_count": 0,
+            "attention_count": total_exp,
+            "attention_label": "Total Expenses",
+            "conversion_rate": round((net_profit / total_rev) * 100, 1) if total_rev > 0 else 0.0,
+            "revenue": total_rev,
+            "expenses": total_exp,
+            "status": "healthy" if net_profit >= 0 else "attention",
+            "highlights": [
+                {"label": "Total Revenue", "value": f"₹{int(round(total_rev)):,}"},
+                {"label": "General Expenses", "value": f"₹{int(round(gen_exp)):,}"},
+                {"label": "FS + School Expenses", "value": f"₹{int(round(fs_exp + sch_exp)):,}"},
+                {"label": "Net Profit", "value": f"₹{int(round(net_profit)):,}"},
+            ],
+        },
+    ]
+
+    return {
+        "period": {"start": start.isoformat(), "end": end.isoformat()},
+        "summary": {
+            "total_departments": len(dept_rows),
+            "active_team_members": active_members_total,
+            "total_revenue": total_rev,
+            "total_expenses": total_exp,
+            "net_profit": net_profit,
+            "tasks_assigned": org_t["assigned"],
+            "tasks_completed": org_t["completed"],
+            "tasks_pending": org_t["pending"] + org_t["in_progress"],
+            "tasks_pending_approval": org_t["pending_approval"],
+            "tasks_overdue": org_t["overdue"],
+            "overall_task_completion_rate": _safe_rate(
+                org_t["completed"], org_t["assigned"], org_t["carry_over_completed"]
+            ),
+        },
+        "departments": dept_rows,
+        "team_role_breakdown": team_role_breakdown,
+    }
+
+
