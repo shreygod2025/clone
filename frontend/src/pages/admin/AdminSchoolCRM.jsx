@@ -14122,7 +14122,7 @@ ${FOOTER}</div></body></html>`
 
       {/* Add Meeting Modal */}
       <Dialog open={!!showAddMeetingModal} onOpenChange={() => setShowAddMeetingModal(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Add Followup Meeting - {showAddMeetingModal?.school_name}</DialogTitle>
           </DialogHeader>
