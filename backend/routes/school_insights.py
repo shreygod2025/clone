@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 5
+INSIGHTS_PIPELINE_VERSION = 6
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -240,7 +240,7 @@ _DIRECTORY_INFO_HOSTS = (
     "schools.org.in", "edustoke.com", "uniformapp.in", "icbse.com", "schoolmykids.com",
     "cbseschool.org", "careers360.com", "yellowslate.com", "schoolsuniverse.com",
     "schoolspedia.in", "cseel.org", "indiastudychannel.com", "targetstudy.com",
-    "topschools.in", "skoodos.com", "eduvidya.com", "vidyavision.com",
+    "topschools.in", "skoodos.com", "eduvidya.com", "vidyavision.com", "dd.zone",
 )
 _NON_SCHOOL_HOSTS = (
     "google.", "bing.", "yahoo.", "duckduckgo.", "wikipedia.org",
@@ -249,7 +249,7 @@ _NON_SCHOOL_HOSTS = (
     "targetstudy.", "uniformapp.", "udiseplus.", "saras.cbse.",
     "cbseschool.", "careers360.", "yellowslate.", "schoolsuniverse.",
     "schoolspedia.", "cseel.", "indiastudychannel.", "topschools.", "skoodos.",
-    "eduvidya.", "vidyavision.", "schooldekho.",
+    "eduvidya.", "vidyavision.", "schooldekho.", "dd.zone",
     "facebook.", "instagram.", "linkedin.", "youtube.", "youtu.be", "twitter.", "x.com",
 )
 
@@ -767,7 +767,8 @@ async def _gemini_generate_json(prompt: str, use_google_search: bool = False) ->
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.15,
-                "maxOutputTokens": 2400,
+                "maxOutputTokens": 4096,
+                **({"thinkingConfig": {"thinkingBudget": 0}} if "2.5" in model else {}),
                 **({} if with_search else {"responseMimeType": "application/json"}),
             },
         }
@@ -980,7 +981,7 @@ def _normalize_insights_payload(
                 "fees_note": inquiry.get("fee_range") or "",
                 "address": inquiry.get("address") or "",
                 "phone_numbers": [inquiry["phone"]] if inquiry.get("phone") else [],
-                "email": inquiry.get("email") or "",
+                "email": "" if (inquiry.get("email") or "").lower().endswith(".oll") else (inquiry.get("email") or ""),
                 "summary_history": (snippets[0][:400] if snippets else "No public web summary captured yet. Paste the official school website above to extract deeper site details."),
             },
             "key_people": {
