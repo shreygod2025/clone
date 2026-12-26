@@ -203,7 +203,7 @@ def _get_gemini_api_key() -> str:
 
 
 def _get_serper_api_key() -> str:
-    for name in ("SERPER_API_KEY", "SERP_API_KEY", "SUPER_API_KEY"):
+    for name in ("SERPER_API_KEY", "SEARCHAPI_API_KEY", "SERP_API_KEY", "SUPER_API_KEY"):
         val = _read_env_key(name)
         if val:
             return val
@@ -416,6 +416,7 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         f"{base_name} board students website contact".strip(),
     ]
     serper_key = _get_serper_api_key()
+    searchapi_explicit = bool(_read_env_key("SEARCHAPI_API_KEY"))
     search_meta: Dict[str, str] = {"backend": "fallback", "notice": ""}
     if serper_key:
         serp_queries = [
@@ -423,60 +424,94 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
             f"{base_name} website OR udise OR saras OR schools.org.in OR edustoke OR uniformapp".strip(),
         ]
         serp_err = ""
+
+        def _ingest_google_json(data: dict) -> None:
+            ab = data.get("answerBox") or data.get("answer_box") or {}
+            if ab.get("snippet") or ab.get("answer"):
+                snippets.append(f"[Search Summary] {ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"[:400])
+            kg = data.get("knowledgeGraph") or data.get("knowledge_graph") or {}
+            if kg.get("title"):
+                kg_bits = [f"{k}: {v}" for k, v in kg.items() if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description") and v]
+                attrs = kg.get("attributes") or {}
+                if isinstance(attrs, dict):
+                    kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
+                if kg_bits:
+                    snippets.append("[School Summary Panel] " + " | ".join(str(x) for x in kg_bits))
+                if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
+                    scored_urls.append((12, kg["website"]))
+            items = data.get("organic") or data.get("organic_results") or []
+            for item in items[:8]:
+                title = (item.get("title") or "").strip()
+                link = (item.get("link") or "").strip()
+                desc = (item.get("snippet") or "").strip()
+                if link and _is_spam_host(link):
+                    continue
+                if title or desc:
+                    snippets.append(f"[Web: {title[:100]}] {desc[:360]}")
+                if link and link.startswith("http") and link not in seen_links:
+                    seen_links.add(link)
+                    sources.append({"title": title[:80] or link, "url": link})
+                    if _is_crawlable_school_or_registry(link):
+                        blob = f"{title} {desc} {link}".lower()
+                        tok_hits = sum(1 for t in school_tokens if t in blob)
+                        domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
+                        city_hit = 1 if (not city_words or any(c in blob for c in city_words)) else 0
+                        if domain_hit or tok_hits >= 1:
+                            scored_urls.append((tok_hits * 2 + domain_hit * 4 + city_hit * 3, link))
+
         try:
-            async with httpx.AsyncClient(timeout=8.0) as sclient:
-                serp_resps = await asyncio.gather(
-                    *[
-                        sclient.post(
-                            "https://google.serper.dev/search",
-                            headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
-                            json={"q": q, "gl": "in", "num": 8},
-                        )
-                        for q in serp_queries
-                    ],
-                    return_exceptions=True,
-                )
-            for resp in serp_resps:
-                if isinstance(resp, Exception):
-                    serp_err = "Live web search request timed out."
-                    logger.warning(f"[school-insights] web search error: {resp}")
-                    continue
-                if resp.status_code != 200:
-                    serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and quota."
-                    logger.warning(f"[school-insights] search API HTTP {resp.status_code}: {resp.text[:160]}")
-                    continue
-                data = resp.json()
-                ab = data.get("answerBox") or {}
-                if ab.get("snippet") or ab.get("answer"):
-                    snippets.append(f"[Search Summary] {ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"[:400])
-                kg = data.get("knowledgeGraph") or {}
-                if kg.get("title"):
-                    kg_bits = [f"{k}: {v}" for k, v in kg.items() if k in ("title", "type", "website", "phoneNumber", "address", "description") and v]
-                    attrs = kg.get("attributes") or {}
-                    if isinstance(attrs, dict):
-                        kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
-                    if kg_bits:
-                        snippets.append("[School Summary Panel] " + " | ".join(str(x) for x in kg_bits))
-                    if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
-                        scored_urls.append((12, kg["website"]))
-                for item in (data.get("organic") or [])[:8]:
-                    title = (item.get("title") or "").strip()
-                    link = (item.get("link") or "").strip()
-                    desc = (item.get("snippet") or "").strip()
-                    if link and _is_spam_host(link):
-                        continue
-                    if title or desc:
-                        snippets.append(f"[Web: {title[:100]}] {desc[:360]}")
-                    if link and link.startswith("http") and link not in seen_links:
-                        seen_links.add(link)
-                        sources.append({"title": title[:80] or link, "url": link})
-                        if _is_crawlable_school_or_registry(link):
-                            blob = f"{title} {desc} {link}".lower()
-                            tok_hits = sum(1 for t in school_tokens if t in blob)
-                            domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
-                            city_hit = 1 if (not city_words or any(c in blob for c in city_words)) else 0
-                            if domain_hit or tok_hits >= 1:
-                                scored_urls.append((tok_hits * 2 + domain_hit * 4 + city_hit * 3, link))
+            async with httpx.AsyncClient(timeout=12.0) as sclient:
+                need_searchapi = searchapi_explicit
+                if not searchapi_explicit:
+                    serp_resps = await asyncio.gather(
+                        *[
+                            sclient.post(
+                                "https://google.serper.dev/search",
+                                headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                                json={"q": q, "gl": "in", "num": 8},
+                            )
+                            for q in serp_queries
+                        ],
+                        return_exceptions=True,
+                    )
+                    for resp in serp_resps:
+                        if isinstance(resp, Exception):
+                            serp_err = "Live web search request timed out."
+                            logger.warning(f"[school-insights] serper error: {resp}")
+                            continue
+                        if resp.status_code in (401, 403):
+                            need_searchapi = True
+                            serp_err = f"Live web search returned HTTP {resp.status_code}."
+                            continue
+                        if resp.status_code != 200:
+                            serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and quota."
+                            logger.warning(f"[school-insights] serper HTTP {resp.status_code}: {resp.text[:160]}")
+                            continue
+                        _ingest_google_json(resp.json())
+
+                if not snippets and need_searchapi:
+                    sapi_resps = await asyncio.gather(
+                        *[
+                            sclient.get(
+                                "https://www.searchapi.io/api/v1/search",
+                                headers={"Authorization": f"Bearer {serper_key}"},
+                                params={"engine": "google", "q": q, "gl": "in", "hl": "en", "num": 8},
+                            )
+                            for q in serp_queries
+                        ],
+                        return_exceptions=True,
+                    )
+                    for resp in sapi_resps:
+                        if isinstance(resp, Exception):
+                            serp_err = "Live web search request timed out."
+                            logger.warning(f"[school-insights] searchapi error: {resp}")
+                            continue
+                        if resp.status_code != 200:
+                            serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and credits."
+                            logger.warning(f"[school-insights] searchapi HTTP {resp.status_code}: {resp.text[:160]}")
+                            continue
+                        _ingest_google_json(resp.json())
+
             if snippets:
                 scored_urls.sort(key=lambda x: x[0], reverse=True)
                 logger.info(f"[school-insights] live search returned {len(snippets)} snippets, {len(scored_urls)} crawl candidates")
