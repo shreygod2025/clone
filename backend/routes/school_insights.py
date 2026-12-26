@@ -203,7 +203,10 @@ def _get_gemini_api_key() -> str:
 
 
 def _get_serper_api_key() -> str:
-    for name in ("SERPER_API_KEY", "SEARCHAPI_API_KEY", "SERP_API_KEY", "SUPER_API_KEY"):
+    for name in (
+        "SERPER_API_KEY", "SEARCHAPI_API_KEY", "SERP_API_KEY", "SUPER_API_KEY",
+        "serper_api_key", "searchapi_api_key", "serp_api_key", "super_api_key",
+    ):
         val = _read_env_key(name)
         if val:
             return val
@@ -237,6 +240,7 @@ _DIRECTORY_INFO_HOSTS = (
     "schools.org.in", "edustoke.com", "uniformapp.in", "icbse.com", "schoolmykids.com",
     "cbseschool.org", "careers360.com", "yellowslate.com", "schoolsuniverse.com",
     "schoolspedia.in", "cseel.org", "indiastudychannel.com", "targetstudy.com",
+    "topschools.in", "skoodos.com", "eduvidya.com", "vidyavision.com",
 )
 _NON_SCHOOL_HOSTS = (
     "google.", "bing.", "yahoo.", "duckduckgo.", "wikipedia.org",
@@ -244,7 +248,8 @@ _NON_SCHOOL_HOSTS = (
     "edustoke.", "icbse.", "schoolmykids.", "univariety.", "careerindia.",
     "targetstudy.", "uniformapp.", "udiseplus.", "saras.cbse.",
     "cbseschool.", "careers360.", "yellowslate.", "schoolsuniverse.",
-    "schoolspedia.", "cseel.", "indiastudychannel.",
+    "schoolspedia.", "cseel.", "indiastudychannel.", "topschools.", "skoodos.",
+    "eduvidya.", "vidyavision.", "schooldekho.",
     "facebook.", "instagram.", "linkedin.", "youtube.", "youtu.be", "twitter.", "x.com",
 )
 
@@ -447,7 +452,8 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 if link and _is_spam_host(link):
                     continue
                 if title or desc:
-                    snippets.append(f"[Web: {title[:100]}] {desc[:360]}")
+                    url_note = f" ({link[:120]})" if link else ""
+                    snippets.append(f"[Web: {title[:100]}{url_note}] {desc[:340]}")
                 if link and link.startswith("http") and link not in seen_links:
                     seen_links.add(link)
                     sources.append({"title": title[:80] or link, "url": link})
@@ -1091,6 +1097,16 @@ def _normalize_insights_payload(
         or _s(inquiry.get("fee_range"))
     )
 
+    udise_val = _s(sp.get("udise_code") or raw_ai.get("udise_code"))
+    if not udise_val:
+        for ms in merged_sources:
+            mu = ms.get("url") or ""
+            if any(h in mu.lower() for h in ("cseel.org", "schools.org.in", "udise")):
+                um = re.search(r"(?<!\d)(\d{11})(?!\d)", mu)
+                if um:
+                    udise_val = um.group(1)
+                    break
+
     return {
         "status": "ok",
         "pipeline_version": INSIGHTS_PIPELINE_VERSION,
@@ -1105,7 +1121,7 @@ def _normalize_insights_payload(
                 or _sanitize_official_website(detected_site)
                 or ""
             ),
-            "udise_code": _s(sp.get("udise_code") or raw_ai.get("udise_code")),
+            "udise_code": udise_val,
             "board": _s(sp.get("board") or raw_ai.get("board")) or crm_board or "Unknown",
             "affiliation_no": _s(sp.get("affiliation_no")),
             "student_count": _s(sp.get("student_count")) or str(crm_students or "Not publicly listed"),
