@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 7
+INSIGHTS_PIPELINE_VERSION = 8
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -431,7 +431,6 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         city_clean = re.sub(r"[,|]+", " ", city).strip()
         city_token = f"{city_clean} " if (city_clean and city_clean.lower() not in school_core.lower()) else ""
         serp_queries = [
-            f"{base_clean}".strip(),
             f"{base_clean} principal trustee director".strip(),
             f'"{school_core}" {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR facebook)'.strip(),
         ]
@@ -481,12 +480,13 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                     seen_links.add(cite_url)
                     sources.append({"title": title[:80] or cite_url, "url": cite_url})
                     if not is_google_wrapper and _is_crawlable_school_or_registry(link):
-                        blob = f"{title} {desc} {link}".lower()
-                        tok_hits = sum(1 for t in school_tokens if t in blob)
+                        title_url_low = f"{title} {link}".lower()
+                        tok_in_title_or_url = sum(1 for t in school_tokens if t in title_url_low)
                         domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
-                        city_hit = 1 if (not city_words or any(c in blob for c in city_words)) else 0
-                        if domain_hit or tok_hits >= 1:
-                            scored_urls.append((tok_hits * 2 + domain_hit * 4 + city_hit * 3, link))
+                        is_dir = any(d in urlparse(link).netloc.lower() for d in _DIRECTORY_INFO_HOSTS)
+                        city_hit = 1 if (not city_words or any(c in f"{title} {desc} {link}".lower() for c in city_words)) else 0
+                        if domain_hit or (is_dir and tok_in_title_or_url >= 1) or (not is_dir and school_tokens and tok_in_title_or_url == len(school_tokens)):
+                            scored_urls.append((tok_in_title_or_url * 2 + domain_hit * 5 + city_hit * 3, link))
 
         try:
             async with httpx.AsyncClient(timeout=25.0) as sclient:
