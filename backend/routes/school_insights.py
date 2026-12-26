@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 6
+INSIGHTS_PIPELINE_VERSION = 7
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -237,19 +237,21 @@ _SPAM_RESULT_HOSTS = (
 
 _DIRECTORY_INFO_HOSTS = (
     "udiseplus.gov.in", "saras.cbse.gov.in", "cbseaff.nic.in", "cbse.gov.in",
-    "schools.org.in", "edustoke.com", "uniformapp.in", "icbse.com", "schoolmykids.com",
-    "cbseschool.org", "careers360.com", "yellowslate.com", "schoolsuniverse.com",
-    "schoolspedia.in", "cseel.org", "indiastudychannel.com", "targetstudy.com",
-    "topschools.in", "skoodos.com", "eduvidya.com", "vidyavision.com", "dd.zone",
+    "schools.org.in", "edustoke.com", "uniformapp.in", "uniapply.com", "icbse.com",
+    "schoolmykids.com", "cbseschool.org", "careers360.com", "yellowslate.com",
+    "schoolsuniverse.com", "schoolspedia.in", "cseel.org", "indiastudychannel.com",
+    "targetstudy.com", "topschools.in", "skoodos.com", "eduvidya.com", "vidyavision.com",
+    "dd.zone", "schoogleindia.com", "vidyapun.com", "edusaint.in", "acadsetu.com",
 )
 _NON_SCHOOL_HOSTS = (
     "google.", "bing.", "yahoo.", "duckduckgo.", "wikipedia.org",
     "justdial.", "sulekha.", "indiamart.", "shiksha.", "schools.org.in",
     "edustoke.", "icbse.", "schoolmykids.", "univariety.", "careerindia.",
-    "targetstudy.", "uniformapp.", "udiseplus.", "saras.cbse.",
+    "targetstudy.", "uniformapp.", "uniapply.", "udiseplus.", "saras.cbse.",
     "cbseschool.", "careers360.", "yellowslate.", "schoolsuniverse.",
     "schoolspedia.", "cseel.", "indiastudychannel.", "topschools.", "skoodos.",
-    "eduvidya.", "vidyavision.", "schooldekho.", "dd.zone",
+    "eduvidya.", "vidyavision.", "schooldekho.", "dd.zone", "schoogleindia.",
+    "vidyapun.", "edusaint.", "acadsetu.", "rocketreach.", "workindia.",
     "facebook.", "instagram.", "linkedin.", "youtube.", "youtu.be", "twitter.", "x.com",
 )
 
@@ -424,11 +426,26 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
     searchapi_explicit = bool(_read_env_key("SEARCHAPI_API_KEY"))
     search_meta: Dict[str, str] = {"backend": "fallback", "notice": ""}
     if serper_key:
+        base_clean = re.sub(r"[,|]+", " ", base_name).strip()
+        school_core = re.sub(r"\s+", " ", school_name.split(",")[0]).strip() or base_clean
+        city_clean = re.sub(r"[,|]+", " ", city).strip()
+        city_token = f"{city_clean} " if (city_clean and city_clean.lower() not in school_core.lower()) else ""
         serp_queries = [
-            f"{base_name} principal OR trustee OR director OR coordinator OR linkedin".strip(),
-            f"{base_name} website OR udise OR saras OR schools.org.in OR edustoke OR uniformapp".strip(),
+            f"{base_clean}".strip(),
+            f"{base_clean} principal trustee director".strip(),
+            f'"{school_core}" {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR facebook)'.strip(),
         ]
         serp_err = ""
+
+        def _extract_display_url(raw_dl: str) -> str:
+            dl = (raw_dl or "").strip()
+            m = re.match(r"^(https?://[^\s›]+)", dl)
+            if m:
+                return m.group(1)
+            m2 = re.match(r"^([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", dl)
+            if m2:
+                return f"https://{m2.group(1)}"
+            return ""
 
         def _ingest_google_json(data: dict) -> None:
             ab = data.get("answerBox") or data.get("answer_box") or {}
@@ -436,7 +453,10 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 snippets.append(f"[Search Summary] {ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"[:400])
             kg = data.get("knowledgeGraph") or data.get("knowledge_graph") or {}
             if kg.get("title"):
-                kg_bits = [f"{k}: {v}" for k, v in kg.items() if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description") and v]
+                kg_bits = [
+                    f"{k}: {v}" for k, v in kg.items()
+                    if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description", "status") and v
+                ]
                 attrs = kg.get("attributes") or {}
                 if isinstance(attrs, dict):
                     kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
@@ -448,16 +468,19 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
             for item in items[:8]:
                 title = (item.get("title") or "").strip()
                 link = (item.get("link") or "").strip()
+                disp_link = (item.get("displayed_link") or "").strip()
                 desc = (item.get("snippet") or "").strip()
-                if link and _is_spam_host(link):
+                is_google_wrapper = "google.com/goto" in link.lower() or "google.co" in urlparse(link or "").netloc.lower()
+                if link and not is_google_wrapper and _is_spam_host(link):
                     continue
+                cite_url = _extract_display_url(disp_link) if is_google_wrapper else link
                 if title or desc:
-                    url_note = f" ({link[:120]})" if link else ""
-                    snippets.append(f"[Web: {title[:100]}{url_note}] {desc[:340]}")
-                if link and link.startswith("http") and link not in seen_links:
-                    seen_links.add(link)
-                    sources.append({"title": title[:80] or link, "url": link})
-                    if _is_crawlable_school_or_registry(link):
+                    url_note = f" ({(cite_url or disp_link)[:120]})" if (cite_url or disp_link) else ""
+                    snippets.append(f"[Web: {title[:100]}{url_note}] {desc[:360]}")
+                if cite_url and cite_url.startswith("http") and not _is_spam_host(cite_url) and cite_url not in seen_links:
+                    seen_links.add(cite_url)
+                    sources.append({"title": title[:80] or cite_url, "url": cite_url})
+                    if not is_google_wrapper and _is_crawlable_school_or_registry(link):
                         blob = f"{title} {desc} {link}".lower()
                         tok_hits = sum(1 for t in school_tokens if t in blob)
                         domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
@@ -466,7 +489,7 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                             scored_urls.append((tok_hits * 2 + domain_hit * 4 + city_hit * 3, link))
 
         try:
-            async with httpx.AsyncClient(timeout=12.0) as sclient:
+            async with httpx.AsyncClient(timeout=25.0) as sclient:
                 need_searchapi = searchapi_explicit
                 if not searchapi_explicit:
                     serp_resps = await asyncio.gather(
