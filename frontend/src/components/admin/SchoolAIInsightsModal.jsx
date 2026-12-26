@@ -261,7 +261,7 @@ export default function SchoolAIInsightsModal({
       if (profile.board && (!school.board || school.board === 'Other')) {
         patchPayload.board = profile.board;
       }
-      if (profile.student_count && !school.student_count) {
+      if (profile.student_count && !/not publicly listed|unknown|n\/a/i.test(profile.student_count) && !school.student_count) {
         patchPayload.student_count = String(profile.student_count);
       }
       const discoveredSite = (profile.website || website || '').trim();
@@ -306,7 +306,6 @@ export default function SchoolAIInsightsModal({
   const recs = Array.isArray(insights?.recommended_offerings) ? insights.recommended_offerings : [];
   const highlights = Array.isArray(insights?.public_highlights) ? insights.public_highlights : [];
   const strategy = Array.isArray(insights?.meeting_strategy) ? insights.meeting_strategy : [];
-  const sources = Array.isArray(insights?.sources) ? insights.sources : [];
 
   return (
     <Dialog open={!!school} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -533,12 +532,11 @@ export default function SchoolAIInsightsModal({
                                 {p.background_history && (
                                   <p className="text-slate-600 mt-1 leading-relaxed">{p.background_history}</p>
                                 )}
-                                <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-400">
-                                  {p.contact_if_public && (
-                                    <span className="text-slate-600 font-medium">Contact: {p.contact_if_public}</span>
-                                  )}
-                                  {p.source && <span>Source: {p.source}</span>}
-                                </div>
+                                {p.contact_if_public && (
+                                  <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-600 font-medium">
+                                    <span>Contact: {p.contact_if_public}</span>
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -753,32 +751,6 @@ export default function SchoolAIInsightsModal({
                 </div>
               )}
 
-              {/* 6. Sources */}
-              {sources.length > 0 && (
-                <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-                  <p className="text-xs font-bold text-slate-700 mb-1.5">Sources Used</p>
-                  <div className="flex flex-wrap gap-2">
-                    {sources.map((src, i) => (
-                      src.url ? (
-                        <a
-                          key={i}
-                          href={src.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-indigo-50 text-indigo-700 flex items-center gap-1 border border-slate-200"
-                        >
-                          <span className="max-w-[220px] truncate">{src.title || src.url}</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      ) : (
-                        <span key={i} className="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
-                          {src.title}
-                        </span>
-                      )
-                    ))}
-                  </div>
-                </div>
-              )}
             </>
           )}
         </div>

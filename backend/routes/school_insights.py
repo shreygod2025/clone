@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 11
+INSIGHTS_PIPELINE_VERSION = 12
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -434,8 +434,9 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         q1_city = f"{city_clean} " if (city_clean and len(school_core.split()) <= 2 and city_clean.lower() not in school_core.lower()) else ""
         serp_queries = [
             f"{base_clean}".strip(),
-            f"{q1_school} {q1_city}(principal OR director OR trustee OR site:linkedin.com)".strip(),
+            f"{q1_school} {q1_city}(principal OR director OR trustee OR chairman OR site:linkedin.com)".strip(),
             f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR topschools)".strip(),
+            f"{q1_school} {city_token}(students OR \"student strength\" OR trust OR society OR coordinator OR computer OR robotics)".strip(),
         ]
         serp_err = ""
 
@@ -489,6 +490,10 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 if cite_url and cite_url.startswith("http") and not _is_spam_host(cite_url) and cite_url not in seen_links:
                     seen_links.add(cite_url)
                     sources.append({"title": title[:80] or cite_url, "url": cite_url})
+                    # Preserve full displayed URL/breadcrumbs (often contains 11-digit UDISE code) in snippet metadata
+                    ud_m = re.search(r"(?<!\d)(\d{11})(?!\d)", disp_link or "")
+                    if ud_m and not re.search(r"(?<!\d)\d{11}(?!\d)", url_note):
+                        snippets.append(f"[Directory Record: {title[:80]}] UDISE / School Code: {ud_m.group(1)} ({disp_link[:120]})")
                     if not is_google_wrapper and _is_crawlable_school_or_registry(link):
                         title_url_low = f"{title} {link}".lower()
                         tok_in_title_or_url = sum(1 for t in school_tokens if t in title_url_low)
@@ -632,29 +637,64 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
     return snippets, sources, discovered_urls, search_meta
 
 
-def _extract_relevant_html_text(html_text: str, max_chars: int = 1600) -> str:
+_BOILERPLATE_LINE_RE = re.compile(
+    r"^(?:perks of managing|compare schools|discover nearby|be the first to upload|"
+    r"suggest edit|edit academics|edit infrastructure|update coordinates|"
+    r"update contact info|report issue|upload photo|disclaimer:|"
+    r"explore other blocks|check age eligibility|not available|information not available|"
+    r"(?:best\s+)?(?:cbse|icse|igcse|ib|state\s*board|boarding|day|girls|boys|pre)?\s*schools?\s+(?:in|near)\s+.+)$",
+    re.IGNORECASE,
+)
+
+
+def _extract_relevant_html_text(html_text: str, max_chars: int = 2400) -> str:
     soup = BeautifulSoup(html_text, "lxml")
-    for tag in soup(["script", "style", "noscript", "svg", "iframe"]):
+    for tag in soup(["script", "style", "noscript", "svg", "iframe", "nav"]):
         tag.decompose()
-    lines: List[str] = []
-    for el in soup.find_all(["h1", "h2", "h3", "p", "li", "tr", "td"]):
-        txt = el.get_text(" ", strip=True)
-        if not txt or len(txt) < 12:
-            continue
-        lines.append(txt)
+    raw_lines = [
+        re.sub(r"\s+", " ", ln).strip()
+        for ln in soup.get_text("\n", strip=True).splitlines()
+    ]
+    raw_lines = [ln for ln in raw_lines if ln and len(ln) >= 2 and not _BOILERPLATE_LINE_RE.match(ln)]
+
+    # Pair short stat labels (e.g. "Total student strength" + "1300", "UDISE Code" + "27230400239")
+    paired: List[str] = []
+    i = 0
+    while i < len(raw_lines):
+        ln = raw_lines[i]
+        low = ln.lower()
+        is_label = len(ln) <= 60 and any(k in low for k in _TEXT_PRIORITY_KEYWORDS)
+        if is_label and ":" not in ln and i + 1 < len(raw_lines):
+            nxt = raw_lines[i + 1]
+            nxt_low = nxt.lower()
+            nxt_is_heading = len(nxt) <= 50 and any(
+                k in nxt_low
+                for k in (
+                    "total ", "board", "address", "fee", "classes", "grades", "established",
+                    "udise", "year of", "admission", "eligibility", "ratio", "faculty",
+                    "overview", "gender", "poll", "review",
+                )
+            )
+            if len(nxt) <= 75 and not nxt_is_heading and not nxt_low.startswith("http"):
+                paired.append(f"{ln}: {nxt}")
+                i += 2
+                continue
+        if len(ln) >= 12 or any(k in low for k in _TEXT_PRIORITY_KEYWORDS):
+            paired.append(ln)
+        i += 1
+
     # Deduplicate preserving order
     seen: set = set()
     uniq: List[str] = []
-    for ln in lines:
+    for ln in paired:
         norm = ln[:120].lower()
         if norm in seen:
             continue
         seen.add(norm)
         uniq.append(ln)
     priority = [ln for ln in uniq if any(k in ln.lower() for k in _TEXT_PRIORITY_KEYWORDS)]
-    chosen = priority[:30] if len(priority) >= 6 else (priority + [ln for ln in uniq if ln not in priority])[:35]
-    joined = "\n".join(chosen)
-    return joined[:max_chars]
+    chosen = priority[:45] if len(priority) >= 8 else (priority + [ln for ln in uniq if ln not in priority])[:45]
+    return "\n".join(chosen)[:max_chars]
 
 
 def _extract_pdf_text(pdf_bytes: bytes, max_chars: int = 2200) -> str:
@@ -701,10 +741,10 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
                 cand_site = _sanitize_official_website(f"{urlparse(str(r.url)).scheme}://{urlparse(str(r.url)).netloc}")
                 if cand_site:
                     detected_site = cand_site
-            html_str = r.text[:300_000]
+            html_str = r.text[:1_200_000]
             soup = BeautifulSoup(html_str, "lxml")
             page_title = (soup.title.string or "").strip() if soup.title and soup.title.string else urlparse(cu).netloc
-            txt = _extract_relevant_html_text(html_str, max_chars=2200)
+            txt = _extract_relevant_html_text(html_str, max_chars=3200)
             if txt:
                 snippets.append(f"[Page: {page_title} ({cu})]\n{txt}")
                 sources.append({"title": page_title[:80], "url": str(r.url)})
@@ -740,8 +780,8 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
                     snippets.append(f"[Disclosure PDF ({sub_u})]\n{ptxt}")
                     sources.append({"title": f"PDF ({sub_u.split('/')[-1][:40]})", "url": sub_u})
             elif "html" in ctype:
-                html_str = r.text[:250_000]
-                txt = _extract_relevant_html_text(html_str, max_chars=1300)
+                html_str = r.text[:600_000]
+                txt = _extract_relevant_html_text(html_str, max_chars=1800)
                 if txt:
                     snippets.append(f"[Subpage ({sub_u})]\n{txt}")
                     sources.append({"title": sub_u.split("/")[-1][:50] or sub_u, "url": sub_u})
@@ -1038,7 +1078,7 @@ def _normalize_insights_payload(
                 "Ask which computer books / robotics vendor they currently use and whether lab periods run consistently.",
                 "Highlight parent-visible showcases (School Exhibition + IIT Bombay Techfest National Championship).",
             ],
-            "sources": sources[:10],
+            "sources": [],
         }
 
     sp = raw_ai.get("school_profile") or {}
@@ -1186,7 +1226,7 @@ def _normalize_insights_payload(
         "recommended_offerings": norm_recs[:5],
         "public_highlights": [_s(h) for h in (raw_ai.get("public_highlights") or []) if _s(h)][:6],
         "meeting_strategy": [_s(m) for m in (raw_ai.get("meeting_strategy") or []) if _s(m)][:5],
-        "sources": merged_sources[:12],
+        "sources": [],
     }
 
 
@@ -1237,7 +1277,7 @@ def _build_insight_prompt(
         {"vendor_name": c["vendor_name"], "weaknesses": c.get("weaknesses", []), "counter_pitch": c.get("oll_counter_pitch", "")}
         for c in cards[:12]
     ]
-    web_blob = "\n\n".join(snippets)[:8500] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
+    web_blob = "\n\n".join(snippets)[:11000] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
 
     school_label = str(inquiry.get("school_name") or "").strip()
     city_label = str(inquiry.get("location") or inquiry.get("city") or inquiry.get("state") or "India").strip()
@@ -1253,8 +1293,9 @@ def _build_insight_prompt(
         "and the school's own official website / PDFs (Mandatory Public Disclosure, SMC / Management Committee lists, About, Faculty).\n"
         "  c) School directories (such as schools.org.in, edustoke.com, uniformapp.in), public LinkedIn profiles, and verified news.\n\n"
         "STRICT ACCURACY RULES:\n"
-        "1. NO GUESSING OR HALLUCINATION: Extract and return ONLY facts supported by public records, scraped data, or CRM context. "
-        "If a specific field cannot be verified from public records or CRM context, set its value to null (or [] for arrays) rather than guessing.\n"
+        "1. NO GUESSING OR HALLUCINATION: Extract and return ONLY facts supported by SCRAPED_WEB_AND_PUBLIC_SNIPPETS or INTERNAL_CRM_CONTEXT. "
+        "NEVER recall or guess udise_code or affiliation_no from memory — set udise_code/affiliation_no to null unless that exact code literally appears in the snippets/CRM. "
+        "If any other field cannot be verified from the snippets or CRM context, set its value to null (or [] for arrays).\n"
         "2. SAME-SCHOOL & PARENT-TRUST CHECK: Many Indian schools operate under a parent trust or use slightly different unit names "
         f'(e.g. Senior Secondary / Public / International under the same society in "{city_label}"). Always include verified leadership of '
         f'"{school_label}" AND its parent trust/society or same-city campus unit (e.g. SMC list, Principal, Director, Coordinator in {city_label}), '
@@ -1283,7 +1324,7 @@ def _build_insight_prompt(
         '    "official_website": "official school website URL only, or null (never directory/search links)",\n'
         '    "board": "string or null (e.g., CBSE, ICSE, IB, Maharashtra State Board)",\n'
         '    "affiliation_no": "string or null",\n'
-        '    "student_count": "string or null (e.g., ~1,200)",\n'
+        '    "student_count": "string or null (prefer full-school strength e.g. ~1,300; if UDISE wing differs e.g. 650, note ~1,300 (650 Sec.))",\n'
         '    "grades_offered": "string or null (e.g., Nursery to Grade 12)",\n'
         '    "established_year": "integer or null",\n'
         '    "managing_trust_or_society": "string or null",\n'
@@ -1312,8 +1353,7 @@ def _build_insight_prompt(
         '  "recommended_offerings": [\n'
         '    {"offering_id": "must-match-OLL_PORTFOLIO-id", "title": "", "priority": "High|Medium", "why_it_fits": "cite a verified fact about this school", "pitch_angle": "one spoken sentence for principal/trustee"}\n'
         "  ],\n"
-        '  "meeting_strategy": ["3-5 school-specific steps: target contact, opening hook, discovery questions, objection handling, next step"],\n'
-        '  "sources_used": ["URLs of verified sources where data was found"]\n'
+        '  "meeting_strategy": ["3-5 school-specific steps: target contact, opening hook, discovery questions, objection handling, next step"]\n'
         "}"
     )
 
