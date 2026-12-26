@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 9
+INSIGHTS_PIPELINE_VERSION = 10
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -431,8 +431,9 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         city_clean = re.sub(r"[,|]+", " ", city).strip()
         city_token = f"{city_clean} " if (city_clean and city_clean.lower() not in school_core.lower()) else ""
         q1_school = f'"{school_core}"' if len(school_core.split()) <= 6 else school_core
+        q1_city = f"{city_clean} " if (city_clean and len(school_core.split()) <= 2 and city_clean.lower() not in school_core.lower()) else ""
         serp_queries = [
-            f"{q1_school} {city_token}principal trustee director".strip(),
+            f"{q1_school} {q1_city}(principal OR director OR trustee OR site:linkedin.com)".strip(),
             f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR facebook)".strip(),
         ]
         serp_err = ""
