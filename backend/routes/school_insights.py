@@ -193,7 +193,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 3
+INSIGHTS_PIPELINE_VERSION = 4
 
 _DIRECTORY_INFO_HOSTS = (
     "udiseplus.gov.in", "saras.cbse.gov.in", "cbseaff.nic.in", "cbse.gov.in",
@@ -375,6 +375,10 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
     ]
     serper_key = _get_serper_api_key()
     if serper_key:
+        serp_queries = [
+            f"{base_name} principal OR trustee OR director OR coordinator OR linkedin".strip(),
+            f"{base_name} website OR udise OR saras OR schools.org.in OR edustoke OR uniformapp".strip(),
+        ]
         try:
             async with httpx.AsyncClient(timeout=8.0) as sclient:
                 serp_resps = await asyncio.gather(
@@ -382,29 +386,39 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                         sclient.post(
                             "https://google.serper.dev/search",
                             headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
-                            json={"q": q, "gl": "in", "num": 6},
+                            json={"q": q, "gl": "in", "num": 8},
                         )
-                        for q in queries
+                        for q in serp_queries
                     ],
                     return_exceptions=True,
                 )
             for resp in serp_resps:
-                if isinstance(resp, Exception) or resp.status_code != 200:
+                if isinstance(resp, Exception):
+                    logger.warning(f"[school-insights] web search error: {resp}")
+                    continue
+                if resp.status_code != 200:
+                    logger.warning(f"[school-insights] search API HTTP {resp.status_code}: {resp.text[:160]}")
                     continue
                 data = resp.json()
+                ab = data.get("answerBox") or {}
+                if ab.get("snippet") or ab.get("answer"):
+                    snippets.append(f"[Search Summary] {ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"[:400])
                 kg = data.get("knowledgeGraph") or {}
                 if kg.get("title"):
                     kg_bits = [f"{k}: {v}" for k, v in kg.items() if k in ("title", "type", "website", "phoneNumber", "address", "description") and v]
+                    attrs = kg.get("attributes") or {}
+                    if isinstance(attrs, dict):
+                        kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
                     if kg_bits:
-                        snippets.append("[Google KnowledgePanel] " + " | ".join(str(x) for x in kg_bits))
+                        snippets.append("[School Summary Panel] " + " | ".join(str(x) for x in kg_bits))
                     if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
                         scored_urls.append((12, kg["website"]))
-                for item in (data.get("organic") or [])[:6]:
+                for item in (data.get("organic") or [])[:8]:
                     title = (item.get("title") or "").strip()
                     link = (item.get("link") or "").strip()
                     desc = (item.get("snippet") or "").strip()
                     if title or desc:
-                        snippets.append(f"[Web: {title[:100]}] {desc[:340]}")
+                        snippets.append(f"[Web: {title[:100]}] {desc[:360]}")
                     if link and link.startswith("http") and link not in seen_links:
                         seen_links.add(link)
                         sources.append({"title": title[:80] or link, "url": link})
@@ -417,9 +431,10 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                                 scored_urls.append((tok_hits * 2 + domain_hit * 4 + city_hit * 3, link))
             if snippets:
                 scored_urls.sort(key=lambda x: x[0], reverse=True)
+                logger.info(f"[school-insights] live search returned {len(snippets)} snippets, {len(scored_urls)} crawl candidates")
                 return snippets, sources, [u for _, u in scored_urls[:5]]
         except Exception as e:
-            logger.debug(f"[school-insights] serper google search skipped: {e}")
+            logger.warning(f"[school-insights] live search fallback triggered: {e}")
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
