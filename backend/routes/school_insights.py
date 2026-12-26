@@ -903,12 +903,52 @@ def _build_insight_prompt(
     web_blob = "\n\n".join(snippets)[:6500] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
 
     return (
-        "You are OLL's Senior B2B School Intelligence Analyst. Research and synthesize an actionable dossier for our Sales & RM team.\n"
+        "ROLE: You are OLL's Senior B2B School Intelligence Analyst. OLL sells Robotics, AI, Coding and Financial Literacy "
+        "programs (books, kits, trainers, competitions) to K-12 schools in India. Build a pre-meeting dossier that helps a "
+        "sales rep walk into THIS school, speak to the RIGHT decision maker, and pitch the RIGHT offering.\n\n"
+        "HOW TO READ THE INPUT (priority order of trust):\n"
+        "  a) INTERNAL_CRM_CONTEXT + field_visits = first-hand facts from our own team. Trust these most.\n"
+        "  b) The school's OWN website pages and PDFs (Mandatory Public Disclosure, SMC / Management Committee lists, About, Faculty).\n"
+        "  c) Third-party snippets (LinkedIn, news, directories, Wikipedia). Use them, but treat them as weaker evidence.\n"
+        "  If sources conflict, prefer the higher-priority source and the more recent one.\n\n"
         "STRICT ACCURACY RULES:\n"
-        "1. NEVER invent fake people names, phone numbers, affiliation numbers, or student counts. "
-        "If a role (e.g. computer_teacher or coordinator) is not found in public data or CRM context, return an empty list [] for that role.\n"
-        "2. Only recommend offering_id values that exist verbatim in OLL_PORTFOLIO.\n"
-        "3. Return ONLY valid JSON matching the exact schema below.\n\n"
+        "1. NO HALLUCINATION: Never invent names, phone numbers, emails, affiliation numbers, student counts, fees or years. "
+        "Every person and number you output must appear in the input text. If a role is not found, return [] for that role. "
+        "If a field is unknown, return \"\" (or \"Not publicly listed\" for student_count).\n"
+        "2. SAME-SCHOOL CHECK: Many Indian schools share names (e.g. a trust running a Public School, an International School and a "
+        "College under one brand). Only use facts that clearly belong to THIS school name in THIS city. Facts that belong to a sister "
+        "institution of the same trust may be used ONLY if you label them in background_history, e.g. \"(Principal of sister unit: "
+        "Vidya Bhawan Public School)\". Drop people from a different city or an unrelated school.\n"
+        "3. PEOPLE: De-duplicate people (same name = one entry). Put the person under the best-fitting bucket: trustee_director "
+        "(Chairman, Trustee, President, Secretary of trust, Director, Founder, Correspondent, Managing Committee), principal "
+        "(Principal, Vice Principal, Headmistress/Headmaster), coordinator (Academic / Wing / Activity / STEM / Exam Coordinator), "
+        "computer_teacher (Computer / ICT / IT / Robotics / ATL in-charge / STEM teacher). In background_history write 1 short, "
+        "sales-useful line (tenure, qualification, past school, awards, interests) using only the input. contact_if_public only if a "
+        "phone/email for that exact person is in the input. source = short source label (e.g. \"School website - About\", "
+        "\"SMC PDF\", \"LinkedIn\", \"CRM field visit\").\n"
+        "4. BOARD & SIZE: board must be one of CBSE, ICSE, ISC, IB, IGCSE/Cambridge, State Board, or a combination, based on "
+        "evidence (affiliation number, 'affiliated to', disclosure PDF). student_count: use a published number or a clear "
+        "range from CRM; never guess from building size.\n"
+        "5. EXISTING VENDOR: Look for vendor or lab clues (Atal Tinkering Lab, robotics/STEM lab names, kit brands, computer "
+        "textbook publishers, edtech partners) in the website, field visits, notes and existing_vendor_hint. If a VENDOR_BATTLECARDS "
+        "entry matches, reuse its weaknesses and counter_pitch, adapted to this school. confidence = high only with direct "
+        "evidence, medium for indirect clues (e.g. ATL lab exists but vendor unnamed), low when nothing found. If nothing is found, "
+        "vendor_name = \"Not publicly detected\" and weaknesses should be the 2-3 most likely gaps for a school of this board/size "
+        "that the rep should verify in the meeting (phrase them as things to confirm).\n"
+        "6. RECOMMENDATIONS: Recommend 3-5 offerings, ONLY using offering_id values that exist verbatim in OLL_PORTFOLIO. Rank by "
+        "fit: board (CBSE/NEP schools -> AI & Coding curriculum; schools with an ATL -> lab activation), size and fee tier "
+        "(premium schools -> labs/centers of excellence; budget schools -> per-student books and kits), stated interests in CRM "
+        "notes / field visits, and the vendor gap. why_it_fits must cite a specific fact about THIS school. pitch_angle = one "
+        "sentence the rep can say out loud to the principal or trustee.\n"
+        "7. MEETING STRATEGY: 3-5 concrete, school-specific steps: who to target first and why (decision maker vs influencer), the "
+        "opening hook (a recent achievement / event / news item from the input), 1-2 discovery questions to ask (vendor, "
+        "student strength per wing, lab usage, budget cycle), likely objection + how to handle it, and the next step to propose "
+        "(demo, proposal, lab visit, IIT Bombay Techfest participation). Do not write generic advice.\n"
+        "8. PUBLIC HIGHLIGHTS: up to 6 short factual bullets (awards, rankings, labs, events, competitions, news) with year if "
+        "available. No marketing fluff.\n"
+        "9. summary_history: 2-4 factual sentences (founding year, trust/society, campus, academic focus, reputation). Write it "
+        "for a sales rep, not a brochure.\n"
+        "10. Keep each text field short and crisp. Return ONLY valid JSON matching the exact schema below - no markdown, no comments.\n\n"
         f"INTERNAL_CRM_CONTEXT:\n{json.dumps(internal_ctx, ensure_ascii=False)}\n\n"
         f"SCRAPED_WEB_AND_PUBLIC_SNIPPETS:\n{web_blob}\n\n"
         f"VENDOR_BATTLECARDS:\n{json.dumps(battlecard_compact, ensure_ascii=False)}\n\n"
@@ -931,19 +971,19 @@ def _build_insight_prompt(
         '    "coordinator": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}],\n'
         '    "computer_teacher": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}]\n'
         "  },\n"
-        '  "public_highlights": ["key public achievements, labs, events, or news"],\n'
+        '  "public_highlights": ["short factual bullet with year, e.g. 2025: Won state robotics championship"],\n'
         '  "existing_vendor": {\n'
         '    "vendor_name": "Detected vendor or Not publicly detected",\n'
-        '    "category": "",\n'
+        '    "category": "Robotics kits / ATL lab / Computer textbooks / Edtech platform / etc.",\n'
         '    "confidence": "high | medium | low",\n'
-        '    "evidence": "Where detected (website, ATL mention, field note, etc.)",\n'
-        '    "weaknesses": ["specific actionable gaps vs OLL"],\n'
-        '    "counter_pitch": "how OLL replaces or upgrades them"\n'
+        '    "evidence": "Exact clue and where it was found (website page, PDF, field visit, CRM note)",\n'
+        '    "weaknesses": ["2-4 specific gaps vs OLL, or things to verify in meeting if vendor unknown"],\n'
+        '    "counter_pitch": "1-2 sentences: how OLL replaces or upgrades them for THIS school"\n'
         "  },\n"
         '  "recommended_offerings": [\n'
-        '    {"offering_id": "must-match-OLL_PORTFOLIO-id", "title": "", "priority": "High|Medium", "why_it_fits": "", "pitch_angle": ""}\n'
+        '    {"offering_id": "must-match-OLL_PORTFOLIO-id", "title": "", "priority": "High|Medium", "why_it_fits": "cite a fact about this school", "pitch_angle": "one line to say to the principal/trustee"}\n'
         "  ],\n"
-        '  "meeting_strategy": ["3-4 concrete talking points tailored to this school"]\n'
+        '  "meeting_strategy": ["3-5 school-specific steps: who to target, opening hook, discovery questions, objection handling, next step"]\n'
         "}"
     )
 
