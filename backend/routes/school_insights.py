@@ -537,7 +537,7 @@ async def _gemini_generate_json(prompt: str, use_google_search: bool = False) ->
     global _SEARCH_GROUNDING_COOLDOWN_UNTIL
     api_key = _get_gemini_api_key()
     if not api_key:
-        return None, "", "GEMINI_API_KEY is not configured", []
+        return None, "", "AI insights service is temporarily unavailable", []
 
     now_ts = time.time()
     allow_search = use_google_search and (now_ts >= _SEARCH_GROUNDING_COOLDOWN_UNTIL)
@@ -566,7 +566,7 @@ async def _gemini_generate_json(prompt: str, use_google_search: bool = False) ->
             txt = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
             gm = cand.get("groundingMetadata") or {}
             src = [
-                {"title": (c.get("web") or {}).get("title") or "Google result", "url": (c.get("web") or {}).get("uri") or ""}
+                {"title": (c.get("web") or {}).get("title") or "Web result", "url": (c.get("web") or {}).get("uri") or ""}
                 for c in (gm.get("groundingChunks") or []) if (c.get("web") or {}).get("uri")
             ]
             parsed = _parse_json_block(txt)
@@ -574,7 +574,7 @@ async def _gemini_generate_json(prompt: str, use_google_search: bool = False) ->
                 return parsed, f"{GEMINI_MODELS[0]}+google_search", "", src
         elif r.status_code == 429:
             _SEARCH_GROUNDING_COOLDOWN_UNTIL = time.time() + 1800
-            logger.info("[school-insights] Gemini google_search quota 429 — cooling down 30m, using standard Gemini")
+            logger.info("[school-insights] Search grounding quota 429 — cooling down 30m, using standard synthesis")
 
     for model in GEMINI_MODELS:
         try:
@@ -586,15 +586,19 @@ async def _gemini_generate_json(prompt: str, use_google_search: bool = False) ->
                 parsed = _parse_json_block(txt)
                 if parsed:
                     return parsed, model, "", []
-                last_err = f"{model}: unparseable JSON response"
+                logger.warning("[school-insights] %s returned unparseable JSON", model)
+                last_err = "AI synthesis returned an incomplete response — showing Web + CRM summary."
             elif r.status_code == 429:
-                msg = (r.json().get("error") or {}).get("message") or "Rate limit / daily quota reached"
-                last_err = f"429 quota exceeded ({msg[:120]})"
+                msg = (r.json().get("error") or {}).get("message") or "Rate limit reached"
+                logger.warning("[school-insights] %s 429: %s", model, msg[:120])
+                last_err = "AI rate limit reached — showing Web + CRM summary."
                 break
             else:
-                last_err = f"{model}: HTTP {r.status_code}"
+                logger.warning("[school-insights] %s HTTP %s", model, r.status_code)
+                last_err = "AI service temporarily busy — showing Web + CRM summary."
         except Exception as e:
-            last_err = f"{model}: {e}"
+            logger.warning("[school-insights] %s exception: %s", model, e)
+            last_err = "AI service temporarily unavailable — showing Web + CRM summary."
 
     return None, "", last_err, []
 
@@ -728,10 +732,10 @@ def _normalize_insights_payload(
         recs = _rule_based_recommendations(inquiry, crm_board, crm_students, matched_card, offerings)
         return {
             "status": "fallback",
-            "mode_label": "Web Scrape + Battlecard Fallback",
+            "mode_label": "Web + CRM Summary",
             "notice": err_msg or "Showing live CRM/field + scraped public clues and portfolio matching.",
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "model_used": model_used or "rule-fallback",
+            "model_used": "internal",
             "school_profile": {
                 "website": detected_site or "",
                 "board": crm_board or "Not publicly confirmed",
@@ -829,10 +833,10 @@ def _normalize_insights_payload(
 
     return {
         "status": "ok",
-        "mode_label": f"Gemini ({model_used}) + Web + CRM",
+        "mode_label": "Web + CRM Intelligence",
         "notice": "",
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "model_used": model_used,
+        "model_used": "ai",
         "school_profile": {
             "website": _sanitize_official_website(sp.get("website") or "") or _sanitize_official_website(detected_site) or "",
             "board": str(sp.get("board") or crm_board or "Unknown"),

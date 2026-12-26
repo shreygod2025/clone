@@ -2254,7 +2254,7 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
         # Generate AI email content via Groq
         from routes.groq_client import groq_chat, has_groq_api_key
         if not has_groq_api_key():
-            raise HTTPException(status_code=503, detail="LLM service not configured (missing GROQ_API_KEY)")
+            raise HTTPException(status_code=503, detail="AI email service is not configured on the server")
         
         programs_str = ", ".join(programs) if programs else "skill education programs"
         

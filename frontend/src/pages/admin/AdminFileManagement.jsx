@@ -1146,7 +1146,7 @@ export default function AdminFileManagement() {
                         <td className="px-4 py-2.5">
                           <span className="text-[11px] text-slate-600">
                             {log.storage_backend === 'cloudflare_r2'
-                              ? 'Cloudflare R2'
+                              ? 'Cloud Storage'
                               : log.storage_backend === 'external_link'
                               ? 'External Link'
                               : 'Local Fallback'}
@@ -1265,7 +1265,7 @@ export default function AdminFileManagement() {
                       disabled={uploading}
                       onClick={() => folderInputRef.current?.click()}
                       className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
-                      title="Upload an entire folder with its files & subfolders to Cloudflare R2"
+                      title="Upload an entire folder with its files & subfolders to Cloud Storage"
                     >
                       <FolderUp className="w-3.5 h-3.5 text-emerald-600" /> Upload Folder
                     </button>
@@ -1280,7 +1280,7 @@ export default function AdminFileManagement() {
                   </>
                 ) : currentFolderId?.startsWith('__hub__') ? (
                   <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-800">
-                    <ExternalLink className="w-3.5 h-3.5" /> Central Documents Hub (Cloudinary / EC2 · Not in R2)
+                    <ExternalLink className="w-3.5 h-3.5" /> Central Documents Hub (Read-only)
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">

@@ -1255,7 +1255,7 @@ const AdminDashboard = () => {
                   >
                     <div>
                       <span className="text-blue-700 font-medium">Migrate Files to Cloud</span>
-                      <p className="text-xs text-blue-500">Upload local files to Cloudinary</p>
+                      <p className="text-xs text-blue-500">Upload local files to cloud storage</p>
                     </div>
                     <Upload className="w-5 h-5 text-blue-500" />
                   </button>
@@ -1281,7 +1281,7 @@ const AdminDashboard = () => {
                   >
                     <div>
                       <span className="text-green-700 font-medium">Sync Database Files to Cloud</span>
-                      <p className="text-xs text-green-500">Move MongoDB files to Cloudinary</p>
+                      <p className="text-xs text-green-500">Move stored database files to cloud storage</p>
                     </div>
                     <Cloud className="w-5 h-5 text-green-500" />
                   </button>

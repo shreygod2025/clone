@@ -2641,14 +2641,13 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
     except GroqConfigError:
         raise HTTPException(
             status_code=503,
-            detail="AI Chat is not configured on the server yet (missing GROQ_API_KEY).",
+            detail="AI Chat is not configured on the server yet.",
         )
     except GroqAPIError as e:
         logging.error("AI Chat Groq call failed: %s", e)
-        short_err = str(e).split("\n")[0][:180]
         raise HTTPException(
             status_code=503,
-            detail=f"AI service unavailable ({short_err})",
+            detail="AI service is temporarily unavailable. Please try again shortly.",
         )
 
     # Parse response

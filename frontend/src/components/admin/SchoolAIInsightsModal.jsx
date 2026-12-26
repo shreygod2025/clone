@@ -333,10 +333,12 @@ export default function SchoolAIInsightsModal({
                   )}
                 </div>
                 <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500 flex-wrap">
-                  <span>AI Sales Intelligence (Gemini)</span>
-                  {insights?.mode_label && (
+                  <span>AI School Intelligence</span>
+                  {insights && (
                     <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-medium">
-                      {insights.mode_label}
+                      {insights.mode_label && !/gemini|groq|flash/i.test(insights.mode_label)
+                        ? insights.mode_label
+                        : 'Web + CRM Intelligence'}
                     </span>
                   )}
                   {insights?.generated_at && (

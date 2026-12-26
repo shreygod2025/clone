@@ -209,14 +209,11 @@ def _handle_r2_upload_error(exc: Exception, bucket: str, r2_key: str) -> None:
     if err_code in ("AccessDenied", "403"):
         raise HTTPException(
             status_code=502,
-            detail=(
-                f"Cloudflare R2 write denied (AccessDenied) for bucket '{bucket}'. "
-                "Please ensure the R2 API token has 'Object Read & Write' permissions."
-            ),
+            detail="Cloud storage write denied. Please check storage permissions.",
         )
     raise HTTPException(
         status_code=502,
-        detail=f"Cloudflare R2 upload failed ({err_code}): {err_msg}",
+        detail=f"Cloud storage upload failed ({err_code}).",
     )
 
 
@@ -309,7 +306,7 @@ def _download_bytes(r2_key: str, storage_backend: str) -> bytes:
             return obj["Body"].read()
         except Exception as exc:
             logger.error("Failed to download %s from Cloudflare R2: %s", r2_key, exc)
-            raise HTTPException(status_code=404, detail="File object not found in Cloudflare R2")
+            raise HTTPException(status_code=404, detail="File object not found in cloud storage")
 
     target = LOCAL_FALLBACK_DIR / r2_key.replace("/", "__")
     if not target.exists():
@@ -615,10 +612,10 @@ _HUB_FOLDER_META = {
     HUB_ROOT_ID: ("Central Documents Hub", None, "Invoices, Proposals, MOUs, Brochures & School Docs"),
     HUB_INV_EXP_ID: ("Invoices & Expenses", HUB_ROOT_ID, "Invoices, Orders & PO Bills"),
     HUB_INVOICES_ID: ("Invoices & Orders", HUB_INV_EXP_ID, "School, Custom & Project Invoices"),
-    HUB_EXPENSES_ID: ("Expenses & PO Bills", HUB_INV_EXP_ID, "Cloudinary & Server Bills"),
+    HUB_EXPENSES_ID: ("Expenses & PO Bills", HUB_INV_EXP_ID, "Expense & Server Bills"),
     HUB_PROPOSALS_ID: ("Proposals & Quotes", HUB_ROOT_ID, "School Proposals & Quotes"),
     HUB_MOUS_ID: ("MOUs & Contracts", HUB_ROOT_ID, "Signed & Generated MOUs & Contracts"),
-    HUB_BROCHURES_ID: ("Brochures", HUB_ROOT_ID, "EC2, Public & School Brochures"),
+    HUB_BROCHURES_ID: ("Brochures", HUB_ROOT_ID, "Public & School Brochures"),
     HUB_SCHOOL_DOCS_ID: ("School Documents", HUB_ROOT_ID, "Parent Circulars & Other Uploaded Docs"),
 }
 
@@ -713,15 +710,15 @@ def _is_valid_redirect_url(url: Any) -> bool:
 def _origin_source_label(url: str) -> str:
     low = (url or "").lower()
     if "res.cloudinary.com" in low:
-        return "Cloudinary"
+        return "Cloud Media"
     if "/api/file-management/hub/brochure/" in low or "/api/public/proposals/" in low:
-        return "EC2 Server"
+        return "Platform Server"
     if "/api/file-management/hub/custom-invoice/" in low:
-        return "EC2 / MongoDB PDF"
+        return "Generated PDF"
     if "/api/files/" in low or "emergent.host" in low or "onrender.com" in low:
-        return "EC2 / Server"
+        return "Platform Server"
     if ".r2.dev" in low or "cloudflarestorage" in low:
-        return "Cloudflare R2"
+        return "Cloud Storage"
     if low.startswith("/"):
         return "Web Server"
     return "External Link"
