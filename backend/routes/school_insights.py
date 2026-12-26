@@ -175,6 +175,10 @@ def _get_gemini_api_key() -> str:
     return (os.environ.get("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
 
 
+def _get_serper_api_key() -> str:
+    return (os.environ.get("SERPER_API_KEY") or "").strip().strip('"').strip("'")
+
+
 async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     """Load vendor battlecards from MongoDB, seeding defaults once if empty."""
     cards = await db.vendor_battlecards.find({}, {"_id": 0}).to_list(200)
@@ -189,15 +193,21 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
+INSIGHTS_PIPELINE_VERSION = 3
+
 _DIRECTORY_INFO_HOSTS = (
     "udiseplus.gov.in", "saras.cbse.gov.in", "cbseaff.nic.in", "cbse.gov.in",
     "schools.org.in", "edustoke.com", "uniformapp.in", "icbse.com", "schoolmykids.com",
+    "cbseschool.org", "careers360.com", "yellowslate.com", "schoolsuniverse.com",
+    "schoolspedia.in", "cseel.org", "indiastudychannel.com", "targetstudy.com",
 )
 _NON_SCHOOL_HOSTS = (
     "google.", "bing.", "yahoo.", "duckduckgo.", "wikipedia.org",
     "justdial.", "sulekha.", "indiamart.", "shiksha.", "schools.org.in",
     "edustoke.", "icbse.", "schoolmykids.", "univariety.", "careerindia.",
     "targetstudy.", "uniformapp.", "udiseplus.", "saras.cbse.",
+    "cbseschool.", "careers360.", "yellowslate.", "schoolsuniverse.",
+    "schoolspedia.", "cseel.", "indiastudychannel.",
     "facebook.", "instagram.", "linkedin.", "youtube.", "youtu.be", "twitter.", "x.com",
 )
 
@@ -278,10 +288,18 @@ def _school_match_tokens(school_name: str, city: str) -> tuple[List[str], List[s
     return distinctive[:4], city_words[:2]
 
 
+def _build_school_query_base(school_name: str, city: str) -> str:
+    sn = re.sub(r"\s+", " ", (school_name or "").strip())
+    ct = re.sub(r"\s+", " ", (city or "").strip())
+    if ct and ct.lower() not in sn.lower():
+        return f"{sn} {ct}".strip()
+    return sn
+
+
 async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]]]:
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
-    q = f"{school_name} {city}".strip()
+    q = f"{_build_school_query_base(school_name, city)} school India".strip()
     try:
         r = await client.get(
             "https://en.wikipedia.org/w/api.php",
@@ -291,7 +309,7 @@ async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str,
         if r.status_code != 200:
             return snippets, sources
         hits = ((r.json().get("query") or {}).get("search") or [])
-        school_tokens, _ = _school_match_tokens(school_name, city)
+        school_tokens, city_words = _school_match_tokens(school_name, city)
         for h in hits[:2]:
             title = h.get("title") or ""
             if school_tokens and not any(tok in title.lower() for tok in school_tokens[:2]):
@@ -303,9 +321,13 @@ async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str,
             if r_sum.status_code == 200:
                 j = r_sum.json()
                 ext = (j.get("extract") or "").strip()
+                ext_low = ext.lower()
+                is_edu = any(k in ext_low for k in ("school", "academy", "vidyalaya", "college", "cbse", "icse", "board"))
+                is_indian_or_city = ("india" in ext_low) or any(c in ext_low for c in city_words)
+                if not ext or not (is_edu and is_indian_or_city):
+                    continue
                 page_url = ((j.get("content_urls") or {}).get("desktop") or {}).get("page") or ""
-                if ext:
-                    snippets.append(f"[Wikipedia: {title}] {ext[:1200]}")
+                snippets.append(f"[Wikipedia: {title}] {ext[:1200]}")
                 if page_url:
                     sources.append({"title": f"Wikipedia — {title}", "url": page_url})
     except Exception as e:
@@ -316,7 +338,8 @@ async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str,
 async def _fetch_news_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]]]:
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
-    q = f'"{school_name}" {city}'.strip()
+    q_base = _build_school_query_base(school_name, city)
+    q = f'"{q_base}"' if len(q_base.split()) <= 5 else q_base
     try:
         r = await client.get(
             "https://news.google.com/rss/search",
@@ -339,29 +362,92 @@ async def _fetch_news_rss(client: httpx.AsyncClient, school_name: str, city: str
 
 
 async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]], List[str]]:
-    """Query public web search (Yahoo India) for school leadership, disclosures, and official website."""
+    """Query public web search (Yahoo India) for school leadership, directories, and official website."""
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
     scored_urls: List[tuple[int, str]] = []
     seen_links: set = set()
     school_tokens, city_words = _school_match_tokens(school_name, city)
-    core_name = " ".join(school_tokens[:3] + city_words[:1]) or school_name
+    base_name = _build_school_query_base(school_name, city)
     queries = [
-        f"{school_name} {city} principal trustee director".strip(),
-        f"{core_name} official website board disclosure students".strip(),
-        f"{core_name} schools.org.in OR edustoke OR uniformapp OR udise OR saras".strip(),
+        f"{base_name} principal trustee director".strip(),
+        f"{base_name} board students website contact".strip(),
     ]
+    serper_key = _get_serper_api_key()
+    if serper_key:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as sclient:
+                serp_resps = await asyncio.gather(
+                    *[
+                        sclient.post(
+                            "https://google.serper.dev/search",
+                            headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                            json={"q": q, "gl": "in", "num": 6},
+                        )
+                        for q in queries
+                    ],
+                    return_exceptions=True,
+                )
+            for resp in serp_resps:
+                if isinstance(resp, Exception) or resp.status_code != 200:
+                    continue
+                data = resp.json()
+                kg = data.get("knowledgeGraph") or {}
+                if kg.get("title"):
+                    kg_bits = [f"{k}: {v}" for k, v in kg.items() if k in ("title", "type", "website", "phoneNumber", "address", "description") and v]
+                    if kg_bits:
+                        snippets.append("[Google KnowledgePanel] " + " | ".join(str(x) for x in kg_bits))
+                    if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
+                        scored_urls.append((12, kg["website"]))
+                for item in (data.get("organic") or [])[:6]:
+                    title = (item.get("title") or "").strip()
+                    link = (item.get("link") or "").strip()
+                    desc = (item.get("snippet") or "").strip()
+                    if title or desc:
+                        snippets.append(f"[Web: {title[:100]}] {desc[:340]}")
+                    if link and link.startswith("http") and link not in seen_links:
+                        seen_links.add(link)
+                        sources.append({"title": title[:80] or link, "url": link})
+                        if _is_crawlable_school_or_registry(link):
+                            blob = f"{title} {desc} {link}".lower()
+                            tok_hits = sum(1 for t in school_tokens if t in blob)
+                            domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
+                            city_hit = 1 if (not city_words or any(c in blob for c in city_words)) else 0
+                            if domain_hit or tok_hits >= 1:
+                                scored_urls.append((tok_hits * 2 + domain_hit * 4 + city_hit * 3, link))
+            if snippets:
+                scored_urls.sort(key=lambda x: x[0], reverse=True)
+                return snippets, sources, [u for _, u in scored_urls[:5]]
+        except Exception as e:
+            logger.debug(f"[school-insights] serper google search skipped: {e}")
+
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
         "Accept-Language": "en-IN,en;q=0.9",
     }
-    for q in queries:
+
+    async def _run_yahoo_query(q: str):
+        # Fresh stateless client avoids cookie-based empty throttling across sequential queries
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as yclient:
+            for attempt in range(2):
+                r = await yclient.get("https://in.search.yahoo.com/search", params={"p": q}, headers=headers)
+                if r.status_code != 200:
+                    return []
+                soup = BeautifulSoup(r.text, "lxml")
+                algos = soup.select("div.algo, li div.dd.algo")
+                if algos:
+                    return algos
+                if attempt == 0:
+                    await asyncio.sleep(0.8)
+            return []
+
+    edu_markers = ("school", "vidya", "academy", "convent", "principal", "trust", "director", "cbse", "icse", "education", "board", "student", "faculty")
+    for idx, q in enumerate(queries):
         try:
-            r = await client.get("https://in.search.yahoo.com/search", params={"p": q}, headers=headers)
-            if r.status_code != 200:
-                continue
-            soup = BeautifulSoup(r.text, "lxml")
-            for algo in soup.select("div.algo, li div.dd.algo")[:6]:
+            if idx > 0:
+                await asyncio.sleep(0.6)
+            algos = await _run_yahoo_query(q)
+            for algo in algos[:7]:
                 title_el = algo.select_one("h3, a")
                 title = (title_el.get_text(" ", strip=True) if title_el else "").strip()
                 link = ""
@@ -378,16 +464,19 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 blob_lower = f"{title} {desc} {link}".lower()
                 tok_hits = sum(1 for t in school_tokens if t in blob_lower)
                 if school_tokens and tok_hits == 0:
-                    continue  # skip off-topic search noise
+                    continue
+                domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
+                is_known_profile = any(k in link.lower() for k in ("linkedin.com", "facebook.com", "instagram.com", *_DIRECTORY_INFO_HOSTS))
+                has_edu_context = any(em in blob_lower for em in edu_markers) or any(c in blob_lower for c in city_words)
+                if not domain_hit and not is_known_profile and not has_edu_context:
+                    continue  # filter out unrelated search honeypots
                 city_hit = 1 if (not city_words or any(c in blob_lower for c in city_words)) else 0
                 if desc or title:
-                    snippets.append(f"[Web: {title[:100]}] {desc[:320]}")
+                    snippets.append(f"[Web: {title[:100]}] {desc[:340]}")
                 if link and link.startswith("http") and link not in seen_links:
                     seen_links.add(link)
                     sources.append({"title": title[:80] or link, "url": link})
                     if _is_crawlable_school_or_registry(link):
-                        url_host_and_path = link.lower()
-                        domain_hit = 1 if any(t in url_host_and_path for t in school_tokens) else 0
                         is_dir = any(d in urlparse(link).netloc.lower() for d in _DIRECTORY_INFO_HOSTS)
                         if domain_hit or (tok_hits >= 2 and city_hit) or (is_dir and tok_hits >= 1 and city_hit):
                             score = tok_hits * 2 + domain_hit * 4 + city_hit * 3 + (1 if not is_dir else 0)
@@ -760,6 +849,7 @@ def _normalize_insights_payload(
         recs = _rule_based_recommendations(inquiry, crm_board, crm_students, matched_card, offerings)
         return {
             "status": "fallback",
+            "pipeline_version": INSIGHTS_PIPELINE_VERSION,
             "mode_label": "Web + CRM Summary",
             "notice": err_msg or "Showing live CRM/field + scraped public clues and portfolio matching.",
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -896,6 +986,7 @@ def _normalize_insights_payload(
 
     return {
         "status": "ok",
+        "pipeline_version": INSIGHTS_PIPELINE_VERSION,
         "mode_label": "Web + CRM Intelligence",
         "notice": "",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -951,9 +1042,20 @@ def _build_insight_prompt(
     vendor_hint: str,
 ) -> str:
     crm_contacts = [
-        {"name": c.get("name"), "role": c.get("role"), "email": c.get("email")}
-        for c in (inquiry.get("school_contacts") or []) if isinstance(c, dict)
+        {"name": c.get("name"), "role": c.get("role"), "phone": c.get("phone_number") or "", "email": c.get("email")}
+        for c in (inquiry.get("school_contacts") or []) if isinstance(c, dict) and (c.get("name") or "").strip()
     ]
+    top_name = (inquiry.get("contact_name") or "").strip()
+    top_email = (inquiry.get("email") or "").strip()
+    if top_email.lower().endswith(".oll"):
+        top_email = ""
+    if top_name and not any((c.get("name") or "").strip().lower() == top_name.lower() for c in crm_contacts):
+        crm_contacts.insert(0, {
+            "name": top_name,
+            "role": (inquiry.get("contact_role") or "Primary Contact").strip(),
+            "phone": (inquiry.get("phone") or "").strip(),
+            "email": top_email,
+        })
     internal_ctx = {
         "school_name": inquiry.get("school_name"),
         "city_or_location": inquiry.get("location") or inquiry.get("city") or "",
@@ -995,9 +1097,10 @@ def _build_insight_prompt(
         "STRICT ACCURACY RULES:\n"
         "1. NO GUESSING OR HALLUCINATION: Extract and return ONLY facts supported by public records, scraped data, or CRM context. "
         "If a specific field cannot be verified from public records or CRM context, set its value to null (or [] for arrays) rather than guessing.\n"
-        "2. SAME-SCHOOL CHECK: Many Indian trusts operate multiple units under similar names. Only use facts that clearly belong to "
-        f'"{school_label}" in "{city_label}". Sister-unit leadership may only be included if explicitly labeled in background_history '
-        '(e.g., "Principal of sister unit: ..."). Drop people from unrelated cities/schools.\n'
+        "2. SAME-SCHOOL & PARENT-TRUST CHECK: Many Indian schools operate under a parent trust or use slightly different unit names "
+        f'(e.g. Senior Secondary / Public / International under the same society in "{city_label}"). Always include verified leadership of '
+        f'"{school_label}" AND its parent trust/society or same-city campus unit (e.g. SMC list, Principal, Director, Coordinator in {city_label}), '
+        'clearly noting the specific unit/society in role or background_history. Only drop people from a completely different city or unrelated school.\n'
         "3. PEOPLE & DECISION MAKERS: De-duplicate people by name and bucket cleanly into trustee_director "
         "(Chairman, Trustee, President, Secretary, Director, Founder, Managing Committee), principal (Principal, Vice Principal, Headmistress), "
         "coordinator (Academic/Wing/Activity/STEM Coordinator), and computer_teacher (Computer/ICT/IT/Robotics/ATL in-charge). "
@@ -1057,6 +1160,21 @@ def _build_insight_prompt(
     )
 
 
+def _is_fresh_insights(doc_insights: Optional[dict]) -> bool:
+    return bool(doc_insights and doc_insights.get("pipeline_version", 1) >= INSIGHTS_PIPELINE_VERSION)
+
+
+def _extract_city_fallback(inquiry: dict) -> str:
+    direct = (inquiry.get("location") or inquiry.get("city") or inquiry.get("address") or inquiry.get("state") or "").strip()
+    if direct:
+        return direct
+    notes = (inquiry.get("notes") or "") + " " + (inquiry.get("followup_comment") or "")
+    m = re.search(r"\b(?:in|at|from)\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)", notes)
+    if m:
+        return m.group(1).strip()
+    return ""
+
+
 @router.get("/schools/inquiry/{inquiry_id}/ai-insights")
 async def get_school_ai_insights(inquiry_id: str, user: dict = Depends(get_current_user)):
     if not has_school_permission(user):
@@ -1068,10 +1186,11 @@ async def get_school_ai_insights(inquiry_id: str, user: dict = Depends(get_curre
         raise HTTPException(status_code=403, detail="Access denied.")
     cards = await _ensure_default_battlecards()
     field_visits = await _collect_field_visits(inquiry)
+    cached = inquiry.get("ai_insights")
     return {
         "inquiry_id": inquiry_id,
         "school_name": inquiry.get("school_name") or "",
-        "ai_insights": inquiry.get("ai_insights") or None,
+        "ai_insights": cached if _is_fresh_insights(cached) else None,
         "field_visits_count": len(field_visits),
         "vendor_battlecards": cards,
     }
@@ -1092,14 +1211,15 @@ async def generate_school_ai_insights(
         raise HTTPException(status_code=403, detail="Access denied.")
 
     cached = inquiry.get("ai_insights")
+    fresh_cached = _is_fresh_insights(cached)
     website_override = _clean_url(body.website or "")
     vendor_hint = (body.existing_vendor_hint or "").strip()
 
-    # Return cache immediately unless force_refresh or user supplied new website/vendor hint
-    if cached and not body.force_refresh and not website_override and not vendor_hint:
+    # Return cache immediately unless stale pipeline version, force_refresh, or user supplied new hints
+    if fresh_cached and not body.force_refresh and not website_override and not vendor_hint:
         return {"ai_insights": cached, "cached": True}
 
-    if cached and body.force_refresh and not website_override and not vendor_hint:
+    if fresh_cached and body.force_refresh and not website_override and not vendor_hint:
         gen_ts = cached.get("generated_at") or ""
         try:
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(gen_ts.replace("Z", "+00:00"))).total_seconds()
@@ -1109,7 +1229,7 @@ async def generate_school_ai_insights(
             pass
 
     school_name = (inquiry.get("school_name") or "").strip()
-    city = (inquiry.get("location") or inquiry.get("address") or inquiry.get("state") or "").strip()
+    city = _extract_city_fallback(inquiry)
 
     seed_urls: List[str] = []
     if website_override:
