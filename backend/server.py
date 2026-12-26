@@ -1,9 +1,10 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, UploadFile, File, Query, Header, Request, BackgroundTasks
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
@@ -3594,20 +3595,33 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         # Then check team_users collection
         team_user = await db.team_users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
         if team_user:
-            team_user["role"] = "team_member"
-            # Merge role-level permissions (same logic as routes/shared.py) so
-            # role-based UI + route gates work consistently regardless of which
-            # dependency an endpoint happens to resolve.
+            if team_user.get("is_active") is False or team_user.get("access_revoked") is True:
+                raise HTTPException(status_code=401, detail="Account is deactivated and access has been revoked")
+            stored_role = team_user.get("role") or "team_member"
+            if stored_role == "past_member":
+                stored_role = "team_member"
+            team_user["role"] = "admin" if stored_role in ("admin", "super_admin") else stored_role
+            full_access = bool(team_user.get("grants_full_access")) or team_user["role"] == "admin"
+            is_ro = bool(team_user.get("read_only") or team_user.get("is_read_only"))
             role_perms: list = []
             if team_user.get("role_id"):
                 role_doc = await db.roles.find_one(
                     {"id": team_user["role_id"]},
-                    {"_id": 0, "grants_full_access": 1, "is_active": 1, "permissions": 1},
+                    {"_id": 0, "name": 1, "grants_full_access": 1, "is_active": 1, "permissions": 1, "read_only": 1, "is_read_only": 1},
                 )
                 if role_doc and role_doc.get("is_active", True):
+                    team_user["role_name"] = role_doc.get("name") or ""
+                    if role_doc.get("read_only") or role_doc.get("is_read_only"):
+                        is_ro = True
                     if role_doc.get("grants_full_access"):
+                        full_access = True
                         team_user["role"] = "admin"
                     role_perms = list(role_doc.get("permissions") or [])
+            elif full_access:
+                team_user["role"] = "admin"
+            team_user["grants_full_access"] = full_access
+            team_user["read_only"] = is_ro
+            team_user["is_read_only"] = is_ro
             team_user["permissions"] = list(dict.fromkeys((team_user.get("permissions") or []) + role_perms))
             return team_user
         
@@ -4318,8 +4332,76 @@ if _cors_origins_raw and _cors_origins_raw != '*':
 else:
     _allow_origins = _DEFAULT_ALLOWED_ORIGINS
 
+_READ_ONLY_MUTATION_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_READ_ONLY_AUTH_ALLOWED_PATHS = {
+    "/api/auth/login",
+    "/api/team-users/login",
+    "/api/auth/logout",
+}
+_read_only_user_cache = TTLCache(maxsize=256, ttl=60)
+
+
+async def _is_subject_read_only(email: str) -> bool:
+    key = (email or "").strip().lower()
+    if not key:
+        return False
+    if key in _read_only_user_cache:
+        return bool(_read_only_user_cache[key])
+    is_ro = False
+    try:
+        u = await db.team_users.find_one(
+            {"$or": [{"email": key}, {"username": key}]},
+            {"_id": 0, "read_only": 1, "is_read_only": 1, "role_id": 1},
+        )
+        if u:
+            is_ro = bool(u.get("read_only") or u.get("is_read_only"))
+            if not is_ro and u.get("role_id"):
+                r = await db.roles.find_one({"id": u["role_id"]}, {"_id": 0, "read_only": 1, "is_read_only": 1})
+                if r and (r.get("read_only") or r.get("is_read_only")):
+                    is_ro = True
+    except Exception:
+        is_ro = False
+    _read_only_user_cache[key] = is_ro
+    return is_ro
+
+
+def _decode_bearer_payload(token: str) -> Optional[dict]:
+    from routes.shared import SECRET_KEY as _SHARED_SECRET
+    for sec in (SECRET_KEY, _SHARED_SECRET):
+        if not sec:
+            continue
+        try:
+            return jwt.decode(token, sec, algorithms=[ALGORITHM])
+        except Exception:
+            continue
+    return None
+
+
+class ReadOnlyGuardMiddleware(BaseHTTPMiddleware):
+    """Enforce read-only access for viewer/bot accounts across every API write endpoint."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method in _READ_ONLY_MUTATION_METHODS:
+            path = request.url.path.rstrip("/") or "/"
+            if path not in _READ_ONLY_AUTH_ALLOWED_PATHS:
+                auth_header = request.headers.get("Authorization") or ""
+                if auth_header.startswith("Bearer "):
+                    payload = _decode_bearer_payload(auth_header.split(" ", 1)[1].strip())
+                    if payload:
+                        is_ro = bool(payload.get("read_only") or payload.get("is_read_only"))
+                        if not is_ro and payload.get("sub"):
+                            is_ro = await _is_subject_read_only(payload["sub"])
+                        if is_ro:
+                            return JSONResponse(
+                                status_code=403,
+                                content={"detail": "Read-only account: write access is disabled for this user."},
+                            )
+        return await call_next(request)
+
+
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)
+app.add_middleware(ReadOnlyGuardMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -4687,6 +4769,70 @@ async def startup_db_client():
                 print("[STARTUP] Seeded default 'Admin' system role")
     except Exception as e:
         print(f"[STARTUP] Failed to seed Admin system role: {e}")
+
+    # Seed the "Read-Only Admin" role and `aditi_bot` user (full read access across all pages, writes blocked)
+    try:
+        ro_role = await db.roles.find_one({"name": "Read-Only Admin"})
+        if not ro_role:
+            ro_role_id = str(uuid.uuid4())
+            await db.roles.insert_one({
+                "id": ro_role_id,
+                "name": "Read-Only Admin",
+                "description": "Full read access across every page and functionality, with all write/edit/delete operations disabled.",
+                "permissions": [],
+                "kpis": [],
+                "is_system": True,
+                "is_active": True,
+                "grants_full_access": True,
+                "read_only": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+        else:
+            ro_role_id = ro_role["id"]
+            if not ro_role.get("read_only") or not ro_role.get("grants_full_access"):
+                await db.roles.update_one(
+                    {"id": ro_role_id},
+                    {"$set": {"is_system": True, "is_active": True, "grants_full_access": True, "read_only": True}},
+                )
+
+        aditi_bot = await db.team_users.find_one({"$or": [{"username": "aditi_bot"}, {"email": "aditi_bot@oll.co"}]})
+        if not aditi_bot:
+            pw_hash = bcrypt.hashpw(b"aditi_bot", bcrypt.gensalt()).decode("utf-8")
+            await db.team_users.insert_one({
+                "id": str(uuid.uuid4()),
+                "email": "aditi_bot@oll.co",
+                "name": "Aditi Bot",
+                "phone": "",
+                "username": "aditi_bot",
+                "password_hash": pw_hash,
+                "role": "admin",
+                "role_id": ro_role_id,
+                "city": "",
+                "reports_to": "",
+                "is_active": True,
+                "user_type": "team_user",
+                "permissions": [],
+                "grants_full_access": True,
+                "read_only": True,
+                "access_revoked": False,
+                "joining_date": "2026-12-26",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            print("[STARTUP] Seeded read-only user aditi_bot")
+        else:
+            await db.team_users.update_one(
+                {"id": aditi_bot["id"]},
+                {"$set": {
+                    "role": "admin",
+                    "role_id": ro_role_id,
+                    "grants_full_access": True,
+                    "read_only": True,
+                    "is_active": True,
+                    "access_revoked": False,
+                }},
+            )
+    except Exception as e:
+        print(f"[STARTUP] Failed to seed Read-Only Admin / aditi_bot: {e}")
 
     # Start the payment sync scheduler
     # Defer first run by 5 minutes so it never fires during the health-check window

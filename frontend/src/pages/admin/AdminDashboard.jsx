@@ -263,6 +263,17 @@ const AdminLayout = ({ children, title }) => {
       {/* Main Content */}
       <main className={`lg:ml-64 ${isAIChat ? 'pt-0' : 'pt-14'} lg:pt-0 min-h-screen`}>
         <div className={isAIChat ? '' : 'p-4 lg:p-8'}>
+          {(user?.read_only || user?.is_read_only) && !isAIChat && (
+            <div
+              className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800"
+              data-testid="readonly-mode-banner"
+            >
+              <Shield className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>
+                <strong>Read-Only Mode</strong> — View access enabled across all pages; creating, editing, deleting, and sending actions are disabled.
+              </span>
+            </div>
+          )}
           {!isAIChat && (
             <div className="flex items-center justify-between mb-6">
               {title ? (
@@ -330,7 +341,7 @@ const preloadAdminRoute = (path, getAuthHeaders) => {
 
 // ── Notification bell ────────────────────────────────────────────────────────
 const NotificationBell = () => {
-  const { getAuthHeaders } = useAuth();
+  const { user, getAuthHeaders } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState(() => getCachedData('/notifications', { limit: 20 }) || []);
@@ -354,6 +365,7 @@ const NotificationBell = () => {
   }, [load]);
 
   const markRead = async (id) => {
+    if (user?.read_only || user?.is_read_only) return;
     try {
       await fetchClient.patch(`${API}/notifications/${id}/read`, {}, { headers: getAuthHeaders() });
       load();
@@ -361,6 +373,7 @@ const NotificationBell = () => {
   };
 
   const markAll = async () => {
+    if (user?.read_only || user?.is_read_only) return;
     try {
       await fetchClient.post(`${API}/notifications/read-all`, {}, { headers: getAuthHeaders() });
       load();

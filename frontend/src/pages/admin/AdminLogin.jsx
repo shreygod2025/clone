@@ -76,10 +76,11 @@ const AdminLogin = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Email</label>
+              <label className="block text-sm font-medium text-slate-700 mb-2">Email or Username</label>
               <Input
-                type="email"
-                placeholder="Enter your email"
+                type="text"
+                autoComplete="username"
+                placeholder="Enter your email or username"
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 className="h-12 rounded-xl"

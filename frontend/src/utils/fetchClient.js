@@ -200,6 +200,18 @@ async function parseResponseBody(response, responseType) {
   }
 }
 
+function isCurrentSessionReadOnly() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    const raw = window.localStorage.getItem('oll_user');
+    if (!raw) return false;
+    const u = JSON.parse(raw);
+    return Boolean(u && (u.read_only === true || u.is_read_only === true));
+  } catch {
+    return false;
+  }
+}
+
 export function isCancel(err) {
   return Boolean(
     err &&
@@ -262,6 +274,25 @@ export function createFetchClient(defaultConfig = {}) {
       const fullUrl = rewriteBackendUrl(rawFullUrl);
       const effectiveCfg = fullUrl !== rawFullUrl ? { ...cfg, url: fullUrl } : cfg;
       const method = (cfg.method || 'get').toUpperCase();
+      if (
+        ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) &&
+        !/\/(?:api\/)?(?:auth\/login|team-users\/login|auth\/logout)(?:$|\?)/i.test(fullUrl) &&
+        isCurrentSessionReadOnly()
+      ) {
+        const roDetail = 'Read-only account: write access is disabled.';
+        const roErr = new Error(roDetail);
+        roErr.response = {
+          data: { detail: roDetail },
+          status: 403,
+          statusText: 'Forbidden',
+          headers: {},
+          config: effectiveCfg,
+        };
+        roErr.config = effectiveCfg;
+        roErr.status = 403;
+        roErr.isFetchError = true;
+        throw roErr;
+      }
       const headers = { ...cfg.headers };
 
       let body;

@@ -37,6 +37,8 @@ class AdminUser(BaseModel):
     user_type: str = ""
     is_accountant: bool = False
     grants_full_access: bool = False
+    read_only: bool = False
+    is_read_only: bool = False
     username: str = ""  # unique username for /add/{username} routes
     is_active: bool = True
     permissions: List[str] = []  # ['students', 'schools', 'educators', 'support', 'growth_partners', 'team_applications']
@@ -152,7 +154,7 @@ class CenterUserCreate(BaseModel):
     name: str
 
 class AdminLogin(BaseModel):
-    email: EmailStr
+    email: str  # Accepts email address or username (e.g. aditi_bot)
     password: str
 
 class TokenResponse(BaseModel):
@@ -178,6 +180,7 @@ class Role(BaseModel):
     is_system: bool = False
     is_active: bool = True
     grants_full_access: bool = False  # Users with this role get admin-level access
+    read_only: bool = False           # When True, grants read access with all writes blocked
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -204,20 +207,63 @@ from routes.auth import (
 )
 
 
+async def _find_team_user_by_login(identifier: str) -> Optional[dict]:
+    """Resolve a team_user by email or username (exact or lowercased)."""
+    ident = (identifier or "").strip()
+    if not ident:
+        return None
+    ident_low = ident.lower()
+    return await db.team_users.find_one({
+        "$or": [
+            {"email": ident_low},
+            {"email": ident},
+            {"username": ident},
+            {"username": ident_low},
+        ]
+    })
+
+
+def _resolve_team_user_role_fields(team_user: dict, role_doc: Optional[dict]) -> tuple[str, str, list, bool, bool]:
+    """Compute (effective_role, role_name, merged_perms, full_access, is_read_only)."""
+    stored_role = team_user.get("role") or "team_member"
+    if stored_role == "past_member":
+        stored_role = "team_member"
+    effective_role = "admin" if stored_role in ("admin", "super_admin") else stored_role
+    role_name = ""
+    merged_perms = list(team_user.get("permissions") or [])
+    full_access = bool(team_user.get("grants_full_access"))
+    is_ro = bool(team_user.get("read_only") or team_user.get("is_read_only"))
+    if role_doc and role_doc.get("is_active", True):
+        role_name = role_doc.get("name") or ""
+        if role_doc.get("read_only") or role_doc.get("is_read_only"):
+            is_ro = True
+        if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin", "read-only admin"):
+            full_access = True
+        if stored_role not in ("admin", "super_admin") and full_access:
+            effective_role = "admin"
+        for p in (role_doc.get("permissions") or []):
+            if p not in merged_perms:
+                merged_perms.append(p)
+    elif full_access and stored_role not in ("admin", "super_admin"):
+        effective_role = "admin"
+    return effective_role, role_name, merged_perms, full_access, is_ro
+
+
 @router.post("/auth/login", response_model=TokenResponse)
 async def login_admin(data: AdminLogin, request: Request):
     # 🔒 Restricted to team_users + center_users (audit 2026-07-28). The legacy
     # `admins` collection is no longer consulted — only accounts provisioned
     # via the Users & Roles UI can log in.
     ip = _client_ip(request)
-    email_norm = (data.email or "").strip().lower()
+    ident_raw = (data.email or "").strip()
+    email_norm = ident_raw.lower()
     acct_key = f"login:acct:{ip}:{email_norm}"
     ip_key = f"login:ip:{ip}"
     await _check_rate_limit(acct_key, LOGIN_MAX_ATTEMPTS_PER_ACCOUNT, LOGIN_RATE_WINDOW_SEC)
     await _check_rate_limit(ip_key, LOGIN_MAX_ATTEMPTS_PER_IP, LOGIN_RATE_WINDOW_SEC)
 
     # team_users collection (canonical source of admin/team login accounts)
-    team_user = await db.team_users.find_one({"email": data.email})
+    team_user = await _find_team_user_by_login(ident_raw)
     if team_user:
         if is_team_user_deactivated(team_user):
             await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
@@ -226,52 +272,38 @@ async def login_admin(data: AdminLogin, request: Request):
 
         if bcrypt.checkpw(data.password.encode('utf-8'), team_user.get("password_hash", "").encode('utf-8')):
             await _clear_rate_limit(acct_key)
-            # Resolve effective role:
-            #   admin / super_admin  → "admin" for downstream gates
-            #   role_id → grants_full_access role → "admin"
-            #   else stored role or team_member
-            stored_role = team_user.get("role") or "team_member"
-            if stored_role == "past_member":
-                stored_role = "team_member"
-            effective_role = stored_role
-            role_name = ""
-            merged_perms = list(team_user.get("permissions") or [])
-            full_access = bool(team_user.get("grants_full_access"))
-            if stored_role in ("admin", "super_admin"):
-                effective_role = "admin"
-            if team_user.get("role_id"):
-                role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
-                if role_doc and role_doc.get("is_active", True):
-                    role_name = role_doc.get("name") or ""
-                    if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin"):
-                        full_access = True
-                    if stored_role not in ("admin", "super_admin") and full_access:
-                        effective_role = "admin"
-                    # Merge role-level permissions so the sidebar reflects
-                    # the assigned role immediately on login.
-                    for p in (role_doc.get("permissions") or []):
-                        if p not in merged_perms:
-                            merged_perms.append(p)
-            elif full_access and stored_role not in ("admin", "super_admin"):
-                effective_role = "admin"
+            role_doc = (
+                await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
+                if team_user.get("role_id")
+                else None
+            )
+            effective_role, role_name, merged_perms, full_access, is_ro = _resolve_team_user_role_fields(team_user, role_doc)
             acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
-            token = create_access_token({"sub": data.email, "role": effective_role, "user_id": team_user["id"]})
+            canonical_email = team_user["email"]
+            token = create_access_token({
+                "sub": canonical_email,
+                "role": effective_role,
+                "user_id": team_user["id"],
+                "read_only": is_ro,
+            })
             user = AdminUser(
                 id=team_user["id"],
-                email=team_user["email"],
+                email=canonical_email,
                 name=team_user["name"],
                 role=effective_role,
                 role_name=role_name,
                 user_type=team_user.get("user_type", "team_user"),
                 is_accountant=acct_flag,
                 grants_full_access=full_access,
+                read_only=is_ro,
+                is_read_only=is_ro,
                 username=team_user.get("username", ""),
                 permissions=merged_perms,
             )
             return TokenResponse(access_token=token, user=user)
     
     # Check center_users collection
-    center_user = await db.center_users.find_one({"email": data.email})
+    center_user = await db.center_users.find_one({"email": email_norm}) or await db.center_users.find_one({"email": ident_raw})
     if center_user:
         if not center_user.get("is_active", True):
             await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
@@ -281,7 +313,7 @@ async def login_admin(data: AdminLogin, request: Request):
         if bcrypt.checkpw(data.password.encode('utf-8'), center_user.get("hashed_password", "").encode('utf-8')):
             await _clear_rate_limit(acct_key)
             token = create_access_token({
-                "sub": data.email, 
+                "sub": center_user["email"], 
                 "role": "center_user", 
                 "user_id": center_user["id"],
                 "center_id": center_user["center_id"],
@@ -298,7 +330,7 @@ async def login_admin(data: AdminLogin, request: Request):
             return TokenResponse(access_token=token, user=user)
 
     # Check Future Skills centre owners (login scoped to a single FS centre)
-    fs_center = await db.centers.find_one({"owner_email": (data.email or "").lower()})
+    fs_center = await db.centers.find_one({"owner_email": email_norm})
     if fs_center and fs_center.get("owner_password_hash"):
         if not fs_center.get("is_active", True):
             await _record_rate_limit_hit(acct_key, LOGIN_RATE_WINDOW_SEC)
@@ -307,7 +339,7 @@ async def login_admin(data: AdminLogin, request: Request):
         if bcrypt.checkpw(data.password.encode('utf-8'), fs_center["owner_password_hash"].encode('utf-8')):
             await _clear_rate_limit(acct_key)
             token = create_access_token({
-                "sub": data.email,
+                "sub": fs_center.get("owner_email") or email_norm,
                 "role": "fs_center_owner",
                 "user_id": fs_center["id"],
                 "center_id": fs_center["id"],
@@ -315,7 +347,7 @@ async def login_admin(data: AdminLogin, request: Request):
             })
             user = AdminUser(
                 id=fs_center["id"],
-                email=data.email,
+                email=fs_center.get("owner_email") or email_norm,
                 name=fs_center.get("owner_name") or fs_center.get("name", "Centre Owner"),
                 role="fs_center_owner",
                 center_id=fs_center["id"],
@@ -920,7 +952,7 @@ async def list_past_team_users(user: dict = Depends(get_current_user)):
 
 @router.post("/team-users/login")
 async def team_user_login(data: AdminLogin):
-    team_user = await db.team_users.find_one({"email": data.email})
+    team_user = await _find_team_user_by_login(data.email)
     if not team_user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
@@ -930,31 +962,20 @@ async def team_user_login(data: AdminLogin):
     if is_team_user_deactivated(team_user):
         raise HTTPException(status_code=401, detail="User account is disabled")
 
-    # Merge permissions from the linked role_id so the frontend sees the
-    # effective set immediately on login (mirrors /auth/login above).
-    stored_role = team_user.get("role") or "team_member"
-    if stored_role == "past_member":
-        stored_role = "team_member"
-    effective_role = "admin" if stored_role in ("admin", "super_admin") else stored_role
-    role_name = ""
-    merged_perms = list(team_user.get("permissions") or [])
-    full_access = bool(team_user.get("grants_full_access"))
-    if team_user.get("role_id"):
-        role_doc = await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
-        if role_doc and role_doc.get("is_active", True):
-            role_name = role_doc.get("name") or ""
-            if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin"):
-                full_access = True
-            if stored_role not in ("admin", "super_admin") and full_access:
-                effective_role = "admin"
-            for p in (role_doc.get("permissions") or []):
-                if p not in merged_perms:
-                    merged_perms.append(p)
-    elif full_access and stored_role not in ("admin", "super_admin"):
-        effective_role = "admin"
+    role_doc = (
+        await db.roles.find_one({"id": team_user["role_id"]}, {"_id": 0})
+        if team_user.get("role_id")
+        else None
+    )
+    effective_role, role_name, merged_perms, full_access, is_ro = _resolve_team_user_role_fields(team_user, role_doc)
 
     acct_flag = is_accountant_user({**team_user, "role": effective_role, "role_name": role_name})
-    access_token = create_access_token(data={"sub": team_user["email"], "role": effective_role, "user_id": team_user["id"]})
+    access_token = create_access_token(data={
+        "sub": team_user["email"],
+        "role": effective_role,
+        "user_id": team_user["id"],
+        "read_only": is_ro,
+    })
     
     return {
         "access_token": access_token,
@@ -969,6 +990,8 @@ async def team_user_login(data: AdminLogin):
             "user_type": team_user.get("user_type", "team_user"),
             "is_accountant": acct_flag,
             "grants_full_access": full_access,
+            "read_only": is_ro,
+            "is_read_only": is_ro,
             "permissions": merged_perms,
         }
     }

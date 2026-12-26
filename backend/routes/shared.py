@@ -127,16 +127,19 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             role_perms: list = []
             role_name = ""
             full_access = bool(team_user.get("grants_full_access"))
+            is_ro = bool(team_user.get("read_only") or team_user.get("is_read_only"))
             if stored_role in ("admin", "super_admin"):
                 effective_role = "admin"
             if team_user.get("role_id"):
                 role_doc = await db.roles.find_one(
                     {"id": team_user["role_id"]},
-                    {"_id": 0, "name": 1, "grants_full_access": 1, "is_active": 1, "permissions": 1},
+                    {"_id": 0, "name": 1, "grants_full_access": 1, "is_active": 1, "permissions": 1, "read_only": 1, "is_read_only": 1},
                 )
                 if role_doc and role_doc.get("is_active", True):
                     role_name = role_doc.get("name") or ""
-                    if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin"):
+                    if role_doc.get("read_only") or role_doc.get("is_read_only"):
+                        is_ro = True
+                    if role_doc.get("grants_full_access") or role_name.strip().lower() in ("admin", "super admin", "super_admin", "read-only admin"):
                         full_access = True
                     if stored_role not in ("admin", "super_admin") and full_access:
                         effective_role = "admin"
@@ -146,6 +149,8 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             team_user["role"] = effective_role
             team_user["role_name"] = role_name
             team_user["grants_full_access"] = full_access
+            team_user["read_only"] = is_ro
+            team_user["is_read_only"] = is_ro
             # Merge role-level permissions onto the user so every route +
             # /auth/me sees the effective permission set on each request.
             # Without this the sidebar and ProtectedRoute both fail to reflect
@@ -202,6 +207,11 @@ async def require_admin_user(user: dict = Depends(get_current_user)) -> dict:
 
 
 # ── RBAC & Data Isolation Helpers ─────────────────────────────────────────────
+
+def is_read_only_user(user: dict = None) -> bool:
+    """Return True if the authenticated user is a read-only viewer/bot."""
+    return bool(user and (user.get("read_only") is True or user.get("is_read_only") is True))
+
 
 def has_full_admin_access(user: dict) -> bool:
     """Return True if user is an admin/super_admin, holds grants_full_access, or has an Admin role name."""
