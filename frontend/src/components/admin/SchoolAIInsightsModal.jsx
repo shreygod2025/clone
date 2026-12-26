@@ -420,9 +420,18 @@ export default function SchoolAIInsightsModal({
               {/* 1. School Snapshot & History */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                     <Building2 className="w-4 h-4 text-indigo-600" />
                     School Profile & Public History
+                    {profile.operational_status && (
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                        /active/i.test(profile.operational_status)
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        {profile.operational_status}
+                      </span>
+                    )}
                   </h3>
                   {profile.website && (
                     <a
@@ -438,7 +447,7 @@ export default function SchoolAIInsightsModal({
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 mb-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 mb-3">
                   <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
                     <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Board</p>
                     <p className="text-xs font-semibold text-slate-800 mt-0.5">{profile.board || school.board || '—'}</p>
@@ -456,16 +465,37 @@ export default function SchoolAIInsightsModal({
                     <p className="text-xs font-semibold text-slate-800 mt-0.5">{profile.established_year || '—'}</p>
                   </div>
                   <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Affiliation No</p>
-                    <p className="text-xs font-semibold text-slate-800 mt-0.5">{profile.affiliation_no || '—'}</p>
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">UDISE / Affiliation</p>
+                    <p className="text-xs font-semibold text-slate-800 mt-0.5 truncate" title={profile.udise_code || profile.affiliation_no || ''}>
+                      {profile.udise_code || profile.affiliation_no || '—'}
+                    </p>
                   </div>
                   <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Fees / Tier</p>
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Managing Trust / Society</p>
+                    <p className="text-xs font-semibold text-slate-800 mt-0.5 truncate" title={profile.managing_trust_or_society || ''}>
+                      {profile.managing_trust_or_society || '—'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Est. Monthly Fee</p>
                     <p className="text-xs font-semibold text-slate-800 mt-0.5 truncate" title={profile.fees_note || ''}>
                       {profile.fees_note || school.fee_range || '—'}
                     </p>
                   </div>
+                  <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Public Contact</p>
+                    <p className="text-xs font-semibold text-slate-800 mt-0.5 truncate" title={[...(profile.phone_numbers || []), profile.email].filter(Boolean).join(', ')}>
+                      {[...(profile.phone_numbers || []), profile.email].filter(Boolean)[0] || '—'}
+                    </p>
+                  </div>
                 </div>
+
+                {profile.address && (
+                  <p className="text-xs text-slate-600 mb-2">
+                    <span className="font-semibold text-slate-700">Address: </span>
+                    {profile.address}
+                  </p>
+                )}
 
                 {profile.summary_history && (
                   <p className="text-xs text-slate-700 leading-relaxed bg-indigo-50/40 rounded-lg p-3 border border-indigo-100">

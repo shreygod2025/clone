@@ -51,7 +51,9 @@ _TEXT_PRIORITY_KEYWORDS = (
     "trust", "trustee", "chairman", "president", "secretary", "director", "founder",
     "principal", "vice principal", "coordinator", "headmistress", "computer", "ict",
     "teacher", "faculty", "cbse", "icse", "igcse", "ib", "state board", "affiliation",
-    "student", "strength", "enrollment", "enrolment", "grades", "established", "founded",
+    "udise", "saras", "managing", "society", "operational", "fee", "monthly", "grades",
+    "student", "strength", "enrollment", "enrolment", "established", "founded",
+    "address", "pincode", "pin code", "email", "phone", "mobile",
     "robotics", "tinkering", "atal", "coding", "artificial intelligence", "lab", "stem",
     "avishkaar", "stempedia", "tinkerly", "kips", "next education", "oxford", "pearson",
 )
@@ -187,12 +189,16 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
+_DIRECTORY_INFO_HOSTS = (
+    "udiseplus.gov.in", "saras.cbse.gov.in", "cbseaff.nic.in", "cbse.gov.in",
+    "schools.org.in", "edustoke.com", "uniformapp.in", "icbse.com", "schoolmykids.com",
+)
 _NON_SCHOOL_HOSTS = (
     "google.", "bing.", "yahoo.", "duckduckgo.", "wikipedia.org",
     "justdial.", "sulekha.", "indiamart.", "shiksha.", "schools.org.in",
     "edustoke.", "icbse.", "schoolmykids.", "univariety.", "careerindia.",
-    "targetstudy.", "uniformapp.", "facebook.", "instagram.", "linkedin.",
-    "youtube.", "youtu.be", "twitter.", "x.com",
+    "targetstudy.", "uniformapp.", "udiseplus.", "saras.cbse.",
+    "facebook.", "instagram.", "linkedin.", "youtube.", "youtu.be", "twitter.", "x.com",
 )
 
 
@@ -216,6 +222,16 @@ def _sanitize_official_website(raw: str) -> str:
     if any(bad in host for bad in _NON_SCHOOL_HOSTS):
         return ""
     return cu
+
+
+def _is_crawlable_school_or_registry(raw: str) -> bool:
+    cu = _clean_url(raw)
+    if not cu:
+        return False
+    if _sanitize_official_website(cu):
+        return True
+    host = urlparse(cu).netloc.lower()
+    return any(d in host for d in _DIRECTORY_INFO_HOSTS)
 
 
 def _domain_candidates_from_inquiry(inquiry: dict) -> List[str]:
@@ -333,6 +349,7 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
     queries = [
         f"{school_name} {city} principal trustee director".strip(),
         f"{core_name} official website board disclosure students".strip(),
+        f"{core_name} schools.org.in OR edustoke OR uniformapp OR udise OR saras".strip(),
     ]
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -364,21 +381,22 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                     continue  # skip off-topic search noise
                 city_hit = 1 if (not city_words or any(c in blob_lower for c in city_words)) else 0
                 if desc or title:
-                    snippets.append(f"[Web: {title[:100]}] {desc[:300]}")
+                    snippets.append(f"[Web: {title[:100]}] {desc[:320]}")
                 if link and link.startswith("http") and link not in seen_links:
                     seen_links.add(link)
                     sources.append({"title": title[:80] or link, "url": link})
-                    if _sanitize_official_website(link):
+                    if _is_crawlable_school_or_registry(link):
                         url_host_and_path = link.lower()
                         domain_hit = 1 if any(t in url_host_and_path for t in school_tokens) else 0
-                        if domain_hit or (tok_hits >= 2 and city_hit):
-                            score = tok_hits * 2 + domain_hit * 4 + city_hit * 3
+                        is_dir = any(d in urlparse(link).netloc.lower() for d in _DIRECTORY_INFO_HOSTS)
+                        if domain_hit or (tok_hits >= 2 and city_hit) or (is_dir and tok_hits >= 1 and city_hit):
+                            score = tok_hits * 2 + domain_hit * 4 + city_hit * 3 + (1 if not is_dir else 0)
                             scored_urls.append((score, link))
         except Exception as e:
             logger.debug(f"[school-insights] web search skipped: {e}")
 
     scored_urls.sort(key=lambda x: x[0], reverse=True)
-    discovered_urls = [u for _, u in scored_urls[:4]]
+    discovered_urls = [u for _, u in scored_urls[:5]]
     return snippets, sources, discovered_urls
 
 
@@ -429,7 +447,7 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
     subpage_candidates: List[str] = []
     visited: set = set()
 
-    for u in seed_urls[:3]:
+    for u in seed_urls[:5]:
         cu = _clean_url(u)
         if not cu or cu in visited:
             continue
@@ -459,6 +477,8 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
                 snippets.append(f"[Page: {page_title} ({cu})]\n{txt}")
                 sources.append({"title": page_title[:80], "url": str(r.url)})
             base_host = urlparse(str(r.url)).netloc.lower()
+            if any(d in base_host for d in _DIRECTORY_INFO_HOSTS):
+                continue
             for a in soup.find_all("a", href=True):
                 href = (a.get("href") or "").strip()
                 label = (a.get_text(" ", strip=True) or "").lower()
@@ -625,12 +645,14 @@ def _parse_json_block(raw: str) -> Optional[dict]:
 
 def _match_battlecard(text_blob: str, cards: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     low = (text_blob or "").lower()
-    if not low:
+    if not low or "not publicly detected" in low or "not detected" in low:
         return None
     for card in cards:
         names = [card.get("vendor_name") or "", *(card.get("aliases") or [])]
-        if any(a.strip().lower() in low for a in names if a and len(a.strip()) >= 3):
-            return card
+        for alias in names:
+            a = (alias or "").strip().lower()
+            if len(a) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", low):
+                return card
     return None
 
 
@@ -727,6 +749,12 @@ def _normalize_insights_payload(
     ])
     matched_card = _match_battlecard(combined_text, cards)
 
+    def _s(v: Any) -> str:
+        if v is None:
+            return ""
+        txt = str(v).strip()
+        return "" if txt.lower() in ("none", "null", "n/a") else txt
+
     if not raw_ai:
         # Zero-token deterministic fallback
         recs = _rule_based_recommendations(inquiry, crm_board, crm_students, matched_card, offerings)
@@ -737,13 +765,19 @@ def _normalize_insights_payload(
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "model_used": "internal",
             "school_profile": {
-                "website": detected_site or "",
+                "website": _sanitize_official_website(detected_site) or "",
+                "udise_code": "",
                 "board": crm_board or "Not publicly confirmed",
                 "affiliation_no": "",
                 "student_count": str(crm_students) if crm_students else "Not publicly listed",
                 "grades_offered": "",
                 "established_year": "",
+                "managing_trust_or_society": "",
+                "operational_status": "Unverified",
                 "fees_note": inquiry.get("fee_range") or "",
+                "address": inquiry.get("address") or "",
+                "phone_numbers": [inquiry["phone"]] if inquiry.get("phone") else [],
+                "email": inquiry.get("email") or "",
                 "summary_history": (snippets[0][:400] if snippets else "No public web summary captured yet. Paste the official school website above to extract deeper site details."),
             },
             "key_people": {
@@ -753,7 +787,7 @@ def _normalize_insights_payload(
                 "computer_teacher": [],
             },
             "existing_vendor": {
-                "vendor_name": (matched_card or {}).get("vendor_name") or vendor_hint or "Not detected yet",
+                "vendor_name": (matched_card or {}).get("vendor_name") or vendor_hint or "Not publicly detected",
                 "category": (matched_card or {}).get("category") or "",
                 "confidence": "medium" if (matched_card or vendor_hint) else "low",
                 "evidence": vendor_hint or ("Matched in CRM/field notes or website text" if matched_card else "No vendor detected publicly — confirm during meeting."),
@@ -773,26 +807,38 @@ def _normalize_insights_payload(
     sp = raw_ai.get("school_profile") or {}
     kp = raw_ai.get("key_people") or {}
     ev = raw_ai.get("existing_vendor") or {}
+    ct = raw_ai.get("contact") or {}
+    ld = raw_ai.get("leadership") or {}
 
-    def _norm_people(val) -> List[Dict[str, Any]]:
-        if not isinstance(val, list):
-            return []
+    def _norm_people(val, fallback_str: Any = None) -> List[Dict[str, Any]]:
         out = []
-        for p in val[:6]:
-            if isinstance(p, dict) and (p.get("name") or "").strip():
-                out.append({
-                    "name": str(p.get("name") or "").strip(),
-                    "role": str(p.get("role") or "").strip(),
-                    "background_history": str(p.get("background_history") or "").strip(),
-                    "contact_if_public": str(p.get("contact_if_public") or "").strip(),
-                    "source": str(p.get("source") or "Public web / CRM").strip(),
-                })
+        if isinstance(val, list):
+            for p in val[:6]:
+                if isinstance(p, dict) and _s(p.get("name")):
+                    out.append({
+                        "name": _s(p.get("name")),
+                        "role": _s(p.get("role")),
+                        "background_history": _s(p.get("background_history")),
+                        "contact_if_public": _s(p.get("contact_if_public")),
+                        "source": _s(p.get("source")) or "Public web / CRM",
+                    })
+        if not out and _s(fallback_str):
+            out.append({
+                "name": _s(fallback_str),
+                "role": "",
+                "background_history": "",
+                "contact_if_public": "",
+                "source": "Public web",
+            })
         return out
 
-    # Enrich detected vendor with Battlecard weaknesses if AI matched or left thin
-    ev_name = str(ev.get("vendor_name") or "").strip()
-    ev_card = _match_battlecard(ev_name, cards) or matched_card
-    weaknesses = [str(w).strip() for w in (ev.get("weaknesses") or []) if str(w).strip()]
+    # Enrich detected vendor with Battlecard weaknesses only when a real vendor matched
+    ev_name = _s(ev.get("vendor_name"))
+    is_undetected = not ev_name or "not publicly detected" in ev_name.lower() or "not detected" in ev_name.lower()
+    ev_card = None if is_undetected else (_match_battlecard(ev_name, cards) or matched_card)
+    if not ev_card and matched_card and is_undetected:
+        ev_card = matched_card
+    weaknesses = [w for w in (_s(x) for x in (ev.get("weaknesses") or [])) if w]
     if ev_card:
         for bw in (ev_card.get("weaknesses") or []):
             if bw not in weaknesses:
@@ -803,11 +849,10 @@ def _normalize_insights_payload(
     for r in raw_recs:
         if not isinstance(r, dict):
             continue
-        oid = str(r.get("offering_id") or "").strip()
+        oid = _s(r.get("offering_id"))
         if oid not in by_id:
-            # Fuzzy title fallback
-            ttl = str(r.get("title") or "").lower()
-            match_o = next((o for o in offerings if o["title"].lower() in ttl or ttl in o["title"].lower()), None)
+            ttl = _s(r.get("title")).lower()
+            match_o = next((o for o in offerings if o["title"].lower() in ttl or (ttl and ttl in o["title"].lower())), None)
             if not match_o:
                 continue
             oid = match_o["id"]
@@ -818,18 +863,36 @@ def _normalize_insights_payload(
             "offering_id": oid,
             "title": off["title"],
             "category": off.get("category") or "",
-            "priority": str(r.get("priority") or "High"),
-            "why_it_fits": str(r.get("why_it_fits") or "").strip(),
-            "pitch_angle": str(r.get("pitch_angle") or "").strip(),
+            "priority": _s(r.get("priority")) or "High",
+            "why_it_fits": _s(r.get("why_it_fits")),
+            "pitch_angle": _s(r.get("pitch_angle")),
         })
     if not norm_recs:
         norm_recs = _rule_based_recommendations(
             inquiry,
-            str(sp.get("board") or crm_board),
-            str(sp.get("student_count") or crm_students),
+            _s(sp.get("board") or raw_ai.get("board") or crm_board),
+            _s(sp.get("student_count") or raw_ai.get("student_count") or crm_students),
             ev_card,
             offerings,
         )
+
+    raw_phones = sp.get("phone_numbers") or ct.get("phone_numbers") or []
+    phone_numbers = [p for p in (_s(x) for x in (raw_phones if isinstance(raw_phones, list) else [raw_phones])) if p]
+    merged_sources = list(sources)
+    seen_urls = {s.get("url") for s in merged_sources if s.get("url")}
+    for su in (raw_ai.get("sources_used") or []):
+        u = _clean_url(_s(su))
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            merged_sources.append({"title": urlparse(u).netloc or u, "url": u})
+
+    est_year = sp.get("established_year") if sp.get("established_year") is not None else raw_ai.get("established_year")
+    fee_val = (
+        _s(sp.get("estimated_monthly_fee_inr"))
+        or _s(raw_ai.get("estimated_monthly_fee_inr"))
+        or _s(sp.get("fees_note"))
+        or _s(inquiry.get("fee_range"))
+    )
 
     return {
         "status": "ok",
@@ -838,33 +901,43 @@ def _normalize_insights_payload(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_used": "ai",
         "school_profile": {
-            "website": _sanitize_official_website(sp.get("website") or "") or _sanitize_official_website(detected_site) or "",
-            "board": str(sp.get("board") or crm_board or "Unknown"),
-            "affiliation_no": str(sp.get("affiliation_no") or ""),
-            "student_count": str(sp.get("student_count") or crm_students or "Not publicly listed"),
-            "grades_offered": str(sp.get("grades_offered") or ""),
-            "established_year": str(sp.get("established_year") or ""),
-            "fees_note": str(sp.get("fees_note") or inquiry.get("fee_range") or ""),
-            "summary_history": str(sp.get("summary_history") or "").strip(),
+            "website": (
+                _sanitize_official_website(_s(sp.get("official_website") or sp.get("website") or ct.get("official_website")))
+                or _sanitize_official_website(detected_site)
+                or ""
+            ),
+            "udise_code": _s(sp.get("udise_code") or raw_ai.get("udise_code")),
+            "board": _s(sp.get("board") or raw_ai.get("board")) or crm_board or "Unknown",
+            "affiliation_no": _s(sp.get("affiliation_no")),
+            "student_count": _s(sp.get("student_count")) or str(crm_students or "Not publicly listed"),
+            "grades_offered": _s(sp.get("grades_offered") or raw_ai.get("grades_offered")),
+            "established_year": _s(est_year),
+            "managing_trust_or_society": _s(sp.get("managing_trust_or_society") or raw_ai.get("managing_trust_or_society")),
+            "operational_status": _s(sp.get("operational_status") or raw_ai.get("operational_status")) or "Unverified",
+            "fees_note": fee_val,
+            "address": _s(sp.get("address") or ct.get("address")) or _s(inquiry.get("address")),
+            "phone_numbers": phone_numbers[:5],
+            "email": _s(sp.get("email") or ct.get("email")),
+            "summary_history": _s(sp.get("summary_history")),
         },
         "key_people": {
-            "trustee_director": _norm_people(kp.get("trustee_director")),
-            "principal": _norm_people(kp.get("principal")),
-            "coordinator": _norm_people(kp.get("coordinator")),
+            "trustee_director": _norm_people(kp.get("trustee_director"), ld.get("director_or_trustee")),
+            "principal": _norm_people(kp.get("principal"), ld.get("principal")),
+            "coordinator": _norm_people(kp.get("coordinator"), ld.get("coordinator")),
             "computer_teacher": _norm_people(kp.get("computer_teacher")),
         },
         "existing_vendor": {
-            "vendor_name": ev_name or (ev_card or {}).get("vendor_name") or "Not publicly detected",
-            "category": str(ev.get("category") or (ev_card or {}).get("category") or ""),
-            "confidence": str(ev.get("confidence") or ("high" if ev_card else "low")),
-            "evidence": str(ev.get("evidence") or (vendor_hint if vendor_hint else "")),
-            "weaknesses": weaknesses[:6],
-            "counter_pitch": str(ev.get("counter_pitch") or (ev_card or {}).get("oll_counter_pitch") or ""),
+            "vendor_name": (ev_name if not is_undetected else "") or (ev_card or {}).get("vendor_name") or "Not publicly detected",
+            "category": _s(ev.get("category")) or (ev_card or {}).get("category") or "",
+            "confidence": _s(ev.get("confidence")) or ("high" if ev_card else "low"),
+            "evidence": _s(ev.get("evidence")) or (vendor_hint if vendor_hint else ""),
+            "weaknesses": weaknesses[:5],
+            "counter_pitch": _s(ev.get("counter_pitch")) or (ev_card or {}).get("oll_counter_pitch") or "",
         },
         "recommended_offerings": norm_recs[:5],
-        "public_highlights": [str(h).strip() for h in (raw_ai.get("public_highlights") or []) if str(h).strip()][:6],
-        "meeting_strategy": [str(m).strip() for m in (raw_ai.get("meeting_strategy") or []) if str(m).strip()][:5],
-        "sources": sources[:12],
+        "public_highlights": [_s(h) for h in (raw_ai.get("public_highlights") or []) if _s(h)][:6],
+        "meeting_strategy": [_s(m) for m in (raw_ai.get("meeting_strategy") or []) if _s(m)][:5],
+        "sources": merged_sources[:12],
     }
 
 
@@ -906,53 +979,37 @@ def _build_insight_prompt(
     ]
     web_blob = "\n\n".join(snippets)[:6500] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
 
+    school_label = str(inquiry.get("school_name") or "").strip()
+    city_label = str(inquiry.get("location") or inquiry.get("city") or inquiry.get("state") or "India").strip()
+
     return (
-        "ROLE: You are OLL's Senior B2B School Intelligence Analyst. OLL sells Robotics, AI, Coding and Financial Literacy "
-        "programs (books, kits, trainers, competitions) to K-12 schools in India. Build a pre-meeting dossier that helps a "
-        "sales rep walk into THIS school, speak to the RIGHT decision maker, and pitch the RIGHT offering.\n\n"
-        "HOW TO READ THE INPUT (priority order of trust):\n"
-        "  a) INTERNAL_CRM_CONTEXT + field_visits = first-hand facts from our own team. Trust these most.\n"
-        "  b) The school's OWN website pages and PDFs (Mandatory Public Disclosure, SMC / Management Committee lists, About, Faculty).\n"
-        "  c) Third-party snippets (LinkedIn, news, directories, Wikipedia). Use them, but treat them as weaker evidence.\n"
-        "  If sources conflict, prefer the higher-priority source and the more recent one.\n\n"
+        f'Research the Indian school "{school_label}" located in "{city_label}".\n'
+        "You are OLL's Senior B2B School Intelligence Analyst. OLL sells Robotics, AI, Coding, and Financial Literacy "
+        "programs (books, kits, trainers, competitions) to K-12 schools in India. Synthesize verified public records and internal CRM context "
+        "into an actionable pre-meeting sales dossier.\n\n"
+        "SOURCES TO CROSS-VERIFY (priority order of trust):\n"
+        "  a) INTERNAL_CRM_CONTEXT + field_visits = first-hand notes/facts from OLL's team (highest trust).\n"
+        "  b) Official government registries (such as UDISE+ / udiseplus.gov.in, Saras CBSE, or state education portals) "
+        "and the school's own official website / PDFs (Mandatory Public Disclosure, SMC / Management Committee lists, About, Faculty).\n"
+        "  c) School directories (such as schools.org.in, edustoke.com, uniformapp.in), public LinkedIn profiles, and verified news.\n\n"
         "STRICT ACCURACY RULES:\n"
-        "1. NO HALLUCINATION: Never invent names, phone numbers, emails, affiliation numbers, student counts, fees or years. "
-        "Every person and number you output must appear in the input text. If a role is not found, return [] for that role. "
-        "If a field is unknown, return \"\" (or \"Not publicly listed\" for student_count).\n"
-        "2. SAME-SCHOOL CHECK: Many Indian schools share names (e.g. a trust running a Public School, an International School and a "
-        "College under one brand). Only use facts that clearly belong to THIS school name in THIS city. Facts that belong to a sister "
-        "institution of the same trust may be used ONLY if you label them in background_history, e.g. \"(Principal of sister unit: "
-        "Vidya Bhawan Public School)\". Drop people from a different city or an unrelated school.\n"
-        "3. PEOPLE: De-duplicate people (same name = one entry). Put the person under the best-fitting bucket: trustee_director "
-        "(Chairman, Trustee, President, Secretary of trust, Director, Founder, Correspondent, Managing Committee), principal "
-        "(Principal, Vice Principal, Headmistress/Headmaster), coordinator (Academic / Wing / Activity / STEM / Exam Coordinator), "
-        "computer_teacher (Computer / ICT / IT / Robotics / ATL in-charge / STEM teacher). In background_history write 1 short, "
-        "sales-useful line (tenure, qualification, past school, awards, interests) using only the input. contact_if_public only if a "
-        "phone/email for that exact person is in the input. source = short source label (e.g. \"School website - About\", "
-        "\"SMC PDF\", \"LinkedIn\", \"CRM field visit\").\n"
-        "4. BOARD & SIZE: board must be one of CBSE, ICSE, ISC, IB, IGCSE/Cambridge, State Board, or a combination, based on "
-        "evidence (affiliation number, 'affiliated to', disclosure PDF). student_count: use a published number or a clear "
-        "range from CRM; never guess from building size.\n"
-        "5. EXISTING VENDOR: Look for vendor or lab clues (Atal Tinkering Lab, robotics/STEM lab names, kit brands, computer "
-        "textbook publishers, edtech partners) in the website, field visits, notes and existing_vendor_hint. If a VENDOR_BATTLECARDS "
-        "entry matches, reuse its weaknesses and counter_pitch, adapted to this school. confidence = high only with direct "
-        "evidence, medium for indirect clues (e.g. ATL lab exists but vendor unnamed), low when nothing found. If nothing is found, "
-        "vendor_name = \"Not publicly detected\" and weaknesses should be the 2-3 most likely gaps for a school of this board/size "
-        "that the rep should verify in the meeting (phrase them as things to confirm).\n"
-        "6. RECOMMENDATIONS: Recommend 3-5 offerings, ONLY using offering_id values that exist verbatim in OLL_PORTFOLIO. Rank by "
-        "fit: board (CBSE/NEP schools -> AI & Coding curriculum; schools with an ATL -> lab activation), size and fee tier "
-        "(premium schools -> labs/centers of excellence; budget schools -> per-student books and kits), stated interests in CRM "
-        "notes / field visits, and the vendor gap. why_it_fits must cite a specific fact about THIS school. pitch_angle = one "
-        "sentence the rep can say out loud to the principal or trustee.\n"
-        "7. MEETING STRATEGY: 3-5 concrete, school-specific steps: who to target first and why (decision maker vs influencer), the "
-        "opening hook (a recent achievement / event / news item from the input), 1-2 discovery questions to ask (vendor, "
-        "student strength per wing, lab usage, budget cycle), likely objection + how to handle it, and the next step to propose "
-        "(demo, proposal, lab visit, IIT Bombay Techfest participation). Do not write generic advice.\n"
-        "8. PUBLIC HIGHLIGHTS: up to 6 short factual bullets (awards, rankings, labs, events, competitions, news) with year if "
-        "available. No marketing fluff.\n"
-        "9. summary_history: 2-4 factual sentences (founding year, trust/society, campus, academic focus, reputation). Write it "
-        "for a sales rep, not a brochure.\n"
-        "10. Keep each text field short and crisp. Return ONLY valid JSON matching the exact schema below - no markdown, no comments.\n\n"
+        "1. NO GUESSING OR HALLUCINATION: Extract and return ONLY facts supported by public records, scraped data, or CRM context. "
+        "If a specific field cannot be verified from public records or CRM context, set its value to null (or [] for arrays) rather than guessing.\n"
+        "2. SAME-SCHOOL CHECK: Many Indian trusts operate multiple units under similar names. Only use facts that clearly belong to "
+        f'"{school_label}" in "{city_label}". Sister-unit leadership may only be included if explicitly labeled in background_history '
+        '(e.g., "Principal of sister unit: ..."). Drop people from unrelated cities/schools.\n'
+        "3. PEOPLE & DECISION MAKERS: De-duplicate people by name and bucket cleanly into trustee_director "
+        "(Chairman, Trustee, President, Secretary, Director, Founder, Managing Committee), principal (Principal, Vice Principal, Headmistress), "
+        "coordinator (Academic/Wing/Activity/STEM Coordinator), and computer_teacher (Computer/ICT/IT/Robotics/ATL in-charge). "
+        "Include contact_if_public only if directly verified in the text, plus a concise source label (e.g., \"SMC PDF\", \"UDISE+ / schools.org.in\", \"LinkedIn\", \"School website\").\n"
+        "4. EXISTING VENDOR & BATTLECARDS: Check website text, field visits, notes, and existing_vendor_hint for ATL labs, kit brands, "
+        "computer textbook publishers, or edtech partners. Match VENDOR_BATTLECARDS only on real brand evidence. If none is found, set "
+        'vendor_name to "Not publicly detected", confidence to "low", and write 2-3 specific discovery checks tailored to this school\'s board/size.\n'
+        "5. RECOMMENDATIONS: Pick 3-5 offerings using ONLY exact offering_id values from OLL_PORTFOLIO, ranked by board, grades, size/fee tier, "
+        "stated CRM interests, and vendor gaps. why_it_fits must reference a concrete fact about this school; pitch_angle must be one crisp spoken sentence.\n"
+        "6. MEETING STRATEGY & HIGHLIGHTS: Give 3-5 school-specific tactical steps (target contact, opening hook, discovery questions, likely objection + counter, next step) "
+        "and up to 6 concise factual highlights with year where known.\n"
+        "7. Return ONLY a valid JSON object matching the exact schema below — no markdown, no code fences, no extra prose.\n\n"
         f"INTERNAL_CRM_CONTEXT:\n{json.dumps(internal_ctx, ensure_ascii=False)}\n\n"
         f"SCRAPED_WEB_AND_PUBLIC_SNIPPETS:\n{web_blob}\n\n"
         f"VENDOR_BATTLECARDS:\n{json.dumps(battlecard_compact, ensure_ascii=False)}\n\n"
@@ -960,14 +1017,21 @@ def _build_insight_prompt(
         "OUTPUT JSON SCHEMA:\n"
         "{\n"
         '  "school_profile": {\n'
-        '    "website": "official school website URL only, or empty string if unknown (never google/directory links)",\n'
-        '    "board": "CBSE / ICSE / IB / State / etc.",\n'
-        '    "affiliation_no": "string",\n'
-        '    "student_count": "e.g. ~1,200 (or Not publicly listed)",\n'
-        '    "grades_offered": "e.g. Nursery to Grade 12",\n'
-        '    "established_year": "string",\n'
-        '    "fees_note": "string",\n'
-        '    "summary_history": "2-4 sentences on trust/school background, history, campus reputation, and academic focus"\n'
+        '    "school_name": "string",\n'
+        '    "udise_code": "string or null",\n'
+        '    "official_website": "official school website URL only, or null (never directory/search links)",\n'
+        '    "board": "string or null (e.g., CBSE, ICSE, IB, Maharashtra State Board)",\n'
+        '    "affiliation_no": "string or null",\n'
+        '    "student_count": "string or null (e.g., ~1,200)",\n'
+        '    "grades_offered": "string or null (e.g., Nursery to Grade 12)",\n'
+        '    "established_year": "integer or null",\n'
+        '    "managing_trust_or_society": "string or null",\n'
+        '    "operational_status": "string (Active | Temporarily Closed | Unverified)",\n'
+        '    "estimated_monthly_fee_inr": "string or null",\n'
+        '    "address": "string or null",\n'
+        '    "phone_numbers": ["string"],\n'
+        '    "email": "string or null",\n'
+        '    "summary_history": "2-4 factual sentences on trust/school background, history, campus reputation, and academic focus"\n'
         "  },\n"
         '  "key_people": {\n'
         '    "trustee_director": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}],\n'
@@ -975,19 +1039,20 @@ def _build_insight_prompt(
         '    "coordinator": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}],\n'
         '    "computer_teacher": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}]\n'
         "  },\n"
-        '  "public_highlights": ["short factual bullet with year, e.g. 2025: Won state robotics championship"],\n'
+        '  "public_highlights": ["short factual bullet with year when available"],\n'
         '  "existing_vendor": {\n'
         '    "vendor_name": "Detected vendor or Not publicly detected",\n'
         '    "category": "Robotics kits / ATL lab / Computer textbooks / Edtech platform / etc.",\n'
         '    "confidence": "high | medium | low",\n'
-        '    "evidence": "Exact clue and where it was found (website page, PDF, field visit, CRM note)",\n'
-        '    "weaknesses": ["2-4 specific gaps vs OLL, or things to verify in meeting if vendor unknown"],\n'
-        '    "counter_pitch": "1-2 sentences: how OLL replaces or upgrades them for THIS school"\n'
+        '    "evidence": "Exact clue and source where found",\n'
+        '    "weaknesses": ["2-4 specific gaps vs OLL, or verification checks if vendor unknown"],\n'
+        '    "counter_pitch": "1-2 sentences on how OLL replaces or upgrades them for THIS school"\n'
         "  },\n"
         '  "recommended_offerings": [\n'
-        '    {"offering_id": "must-match-OLL_PORTFOLIO-id", "title": "", "priority": "High|Medium", "why_it_fits": "cite a fact about this school", "pitch_angle": "one line to say to the principal/trustee"}\n'
+        '    {"offering_id": "must-match-OLL_PORTFOLIO-id", "title": "", "priority": "High|Medium", "why_it_fits": "cite a verified fact about this school", "pitch_angle": "one spoken sentence for principal/trustee"}\n'
         "  ],\n"
-        '  "meeting_strategy": ["3-5 school-specific steps: who to target, opening hook, discovery questions, objection handling, next step"]\n'
+        '  "meeting_strategy": ["3-5 school-specific steps: target contact, opening hook, discovery questions, objection handling, next step"],\n'
+        '  "sources_used": ["URLs of verified sources where data was found"]\n'
         "}"
     )
 
