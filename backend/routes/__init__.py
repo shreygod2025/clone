@@ -117,7 +117,8 @@ _ROUTE_MODULES = [
     'jobs',
     'misc',
     'success_stories',
-    'vendor_link_migration'
+    'vendor_link_migration',
+    'school_insights'
 ]
 
 # Dynamically mount all existing routers

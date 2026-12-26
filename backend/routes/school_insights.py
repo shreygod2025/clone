@@ -1,0 +1,1078 @@
+"""
+School CRM AI Insights — Public Web Discovery + Website/Disclosure Scraping +
+Internal CRM/Field Notes + Vendor Battlecards + OLL Portfolio Recommendation.
+
+Uses ONLY `GEMINI_API_KEY` (completely isolated from GROQ_API_KEY used by AI Chat,
+FAQ Chat, Gmail Bot, and Email Drafting) with permanent MongoDB caching and
+keyword-pruned Python scraping (~1.5k–2k input tokens per school) so free-tier
+quotas are preserved.
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+from urllib.parse import urljoin, urlparse
+
+import httpx
+from bs4 import BeautifulSoup
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from .misc import get_school_offerings
+from .shared import can_access_school, db, get_current_user, has_school_permission
+
+logger = logging.getLogger("school_insights")
+
+router = APIRouter()
+
+GEMINI_MODELS = ("gemini-2.5-flash", "gemini-3-flash-preview")
+_FREE_EMAIL_DOMAINS = {
+    "gmail.com", "yahoo.com", "yahoo.co.in", "hotmail.com", "outlook.com",
+    "live.com", "icloud.com", "rediffmail.com", "protonmail.com", "aol.com",
+    "oll.co", "example.com",
+}
+_HIGH_VALUE_LINK_KEYWORDS = (
+    "about", "management", "trust", "trustee", "chairman", "founder", "director",
+    "principal", "faculty", "staff", "teacher", "coordinator", "team", "leadership",
+    "disclosure", "mandatory", "cbse", "icse", "affiliation", "academics",
+    "facility", "facilities", "lab", "robotics", "stem", "innovation", "ai",
+    "contact", "history", "heritage", "profile",
+)
+_TEXT_PRIORITY_KEYWORDS = (
+    "trust", "trustee", "chairman", "president", "secretary", "director", "founder",
+    "principal", "vice principal", "coordinator", "headmistress", "computer", "ict",
+    "teacher", "faculty", "cbse", "icse", "igcse", "ib", "state board", "affiliation",
+    "student", "strength", "enrollment", "enrolment", "grades", "established", "founded",
+    "robotics", "tinkering", "atal", "coding", "artificial intelligence", "lab", "stem",
+    "avishkaar", "stempedia", "tinkerly", "kips", "next education", "oxford", "pearson",
+)
+
+# If Google Search Grounding returns 429 on free tier, skip retrying it for 30 min
+_SEARCH_GROUNDING_COOLDOWN_UNTIL: float = 0.0
+_CACHE_COOLDOWN_SEC = 60  # guard rapid accidental double-clicks on Refresh
+
+
+DEFAULT_VENDOR_BATTLECARDS: List[Dict[str, Any]] = [
+    {
+        "id": "vc-avishkaar",
+        "vendor_name": "Avishkaar",
+        "aliases": ["avishkaar", "avishkar"],
+        "category": "Robotics & ATL Hardware",
+        "weaknesses": [
+            "Primarily hardware/kit-centric with limited grade-wise NEP textbook & workbook alignment",
+            "Minimal ongoing classroom mentor handholding once lab hardware is delivered",
+            "Higher upfront lab capex compared to modular curriculum + kit models",
+        ],
+        "oll_counter_pitch": (
+            "OLL delivers structured grade-wise books, NEP-aligned Robotics + AI + Coding curriculum, "
+            "dedicated teacher training/trainer deployment, and an annual IIT Bombay Techfest national competition pathway."
+        ),
+    },
+    {
+        "id": "vc-stempedia",
+        "vendor_name": "STEMpedia / Quarky",
+        "aliases": ["stempedia", "quarky", "pictoblox"],
+        "category": "AI & Robotics Kits",
+        "weaknesses": [
+            "Heavy per-kit/hardware dependency increases per-student cost",
+            "Lacks Financial Literacy, Entrepreneurship, and ICSE Group 3 board exam alignment",
+            "Less localized on-ground RM and school event showcase support",
+        ],
+        "oll_counter_pitch": (
+            "OLL combines Robotics & Agentic AI with ICSE Group 3 readiness, school exhibitions, "
+            "and flexible lab-kit ratio models that keep parent/school fees affordable."
+        ),
+    },
+    {
+        "id": "vc-tinkerly",
+        "vendor_name": "Tinkerly",
+        "aliases": ["tinkerly", "elation"],
+        "category": "STEM Kits & Online",
+        "weaknesses": [
+            "Online/recorded video dependency rather than in-school integration",
+            "Limited custom school branding and offline exhibition/competition execution",
+        ],
+        "oll_counter_pitch": (
+            "OLL integrates directly into the school timetable with physical books, kits, trained faculty, "
+            "and parent-facing showcase events hosted inside the school."
+        ),
+    },
+    {
+        "id": "vc-atl-generic",
+        "vendor_name": "Atal Tinkering Lab (ATL) / Generic Hardware Vendor",
+        "aliases": ["atal tinkering", "atl lab", "niti aayog", "tinkering lab", "generic vendor"],
+        "category": "ATL Lab Setup",
+        "weaknesses": [
+            "Many ATL labs go under-utilized after initial setup due to lack of weekly lesson plans",
+            "No grade-wise student books or structured assessment/parent progress reporting",
+            "Computer teachers often feel overburdened without dedicated curriculum support",
+        ],
+        "oll_counter_pitch": (
+            "We activate your existing or new lab with a year-round NEP timetable, grade-wise student books, "
+            "and teacher/trainer support so parents visibly see outcomes every term."
+        ),
+    },
+    {
+        "id": "vc-book-publishers",
+        "vendor_name": "Traditional Computer Book Publishers (Kips / Next Education / Oxford / Orange / Pearson)",
+        "aliases": ["kips", "next education", "oxford", "orange education", "pearson", "pm publishers", "cyber beans"],
+        "category": "Computer / CS Textbooks",
+        "weaknesses": [
+            "Purely theoretical textbooks with zero hands-on robotics kits or hardware exposure",
+            "Outdated AI/coding chapters without real Agentic AI or Vibe Coding project work",
+            "Zero faculty training, parent exhibition, or national competition certification",
+        ],
+        "oll_counter_pitch": (
+            "Upgrade textbook-only computer periods into practical Robotics, AI & Coding labs with "
+            "take-home/lab kits, trained educators, and IIT Techfest / skill olympiad visibility."
+        ),
+    },
+    {
+        "id": "vc-local-robotics",
+        "vendor_name": "Local / Freelance Robotics Vendors (RoboGyan / RoboChamps / Others)",
+        "aliases": ["robogyan", "robochamps", "robo", "tinkering vendor", "robotics club"],
+        "category": "Local Robotics Club",
+        "weaknesses": [
+            "Often run as optional after-school clubs reaching <10% of students instead of full curriculum",
+            "Inconsistent trainer continuity and lack of standardized grade 1–10 books/LMS",
+            "No national academic credibility like IIT Bombay Techfest partnerships",
+        ],
+        "oll_counter_pitch": (
+            "OLL replaces ad-hoc club vendors with an institutional partner offering standardized books, "
+            "LMS tracking, teacher continuity, and national-level Robotics & Entrepreneurship showcases."
+        ),
+    },
+]
+
+
+class InsightsGenerateBody(BaseModel):
+    website: Optional[str] = Field(default="", max_length=300)
+    existing_vendor_hint: Optional[str] = Field(default="", max_length=200)
+    force_refresh: bool = False
+    use_web_search: bool = True
+
+
+class VendorBattlecardCreate(BaseModel):
+    vendor_name: str = Field(..., min_length=1, max_length=120)
+    aliases: List[str] = Field(default_factory=list)
+    category: str = Field(default="STEM / Robotics Vendor", max_length=100)
+    weaknesses: List[str] = Field(default_factory=list)
+    oll_counter_pitch: str = Field(default="", max_length=800)
+
+
+def _get_gemini_api_key() -> str:
+    return (os.environ.get("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+
+
+async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
+    """Load vendor battlecards from MongoDB, seeding defaults once if empty."""
+    cards = await db.vendor_battlecards.find({}, {"_id": 0}).to_list(200)
+    if not cards:
+        now = datetime.now(timezone.utc).isoformat()
+        seed_docs = [{**c, "created_at": now, "is_default": True} for c in DEFAULT_VENDOR_BATTLECARDS]
+        try:
+            await db.vendor_battlecards.insert_many([dict(d) for d in seed_docs])
+        except Exception as e:
+            logger.debug(f"[school-insights] battlecard seed skipped: {e}")
+        return seed_docs
+    return cards
+
+
+_NON_SCHOOL_HOSTS = (
+    "google.", "bing.", "yahoo.", "duckduckgo.", "wikipedia.org",
+    "justdial.", "sulekha.", "indiamart.", "shiksha.", "schools.org.in",
+    "edustoke.", "icbse.", "schoolmykids.", "univariety.", "careerindia.",
+    "targetstudy.", "uniformapp.", "facebook.", "instagram.", "linkedin.",
+    "youtube.", "youtu.be", "twitter.", "x.com",
+)
+
+
+def _clean_url(raw: str) -> str:
+    u = (raw or "").strip()
+    if not u:
+        return ""
+    if not re.match(r"^https?://", u, re.IGNORECASE):
+        u = "https://" + u
+    parsed = urlparse(u)
+    if not parsed.netloc or "." not in parsed.netloc:
+        return ""
+    return u
+
+
+def _sanitize_official_website(raw: str) -> str:
+    cu = _clean_url(raw)
+    if not cu:
+        return ""
+    host = urlparse(cu).netloc.lower()
+    if any(bad in host for bad in _NON_SCHOOL_HOSTS):
+        return ""
+    return cu
+
+
+def _domain_candidates_from_inquiry(inquiry: dict) -> List[str]:
+    """Derive likely school website URLs from explicit fields or non-free contact emails."""
+    urls: List[str] = []
+    for k in ("website", "school_website"):
+        cu = _clean_url(inquiry.get(k) or "")
+        if cu:
+            urls.append(cu)
+    emails: List[str] = []
+    if inquiry.get("email"):
+        emails.append(str(inquiry["email"]))
+    for c in (inquiry.get("school_contacts") or []):
+        if isinstance(c, dict) and c.get("email"):
+            emails.append(str(c["email"]))
+    for em in emails:
+        m = re.search(r"@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$", em.strip().lower())
+        if m:
+            dom = m.group(1)
+            if dom not in _FREE_EMAIL_DOMAINS:
+                urls.append(f"https://{dom}")
+    seen: set = set()
+    out: List[str] = []
+    for u in urls:
+        key = u.rstrip("/").lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(u)
+    return out
+
+
+async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]]]:
+    snippets: List[str] = []
+    sources: List[Dict[str, str]] = []
+    q = f"{school_name} {city}".strip()
+    try:
+        r = await client.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": q, "srlimit": 2, "format": "json"},
+            headers={"User-Agent": "OLL-CRM-ResearchBot/1.0"},
+        )
+        if r.status_code != 200:
+            return snippets, sources
+        hits = ((r.json().get("query") or {}).get("search") or [])
+        school_tokens = [w.lower() for w in re.findall(r"[A-Za-z]{3,}", school_name) if w.lower() not in ("high", "school", "public", "international", "academy")]
+        for h in hits[:2]:
+            title = h.get("title") or ""
+            if school_tokens and not any(tok in title.lower() for tok in school_tokens[:2]):
+                continue
+            r_sum = await client.get(
+                f"https://en.wikipedia.org/api/rest_v1/page/summary/{title.replace(' ', '_')}",
+                headers={"User-Agent": "OLL-CRM-ResearchBot/1.0"},
+            )
+            if r_sum.status_code == 200:
+                j = r_sum.json()
+                ext = (j.get("extract") or "").strip()
+                page_url = ((j.get("content_urls") or {}).get("desktop") or {}).get("page") or ""
+                if ext:
+                    snippets.append(f"[Wikipedia: {title}] {ext[:1200]}")
+                if page_url:
+                    sources.append({"title": f"Wikipedia — {title}", "url": page_url})
+    except Exception as e:
+        logger.debug(f"[school-insights] wiki lookup skipped: {e}")
+    return snippets, sources
+
+
+async def _fetch_news_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]]]:
+    snippets: List[str] = []
+    sources: List[Dict[str, str]] = []
+    q = f'"{school_name}" {city}'.strip()
+    try:
+        r = await client.get(
+            "https://news.google.com/rss/search",
+            params={"q": q, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        if r.status_code == 200 and "<item>" in r.text:
+            root = ET.fromstring(r.text)
+            for item in root.findall(".//item")[:5]:
+                title = (item.findtext("title") or "").strip()
+                pub = (item.findtext("pubDate") or "").strip()[:16]
+                link = (item.findtext("link") or "").strip()
+                if title:
+                    snippets.append(f"[News {pub}] {title}")
+                if link:
+                    sources.append({"title": title[:80] or "News article", "url": link})
+    except Exception as e:
+        logger.debug(f"[school-insights] news rss skipped: {e}")
+    return snippets, sources
+
+
+async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]], List[str]]:
+    """Query Bing RSS for school leadership, board, disclosure, and site links."""
+    snippets: List[str] = []
+    sources: List[Dict[str, str]] = []
+    discovered_urls: List[str] = []
+    queries = [
+        f'"{school_name}" {city} principal trustee director',
+        f'"{school_name}" {city} mandatory public disclosure CBSE ICSE students',
+    ]
+    for q in queries:
+        try:
+            r = await client.get(
+                "https://www.bing.com/search",
+                params={"q": q, "format": "rss"},
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            )
+            if r.status_code != 200 or "<item>" not in r.text:
+                continue
+            root = ET.fromstring(r.text)
+            for item in root.findall(".//item")[:4]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                desc = (item.findtext("description") or "").strip()
+                if desc or title:
+                    snippets.append(f"[Web: {title}] {desc[:280]}")
+                if link and link.startswith("http"):
+                    sources.append({"title": title[:80] or link, "url": link})
+                    discovered_urls.append(link)
+        except Exception as e:
+            logger.debug(f"[school-insights] bing rss skipped: {e}")
+    return snippets, sources, discovered_urls
+
+
+def _extract_relevant_html_text(html_text: str, max_chars: int = 1600) -> str:
+    soup = BeautifulSoup(html_text, "lxml")
+    for tag in soup(["script", "style", "noscript", "svg", "iframe"]):
+        tag.decompose()
+    lines: List[str] = []
+    for el in soup.find_all(["h1", "h2", "h3", "p", "li", "tr", "td"]):
+        txt = el.get_text(" ", strip=True)
+        if not txt or len(txt) < 12:
+            continue
+        lines.append(txt)
+    # Deduplicate preserving order
+    seen: set = set()
+    uniq: List[str] = []
+    for ln in lines:
+        norm = ln[:120].lower()
+        if norm in seen:
+            continue
+        seen.add(norm)
+        uniq.append(ln)
+    priority = [ln for ln in uniq if any(k in ln.lower() for k in _TEXT_PRIORITY_KEYWORDS)]
+    chosen = priority[:30] if len(priority) >= 6 else (priority + [ln for ln in uniq if ln not in priority])[:35]
+    joined = "\n".join(chosen)
+    return joined[:max_chars]
+
+
+def _extract_pdf_text(pdf_bytes: bytes, max_chars: int = 2200) -> str:
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        chunks: List[str] = []
+        for page in reader.pages[:4]:
+            t = (page.extract_text() or "").strip()
+            if t:
+                chunks.append(t)
+        return "\n".join(chunks)[:max_chars]
+    except Exception:
+        return ""
+
+
+async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) -> tuple[List[str], List[Dict[str, str]], str]:
+    """Crawl up to 2 seed domains + 5 high-value subpages (About/Trustees/Disclosure)."""
+    snippets: List[str] = []
+    sources: List[Dict[str, str]] = []
+    detected_site = ""
+    subpage_candidates: List[str] = []
+    visited: set = set()
+
+    for u in seed_urls[:3]:
+        cu = _clean_url(u)
+        if not cu or cu in visited:
+            continue
+        visited.add(cu)
+        try:
+            r = await client.get(cu, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code != 200:
+                continue
+            ctype = (r.headers.get("content-type") or "").lower()
+            if "pdf" in ctype or cu.lower().endswith(".pdf"):
+                ptxt = _extract_pdf_text(r.content[:1_500_000])
+                if ptxt:
+                    snippets.append(f"[PDF {cu}]\n{ptxt}")
+                    sources.append({"title": f"Document ({urlparse(cu).netloc})", "url": cu})
+                continue
+            if "html" not in ctype:
+                continue
+            if not detected_site:
+                cand_site = _sanitize_official_website(f"{urlparse(str(r.url)).scheme}://{urlparse(str(r.url)).netloc}")
+                if cand_site:
+                    detected_site = cand_site
+            html_str = r.text[:300_000]
+            soup = BeautifulSoup(html_str, "lxml")
+            page_title = (soup.title.string or "").strip() if soup.title and soup.title.string else urlparse(cu).netloc
+            txt = _extract_relevant_html_text(html_str, max_chars=1400)
+            if txt:
+                snippets.append(f"[Page: {page_title} ({cu})]\n{txt}")
+                sources.append({"title": page_title[:80], "url": str(r.url)})
+            base_host = urlparse(str(r.url)).netloc.lower()
+            for a in soup.find_all("a", href=True):
+                href = (a.get("href") or "").strip()
+                label = (a.get_text(" ", strip=True) or "").lower()
+                if not href or href.startswith(("mailto:", "tel:", "javascript:", "#")):
+                    continue
+                abs_url = urljoin(str(r.url), href)
+                if urlparse(abs_url).netloc.lower() != base_host:
+                    continue
+                if any(k in abs_url.lower() or k in label for k in _HIGH_VALUE_LINK_KEYWORDS):
+                    if abs_url not in visited and abs_url not in subpage_candidates:
+                        subpage_candidates.append(abs_url)
+        except Exception as e:
+            logger.debug(f"[school-insights] crawl seed {cu} skipped: {e}")
+
+    async def _fetch_sub(sub_u: str):
+        if sub_u in visited:
+            return
+        visited.add(sub_u)
+        try:
+            r = await client.get(sub_u, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code != 200:
+                return
+            ctype = (r.headers.get("content-type") or "").lower()
+            if "pdf" in ctype or sub_u.lower().endswith(".pdf"):
+                ptxt = _extract_pdf_text(r.content[:1_500_000])
+                if ptxt:
+                    snippets.append(f"[Disclosure PDF ({sub_u})]\n{ptxt}")
+                    sources.append({"title": f"PDF ({sub_u.split('/')[-1][:40]})", "url": sub_u})
+            elif "html" in ctype:
+                html_str = r.text[:250_000]
+                txt = _extract_relevant_html_text(html_str, max_chars=1300)
+                if txt:
+                    snippets.append(f"[Subpage ({sub_u})]\n{txt}")
+                    sources.append({"title": sub_u.split("/")[-1][:50] or sub_u, "url": sub_u})
+        except Exception:
+            pass
+
+    if subpage_candidates:
+        await asyncio.gather(*[_fetch_sub(u) for u in subpage_candidates[:5]])
+
+    return snippets, sources, detected_site
+
+
+async def _collect_field_visits(inquiry: dict) -> List[Dict[str, Any]]:
+    school_id = inquiry.get("id") or ""
+    school_name = (inquiry.get("school_name") or "").strip()
+    clauses: List[dict] = []
+    if school_id:
+        clauses.append({"school_visits.school_id": school_id})
+    if school_name:
+        clauses.append({"school_visits.school_name": {"$regex": re.escape(school_name[:40]), "$options": "i"}})
+    if not clauses:
+        return []
+    matched: List[Dict[str, Any]] = []
+    async for rep in db.field_reports.find({"$or": clauses}, {"_id": 0, "day": 1, "user_name": 1, "school_visits": 1}).sort("day", -1).limit(10):
+        for v in (rep.get("school_visits") or []):
+            v_id = v.get("school_id") or ""
+            v_name = (v.get("school_name") or "").strip().lower()
+            if (school_id and v_id == school_id) or (school_name and school_name.lower() in v_name):
+                matched.append({
+                    "day": rep.get("day"),
+                    "rep": rep.get("user_name") or "",
+                    "visit_type": v.get("visit_type") or "",
+                    "existing_vendor": v.get("existing_vendor") or v.get("vendor") or "",
+                    "under_discussion": v.get("under_discussion") or "",
+                    "book_samples_given": v.get("book_samples_given") or "",
+                    "sample_product": v.get("sample_product") or "",
+                    "notes": v.get("notes") or v.get("meeting_notes") or "",
+                    "contacts": v.get("contacts") or [],
+                })
+    return matched[:10]
+
+
+async def _gemini_generate_json(prompt: str, use_google_search: bool = False) -> tuple[Optional[dict], str, str, List[Dict[str, str]]]:
+    """Call Gemini REST API (`GEMINI_API_KEY` only). Returns (parsed_json, model_used, err, search_sources)."""
+    global _SEARCH_GROUNDING_COOLDOWN_UNTIL
+    api_key = _get_gemini_api_key()
+    if not api_key:
+        return None, "", "GEMINI_API_KEY is not configured", []
+
+    now_ts = time.time()
+    allow_search = use_google_search and (now_ts >= _SEARCH_GROUNDING_COOLDOWN_UNTIL)
+
+    async def _post(model: str, with_search: bool) -> httpx.Response:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload: Dict[str, Any] = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.15,
+                "maxOutputTokens": 2400,
+                **({} if with_search else {"responseMimeType": "application/json"}),
+            },
+        }
+        if with_search:
+            payload["tools"] = [{"google_search": {}}]
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            return await client.post(url, json=payload)
+
+    last_err = ""
+    if allow_search:
+        r = await _post(GEMINI_MODELS[0], True)
+        if r.status_code == 200:
+            data = r.json()
+            cand = (data.get("candidates") or [{}])[0]
+            txt = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
+            gm = cand.get("groundingMetadata") or {}
+            src = [
+                {"title": (c.get("web") or {}).get("title") or "Google result", "url": (c.get("web") or {}).get("uri") or ""}
+                for c in (gm.get("groundingChunks") or []) if (c.get("web") or {}).get("uri")
+            ]
+            parsed = _parse_json_block(txt)
+            if parsed:
+                return parsed, f"{GEMINI_MODELS[0]}+google_search", "", src
+        elif r.status_code == 429:
+            _SEARCH_GROUNDING_COOLDOWN_UNTIL = time.time() + 1800
+            logger.info("[school-insights] Gemini google_search quota 429 — cooling down 30m, using standard Gemini")
+
+    for model in GEMINI_MODELS:
+        try:
+            r = await _post(model, False)
+            if r.status_code == 200:
+                data = r.json()
+                cand = (data.get("candidates") or [{}])[0]
+                txt = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
+                parsed = _parse_json_block(txt)
+                if parsed:
+                    return parsed, model, "", []
+                last_err = f"{model}: unparseable JSON response"
+            elif r.status_code == 429:
+                msg = (r.json().get("error") or {}).get("message") or "Rate limit / daily quota reached"
+                last_err = f"429 quota exceeded ({msg[:120]})"
+                break
+            else:
+                last_err = f"{model}: HTTP {r.status_code}"
+        except Exception as e:
+            last_err = f"{model}: {e}"
+
+    return None, "", last_err, []
+
+
+def _parse_json_block(raw: str) -> Optional[dict]:
+    txt = (raw or "").strip()
+    if not txt:
+        return None
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.DOTALL).strip()
+    try:
+        obj = json.loads(txt)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        m = re.search(r"\{.*\}", txt, flags=re.DOTALL)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+                return obj if isinstance(obj, dict) else None
+            except Exception:
+                return None
+    return None
+
+
+def _match_battlecard(text_blob: str, cards: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    low = (text_blob or "").lower()
+    if not low:
+        return None
+    for card in cards:
+        names = [card.get("vendor_name") or "", *(card.get("aliases") or [])]
+        if any(a.strip().lower() in low for a in names if a and len(a.strip()) >= 3):
+            return card
+    return None
+
+
+def _rule_based_recommendations(inquiry: dict, board_str: str, student_str: str, vendor_card: Optional[dict], offerings: List[dict]) -> List[Dict[str, Any]]:
+    by_id = {o["id"]: o for o in offerings if o.get("id")}
+    recs: List[Dict[str, Any]] = []
+
+    def _add(oid: str, priority: str, why: str, pitch: str):
+        off = by_id.get(oid)
+        if off and not any(r["offering_id"] == oid for r in recs):
+            recs.append({
+                "offering_id": oid,
+                "title": off["title"],
+                "category": off.get("category") or "",
+                "priority": priority,
+                "why_it_fits": why,
+                "pitch_angle": pitch,
+            })
+
+    b_low = (board_str or "").lower()
+    if "icse" in b_low:
+        _add(
+            "icse-group3-kits",
+            "High",
+            "ICSE school — aligns directly with Grade 9 & 10 Group III Robotics & AI syllabus.",
+            "Turnkey syllabus kits + teacher handbook covering CISCE Group III practicals.",
+        )
+
+    strength_num = 0
+    m = re.search(r"\d+", str(student_str or "").replace(",", ""))
+    if m:
+        strength_num = int(m.group(0))
+
+    if strength_num >= 600 or not strength_num:
+        _add(
+            "robotics-lab-setup",
+            "High",
+            "Lab setup + curriculum maximizes margin for mid/large schools with shared class kits.",
+            "Reusable classroom robotics lab + NEP grade-wise student books with low per-student cost.",
+        )
+    else:
+        _add(
+            "robotics-curriculum-kits",
+            "High",
+            "Take-home kits & books fit smaller/medium batches cleanly without heavy upfront lab capex.",
+            "Every child builds & takes home projects with zero heavy lab investment from school.",
+        )
+
+    _add(
+        "ai-center-excellence",
+        "Medium",
+        "Positions the school ahead of nearby competitors with NEP/CBSE AI readiness.",
+        "Future-ready AI lab & projects showcasing real Agentic AI applications.",
+    )
+    _add(
+        "fl-curriculum",
+        "Medium",
+        "Strong differentiator if school already covers basic computer science/robotics.",
+        "NEP 2020 Financial Literacy & Entrepreneurship program + Skill Titans Olympiad visibility.",
+    )
+    if vendor_card:
+        _add(
+            "iit-bombay-competitions",
+            "High",
+            f"Strong national proof point vs existing vendor ({vendor_card.get('vendor_name')}).",
+            "Give students IIT Bombay Techfest national competition exposure & certificates.",
+        )
+    return recs[:5]
+
+
+def _normalize_insights_payload(
+    raw_ai: Optional[dict],
+    inquiry: dict,
+    offerings: List[dict],
+    cards: List[Dict[str, Any]],
+    snippets: List[str],
+    sources: List[Dict[str, str]],
+    field_visits: List[Dict[str, Any]],
+    detected_site: str,
+    vendor_hint: str,
+    model_used: str,
+    err_msg: str,
+) -> Dict[str, Any]:
+    by_id = {o["id"]: o for o in offerings if o.get("id")}
+    crm_board = inquiry.get("board") or ""
+    crm_students = inquiry.get("student_count") or inquiry.get("school_size") or ""
+    combined_text = "\n".join([
+        vendor_hint,
+        inquiry.get("notes") or "",
+        inquiry.get("followup_comment") or "",
+        " ".join(v.get("existing_vendor") or "" for v in field_visits),
+        " ".join(v.get("notes") or "" for v in field_visits),
+        "\n".join(snippets),
+    ])
+    matched_card = _match_battlecard(combined_text, cards)
+
+    if not raw_ai:
+        # Zero-token deterministic fallback
+        recs = _rule_based_recommendations(inquiry, crm_board, crm_students, matched_card, offerings)
+        return {
+            "status": "fallback",
+            "mode_label": "Web Scrape + Battlecard Fallback",
+            "notice": err_msg or "Showing live CRM/field + scraped public clues and portfolio matching.",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "model_used": model_used or "rule-fallback",
+            "school_profile": {
+                "website": detected_site or "",
+                "board": crm_board or "Not publicly confirmed",
+                "affiliation_no": "",
+                "student_count": str(crm_students) if crm_students else "Not publicly listed",
+                "grades_offered": "",
+                "established_year": "",
+                "fees_note": inquiry.get("fee_range") or "",
+                "summary_history": (snippets[0][:400] if snippets else "No public web summary captured yet. Paste the official school website above to extract deeper site details."),
+            },
+            "key_people": {
+                "trustee_director": [],
+                "principal": [],
+                "coordinator": [],
+                "computer_teacher": [],
+            },
+            "existing_vendor": {
+                "vendor_name": (matched_card or {}).get("vendor_name") or vendor_hint or "Not detected yet",
+                "category": (matched_card or {}).get("category") or "",
+                "confidence": "medium" if (matched_card or vendor_hint) else "low",
+                "evidence": vendor_hint or ("Matched in CRM/field notes or website text" if matched_card else "No vendor detected publicly — confirm during meeting."),
+                "weaknesses": (matched_card or {}).get("weaknesses") or ["Verify current computer textbook/lab vendor & trainer satisfaction during call/visit."],
+                "counter_pitch": (matched_card or {}).get("oll_counter_pitch") or "Pitch OLL's turnkey books, kits, trainer support, and IIT Bombay Techfest pathway.",
+            },
+            "recommended_offerings": recs,
+            "public_highlights": [s[:220] for s in snippets[:4]],
+            "meeting_strategy": [
+                "Confirm exact student strength by grade wing (1–5, 6–8, 9–10) before quoting.",
+                "Ask which computer books / robotics vendor they currently use and whether lab periods run consistently.",
+                "Highlight parent-visible showcases (School Exhibition + IIT Bombay Techfest National Championship).",
+            ],
+            "sources": sources[:10],
+        }
+
+    sp = raw_ai.get("school_profile") or {}
+    kp = raw_ai.get("key_people") or {}
+    ev = raw_ai.get("existing_vendor") or {}
+
+    def _norm_people(val) -> List[Dict[str, Any]]:
+        if not isinstance(val, list):
+            return []
+        out = []
+        for p in val[:6]:
+            if isinstance(p, dict) and (p.get("name") or "").strip():
+                out.append({
+                    "name": str(p.get("name") or "").strip(),
+                    "role": str(p.get("role") or "").strip(),
+                    "background_history": str(p.get("background_history") or "").strip(),
+                    "contact_if_public": str(p.get("contact_if_public") or "").strip(),
+                    "source": str(p.get("source") or "Public web / CRM").strip(),
+                })
+        return out
+
+    # Enrich detected vendor with Battlecard weaknesses if AI matched or left thin
+    ev_name = str(ev.get("vendor_name") or "").strip()
+    ev_card = _match_battlecard(ev_name, cards) or matched_card
+    weaknesses = [str(w).strip() for w in (ev.get("weaknesses") or []) if str(w).strip()]
+    if ev_card:
+        for bw in (ev_card.get("weaknesses") or []):
+            if bw not in weaknesses:
+                weaknesses.append(bw)
+
+    raw_recs = raw_ai.get("recommended_offerings") or []
+    norm_recs: List[Dict[str, Any]] = []
+    for r in raw_recs:
+        if not isinstance(r, dict):
+            continue
+        oid = str(r.get("offering_id") or "").strip()
+        if oid not in by_id:
+            # Fuzzy title fallback
+            ttl = str(r.get("title") or "").lower()
+            match_o = next((o for o in offerings if o["title"].lower() in ttl or ttl in o["title"].lower()), None)
+            if not match_o:
+                continue
+            oid = match_o["id"]
+        off = by_id[oid]
+        if any(x["offering_id"] == oid for x in norm_recs):
+            continue
+        norm_recs.append({
+            "offering_id": oid,
+            "title": off["title"],
+            "category": off.get("category") or "",
+            "priority": str(r.get("priority") or "High"),
+            "why_it_fits": str(r.get("why_it_fits") or "").strip(),
+            "pitch_angle": str(r.get("pitch_angle") or "").strip(),
+        })
+    if not norm_recs:
+        norm_recs = _rule_based_recommendations(
+            inquiry,
+            str(sp.get("board") or crm_board),
+            str(sp.get("student_count") or crm_students),
+            ev_card,
+            offerings,
+        )
+
+    return {
+        "status": "ok",
+        "mode_label": f"Gemini ({model_used}) + Web + CRM",
+        "notice": "",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "model_used": model_used,
+        "school_profile": {
+            "website": _sanitize_official_website(sp.get("website") or "") or _sanitize_official_website(detected_site) or "",
+            "board": str(sp.get("board") or crm_board or "Unknown"),
+            "affiliation_no": str(sp.get("affiliation_no") or ""),
+            "student_count": str(sp.get("student_count") or crm_students or "Not publicly listed"),
+            "grades_offered": str(sp.get("grades_offered") or ""),
+            "established_year": str(sp.get("established_year") or ""),
+            "fees_note": str(sp.get("fees_note") or inquiry.get("fee_range") or ""),
+            "summary_history": str(sp.get("summary_history") or "").strip(),
+        },
+        "key_people": {
+            "trustee_director": _norm_people(kp.get("trustee_director")),
+            "principal": _norm_people(kp.get("principal")),
+            "coordinator": _norm_people(kp.get("coordinator")),
+            "computer_teacher": _norm_people(kp.get("computer_teacher")),
+        },
+        "existing_vendor": {
+            "vendor_name": ev_name or (ev_card or {}).get("vendor_name") or "Not publicly detected",
+            "category": str(ev.get("category") or (ev_card or {}).get("category") or ""),
+            "confidence": str(ev.get("confidence") or ("high" if ev_card else "low")),
+            "evidence": str(ev.get("evidence") or (vendor_hint if vendor_hint else "")),
+            "weaknesses": weaknesses[:6],
+            "counter_pitch": str(ev.get("counter_pitch") or (ev_card or {}).get("oll_counter_pitch") or ""),
+        },
+        "recommended_offerings": norm_recs[:5],
+        "public_highlights": [str(h).strip() for h in (raw_ai.get("public_highlights") or []) if str(h).strip()][:6],
+        "meeting_strategy": [str(m).strip() for m in (raw_ai.get("meeting_strategy") or []) if str(m).strip()][:5],
+        "sources": sources[:12],
+    }
+
+
+def _build_insight_prompt(
+    inquiry: dict,
+    field_visits: List[Dict[str, Any]],
+    snippets: List[str],
+    offerings: List[dict],
+    cards: List[Dict[str, Any]],
+    website_hint: str,
+    vendor_hint: str,
+) -> str:
+    crm_contacts = [
+        {"name": c.get("name"), "role": c.get("role"), "email": c.get("email")}
+        for c in (inquiry.get("school_contacts") or []) if isinstance(c, dict)
+    ]
+    internal_ctx = {
+        "school_name": inquiry.get("school_name"),
+        "city_or_location": inquiry.get("location") or inquiry.get("city") or "",
+        "address": inquiry.get("address") or "",
+        "state": inquiry.get("state") or "",
+        "board": inquiry.get("board") or "",
+        "student_count": inquiry.get("student_count") or inquiry.get("school_size") or "",
+        "fee_range": inquiry.get("fee_range") or "",
+        "website_hint": website_hint,
+        "existing_vendor_hint": vendor_hint,
+        "notes": (inquiry.get("notes") or "")[:600],
+        "followup_comment": (inquiry.get("followup_comment") or "")[:400],
+        "known_contacts": crm_contacts[:8],
+        "field_visits": field_visits[:4],
+    }
+    portfolio_compact = [
+        {"id": o["id"], "title": o["title"], "category": o["category"], "type": o.get("type", "")}
+        for o in offerings
+    ]
+    battlecard_compact = [
+        {"vendor_name": c["vendor_name"], "weaknesses": c.get("weaknesses", []), "counter_pitch": c.get("oll_counter_pitch", "")}
+        for c in cards[:12]
+    ]
+    web_blob = "\n\n".join(snippets)[:6500] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
+
+    return (
+        "You are OLL's Senior B2B School Intelligence Analyst. Research and synthesize an actionable dossier for our Sales & RM team.\n"
+        "STRICT ACCURACY RULES:\n"
+        "1. NEVER invent fake people names, phone numbers, affiliation numbers, or student counts. "
+        "If a role (e.g. computer_teacher or coordinator) is not found in public data or CRM context, return an empty list [] for that role.\n"
+        "2. Only recommend offering_id values that exist verbatim in OLL_PORTFOLIO.\n"
+        "3. Return ONLY valid JSON matching the exact schema below.\n\n"
+        f"INTERNAL_CRM_CONTEXT:\n{json.dumps(internal_ctx, ensure_ascii=False)}\n\n"
+        f"SCRAPED_WEB_AND_PUBLIC_SNIPPETS:\n{web_blob}\n\n"
+        f"VENDOR_BATTLECARDS:\n{json.dumps(battlecard_compact, ensure_ascii=False)}\n\n"
+        f"OLL_PORTFOLIO:\n{json.dumps(portfolio_compact, ensure_ascii=False)}\n\n"
+        "OUTPUT JSON SCHEMA:\n"
+        "{\n"
+        '  "school_profile": {\n'
+        '    "website": "official school website URL only, or empty string if unknown (never google/directory links)",\n'
+        '    "board": "CBSE / ICSE / IB / State / etc.",\n'
+        '    "affiliation_no": "string",\n'
+        '    "student_count": "e.g. ~1,200 (or Not publicly listed)",\n'
+        '    "grades_offered": "e.g. Nursery to Grade 12",\n'
+        '    "established_year": "string",\n'
+        '    "fees_note": "string",\n'
+        '    "summary_history": "2-4 sentences on trust/school background, history, campus reputation, and academic focus"\n'
+        "  },\n"
+        '  "key_people": {\n'
+        '    "trustee_director": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}],\n'
+        '    "principal": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}],\n'
+        '    "coordinator": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}],\n'
+        '    "computer_teacher": [{"name": "", "role": "", "background_history": "", "contact_if_public": "", "source": ""}]\n'
+        "  },\n"
+        '  "public_highlights": ["key public achievements, labs, events, or news"],\n'
+        '  "existing_vendor": {\n'
+        '    "vendor_name": "Detected vendor or Not publicly detected",\n'
+        '    "category": "",\n'
+        '    "confidence": "high | medium | low",\n'
+        '    "evidence": "Where detected (website, ATL mention, field note, etc.)",\n'
+        '    "weaknesses": ["specific actionable gaps vs OLL"],\n'
+        '    "counter_pitch": "how OLL replaces or upgrades them"\n'
+        "  },\n"
+        '  "recommended_offerings": [\n'
+        '    {"offering_id": "must-match-OLL_PORTFOLIO-id", "title": "", "priority": "High|Medium", "why_it_fits": "", "pitch_angle": ""}\n'
+        "  ],\n"
+        '  "meeting_strategy": ["3-4 concrete talking points tailored to this school"]\n'
+        "}"
+    )
+
+
+@router.get("/schools/inquiry/{inquiry_id}/ai-insights")
+async def get_school_ai_insights(inquiry_id: str, user: dict = Depends(get_current_user)):
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    inquiry = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="School inquiry not found")
+    if not await can_access_school(user, inquiry):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    cards = await _ensure_default_battlecards()
+    field_visits = await _collect_field_visits(inquiry)
+    return {
+        "inquiry_id": inquiry_id,
+        "school_name": inquiry.get("school_name") or "",
+        "ai_insights": inquiry.get("ai_insights") or None,
+        "field_visits_count": len(field_visits),
+        "vendor_battlecards": cards,
+    }
+
+
+@router.post("/schools/inquiry/{inquiry_id}/ai-insights")
+async def generate_school_ai_insights(
+    inquiry_id: str,
+    body: InsightsGenerateBody = InsightsGenerateBody(),
+    user: dict = Depends(get_current_user),
+):
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    inquiry = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="School inquiry not found")
+    if not await can_access_school(user, inquiry):
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    cached = inquiry.get("ai_insights")
+    website_override = _clean_url(body.website or "")
+    vendor_hint = (body.existing_vendor_hint or "").strip()
+
+    # Return cache immediately unless force_refresh or user supplied new website/vendor hint
+    if cached and not body.force_refresh and not website_override and not vendor_hint:
+        return {"ai_insights": cached, "cached": True}
+
+    if cached and body.force_refresh and not website_override and not vendor_hint:
+        gen_ts = cached.get("generated_at") or ""
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(gen_ts.replace("Z", "+00:00"))).total_seconds()
+            if 0 <= age < _CACHE_COOLDOWN_SEC and cached.get("status") == "ok":
+                return {"ai_insights": cached, "cached": True}
+        except Exception:
+            pass
+
+    school_name = (inquiry.get("school_name") or "").strip()
+    city = (inquiry.get("location") or inquiry.get("address") or inquiry.get("state") or "").strip()
+
+    seed_urls: List[str] = []
+    if website_override:
+        seed_urls.append(website_override)
+    seed_urls.extend(_domain_candidates_from_inquiry(inquiry))
+
+    cards, offerings, field_visits = await asyncio.gather(
+        _ensure_default_battlecards(),
+        get_school_offerings(),
+        _collect_field_visits(inquiry),
+    )
+
+    all_snippets: List[str] = []
+    all_sources: List[Dict[str, str]] = []
+    discovered_urls: List[str] = []
+
+    async with httpx.AsyncClient(timeout=7.0, follow_redirects=True) as client:
+        wiki_task = _fetch_wikipedia_snippets(client, school_name, city)
+        news_task = _fetch_news_rss(client, school_name, city)
+        bing_task = _fetch_bing_rss(client, school_name, city) if body.use_web_search else asyncio.sleep(0, result=([], [], []))
+        (w_snip, w_src), (n_snip, n_src), (b_snip, b_src, b_urls) = await asyncio.gather(wiki_task, news_task, bing_task)
+        all_snippets.extend(w_snip + n_snip + b_snip)
+        all_sources.extend(w_src + n_src + b_src)
+        discovered_urls.extend(b_urls)
+
+        crawl_list = seed_urls + [u for u in discovered_urls if u not in seed_urls]
+        c_snip, c_src, detected_site = await _crawl_school_urls(client, crawl_list)
+        all_snippets.extend(c_snip)
+        all_sources.extend(c_src)
+
+    prompt = _build_insight_prompt(
+        inquiry=inquiry,
+        field_visits=field_visits,
+        snippets=all_snippets,
+        offerings=offerings,
+        cards=cards,
+        website_hint=website_override or detected_site,
+        vendor_hint=vendor_hint,
+    )
+
+    parsed_ai, model_used, err_msg, g_sources = await _gemini_generate_json(
+        prompt,
+        use_google_search=bool(body.use_web_search and len(all_snippets) < 3),
+    )
+    all_sources.extend(g_sources)
+
+    # Deduplicate sources by URL
+    seen_u: set = set()
+    dedup_sources: List[Dict[str, str]] = []
+    for s in all_sources:
+        u = (s.get("url") or "").strip()
+        if u and u not in seen_u:
+            seen_u.add(u)
+            dedup_sources.append({"title": s.get("title") or u, "url": u})
+
+    insights = _normalize_insights_payload(
+        raw_ai=parsed_ai,
+        inquiry=inquiry,
+        offerings=offerings,
+        cards=cards,
+        snippets=all_snippets,
+        sources=dedup_sources,
+        field_visits=field_visits,
+        detected_site=website_override or detected_site,
+        vendor_hint=vendor_hint,
+        model_used=model_used,
+        err_msg=err_msg,
+    )
+
+    save_fields: Dict[str, Any] = {
+        "ai_insights": insights,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if website_override:
+        save_fields["website"] = website_override
+    elif insights["school_profile"].get("website") and not inquiry.get("website"):
+        save_fields["website"] = insights["school_profile"]["website"]
+
+    await db.school_inquiries.update_one({"id": inquiry_id}, {"$set": save_fields})
+    return {"ai_insights": insights, "cached": False}
+
+
+@router.get("/schools/vendor-battlecards")
+async def list_vendor_battlecards(user: dict = Depends(get_current_user)):
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    return {"battlecards": await _ensure_default_battlecards()}
+
+
+@router.post("/schools/vendor-battlecards")
+async def add_vendor_battlecard(body: VendorBattlecardCreate, user: dict = Depends(get_current_user)):
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    await _ensure_default_battlecards()
+    doc = {
+        "id": f"vc-{uuid.uuid4().hex[:8]}",
+        "vendor_name": body.vendor_name.strip(),
+        "aliases": [a.strip().lower() for a in (body.aliases or [body.vendor_name]) if a.strip()],
+        "category": body.category.strip() or "STEM / Robotics Vendor",
+        "weaknesses": [w.strip() for w in (body.weaknesses or []) if w.strip()],
+        "oll_counter_pitch": body.oll_counter_pitch.strip(),
+        "is_default": False,
+        "created_by": user.get("email") or "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.vendor_battlecards.insert_one(dict(doc))
+    return {"battlecard": doc}
+
+
+@router.delete("/schools/vendor-battlecards/{card_id}")
+async def delete_vendor_battlecard(card_id: str, user: dict = Depends(get_current_user)):
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    res = await db.vendor_battlecards.delete_one({"id": card_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Battlecard not found")
+    return {"deleted": True}

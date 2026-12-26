@@ -206,6 +206,7 @@ class SchoolInquiryUpdate(BaseModel):
     comments: Optional[List[dict]] = None
     book_samples_given: Optional[str] = None
     book_samples_qty: Optional[int] = None
+    website: Optional[str] = None
 
 
 async def _sync_school_to_telecalling(

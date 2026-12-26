@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { AdminLayout } from './AdminDashboard';
 import LinkLmsSchoolModal from './LinkLmsSchoolModal';
 import { useAuth } from '../../context/AuthContext';
-import { Search, Eye, Building2, Phone, MapPin, Plus, MessageSquare, Calendar, Archive, CalendarClock, CalendarDays, CheckCircle2, CheckCircle, Video, Users, User, Mail, Layers, DollarSign, UserPlus, Send, Clock, Edit, Save, RefreshCw, RefreshCcw, X, Upload, Download, FileSpreadsheet, AlertCircle, Gift, FileText, Receipt, Paperclip, History, Ticket, FileCheck, ChevronDown, ChevronUp, Mic, MicOff, Play, Pause, Trash2, Package, ExternalLink, CreditCard, BarChart3, FileSignature, GraduationCap, Link } from 'lucide-react';
+import { Search, Eye, Building2, Phone, MapPin, Plus, MessageSquare, Calendar, Archive, CalendarClock, CalendarDays, CheckCircle2, CheckCircle, Video, Users, User, Mail, Layers, DollarSign, UserPlus, Send, Clock, Edit, Save, RefreshCw, RefreshCcw, X, Upload, Download, FileSpreadsheet, AlertCircle, Gift, FileText, Receipt, Paperclip, History, Ticket, FileCheck, ChevronDown, ChevronUp, Mic, MicOff, Play, Pause, Trash2, Package, ExternalLink, CreditCard, BarChart3, FileSignature, GraduationCap, Link, Sparkles } from 'lucide-react';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -19,6 +19,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { generateProposalDocument } from '../../utils/proposalPdfGenerator';
 import SchoolProposalModal from '../../components/admin/SchoolProposalModal';
+import SchoolAIInsightsModal from '../../components/admin/SchoolAIInsightsModal';
 import { generateMOUDocument } from '../../utils/mouPdfGenerator';
 import BulkEmailModal from '../../components/BulkEmailModal';
 import { generateParentCircularDocument } from '../../utils/parentCircularGenerator';
@@ -1475,6 +1476,7 @@ const AdminSchoolCRM = () => {
   const [lostTargetStatus, setLostTargetStatus] = useState('lost'); // 'lost_lead' or 'lost_customer'
   const [showEditLeadModal, setShowEditLeadModal] = useState(null);
   const [showProposalModal, setShowProposalModal] = useState(null); // { school, initialData }
+  const [aiInsightsSchool, setAiInsightsSchool] = useState(null);
   const [lastProposalPDF, setLastProposalPDF] = useState(null); // { base64, filename, schoolId }
   const [expandedFollowups, setExpandedFollowups] = useState(new Set()); // Set of school IDs with expanded followup section
   const [editingFollowupDate, setEditingFollowupDate] = useState(null); // { schoolId, taskId }
@@ -6502,6 +6504,14 @@ ${FOOTER}</div></body></html>`
         return (
           <div className="flex gap-1.5 flex-wrap items-center">
             <button
+              onClick={() => setAiInsightsSchool(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white flex items-center gap-1 font-medium shadow-sm"
+              data-testid={`ai-insights-${inquiry.id}`}
+            >
+              <Sparkles className="w-3 h-3" />
+              AI Insights
+            </button>
+            <button
               onClick={() => openEditLeadModal(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
               data-testid={`edit-lead-${inquiry.id}`}
@@ -6554,6 +6564,14 @@ ${FOOTER}</div></body></html>`
       case 'meeting_done':
         return (
           <div className="flex gap-1.5 flex-wrap items-center">
+            <button
+              onClick={() => setAiInsightsSchool(inquiry)}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white flex items-center gap-1 font-medium shadow-sm"
+              data-testid={`ai-insights-${inquiry.id}`}
+            >
+              <Sparkles className="w-3 h-3" />
+              AI Insights
+            </button>
             <button
               onClick={() => openEditLeadModal(inquiry)}
               className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 font-medium"
@@ -7572,6 +7590,16 @@ ${FOOTER}</div></body></html>`
               <div className="flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-[#1E3A5F]" />
                 {editMode ? 'Edit Lead' : viewInquiry?.school_name}
+                {!editMode && ['new', 'meeting_done'].includes(viewInquiry?.status) && (
+                  <button
+                    type="button"
+                    onClick={() => setAiInsightsSchool(viewInquiry)}
+                    className="ml-2 text-xs px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white flex items-center gap-1 font-medium shadow-sm"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    AI Insights
+                  </button>
+                )}
               </div>
               {!editMode && (
                 <Button variant="outline" size="sm" onClick={() => {
@@ -11392,6 +11420,38 @@ ${FOOTER}</div></body></html>`
         onEditLead={(s) => {
           setShowProposalModal(null);
           openEditLeadModal(s);
+        }}
+      />
+
+      {/* AI Insights Modal (Leads & Meeting Done) */}
+      <SchoolAIInsightsModal
+        school={aiInsightsSchool}
+        onClose={() => setAiInsightsSchool(null)}
+        API={API}
+        getAuthHeaders={getAuthHeaders}
+        onSchoolUpdated={(updated) => {
+          if (updated) {
+            setAiInsightsSchool(updated);
+            if (viewInquiry?.id === updated.id) {
+              setViewInquiry(updated);
+            }
+          }
+          fetchInquiries({ background: true, force: true });
+        }}
+        onUseInProposal={(targetSchool, recs) => {
+          const recTitles = (recs || []).map((r) => r.title).filter(Boolean);
+          const existingSel = Array.isArray(targetSchool.selected_offerings) ? targetSchool.selected_offerings : [];
+          const mergedSel = Array.from(new Set([...existingSel, ...recTitles]));
+          setAiInsightsSchool(null);
+          openEditLeadModal({
+            ...targetSchool,
+            selected_offerings: mergedSel,
+            proposal_data: {
+              ...(targetSchool.proposal_data || {}),
+              selected_offerings: mergedSel,
+              offering: targetSchool.proposal_data?.offering || recTitles[0] || '',
+            },
+          });
         }}
       />
 

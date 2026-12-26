@@ -4163,6 +4163,7 @@ from routes.share_links import router as share_links_router
 from routes.seo import router as seo_router
 from routes.support import router as support_router
 from routes.schools import router as schools_router
+from routes.school_insights import router as school_insights_router
 from routes.orders import router as orders_router
 from routes.misc import router as misc_router
 from routes.broadcasts import router as broadcasts_router, process_scheduled_broadcasts
@@ -4223,6 +4224,7 @@ api_router.include_router(link_preview_router)
 api_router.include_router(share_links_router)
 api_router.include_router(support_router)
 api_router.include_router(schools_router)
+api_router.include_router(school_insights_router)
 api_router.include_router(orders_router)
 api_router.include_router(misc_router)
 api_router.include_router(broadcasts_router)
