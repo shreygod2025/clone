@@ -19,6 +19,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urljoin, urlparse
 
@@ -171,12 +172,34 @@ class VendorBattlecardCreate(BaseModel):
     oll_counter_pitch: str = Field(default="", max_length=800)
 
 
+def _read_env_key(var_name: str) -> str:
+    val = (os.environ.get(var_name) or "").strip().strip('"').strip("'")
+    if val:
+        return val
+    try:
+        from dotenv import dotenv_values
+        root_dir = Path(__file__).resolve().parent.parent
+        for env_path in (root_dir / ".env", root_dir.parent / ".env", Path("/etc/secrets/.env")):
+            if env_path.exists():
+                val = (dotenv_values(env_path).get(var_name) or "").strip().strip('"').strip("'")
+                if val:
+                    os.environ[var_name] = val
+                    return val
+    except Exception:
+        pass
+    return ""
+
+
 def _get_gemini_api_key() -> str:
-    return (os.environ.get("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+    return _read_env_key("GEMINI_API_KEY")
 
 
 def _get_serper_api_key() -> str:
-    return (os.environ.get("SERPER_API_KEY") or "").strip().strip('"').strip("'")
+    for name in ("SERPER_API_KEY", "SERP_API_KEY", "SUPER_API_KEY"):
+        val = _read_env_key(name)
+        if val:
+            return val
+    return ""
 
 
 async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
@@ -193,7 +216,13 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 4
+INSIGHTS_PIPELINE_VERSION = 5
+
+_SPAM_RESULT_HOSTS = (
+    "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
+    "microsoft.com", "apple.com", "ftd.com", "1800flowers.com", "hy-vee.com", "boesen.com",
+    "kingsofleon.com", "satta-king", "sattaking", "sattapedia",
+)
 
 _DIRECTORY_INFO_HOSTS = (
     "udiseplus.gov.in", "saras.cbse.gov.in", "cbseaff.nic.in", "cbse.gov.in",
@@ -361,8 +390,13 @@ async def _fetch_news_rss(client: httpx.AsyncClient, school_name: str, city: str
     return snippets, sources
 
 
-async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]], List[str]]:
-    """Query public web search (Yahoo India) for school leadership, directories, and official website."""
+def _is_spam_host(url: str) -> bool:
+    host = (urlparse(url or "").netloc or "").lower()
+    return any(sp in host for sp in _SPAM_RESULT_HOSTS)
+
+
+async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]], List[str], Dict[str, str]]:
+    """Query live web search (if configured) or public web fallback for leadership, directories, and website."""
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
     scored_urls: List[tuple[int, str]] = []
@@ -374,11 +408,13 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         f"{base_name} board students website contact".strip(),
     ]
     serper_key = _get_serper_api_key()
+    search_meta: Dict[str, str] = {"backend": "fallback", "notice": ""}
     if serper_key:
         serp_queries = [
             f"{base_name} principal OR trustee OR director OR coordinator OR linkedin".strip(),
             f"{base_name} website OR udise OR saras OR schools.org.in OR edustoke OR uniformapp".strip(),
         ]
+        serp_err = ""
         try:
             async with httpx.AsyncClient(timeout=8.0) as sclient:
                 serp_resps = await asyncio.gather(
@@ -394,9 +430,11 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 )
             for resp in serp_resps:
                 if isinstance(resp, Exception):
+                    serp_err = "Live web search request timed out."
                     logger.warning(f"[school-insights] web search error: {resp}")
                     continue
                 if resp.status_code != 200:
+                    serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and quota."
                     logger.warning(f"[school-insights] search API HTTP {resp.status_code}: {resp.text[:160]}")
                     continue
                 data = resp.json()
@@ -417,6 +455,8 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                     title = (item.get("title") or "").strip()
                     link = (item.get("link") or "").strip()
                     desc = (item.get("snippet") or "").strip()
+                    if link and _is_spam_host(link):
+                        continue
                     if title or desc:
                         snippets.append(f"[Web: {title[:100]}] {desc[:360]}")
                     if link and link.startswith("http") and link not in seen_links:
@@ -432,9 +472,13 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
             if snippets:
                 scored_urls.sort(key=lambda x: x[0], reverse=True)
                 logger.info(f"[school-insights] live search returned {len(snippets)} snippets, {len(scored_urls)} crawl candidates")
-                return snippets, sources, [u for _, u in scored_urls[:5]]
+                return snippets, sources, [u for _, u in scored_urls[:5]], {"backend": "live_api", "notice": ""}
+            search_meta["notice"] = serp_err or "Live web search returned 0 results — showing fallback sources."
         except Exception as e:
             logger.warning(f"[school-insights] live search fallback triggered: {e}")
+            search_meta["notice"] = "Live web search unavailable — showing fallback sources."
+    else:
+        search_meta["notice"] = "Live web search key is not active on this server — ensure the env var is saved & service restarted."
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
@@ -474,6 +518,8 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                     if a["href"].startswith("http") and "yahoo.com" not in a["href"]:
                         link = a["href"]
                         break
+                if link and _is_spam_host(link):
+                    continue
                 snip_el = algo.select_one(".compText, p")
                 desc = (snip_el.get_text(" ", strip=True) if snip_el else "").strip()
                 blob_lower = f"{title} {desc} {link}".lower()
@@ -501,7 +547,7 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
 
     scored_urls.sort(key=lambda x: x[0], reverse=True)
     discovered_urls = [u for _, u in scored_urls[:5]]
-    return snippets, sources, discovered_urls
+    return snippets, sources, discovered_urls, search_meta
 
 
 def _extract_relevant_html_text(html_text: str, max_chars: int = 1600) -> str:
@@ -839,6 +885,8 @@ def _normalize_insights_payload(
     vendor_hint: str,
     model_used: str,
     err_msg: str,
+    search_backend: str = "fallback",
+    search_notice: str = "",
 ) -> Dict[str, Any]:
     by_id = {o["id"]: o for o in offerings if o.get("id")}
     crm_board = inquiry.get("board") or ""
@@ -865,8 +913,9 @@ def _normalize_insights_payload(
         return {
             "status": "fallback",
             "pipeline_version": INSIGHTS_PIPELINE_VERSION,
+            "search_backend": search_backend,
             "mode_label": "Web + CRM Summary",
-            "notice": err_msg or "Showing live CRM/field + scraped public clues and portfolio matching.",
+            "notice": " · ".join(x for x in (err_msg, search_notice) if x) or "Showing live CRM/field + scraped public clues and portfolio matching.",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "model_used": "internal",
             "school_profile": {
@@ -983,11 +1032,11 @@ def _normalize_insights_payload(
 
     raw_phones = sp.get("phone_numbers") or ct.get("phone_numbers") or []
     phone_numbers = [p for p in (_s(x) for x in (raw_phones if isinstance(raw_phones, list) else [raw_phones])) if p]
-    merged_sources = list(sources)
+    merged_sources = [s for s in sources if s.get("url") and not _is_spam_host(s["url"])]
     seen_urls = {s.get("url") for s in merged_sources if s.get("url")}
     for su in (raw_ai.get("sources_used") or []):
         u = _clean_url(_s(su))
-        if u and u not in seen_urls:
+        if u and not _is_spam_host(u) and u not in seen_urls:
             seen_urls.add(u)
             merged_sources.append({"title": urlparse(u).netloc or u, "url": u})
 
@@ -1002,8 +1051,9 @@ def _normalize_insights_payload(
     return {
         "status": "ok",
         "pipeline_version": INSIGHTS_PIPELINE_VERSION,
-        "mode_label": "Web + CRM Intelligence",
-        "notice": "",
+        "search_backend": search_backend,
+        "mode_label": "Web + CRM Intelligence" if search_backend == "live_api" else "Web + CRM Intelligence (Limited Search)",
+        "notice": search_notice if search_backend != "live_api" else "",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_used": "ai",
         "school_profile": {
@@ -1176,7 +1226,12 @@ def _build_insight_prompt(
 
 
 def _is_fresh_insights(doc_insights: Optional[dict]) -> bool:
-    return bool(doc_insights and doc_insights.get("pipeline_version", 1) >= INSIGHTS_PIPELINE_VERSION)
+    if not doc_insights or doc_insights.get("pipeline_version", 1) < INSIGHTS_PIPELINE_VERSION:
+        return False
+    # If live search key is configured now, upgrade previously cached non-live results automatically once
+    if _get_serper_api_key() and doc_insights.get("search_backend") != "live_api":
+        return False
+    return True
 
 
 def _extract_city_fallback(inquiry: dict) -> str:
@@ -1264,8 +1319,12 @@ async def generate_school_ai_insights(
     async with httpx.AsyncClient(timeout=7.0, follow_redirects=True) as client:
         wiki_task = _fetch_wikipedia_snippets(client, school_name, city)
         news_task = _fetch_news_rss(client, school_name, city)
-        bing_task = _fetch_bing_rss(client, school_name, city) if body.use_web_search else asyncio.sleep(0, result=([], [], []))
-        (w_snip, w_src), (n_snip, n_src), (b_snip, b_src, b_urls) = await asyncio.gather(wiki_task, news_task, bing_task)
+        bing_task = (
+            _fetch_bing_rss(client, school_name, city)
+            if body.use_web_search
+            else asyncio.sleep(0, result=([], [], [], {"backend": "off", "notice": ""}))
+        )
+        (w_snip, w_src), (n_snip, n_src), (b_snip, b_src, b_urls, search_meta) = await asyncio.gather(wiki_task, news_task, bing_task)
         all_snippets.extend(w_snip + n_snip + b_snip)
         all_sources.extend(w_src + n_src + b_src)
         discovered_urls.extend(b_urls)
@@ -1312,6 +1371,8 @@ async def generate_school_ai_insights(
         vendor_hint=vendor_hint,
         model_used=model_used,
         err_msg=err_msg,
+        search_backend=(search_meta or {}).get("backend", "fallback"),
+        search_notice=(search_meta or {}).get("notice", ""),
     )
 
     save_fields: Dict[str, Any] = {
