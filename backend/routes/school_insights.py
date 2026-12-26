@@ -172,8 +172,16 @@ class VendorBattlecardCreate(BaseModel):
     oll_counter_pitch: str = Field(default="", max_length=800)
 
 
+def _sanitize_key_val(raw: str, var_name: str) -> str:
+    v = (raw or "").strip().strip('"').strip("'")
+    for prefix in (f"{var_name}=", "SERPER_API_KEY=", "SUPER_API_KEY=", "Bearer "):
+        if v.startswith(prefix):
+            v = v[len(prefix):].strip().strip('"').strip("'")
+    return v
+
+
 def _read_env_key(var_name: str) -> str:
-    val = (os.environ.get(var_name) or "").strip().strip('"').strip("'")
+    val = _sanitize_key_val(os.environ.get(var_name) or "", var_name)
     if val:
         return val
     try:
@@ -181,7 +189,7 @@ def _read_env_key(var_name: str) -> str:
         root_dir = Path(__file__).resolve().parent.parent
         for env_path in (root_dir / ".env", root_dir.parent / ".env", Path("/etc/secrets/.env")):
             if env_path.exists():
-                val = (dotenv_values(env_path).get(var_name) or "").strip().strip('"').strip("'")
+                val = _sanitize_key_val(dotenv_values(env_path).get(var_name) or "", var_name)
                 if val:
                     os.environ[var_name] = val
                     return val
@@ -277,7 +285,7 @@ def _domain_candidates_from_inquiry(inquiry: dict) -> List[str]:
     """Derive likely school website URLs from explicit fields or non-free contact emails."""
     urls: List[str] = []
     for k in ("website", "school_website"):
-        cu = _clean_url(inquiry.get(k) or "")
+        cu = _sanitize_official_website(inquiry.get(k) or "")
         if cu:
             urls.append(cu)
     emails: List[str] = []
