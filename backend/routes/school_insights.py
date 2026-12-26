@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 10
+INSIGHTS_PIPELINE_VERSION = 11
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -433,8 +433,9 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         q1_school = f'"{school_core}"' if len(school_core.split()) <= 6 else school_core
         q1_city = f"{city_clean} " if (city_clean and len(school_core.split()) <= 2 and city_clean.lower() not in school_core.lower()) else ""
         serp_queries = [
+            f"{base_clean}".strip(),
             f"{q1_school} {q1_city}(principal OR director OR trustee OR site:linkedin.com)".strip(),
-            f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR facebook)".strip(),
+            f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR topschools)".strip(),
         ]
         serp_err = ""
 
@@ -460,7 +461,7 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 if not school_tokens or any(t in kg_title_low for t in school_tokens):
                     kg_bits = [
                         f"{k}: {v}" for k, v in kg.items()
-                        if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description", "status") and v
+                        if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description", "status", "operational_status", "is_entity_closed") and v is not None and v != ""
                     ]
                     attrs = kg.get("attributes") or {}
                     if isinstance(attrs, dict):
@@ -703,7 +704,7 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
             html_str = r.text[:300_000]
             soup = BeautifulSoup(html_str, "lxml")
             page_title = (soup.title.string or "").strip() if soup.title and soup.title.string else urlparse(cu).netloc
-            txt = _extract_relevant_html_text(html_str, max_chars=1400)
+            txt = _extract_relevant_html_text(html_str, max_chars=2200)
             if txt:
                 snippets.append(f"[Page: {page_title} ({cu})]\n{txt}")
                 sources.append({"title": page_title[:80], "url": str(r.url)})
@@ -1236,7 +1237,7 @@ def _build_insight_prompt(
         {"vendor_name": c["vendor_name"], "weaknesses": c.get("weaknesses", []), "counter_pitch": c.get("oll_counter_pitch", "")}
         for c in cards[:12]
     ]
-    web_blob = "\n\n".join(snippets)[:6500] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
+    web_blob = "\n\n".join(snippets)[:8500] or "(No web snippets crawled; rely on verified public knowledge of this school + internal CRM context.)"
 
     school_label = str(inquiry.get("school_name") or "").strip()
     city_label = str(inquiry.get("location") or inquiry.get("city") or inquiry.get("state") or "India").strip()
