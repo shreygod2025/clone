@@ -227,7 +227,7 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 8
+INSIGHTS_PIPELINE_VERSION = 9
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
@@ -430,9 +430,10 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         school_core = re.sub(r"\s+", " ", school_name.split(",")[0]).strip() or base_clean
         city_clean = re.sub(r"[,|]+", " ", city).strip()
         city_token = f"{city_clean} " if (city_clean and city_clean.lower() not in school_core.lower()) else ""
+        q1_school = f'"{school_core}"' if len(school_core.split()) <= 6 else school_core
         serp_queries = [
-            f"{base_clean} principal trustee director".strip(),
-            f'"{school_core}" {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR facebook)'.strip(),
+            f"{q1_school} {city_token}principal trustee director".strip(),
+            f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR facebook)".strip(),
         ]
         serp_err = ""
 
@@ -449,20 +450,24 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         def _ingest_google_json(data: dict) -> None:
             ab = data.get("answerBox") or data.get("answer_box") or {}
             if ab.get("snippet") or ab.get("answer"):
-                snippets.append(f"[Search Summary] {ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"[:400])
+                ab_txt = f"{ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"
+                if not school_tokens or any(t in ab_txt.lower() for t in school_tokens):
+                    snippets.append(f"[Search Summary] {ab_txt}"[:400])
             kg = data.get("knowledgeGraph") or data.get("knowledge_graph") or {}
             if kg.get("title"):
-                kg_bits = [
-                    f"{k}: {v}" for k, v in kg.items()
-                    if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description", "status") and v
-                ]
-                attrs = kg.get("attributes") or {}
-                if isinstance(attrs, dict):
-                    kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
-                if kg_bits:
-                    snippets.append("[School Summary Panel] " + " | ".join(str(x) for x in kg_bits))
-                if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
-                    scored_urls.append((12, kg["website"]))
+                kg_title_low = str(kg.get("title") or "").lower()
+                if not school_tokens or any(t in kg_title_low for t in school_tokens):
+                    kg_bits = [
+                        f"{k}: {v}" for k, v in kg.items()
+                        if k in ("title", "type", "website", "phoneNumber", "phone", "address", "description", "status") and v
+                    ]
+                    attrs = kg.get("attributes") or {}
+                    if isinstance(attrs, dict):
+                        kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
+                    if kg_bits:
+                        snippets.append("[School Summary Panel] " + " | ".join(str(x) for x in kg_bits))
+                    if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
+                        scored_urls.append((12, kg["website"]))
             items = data.get("organic") or data.get("organic_results") or []
             for item in items[:8]:
                 title = (item.get("title") or "").strip()
@@ -473,6 +478,9 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 if link and not is_google_wrapper and _is_spam_host(link):
                     continue
                 cite_url = _extract_display_url(disp_link) if is_google_wrapper else link
+                item_blob = f"{title} {desc} {link} {disp_link}".lower()
+                if school_tokens and not any(t in item_blob for t in school_tokens):
+                    continue  # drop neighboring/unrelated schools cleanly
                 if title or desc:
                     url_note = f" ({(cite_url or disp_link)[:120]})" if (cite_url or disp_link) else ""
                     snippets.append(f"[Web: {title[:100]}{url_note}] {desc[:360]}")
@@ -484,7 +492,7 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                         tok_in_title_or_url = sum(1 for t in school_tokens if t in title_url_low)
                         domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
                         is_dir = any(d in urlparse(link).netloc.lower() for d in _DIRECTORY_INFO_HOSTS)
-                        city_hit = 1 if (not city_words or any(c in f"{title} {desc} {link}".lower() for c in city_words)) else 0
+                        city_hit = 1 if (not city_words or any(c in item_blob for c in city_words)) else 0
                         if domain_hit or (is_dir and tok_in_title_or_url >= 1) or (not is_dir and school_tokens and tok_in_title_or_url == len(school_tokens)):
                             scored_urls.append((tok_in_title_or_url * 2 + domain_hit * 5 + city_hit * 3, link))
 
