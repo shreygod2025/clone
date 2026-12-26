@@ -20,7 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -38,7 +38,7 @@ GEMINI_MODELS = ("gemini-2.5-flash", "gemini-3-flash-preview")
 _FREE_EMAIL_DOMAINS = {
     "gmail.com", "yahoo.com", "yahoo.co.in", "hotmail.com", "outlook.com",
     "live.com", "icloud.com", "rediffmail.com", "protonmail.com", "aol.com",
-    "oll.co", "example.com",
+    "oll.co", "school.oll", "example.com",
 }
 _HIGH_VALUE_LINK_KEYWORDS = (
     "about", "management", "trust", "trustee", "chairman", "founder", "director",
@@ -235,7 +235,7 @@ def _domain_candidates_from_inquiry(inquiry: dict) -> List[str]:
         m = re.search(r"@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$", em.strip().lower())
         if m:
             dom = m.group(1)
-            if dom not in _FREE_EMAIL_DOMAINS:
+            if dom not in _FREE_EMAIL_DOMAINS and not dom.endswith(".oll"):
                 urls.append(f"https://{dom}")
     seen: set = set()
     out: List[str] = []
@@ -247,6 +247,21 @@ def _domain_candidates_from_inquiry(inquiry: dict) -> List[str]:
     return out
 
 
+_WIKI_UA = "Mozilla/5.0 (compatible; OLLPlatform/1.0; +https://oll.co)"
+_GENERIC_SCHOOL_WORDS = {
+    "school", "public", "international", "high", "higher", "secondary", "senior",
+    "academy", "convent", "english", "medium", "the", "and", "for", "of", "in",
+}
+
+
+def _school_match_tokens(school_name: str, city: str) -> tuple[List[str], List[str]]:
+    raw_words = [w.lower() for w in re.findall(r"[A-Za-z]{3,}", school_name or "")]
+    distinctive = [w for w in raw_words if w not in _GENERIC_SCHOOL_WORDS]
+    city_words = [w.lower() for w in re.findall(r"[A-Za-z]{3,}", city or "")]
+    distinctive = [w for w in distinctive if w not in city_words] or distinctive or raw_words
+    return distinctive[:4], city_words[:2]
+
+
 async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]]]:
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
@@ -255,19 +270,19 @@ async def _fetch_wikipedia_snippets(client: httpx.AsyncClient, school_name: str,
         r = await client.get(
             "https://en.wikipedia.org/w/api.php",
             params={"action": "query", "list": "search", "srsearch": q, "srlimit": 2, "format": "json"},
-            headers={"User-Agent": "OLL-CRM-ResearchBot/1.0"},
+            headers={"User-Agent": _WIKI_UA},
         )
         if r.status_code != 200:
             return snippets, sources
         hits = ((r.json().get("query") or {}).get("search") or [])
-        school_tokens = [w.lower() for w in re.findall(r"[A-Za-z]{3,}", school_name) if w.lower() not in ("high", "school", "public", "international", "academy")]
+        school_tokens, _ = _school_match_tokens(school_name, city)
         for h in hits[:2]:
             title = h.get("title") or ""
             if school_tokens and not any(tok in title.lower() for tok in school_tokens[:2]):
                 continue
             r_sum = await client.get(
                 f"https://en.wikipedia.org/api/rest_v1/page/summary/{title.replace(' ', '_')}",
-                headers={"User-Agent": "OLL-CRM-ResearchBot/1.0"},
+                headers={"User-Agent": _WIKI_UA},
             )
             if r_sum.status_code == 200:
                 j = r_sum.json()
@@ -308,35 +323,62 @@ async def _fetch_news_rss(client: httpx.AsyncClient, school_name: str, city: str
 
 
 async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]], List[str]]:
-    """Query Bing RSS for school leadership, board, disclosure, and site links."""
+    """Query public web search (Yahoo India) for school leadership, disclosures, and official website."""
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
-    discovered_urls: List[str] = []
+    scored_urls: List[tuple[int, str]] = []
+    seen_links: set = set()
+    school_tokens, city_words = _school_match_tokens(school_name, city)
+    core_name = " ".join(school_tokens[:3] + city_words[:1]) or school_name
     queries = [
-        f'"{school_name}" {city} principal trustee director',
-        f'"{school_name}" {city} mandatory public disclosure CBSE ICSE students',
+        f"{school_name} {city} principal trustee director".strip(),
+        f"{core_name} official website board disclosure students".strip(),
     ]
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "en-IN,en;q=0.9",
+    }
     for q in queries:
         try:
-            r = await client.get(
-                "https://www.bing.com/search",
-                params={"q": q, "format": "rss"},
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
-            )
-            if r.status_code != 200 or "<item>" not in r.text:
+            r = await client.get("https://in.search.yahoo.com/search", params={"p": q}, headers=headers)
+            if r.status_code != 200:
                 continue
-            root = ET.fromstring(r.text)
-            for item in root.findall(".//item")[:4]:
-                title = (item.findtext("title") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                desc = (item.findtext("description") or "").strip()
+            soup = BeautifulSoup(r.text, "lxml")
+            for algo in soup.select("div.algo, li div.dd.algo")[:6]:
+                title_el = algo.select_one("h3, a")
+                title = (title_el.get_text(" ", strip=True) if title_el else "").strip()
+                link = ""
+                for a in algo.find_all("a", href=True):
+                    m = re.search(r"/RU=(https?%3a%2f%2f[^/]+)", a["href"], re.I)
+                    if m:
+                        link = unquote(m.group(1))
+                        break
+                    if a["href"].startswith("http") and "yahoo.com" not in a["href"]:
+                        link = a["href"]
+                        break
+                snip_el = algo.select_one(".compText, p")
+                desc = (snip_el.get_text(" ", strip=True) if snip_el else "").strip()
+                blob_lower = f"{title} {desc} {link}".lower()
+                tok_hits = sum(1 for t in school_tokens if t in blob_lower)
+                if school_tokens and tok_hits == 0:
+                    continue  # skip off-topic search noise
+                city_hit = 1 if (not city_words or any(c in blob_lower for c in city_words)) else 0
                 if desc or title:
-                    snippets.append(f"[Web: {title}] {desc[:280]}")
-                if link and link.startswith("http"):
+                    snippets.append(f"[Web: {title[:100]}] {desc[:300]}")
+                if link and link.startswith("http") and link not in seen_links:
+                    seen_links.add(link)
                     sources.append({"title": title[:80] or link, "url": link})
-                    discovered_urls.append(link)
+                    if _sanitize_official_website(link):
+                        url_host_and_path = link.lower()
+                        domain_hit = 1 if any(t in url_host_and_path for t in school_tokens) else 0
+                        if domain_hit or (tok_hits >= 2 and city_hit):
+                            score = tok_hits * 2 + domain_hit * 4 + city_hit * 3
+                            scored_urls.append((score, link))
         except Exception as e:
-            logger.debug(f"[school-insights] bing rss skipped: {e}")
+            logger.debug(f"[school-insights] web search skipped: {e}")
+
+    scored_urls.sort(key=lambda x: x[0], reverse=True)
+    discovered_urls = [u for _, u in scored_urls[:4]]
     return snippets, sources, discovered_urls
 
 
