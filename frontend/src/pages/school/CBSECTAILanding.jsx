@@ -746,6 +746,8 @@ export default function CBSECTAILanding() {
         </section>
       </div>
 
+      <RbAllShowcaseSections />
+
       {/* ══════════ SECTION 2 · WHAT IS CT & AI ══════════ */}
       <div className="cbse-band-blue" data-reveal>
         <span className="cbse-band-curve top" aria-hidden="true" />
@@ -1014,7 +1016,6 @@ export default function CBSECTAILanding() {
         </div>
       </section>
 
-      <RbAllShowcaseSections />
       {/* ══════════ FINAL CTA ══════════ */}
       <SchoolGrowthPath />
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="cbse-final-cta">

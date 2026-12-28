@@ -14,6 +14,7 @@ import {
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -672,6 +673,8 @@ export default function CompositeSkillLabLanding() {
         </div>
         </header>
       </div>
+
+      <RbAllShowcaseSections />
 
       {/* ── CBSE NORMS & 4 TURNKEY PILLARS STRIP ── */}
       <section className="py-10 bg-white border-y border-slate-200 px-4 sm:px-6">

@@ -1207,6 +1207,8 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
         </section>
       </div>
 
+      <RbAllShowcaseSections />
+
       {/* ══════════ SECTION 2 · INTRODUCING FUTURE SKILLS (curtain reveal) ══════════ */}
       <section className="relative overflow-hidden" data-testid="fs-intro" aria-labelledby="fs-intro-heading"
         style={{
@@ -1899,7 +1901,6 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
         </div>
       </section>
 
-      <RbAllShowcaseSections />
       {/* ══════════ FINAL CTA ══════════ */}
       <SchoolGrowthPath />
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="fs-final-cta">

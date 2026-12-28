@@ -788,6 +788,8 @@ export default function RoboticsICSE910Landing() {
         </section>
       </div>
 
+      <RbAllShowcaseSections />
+
       {/* ── Board Exam Toppers marquee ────────────────────────────────── */}
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-14" data-testid="icse-toppers">
         <div className="relative rounded-[36px] overflow-hidden pt-10 pb-10 sm:pt-14 sm:pb-14" style={{
@@ -1137,7 +1139,6 @@ export default function RoboticsICSE910Landing() {
         </div>
       </section>
 
-      <RbAllShowcaseSections />
       {/* ── Final CTA (single dark panel — used sparingly for contrast) ── */}
       <SchoolGrowthPath />
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="icse-final-cta">

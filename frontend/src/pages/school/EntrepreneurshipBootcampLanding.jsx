@@ -14,6 +14,7 @@ import {
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -527,6 +528,8 @@ export default function EntrepreneurshipBootcampLanding() {
         </div>
         </header>
       </div>
+
+      <RbAllShowcaseSections />
 
       {/* ── SHREYAAN DAGA INTERACTIVE 5-STEP FOUNDER JOURNEY ── */}
       <section id="founder-journey" className="py-16 sm:py-20 bg-white border-y border-slate-200 px-4 sm:px-6">

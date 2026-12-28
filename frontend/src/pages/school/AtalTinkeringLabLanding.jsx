@@ -30,6 +30,7 @@ import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
 const OLL_LOGO_COLOR =
@@ -597,6 +598,8 @@ export default function AtalTinkeringLabLanding() {
         </div>
         </header>
       </div>
+
+      <RbAllShowcaseSections />
 
       {/* ── CHOOSE YOUR ATL SERVICE TRACK (Interactive Pre-Selector) ── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12" data-testid="atl-track-selector">

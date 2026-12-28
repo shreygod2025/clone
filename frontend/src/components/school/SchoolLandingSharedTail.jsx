@@ -3,7 +3,6 @@ import {
   ArrowRight, Award, BookOpen, GraduationCap, LifeBuoy, Phone, Sparkles, Trophy,
 } from 'lucide-react';
 import { RB_SHARED_CSS, RbAboutOLL, RbRealSchools } from './RbTrustSections';
-import { RbAllShowcaseSections } from './RbShowcaseSections';
 
 const SUPPORT = [
   { Icon: BookOpen, title: 'Weekly Learning Workshops', body: 'Ongoing pedagogy refreshers, every week — with the OLL Academic Team.' },
@@ -64,7 +63,6 @@ export function SchoolTeacherEmpowerment() {
 export function SchoolProofSections() {
   return (
     <div data-testid="shared-school-proof">
-      <RbAllShowcaseSections />
       <RbAboutOLL />
       <RbRealSchools />
     </div>

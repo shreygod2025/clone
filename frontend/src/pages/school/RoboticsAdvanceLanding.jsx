@@ -13,6 +13,7 @@ import {
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -632,6 +633,8 @@ export default function RoboticsAdvanceLanding() {
         </div>
         </header>
       </div>
+
+      <RbAllShowcaseSections />
 
       {/* ── GLOBAL BENCHMARKS: US & CHINA → INDIA NEP 2020 (Clean Cards Instead of PDF Dumps) ── */}
       <section className="py-12 bg-white border-y border-slate-200 px-4 sm:px-6">

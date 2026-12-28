@@ -573,7 +573,7 @@ export default function StemPreschoolLanding() {
                     </span>
                   </div>
 
-                  <div className="relative rounded-2xl overflow-hidden w-full h-[320px] sm:h-[360px] bg-slate-100">
+                  <div className="relative rounded-2xl overflow-hidden w-full h-[320px] sm:h-[360px] bg-[#081C44]">
                     <img
                       src={activeSlide.src}
                       alt={activeSlide.title}
@@ -581,7 +581,7 @@ export default function StemPreschoolLanding() {
                       decoding="sync"
                       width="540"
                       height="360"
-                      className="w-full h-full object-cover object-top transition-all duration-500"
+                      className="w-full h-full object-contain transition-all duration-500"
                     />
                     <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
                     <div className="absolute bottom-3 left-3 right-3 text-white">
@@ -656,6 +656,8 @@ export default function StemPreschoolLanding() {
           </div>
         </section>
       </div>
+
+      <RbAllShowcaseSections />
 
       {/* ── 5 EARLY STEAM BENEFITS ── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-16">
@@ -1040,7 +1042,6 @@ export default function StemPreschoolLanding() {
       </div>
 
       <SchoolTeacherEmpowerment />
-      <RbAllShowcaseSections />
       <div id="about" className="scroll-mt-24" data-testid="stem-about">
         <RbAboutOLL />
       </div>

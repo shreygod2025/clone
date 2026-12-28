@@ -14,6 +14,7 @@ import {
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
@@ -395,7 +396,7 @@ export default function AfterSchoolClubLanding() {
                     decoding="sync"
                     width="640"
                     height="380"
-                    className="w-full h-full object-cover object-top opacity-85"
+                    className="w-full h-full object-contain opacity-95"
                   />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0A1F44] via-[#0A1F44]/35 to-transparent flex flex-col justify-between p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -489,6 +490,8 @@ export default function AfterSchoolClubLanding() {
         </div>
         </header>
       </div>
+
+      <RbAllShowcaseSections />
 
       {/* ── 4 STRATEGIC PILLARS STRIP ── */}
       <section className="py-12 bg-white border-y border-slate-200 px-4 sm:px-6">
