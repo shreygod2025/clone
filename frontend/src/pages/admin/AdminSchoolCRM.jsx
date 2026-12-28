@@ -28,6 +28,8 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
 import {
   SCHOOL_STAGE_META,
+  OFFERING_REQUEST_STATUS_META,
+  hasPendingNewOffering,
   getSiblingGroups,
   resolveOfferingTitle,
   getCombinedInquiryOfferings,
@@ -1375,6 +1377,7 @@ const AdminSchoolCRM = () => {
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
   const [offeringFilter, setOfferingFilter] = useState('all');
+  const [newOfferingsOnly, setNewOfferingsOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'telecalling' | 'field_visit'
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [sortMode, setSortMode] = useState('default'); // 'default' | 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
@@ -1438,7 +1441,7 @@ const AdminSchoolCRM = () => {
 
   useEffect(() => {
     setVisibleSchoolCount(30);
-  }, [activeSection, searchQuery, assigneeFilter, cityFilter, offeringFilter, sourceFilter, sortMode]);
+  }, [activeSection, searchQuery, assigneeFilter, cityFilter, offeringFilter, newOfferingsOnly, sourceFilter, sortMode]);
   
   // Contacts Management State
   const [allContacts, setAllContacts] = useState([]);
@@ -2778,22 +2781,59 @@ ${FOOTER}</div></body></html>`
       school_contacts: buildEditableContacts(suggestion, [suggestion.school_contacts]),
     }));
     setShowAutocomplete(false);
-    toast.info(`Existing school — this will be tracked as an Upsell inquiry for ${suggestion.school_name}`);
+    const stageLabel = (SCHOOL_STAGE_META[suggestion.status]?.label) || suggestion.status || 'CRM';
+    toast.info(`Existing school (${stageLabel}) — saving will directly update this school record.`);
   };
 
   // Triggered from any school card (New Leads, Meeting Done, Converted, Active, Renewal)
-  // to add new offerings cleanly either to the same stage OR as a separate New Lead.
+  // to directly update & manage new offerings on that existing school card.
   const openAddNewOfferingModal = (inquiry) => {
-    const status = inquiry.status || 'new';
     setAddOfferingState({
       selected_offerings: [],
       custom_offering: '',
-      mode: ['converted', 'active', 'renewed'].includes(status) ? 'new_lead' : 'same_stage',
+      mode: 'same_stage',
       notes: '',
       quoted_price: '',
       submitting: false,
     });
     setShowAddOfferingModal(inquiry);
+  };
+
+  const handleUpdateOfferingRequest = async (inquiryId, reqId, patchPayload) => {
+    try {
+      const res = await fetchClient.patch(
+        `${API}/schools/inquiry/${inquiryId}/offering-requests/${reqId}`,
+        patchPayload,
+        { headers: getAuthHeaders() }
+      );
+      if (res?.data?.inquiry) {
+        const updatedInq = res.data.inquiry;
+        setShowAddOfferingModal((prev) => (prev?.id === inquiryId ? updatedInq : prev));
+        setViewInquiry((prev) => (prev?.id === inquiryId ? updatedInq : prev));
+        patchInquiryLocally(inquiryId, updatedInq);
+      }
+      toast.success(patchPayload.acknowledge_all_new ? 'Marked all new offerings as reviewed' : 'Offering status updated');
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to update offering status');
+    }
+  };
+
+  const handleDeleteOfferingRequest = async (inquiryId, reqId) => {
+    try {
+      const res = await fetchClient.delete(
+        `${API}/schools/inquiry/${inquiryId}/offering-requests/${reqId}`,
+        { headers: getAuthHeaders() }
+      );
+      if (res?.data?.inquiry) {
+        const updatedInq = res.data.inquiry;
+        setShowAddOfferingModal((prev) => (prev?.id === inquiryId ? updatedInq : prev));
+        setViewInquiry((prev) => (prev?.id === inquiryId ? updatedInq : prev));
+        patchInquiryLocally(inquiryId, updatedInq);
+      }
+      toast.success('Offering request removed');
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Failed to remove offering request');
+    }
   };
 
   const handleAddOfferingSubmit = async (e) => {
@@ -2814,26 +2854,29 @@ ${FOOTER}</div></body></html>`
         `${API}/schools/inquiry/${showAddOfferingModal.id}/add-offering`,
         {
           selected_offerings: selList,
-          mode: addOfferingState.mode,
+          mode: 'same_stage',
           notes: addOfferingState.notes || '',
           quoted_price: addOfferingState.quoted_price || null,
         },
         { headers: getAuthHeaders() }
       );
-      const resultMode = res?.data?.mode || addOfferingState.mode;
-      toast.success(
-        resultMode === 'new_lead'
-          ? 'New offering launched in New Leads & linked to this school!'
-          : 'New offering(s) added to this school!'
-      );
-      setShowAddOfferingModal(null);
-      await fetchInquiries({ background: true, force: true });
-      if (resultMode === 'new_lead') {
-        setActiveTab('leads');
-        setActiveSection('new');
+      toast.success('School updated with newly selected offering(s)!');
+      if (res?.data?.inquiry) {
+        setShowAddOfferingModal(res.data.inquiry);
+      } else {
+        setShowAddOfferingModal(null);
       }
+      setAddOfferingState({
+        selected_offerings: [],
+        custom_offering: '',
+        mode: 'same_stage',
+        notes: '',
+        quoted_price: '',
+        submitting: false,
+      });
+      await fetchInquiries({ background: true, force: true });
     } catch (error) {
-      toast.error(error?.response?.data?.detail || 'Failed to add offering');
+      toast.error(error?.response?.data?.detail || 'Failed to update offering');
       setAddOfferingState((prev) => ({ ...prev, submitting: false }));
     }
   };
@@ -4355,28 +4398,44 @@ ${FOOTER}</div></body></html>`
         headers: getAuthHeaders()
       });
 
+      const savedInq = response?.data || {};
+      const wasExistingUpdated = Boolean(newLead.is_upsell || inquiries.some((x) => x.id === savedInq.id));
+      const destStage = savedInq.status || 'new';
+      const destStageLabel = (SCHOOL_STAGE_META[destStage]?.label) || destStage;
+
       // Send introduction email if checkbox is checked and email is valid
       if (newLead.sendIntroEmail && effectiveEmail && !effectiveEmail.endsWith('@school.oll')) {
-        const createdId = response?.data?.id;
+        const createdId = savedInq.id;
         if (createdId) {
           try {
             await fetchClient.post(`${API}/schools/${createdId}/send-crm-email`, {
               email_type: 'introduction',
               to_email: effectiveEmail
             }, { headers: getAuthHeaders() });
-            toast.success('Lead added & introduction email sent!');
+            toast.success(
+              wasExistingUpdated
+                ? `Updated "${savedInq.school_name || newLead.school_name}" (${destStageLabel}) & sent intro email!`
+                : 'Lead added & introduction email sent!'
+            );
           } catch (emailErr) {
-            toast.success('Lead added successfully');
+            toast.success(
+              wasExistingUpdated
+                ? `Updated "${savedInq.school_name || newLead.school_name}" in ${destStageLabel}`
+                : 'Lead added successfully'
+            );
             toast.error('Could not send intro email: ' + (emailErr?.response?.data?.detail || 'Email error'));
           }
         } else {
           toast.success('Lead added successfully');
         }
       } else {
-        toast.success('Lead added successfully');
+        toast.success(
+          wasExistingUpdated
+            ? `Updated existing school "${savedInq.school_name || newLead.school_name}" in ${destStageLabel} with new offering(s)!`
+            : 'Lead added successfully'
+        );
       }
 
-      const wasUpsell = !!newLead.is_upsell;
       setShowAddForm(false);
       setNewLead({
         school_name: '',
@@ -4408,11 +4467,11 @@ ${FOOTER}</div></body></html>`
         sendIntroEmail: false,
         school_contacts: [{ name: '', role: '', phone_number: '', country_code: '+91', email: '', is_primary: true }]
       });
-      if (wasUpsell) {
+      if (wasExistingUpdated) {
         setActiveTab('leads');
-        setActiveSection('new');
+        setActiveSection(['lost', 'lost_lead', 'lost_customer'].includes(destStage) ? 'lost' : destStage);
       }
-      fetchInquiries();
+      fetchInquiries({ background: true, force: true });
     } catch (error) {
       console.error('Add lead error:', error?.response?.data || error);
       toast.error(error?.response?.data?.detail || 'Failed to add lead');
@@ -5882,6 +5941,7 @@ ${FOOTER}</div></body></html>`
     // Offering filter — checks selected_offerings, support_needed, programs_interested,
     // and merged offering_requests (matching both raw IDs and resolved titles).
     const matchesOffering = inquiryMatchesOfferingFilter(inq, offeringFilter, offerings);
+    const matchesNewOfferingsOnly = !newOfferingsOnly || hasPendingNewOffering(inq);
 
     // Lead origin filter (Telecalling / Field Visit)
     let matchesSource = true;
@@ -5889,7 +5949,7 @@ ${FOOTER}</div></body></html>`
       matchesSource = getLeadOriginType(inq) === sourceFilter;
     }
 
-    return matchesSearch && matchesSection && matchesAssignee && matchesCity && matchesOffering && matchesSource;
+    return matchesSearch && matchesSection && matchesAssignee && matchesCity && matchesOffering && matchesNewOfferingsOnly && matchesSource;
   });
 
   // Apply sort — kept outside the filter so re-runs on filter/search stay cheap.
@@ -6091,11 +6151,33 @@ ${FOOTER}</div></body></html>`
         )}
         {(() => {
           const { otherStageSiblings } = getSiblingGroups(inquiry, inquiries);
-          if (otherStageSiblings.length === 0 && (inquiry.offering_requests || []).length <= 1) {
+          const hasNewReq = hasPendingNewOffering(inquiry);
+          const reqCount = (inquiry.offering_requests || []).length;
+          if (!hasNewReq && otherStageSiblings.length === 0 && reqCount <= 1) {
             return null;
           }
+          const latestNewReq = (inquiry.offering_requests || []).slice().reverse().find((r) => r?.status === 'new_request');
+          const latestLabels = latestNewReq
+            ? [...(latestNewReq.offerings || []), ...(latestNewReq.support_needed || [])]
+                .map((id) => resolveOfferingTitle(id, offerings, SCHOOL_CRM_OFFERINGS))
+                .filter(Boolean)
+            : [];
           return (
             <div className="flex flex-col gap-1 mt-1" data-testid={`school-stage-links-${inquiry.id}`}>
+              {hasNewReq && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); openAddNewOfferingModal(inquiry); }}
+                  className="text-[10px] text-amber-800 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5 inline-flex items-center gap-1 w-fit font-semibold hover:bg-amber-200 max-w-full"
+                  title="Click to review or manage newly selected offerings"
+                  data-testid={`new-offering-badge-${inquiry.id}`}
+                >
+                  <Sparkles className="w-2.5 h-2.5 shrink-0 text-amber-700" />
+                  <span className="truncate">
+                    New Offering Selected{latestLabels.length > 0 ? `: ${latestLabels[0]}${latestLabels.length > 1 ? ` +${latestLabels.length - 1}` : ''}` : ''} · Manage
+                  </span>
+                </button>
+              )}
               {otherStageSiblings.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {otherStageSiblings.slice(0, 3).map((sib) => {
@@ -6132,15 +6214,15 @@ ${FOOTER}</div></body></html>`
                   )}
                 </div>
               )}
-              {(inquiry.offering_requests || []).length > 1 && (
+              {reqCount > 1 && (
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); setHistoryModal(inquiry); }}
+                  onClick={(e) => { e.stopPropagation(); openAddNewOfferingModal(inquiry); }}
                   className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 inline-flex items-center gap-1 w-fit font-medium hover:bg-emerald-100"
                   data-testid={`offering-updates-badge-${inquiry.id}`}
                 >
                   <Sparkles className="w-2.5 h-2.5" />
-                  {inquiry.offering_requests.length} Offering Updates Combined
+                  {reqCount} Offering Requests Combined · Manage
                 </button>
               )}
             </div>
@@ -7280,6 +7362,24 @@ ${FOOTER}</div></body></html>`
                   );
                 })}
               </div>
+              {(() => {
+                const newOfferingCount = inquiries.filter(hasPendingNewOffering).length;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setNewOfferingsOnly((v) => !v)}
+                    className={`h-10 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+                      newOfferingsOnly
+                        ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
+                        : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                    }`}
+                    data-testid="school-new-offerings-filter"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    New Offerings {newOfferingCount > 0 ? `(${newOfferingCount})` : ''}
+                  </button>
+                );
+              })()}
               <Button
                 onClick={() => setShowBulkImportModal(true)}
                 variant="outline"
@@ -7984,9 +8084,9 @@ ${FOOTER}</div></body></html>`
                           <button
                             type="button"
                             onClick={() => { const cur = viewInquiry; setViewInquiry(null); openAddNewOfferingModal(cur); }}
-                            className="text-xs px-2 py-1 rounded bg-amber-500 hover:bg-amber-600 text-white font-medium"
+                            className="text-xs px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-600 text-white font-medium"
                           >
-                            + Add Offering
+                            + Add / Manage Offerings
                           </button>
                         </div>
                         {otherStageSiblings.length > 0 && (
@@ -10719,8 +10819,8 @@ ${FOOTER}</div></body></html>`
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-start gap-3" data-testid="upsell-banner">
                 <RefreshCcw className="w-5 h-5 text-amber-600 mt-0.5" />
                 <div className="flex-1">
-                  <p className="text-sm font-semibold text-amber-800">Existing school — this will be logged as an Upsell inquiry</p>
-                  <p className="text-xs text-amber-700">School details are pre-filled from the original record. Update the Offering / Meeting / Quoted Price for this new opportunity.</p>
+                  <p className="text-sm font-semibold text-amber-800">Existing school selected — this will update it directly (no duplicate card)</p>
+                  <p className="text-xs text-amber-700">School details are pre-filled from the existing record. Select new offerings, contact, notes, or quoted price to append directly.</p>
                 </div>
                 <button
                   type="button"
@@ -10728,7 +10828,7 @@ ${FOOTER}</div></body></html>`
                   className="text-amber-700 text-xs underline"
                   data-testid="clear-upsell-banner"
                 >
-                  Not an upsell
+                  Clear link
                 </button>
               </div>
             )}
@@ -17713,29 +17813,125 @@ ${FOOTER}</div></body></html>`
         </DialogContent>
       </Dialog>
 
-      {/* Manage / Add New Offering Modal (Same Stage or New Stage Lead) */}
+      {/* Unified Offerings Manager Modal (Updates Existing School Directly Across Any Stage) */}
       <Dialog open={!!showAddOfferingModal} onOpenChange={(open) => !open && setShowAddOfferingModal(null)}>
-        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col" data-testid="add-offering-modal">
+        <DialogContent className="max-w-2xl max-h-[88vh] flex flex-col" data-testid="add-offering-modal">
           {showAddOfferingModal && (() => {
             const target = showAddOfferingModal;
             const curMeta = SCHOOL_STAGE_META[target.status] || { label: target.status };
             const currentItems = getCombinedInquiryOfferings(target, offerings, SCHOOL_CRM_OFFERINGS).filter((x) => x.kind !== 'program');
-            const { otherStageSiblings } = getSiblingGroups(target, inquiries);
-            const isNewStage = (target.status || 'new') === 'new';
+            const reqList = Array.isArray(target.offering_requests) ? [...target.offering_requests].reverse() : [];
+            const hasNew = hasPendingNewOffering(target);
 
             return (
               <>
                 <DialogHeader>
-                  <DialogTitle>Add / Manage Offerings · {target.school_name}</DialogTitle>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Current stage: <strong>{curMeta.label}</strong> · Select newly requested offerings below
-                  </p>
+                  <div className="flex items-start justify-between gap-2 pr-6">
+                    <div>
+                      <DialogTitle>Manage Offerings &amp; New Requests · {target.school_name}</DialogTitle>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Current Stage: <strong>{curMeta.label}</strong> · Updates save directly on this school record without duplicates
+                      </p>
+                    </div>
+                    {hasNew && reqList[0]?.id && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleUpdateOfferingRequest(target.id, reqList[0].id, { acknowledge_all_new: true })}
+                        className="text-xs shrink-0 border-amber-300 text-amber-800 hover:bg-amber-50"
+                        data-testid="acknowledge-all-new-btn"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                        Mark New Reviewed
+                      </Button>
+                    )}
+                  </div>
                 </DialogHeader>
 
-                <form onSubmit={handleAddOfferingSubmit} className="space-y-4 overflow-y-auto pr-1 flex-1">
-                  {currentItems.length > 0 && (
+                <div className="space-y-4 overflow-y-auto pr-1 flex-1">
+                  {/* Track & Manage Each Offering Request */}
+                  {reqList.length > 0 && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Selected Offering Requests ({reqList.length})
+                      </p>
+                      <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
+                        {reqList.map((r, rIdx) => {
+                          const reqStatus = r.status || (r.is_upsell ? 'new_request' : (target.status || 'new'));
+                          const stMeta = OFFERING_REQUEST_STATUS_META[reqStatus] || { label: reqStatus, badge: 'bg-slate-100 text-slate-700 border-slate-200' };
+                          const rLabels = [...(r.offerings || []), ...(r.support_needed || [])]
+                            .map((id) => resolveOfferingTitle(id, offerings, SCHOOL_CRM_OFFERINGS))
+                            .filter(Boolean);
+                          return (
+                            <div
+                              key={r.id || rIdx}
+                              className={`rounded-lg border p-2.5 text-xs space-y-1.5 ${
+                                reqStatus === 'new_request' ? 'bg-amber-50/70 border-amber-300' : 'bg-white border-slate-200'
+                              }`}
+                              data-testid={`offering-request-row-${r.id || rIdx}`}
+                            >
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {reqStatus === 'new_request' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold">NEW</span>
+                                  )}
+                                  <span className="text-[10px] text-slate-500">
+                                    {r.requested_at ? format(new Date(r.requested_at), 'dd MMM yyyy') : 'Initial'} · {r.source || 'website'}
+                                    {r.stage ? ` (at ${SCHOOL_STAGE_META[r.stage]?.label || r.stage})` : ''}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  {r.id && (
+                                    <>
+                                      <select
+                                        value={reqStatus}
+                                        onChange={(e) => handleUpdateOfferingRequest(target.id, r.id, { status: e.target.value })}
+                                        className={`h-7 px-2 rounded border text-[11px] font-medium ${stMeta.badge}`}
+                                        data-testid={`offering-request-status-${r.id}`}
+                                      >
+                                        {Object.entries(OFFERING_REQUEST_STATUS_META).map(([k, v]) => (
+                                          <option key={k} value={k}>{v.label}</option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteOfferingRequest(target.id, r.id)}
+                                        className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
+                                        title="Remove offering request"
+                                        data-testid={`delete-offering-request-${r.id}`}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {rLabels.length > 0 ? rLabels.map((lbl, li) => (
+                                  <span key={li} className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-medium text-slate-800">
+                                    {lbl}
+                                  </span>
+                                )) : (
+                                  <span className="text-slate-500 italic">{(r.programs_interested || []).join(', ') || 'General inquiry'}</span>
+                                )}
+                              </div>
+                              {(r.quoted_price || r.notes) && (
+                                <p className="text-[11px] text-slate-600">
+                                  {r.quoted_price ? `Quoted: ₹${Number(r.quoted_price).toLocaleString()} ` : ''}
+                                  {r.notes ? `· ${r.notes}` : ''}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {reqList.length === 0 && currentItems.length > 0 && (
                     <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                      <p className="text-[11px] font-semibold text-slate-600 mb-1.5">Already Selected on This Card:</p>
+                      <p className="text-[11px] font-semibold text-slate-600 mb-1.5">Active Offerings on This School:</p>
                       <div className="flex flex-wrap gap-1">
                         {currentItems.map((it, i) => (
                           <span key={i} className="px-2 py-0.5 rounded bg-white border border-slate-200 text-xs text-slate-700">
@@ -17746,124 +17942,64 @@ ${FOOTER}</div></body></html>`
                     </div>
                   )}
 
-                  {otherStageSiblings.length > 0 && (
-                    <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3">
-                      <p className="text-[11px] font-semibold text-indigo-800 mb-1">Offerings Already Active on Other Stages:</p>
-                      <div className="space-y-1">
-                        {otherStageSiblings.map((sib) => {
-                          const sMeta = SCHOOL_STAGE_META[sib.status] || { label: sib.status };
-                          const sItems = getCombinedInquiryOfferings(sib, offerings, SCHOOL_CRM_OFFERINGS).filter((x) => x.kind !== 'program');
-                          return (
-                            <div key={sib.id} className="text-xs text-indigo-900">
-                              <strong>{sMeta.label}:</strong> {sItems.map((x) => x.label).join(', ') || 'No offering listed'}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-2">
-                      Select New Offerings {addOfferingState.selected_offerings.length > 0 && `(${addOfferingState.selected_offerings.length})`}
-                    </label>
-                    <OfferingsMultiSelector
-                      selected={addOfferingState.selected_offerings}
-                      onChange={(nextList) => setAddOfferingState((prev) => ({ ...prev, selected_offerings: nextList }))}
-                      maxHeightClass="max-h-[220px]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Or Enter Custom Offering (optional)</label>
-                    <Input
-                      placeholder="e.g. Robotics Competition Prep / Summer Camp"
-                      value={addOfferingState.custom_offering}
-                      onChange={(e) => setAddOfferingState((prev) => ({ ...prev, custom_offering: e.target.value }))}
-                      data-testid="add-offering-custom-input"
-                    />
-                  </div>
-
-                  {!isNewStage && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
-                      <p className="text-xs font-semibold text-slate-700">Where should this new offering be managed?</p>
-                      <div className="grid sm:grid-cols-2 gap-2">
-                        <label
-                          className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer text-xs ${
-                            addOfferingState.mode === 'same_stage' ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="add_offering_mode"
-                            checked={addOfferingState.mode === 'same_stage'}
-                            onChange={() => setAddOfferingState((prev) => ({ ...prev, mode: 'same_stage' }))}
-                            className="mt-0.5"
-                          />
-                          <span>
-                            <strong className="block text-slate-800">Add to Current Stage ({curMeta.label})</strong>
-                            <span className="text-slate-500">Appends offering onto this school card cleanly</span>
-                          </span>
-                        </label>
-                        <label
-                          className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer text-xs ${
-                            addOfferingState.mode === 'new_lead' ? 'border-amber-600 bg-amber-50' : 'border-slate-200 bg-white'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="add_offering_mode"
-                            checked={addOfferingState.mode === 'new_lead'}
-                            onChange={() => setAddOfferingState((prev) => ({ ...prev, mode: 'new_lead' }))}
-                            className="mt-0.5"
-                          />
-                          <span>
-                            <strong className="block text-slate-800">Track Separately in New Leads</strong>
-                            <span className="text-slate-500">Creates linked Upsell card without touching existing stage</span>
-                          </span>
-                        </label>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid sm:grid-cols-2 gap-3">
+                  {/* Add Additional New Offerings Directly to This School */}
+                  <form onSubmit={handleAddOfferingSubmit} className="space-y-3 border-t pt-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Quoted Price (₹, optional)</label>
-                      <Input
-                        type="number"
-                        placeholder="e.g. 150000"
-                        value={addOfferingState.quoted_price}
-                        onChange={(e) => setAddOfferingState((prev) => ({ ...prev, quoted_price: e.target.value }))}
+                      <label className="block text-sm font-medium text-slate-700 mb-2">
+                        Add New Offering to This School {addOfferingState.selected_offerings.length > 0 && `(${addOfferingState.selected_offerings.length})`}
+                      </label>
+                      <OfferingsMultiSelector
+                        selected={addOfferingState.selected_offerings}
+                        onChange={(nextList) => setAddOfferingState((prev) => ({ ...prev, selected_offerings: nextList }))}
+                        maxHeightClass="max-h-[200px]"
                       />
                     </div>
+
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Notes (optional)</label>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Or Enter Custom Offering (optional)</label>
                       <Input
-                        placeholder="Context about new offering request..."
-                        value={addOfferingState.notes}
-                        onChange={(e) => setAddOfferingState((prev) => ({ ...prev, notes: e.target.value }))}
+                        placeholder="e.g. Robotics Competition Prep / Summer Camp"
+                        value={addOfferingState.custom_offering}
+                        onChange={(e) => setAddOfferingState((prev) => ({ ...prev, custom_offering: e.target.value }))}
+                        data-testid="add-offering-custom-input"
                       />
                     </div>
-                  </div>
 
-                  <div className="flex justify-end gap-2 pt-2 border-t">
-                    <Button type="button" variant="outline" onClick={() => setShowAddOfferingModal(null)}>
-                      Cancel
-                    </Button>
-                    <Button
-                      type="submit"
-                      disabled={addOfferingState.submitting}
-                      className="bg-[#1E3A5F] hover:bg-[#152a45] text-white"
-                      data-testid="submit-add-offering-btn"
-                    >
-                      {addOfferingState.submitting
-                        ? 'Saving...'
-                        : (addOfferingState.mode === 'new_lead' && !isNewStage
-                            ? 'Create Linked Lead in New Leads'
-                            : 'Save Offering to Card')}
-                    </Button>
-                  </div>
-                </form>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">Quoted Price (₹, optional)</label>
+                        <Input
+                          type="number"
+                          placeholder="e.g. 150000"
+                          value={addOfferingState.quoted_price}
+                          onChange={(e) => setAddOfferingState((prev) => ({ ...prev, quoted_price: e.target.value }))}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">Notes (optional)</label>
+                        <Input
+                          placeholder="Context about new offering request..."
+                          value={addOfferingState.notes}
+                          onChange={(e) => setAddOfferingState((prev) => ({ ...prev, notes: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2 border-t">
+                      <Button type="button" variant="outline" onClick={() => setShowAddOfferingModal(null)}>
+                        Close
+                      </Button>
+                      <Button
+                        type="submit"
+                        disabled={addOfferingState.submitting}
+                        className="bg-[#1E3A5F] hover:bg-[#152a45] text-white"
+                        data-testid="submit-add-offering-btn"
+                      >
+                        {addOfferingState.submitting ? 'Updating...' : 'Add & Update School Offerings'}
+                      </Button>
+                    </div>
+                  </form>
+                </div>
               </>
             );
           })()}

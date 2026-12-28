@@ -11,6 +11,7 @@ from utils.school_offering_sync import (
     merge_offerings_into_doc,
     merge_two_school_inquiries,
     pick_primary_cross_stage_parent,
+    plan_same_stage_auto_consolidations,
 )
 
 
@@ -111,6 +112,46 @@ class TestSchoolOfferingSync(unittest.TestCase):
             {"id": "3", "status": "meeting_done", "updated_at": "2026-12-24"},
         ]
         self.assertEqual(pick_primary_cross_stage_parent(matches)["id"], "2")
+
+    def test_distinct_branches_and_unrelated_schools_never_merge(self):
+        bhandup = {"id": "p1", "school_name": "Pawar Public School, Bhandup", "phone": "9892216687", "location": "Mumbai"}
+        dombivali = {"id": "p2", "school_name": "Pawar Public School, Dombivali", "phone": "8425884429", "location": "Mumbai"}
+        self.assertFalse(inquiries_belong_to_same_school(bhandup, dombivali))
+
+        # Colliding BDE mobile phone on completely different school names must not merge
+        ymc = {"id": "u1", "school_name": "YMC Studio's", "phone": "6265290743", "location": "Kolkata"}
+        rg = {"id": "u2", "school_name": "Rajeev Gandhi HR. SEC. School, Bhopal", "phone": "6265290743", "location": "Bhopal"}
+        self.assertFalse(inquiries_belong_to_same_school(ymc, rg))
+
+    def test_suburb_match_and_cross_stage_consolidation(self):
+        s_converted = {
+            "id": "conv-1",
+            "school_name": "Rassaz ICSE And International School Mira Road",
+            "phone": "919833021355",
+            "location": "Mumbai",
+            "status": "converted",
+            "support_needed": ["robotics-curriculum-kits"],
+            "programs_interested": ["robotics"],
+            "created_at": "2026-12-20T10:00:00+00:00",
+        }
+        s_new = {
+            "id": "new-2",
+            "school_name": "Rassaz ICSE And International School Mira Road",
+            "phone": "9833021355",
+            "location": "Mumbai",
+            "status": "new",
+            "support_needed": ["ai-center-excellence"],
+            "programs_interested": ["ai"],
+            "created_at": "2026-12-26T10:00:00+00:00",
+        }
+        out, plans = plan_same_stage_auto_consolidations([s_new, s_converted], "2026-12-28T11:00:00+00:00", "Auto Sync", cross_stage=True)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["id"], "conv-1")
+        self.assertEqual(out[0]["status"], "converted")
+        self.assertTrue(out[0]["has_new_offering"])
+        self.assertEqual(out[0]["support_needed"], ["robotics-curriculum-kits", "ai-center-excellence"])
+        self.assertEqual(len(plans[0]["archived_sources"]), 1)
+        self.assertEqual(plans[0]["archived_sources"][0][0], "new-2")
 
 
 if __name__ == "__main__":

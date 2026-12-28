@@ -42,34 +42,128 @@ const KNOWN_FUNNEL_LABELS = {
   'fl-summer-camp': 'Financial Literacy & Entrepreneurship Summer Camp',
 };
 
+export const OFFERING_REQUEST_STATUS_META = {
+  new_request: { label: 'New Request', badge: 'bg-amber-100 text-amber-800 border-amber-300' },
+  proposal_sent: { label: 'Proposal Sent', badge: 'bg-blue-100 text-blue-800 border-blue-200' },
+  meeting_done: { label: 'Meeting Done', badge: 'bg-purple-100 text-purple-800 border-purple-200' },
+  approved: { label: 'Approved / Converted', badge: 'bg-orange-100 text-orange-800 border-orange-200' },
+  active: { label: 'Active', badge: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  declined: { label: 'Declined', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
+};
+
+export const hasPendingNewOffering = (inquiry) => {
+  if (!inquiry) return false;
+  if (inquiry.has_new_offering) return true;
+  return Array.isArray(inquiry.offering_requests)
+    && inquiry.offering_requests.some((r) => r && r.status === 'new_request');
+};
+
+const DUMMY_PHONES = new Set(['987654321', '1234567890', '0123456789', '9999999999', '0000000000']);
+const GENERIC_SCHOOL_WORDS = new Set([
+  'school', 'schools', 'public', 'international', 'high', 'higher', 'secondary',
+  'senior', 'academy', 'convent', 'english', 'medium', 'the', 'and', 'for', 'of',
+  'in', 'hr', 'sec', 'jr', 'college', 'vidyalaya', 'mandir', 'niketan', 'institution',
+]);
+const CITY_ALIAS_GROUPS = [
+  ['bangalore', 'bengaluru', 'blr'],
+  ['bombay', 'mumbai'],
+  ['madras', 'chennai'],
+  ['calcutta', 'kolkata'],
+  ['poona', 'pune'],
+  ['gurgaon', 'gurugram'],
+  ['ahmedabad', 'amdmedad', 'ahmadabad'],
+  ['hisar', 'hissar', 'हिसार'],
+];
+const MAJOR_CITIES = new Set([
+  'mumbai', 'delhi', 'new delhi', 'bengaluru', 'bangalore', 'hyderabad',
+  'chennai', 'kolkata', 'pune', 'jaipur', 'ahmedabad', 'amdmedad', 'surat',
+  'vadodara', 'rajkot', 'nagpur', 'nashik', 'thane', 'navi mumbai', 'indore',
+  'bhopal', 'lucknow', 'kanpur', 'patna', 'chandigarh', 'ludhiana', 'patiala',
+  'jalandhar', 'amritsar', 'gurugram', 'gurgaon', 'noida', 'faridabad',
+  'ghaziabad', 'kochi', 'coimbatore', 'madurai', 'visakhapatnam', 'guwahati',
+  'bhubaneswar', 'ranchi', 'raipur', 'dehradun', 'udaipur', 'jodhpur', 'kota',
+  'hisar', 'gandhinagar', 'shimoga', 'mysore', 'mysuru', 'mangalore',
+]);
+
 export const normalizePhoneKey = (phone) => {
   const digits = String(phone || '').replace(/\D/g, '');
-  if (digits.length >= 10) return digits.slice(-10);
-  return digits.length >= 7 ? digits : '';
+  const key = digits.length >= 10 ? digits.slice(-10) : (digits.length >= 7 ? digits : '');
+  if (!key || DUMMY_PHONES.has(key) || new Set(key).size <= 2) return '';
+  return key;
 };
 
 export const normalizeSchoolName = (name) =>
   String(name || '')
     .trim()
     .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+const normalizeBaseSchoolName = (name) => {
+  let raw = String(name || '').trim();
+  if (raw.includes(',')) {
+    const prefix = raw.split(',', 1)[0].trim();
+    if (normalizeSchoolName(prefix).split(' ').filter(Boolean).length >= 2) {
+      raw = prefix;
+    }
+  }
+  return normalizeSchoolName(raw);
+};
+
+const extractBranchSuffix = (name) => {
+  const raw = String(name || '').trim();
+  if (!raw.includes(',')) return '';
+  const idx = raw.indexOf(',');
+  const prefix = raw.slice(0, idx).trim();
+  const suffix = raw.slice(idx + 1).trim();
+  if (normalizeSchoolName(prefix).split(' ').filter(Boolean).length < 2) return '';
+  return normalizeSchoolName(suffix);
+};
+
+const namesPlausiblySameSchool = (nameA, nameB) => {
+  const ba = normalizeBaseSchoolName(nameA);
+  const bb = normalizeBaseSchoolName(nameB);
+  if (!ba || !bb) return true;
+  if (ba === bb || ba.includes(bb) || bb.includes(ba)) return true;
+  const ta = new Set(ba.split(' ').filter((w) => w.length >= 2 && !GENERIC_SCHOOL_WORDS.has(w)));
+  const tb = new Set(bb.split(' ').filter((w) => w.length >= 2 && !GENERIC_SCHOOL_WORDS.has(w)));
+  if (ta.size === 0 || tb.size === 0) return ba === bb;
+  const overlap = [...ta].filter((w) => tb.has(w));
+  return overlap.length >= 2 || (overlap.length === 1 && Math.min(ta.size, tb.size) === 1);
+};
+
+const canonicalCity = (loc) => {
+  const raw = String(loc || '').trim().toLowerCase();
+  if (!raw) return '';
+  for (const grp of CITY_ALIAS_GROUPS) {
+    if (grp.some((alias) => raw.includes(alias))) return [...grp].sort()[0];
+  }
+  const norm = normalizeSchoolName(raw);
+  for (const c of MAJOR_CITIES) {
+    if (norm.includes(c)) {
+      const grp = CITY_ALIAS_GROUPS.find((g) => g.includes(c));
+      return grp ? [...grp].sort()[0] : c;
+    }
+  }
+  return '';
+};
 
 const locationsCompatible = (locA, locB) => {
   const a = normalizeSchoolName(locA);
   const b = normalizeSchoolName(locB);
   if (!a || !b) return true;
   if (a === b || a.includes(b) || b.includes(a)) return true;
-  const aliases = [
-    ['bangalore', 'bengaluru'],
-    ['bombay', 'mumbai'],
-    ['madras', 'chennai'],
-    ['calcutta', 'kolkata'],
-    ['poona', 'pune'],
-    ['gurgaon', 'gurugram'],
-  ];
-  return aliases.some((grp) => grp.some((x) => a.includes(x)) && grp.some((x) => b.includes(x)));
+  const rawA = String(locA || '').toLowerCase();
+  const rawB = String(locB || '').toLowerCase();
+  if (CITY_ALIAS_GROUPS.some((grp) => grp.some((x) => a.includes(x) || rawA.includes(x)) && grp.some((x) => b.includes(x) || rawB.includes(x)))) {
+    return true;
+  }
+  const ca = canonicalCity(locA);
+  const cb = canonicalCity(locB);
+  if (ca && cb && ca !== cb) return false;
+  return !(ca && cb);
 };
 
 export const isSameStage = (statusA, statusB) => {
@@ -87,11 +181,39 @@ export const isSameSchoolRecord = (a, b) => {
 
   const pa = normalizePhoneKey(a.phone);
   const pb = normalizePhoneKey(b.phone);
-  if (pa && pb && pa === pb) return true;
+  const branchA = extractBranchSuffix(a.school_name);
+  const branchB = extractBranchSuffix(b.school_name);
+  const distinctBranches = Boolean(
+    branchA && branchB && branchA !== branchB && !branchA.includes(branchB) && !branchB.includes(branchA)
+  );
+  if (distinctBranches && !(pa && pb && pa === pb)) return false;
+
+  if (pa && pb && pa === pb && namesPlausiblySameSchool(a.school_name, b.school_name)) return true;
 
   const na = normalizeSchoolName(a.school_name);
   const nb = normalizeSchoolName(b.school_name);
-  if (na && nb && na === nb && locationsCompatible(a.location, b.location)) return true;
+  const ba = normalizeBaseSchoolName(a.school_name);
+  const bb = normalizeBaseSchoolName(b.school_name);
+  const locA = a.location || a.school_name;
+  const locB = b.location || b.school_name;
+
+  if (na && nb && na === nb && locationsCompatible(locA, locB)) return true;
+
+  if (ba && bb && ba === bb && ba.split(' ').length >= 2 && !distinctBranches) {
+    if (pa && pb && pa !== pb) return false;
+    const laNorm = normalizeSchoolName(a.location);
+    const lbNorm = normalizeSchoolName(b.location);
+    if (
+      locationsCompatible(locA, locB)
+      && (
+        (!branchA && !branchB)
+        || (branchA && (!lbNorm || lbNorm.includes(branchA)))
+        || (branchB && (!laNorm || laNorm.includes(branchB)))
+      )
+    ) {
+      return true;
+    }
+  }
 
   return false;
 };
@@ -234,7 +356,21 @@ const ensureInitialOfferingReqList = (doc) => {
   }];
 };
 
+const STAGE_PRIORITY = {
+  active: 7,
+  renewed: 6,
+  renewal_meeting: 5,
+  converted: 4,
+  meeting_done: 3,
+  followup: 3,
+  new: 2,
+  lost_customer: 1,
+  lost_lead: 1,
+  lost: 1,
+};
+
 const pickTargetScore = (doc) => [
+  STAGE_PRIORITY[String(doc?.status || '').toLowerCase()] || 0,
   doc?.onboarding_workflow ? 1 : 0,
   doc?.onboarding_data ? 1 : 0,
   doc?.conversion_amount ? 1 : 0,
@@ -287,7 +423,7 @@ export const autoCombineSameStageInquiries = (inquiries = []) => {
           visited[j] = true;
           continue;
         }
-        if (isSameStage(dCur.status, dj.status) && isSameSchoolRecord(dCur, dj)) {
+        if (isSameSchoolRecord(dCur, dj)) {
           visited[j] = true;
           queue.push(j);
         }
@@ -343,7 +479,8 @@ export const autoCombineSameStageInquiries = (inquiries = []) => {
       for (const req of ensureInitialOfferingReqList(src)) {
         if (req.id && seenReqIds.has(req.id)) continue;
         if (req.id) seenReqIds.add(req.id);
-        reqs.push(req);
+        const isCrossStage = !isSameStage(combined.status, src.status);
+        reqs.push(isCrossStage ? { ...req, is_upsell: true, status: req.status || 'new_request' } : req);
       }
 
       const srcNote = String(src.notes || '').trim();
@@ -380,6 +517,7 @@ export const autoCombineSameStageInquiries = (inquiries = []) => {
     }
 
     combined.offering_requests = reqs;
+    combined.has_new_offering = Boolean(combined.has_new_offering) || reqs.some((r) => r?.status === 'new_request');
     combined.notes = notesParts.join('\n');
     combined.comments = comments;
     combined.documents = docs;

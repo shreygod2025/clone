@@ -31,13 +31,13 @@ try:
     from utils.school_offering_sync import (
         normalize_phone_key,
         normalize_school_name,
+        normalize_base_school_name,
         stage_group_key,
         inquiries_belong_to_same_school,
         merge_unique_strings,
         build_offering_request_entry,
         merge_offerings_into_doc,
         merge_two_school_inquiries,
-        pick_primary_cross_stage_parent,
         pick_consolidation_target,
         plan_same_stage_auto_consolidations,
     )
@@ -45,13 +45,13 @@ except ImportError:
     from ..utils.school_offering_sync import (
         normalize_phone_key,
         normalize_school_name,
+        normalize_base_school_name,
         stage_group_key,
         inquiries_belong_to_same_school,
         merge_unique_strings,
         build_offering_request_entry,
         merge_offerings_into_doc,
         merge_two_school_inquiries,
-        pick_primary_cross_stage_parent,
         pick_consolidation_target,
         plan_same_stage_auto_consolidations,
     )
@@ -132,6 +132,7 @@ class SchoolInquiry(BaseModel):
     book_samples_qty: Optional[int] = None
     personalized_email_sent: Optional[bool] = None
     offering_requests: List[dict] = []
+    has_new_offering: bool = False
     last_offering_added_at: Optional[str] = None
     merged_into: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -372,6 +373,7 @@ async def _find_same_school_matches(doc: Dict[str, Any]) -> List[Dict[str, Any]]
     phone_key = normalize_phone_key(doc.get("phone"))
     raw_name = str(doc.get("school_name") or "").strip()
     name_norm = normalize_school_name(raw_name)
+    base_name = normalize_base_school_name(raw_name)
 
     or_clauses: List[Dict[str, Any]] = []
     if parent_id:
@@ -383,7 +385,9 @@ async def _find_same_school_matches(doc: Dict[str, Any]) -> List[Dict[str, Any]]
         flex_phone_regex = r"\D*".join(re.escape(ch) for ch in phone_key)
         or_clauses.append({"phone": {"$regex": flex_phone_regex}})
     if raw_name:
-        or_clauses.append({"school_name": {"$regex": f"^{re.escape(raw_name)}$", "$options": "i"}})
+        or_clauses.append({"school_name": {"$regex": f"^\\s*{re.escape(raw_name)}\\s*:?$", "$options": "i"}})
+    if base_name and len(base_name.split()) >= 2:
+        or_clauses.append({"school_name": {"$regex": f"^\\s*{re.escape(base_name)}(?:[,\\s(:-]|$)", "$options": "i"}})
 
     if not or_clauses:
         return []
@@ -394,7 +398,7 @@ async def _find_same_school_matches(doc: Dict[str, Any]) -> List[Dict[str, Any]]
             "$or": or_clauses,
         },
         {"_id": 0},
-    ).to_list(100)
+    ).to_list(150)
 
     return [
         c for c in candidates
@@ -410,9 +414,10 @@ async def _auto_consolidate_same_stage_in_db(
     user: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Detect any same-school duplicates sharing the same CRM stage in `inquiries`,
-    automatically merge & update them cleanly in MongoDB using full un-slimmed
-    documents, archive the duplicates, and return the consolidated list.
+    Detect any same-school duplicates (both same stage and across stages) in
+    `inquiries`, automatically merge & update them onto the highest-priority
+    primary school document in MongoDB, archive the duplicate records, and
+    return the consolidated list.
     """
     if len(inquiries) < 2:
         return inquiries
@@ -420,7 +425,7 @@ async def _auto_consolidate_same_stage_in_db(
     now_iso = datetime.now(timezone.utc).isoformat()
     actor_name = (user or {}).get("name") or (user or {}).get("email") or "Auto Sync"
 
-    _, preview_plans = plan_same_stage_auto_consolidations(inquiries, now_iso, actor_name=actor_name)
+    _, preview_plans = plan_same_stage_auto_consolidations(inquiries, now_iso, actor_name=actor_name, cross_stage=True)
     if not preview_plans:
         return inquiries
 
@@ -438,7 +443,7 @@ async def _auto_consolidate_same_stage_in_db(
     ).to_list(len(involved_ids) + 10)
     full_docs = [d for d in full_docs if not d.get("merged_into")]
 
-    _, full_plans = plan_same_stage_auto_consolidations(full_docs, now_iso, actor_name=actor_name)
+    _, full_plans = plan_same_stage_auto_consolidations(full_docs, now_iso, actor_name=actor_name, cross_stage=True)
     if not full_plans:
         return inquiries
 
@@ -482,9 +487,9 @@ async def _auto_consolidate_same_stage_in_db(
                 "school_name", "location", "board", "address", "student_count", "school_size",
                 "fee_range", "email", "contact_name", "contact_role", "quoted_price",
                 "meeting_date", "meeting_time", "selected_offerings", "support_needed",
-                "programs_interested", "offering_requests", "last_offering_added_at",
-                "documents", "comments", "notes", "school_contacts", "followup_tasks",
-                "telecalling_contact_id", "updated_at",
+                "programs_interested", "offering_requests", "has_new_offering", "is_upsell",
+                "last_offering_added_at", "documents", "comments", "notes", "school_contacts",
+                "followup_tasks", "telecalling_contact_id", "updated_at",
             ):
                 if key in merged_full:
                     patched[key] = merged_full[key]
@@ -525,17 +530,14 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
 
     same_school_matches = await _find_same_school_matches(inquiry_dict)
 
-    # CASE 1: Same school ALREADY exists on the SAME stage -> auto-combine & update cleanly
+    # Direct Updation: whenever the same school already exists (same stage OR
+    # different stage), update that primary existing school record directly with
+    # the newly selected offerings & metadata instead of creating a duplicate card.
     incoming_status = inquiry_dict.get("status") or "new"
-    incoming_stage = stage_group_key(incoming_status)
-    same_stage_matches = [
-        m for m in same_school_matches
-        if stage_group_key(m.get("status")) == incoming_stage
-    ]
-    if same_stage_matches and not getattr(data, "force_new_lead", False):
-        if len(same_stage_matches) > 1:
-            same_stage_matches = await _auto_consolidate_same_stage_in_db(same_stage_matches)
-        target_doc = pick_consolidation_target(same_stage_matches) or same_stage_matches[0]
+    if same_school_matches and not getattr(data, "force_new_lead", False):
+        if len(same_school_matches) > 1:
+            same_school_matches = await _auto_consolidate_same_stage_in_db(same_school_matches)
+        target_doc = pick_consolidation_target(same_school_matches) or same_school_matches[0]
         actor_label = added_by_name or data.contact_name or data.source or "Website / CRM"
         set_fields, activity_entries = merge_offerings_into_doc(
             target_doc, inquiry_dict, now_iso, actor_name=actor_label
@@ -544,49 +546,30 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
         if activity_entries:
             update_ops["$push"] = {"activity_log": {"$each": activity_entries}}
         await db.school_inquiries.update_one({"id": target_doc["id"]}, update_ops)
+        clear_payment_cache(f"school_payment_{target_doc['id']}")
         updated_doc = await db.school_inquiries.find_one({"id": target_doc["id"]}, {"_id": 0})
         if updated_doc:
             await _sync_school_to_telecalling(updated_doc, set_fields)
+            if getattr(data, "send_personalized_email", False) and (updated_doc.get("email") or data.email):
+                try:
+                    await _dispatch_personalized_school_email({
+                        "school_name": updated_doc.get("school_name") or data.school_name or data.contact_name,
+                        "contact_name": updated_doc.get("contact_name") or data.contact_name,
+                        "email": str(updated_doc.get("email") or data.email),
+                        "programs_interested": data.programs_interested or [],
+                        "selected_offerings": data.selected_offerings or [],
+                        "meeting_date": data.meeting_date,
+                        "meeting_time": data.meeting_time,
+                    })
+                    updated_doc["personalized_email_sent"] = True
+                except Exception as email_err:
+                    logging.getLogger(__name__).warning("Auto personalized school email failed: %s", email_err)
+                    updated_doc["personalized_email_sent"] = False
             if isinstance(updated_doc.get('created_at'), str):
                 updated_doc['created_at'] = datetime.fromisoformat(updated_doc['created_at'])
             if isinstance(updated_doc.get('updated_at'), str):
                 updated_doc['updated_at'] = datetime.fromisoformat(updated_doc['updated_at'])
             return SchoolInquiry(**updated_doc)
-
-    # CASE 2: Same school exists on DIFFERENT stage(s) -> link as Upsell with initial offering_requests entry
-    if same_school_matches:
-        primary_parent = pick_primary_cross_stage_parent(same_school_matches)
-        if primary_parent:
-            if not inquiry_dict.get("parent_inquiry_id"):
-                inquiry_dict["parent_inquiry_id"] = primary_parent["id"]
-                inquiry.parent_inquiry_id = primary_parent["id"]
-            if not inquiry_dict.get("is_upsell"):
-                inquiry_dict["is_upsell"] = True
-                inquiry.is_upsell = True
-            new_labels = merge_unique_strings(
-                data.selected_offerings or [],
-                data.support_needed or [],
-                data.programs_interested or [],
-            )
-            parent_note = (
-                f"New offering selected on stage '{incoming_status}': "
-                f"{', '.join(new_labels) or 'Additional Inquiry'}"
-            )
-            await db.school_inquiries.update_one(
-                {"id": primary_parent["id"]},
-                {
-                    "$set": {"last_offering_added_at": now_iso, "updated_at": now_iso},
-                    "$push": {
-                        "activity_log": {
-                            "type": "cross_stage_offering_added",
-                            "timestamp": now_iso,
-                            "description": parent_note,
-                            "child_inquiry_id": inquiry_dict["id"],
-                            "by": added_by_name or data.source or "Website / CRM",
-                        }
-                    },
-                },
-            )
 
     # Ensure offering_requests has the initial selection recorded
     initial_sel = merge_unique_strings(data.selected_offerings or [])
@@ -1191,12 +1174,8 @@ async def update_school_inquiry(
         target_stage = stage_group_key(inquiry.get("status"))
         if target_stage != "archived":
             same_school = await _find_same_school_matches(inquiry)
-            same_stage_others = [
-                m for m in same_school
-                if stage_group_key(m.get("status")) == target_stage
-            ]
-            if same_stage_others:
-                consolidated = await _auto_consolidate_same_stage_in_db([inquiry, *same_stage_others], user)
+            if same_school:
+                consolidated = await _auto_consolidate_same_stage_in_db([inquiry, *same_school], user)
                 if consolidated:
                     survivor_id = consolidated[0].get("id") or inquiry_id
                     inquiry = await db.school_inquiries.find_one({"id": survivor_id}, {"_id": 0}) or consolidated[0]
@@ -1229,6 +1208,14 @@ class MergeSchoolInquiryPayload(BaseModel):
     source_id: str
 
 
+class UpdateOfferingRequestPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    status: Optional[str] = None
+    notes: Optional[str] = None
+    quoted_price: Optional[Union[str, int, float]] = None
+    acknowledge_all_new: bool = False
+
+
 @router.post("/schools/inquiry/{inquiry_id}/add-offering")
 async def add_school_offering_endpoint(
     inquiry_id: str,
@@ -1236,9 +1223,8 @@ async def add_school_offering_endpoint(
     user: dict = Depends(get_current_user),
 ):
     """
-    Add newly selected offering(s) to an existing school inquiry:
-    - mode == 'same_stage': appends onto the current card without duplicating it.
-    - mode == 'new_lead': creates a linked 'new' Upsell lead tracked on New Leads.
+    Directly add newly selected offering(s) onto an existing school inquiry
+    without creating duplicate cards (regardless of which stage the school is on).
     """
     if not has_school_permission(user):
         raise HTTPException(status_code=403, detail="Access denied.")
@@ -1258,80 +1244,6 @@ async def add_school_offering_endpoint(
     now_iso = datetime.now(timezone.utc).isoformat()
     actor_name = user.get("name") or user.get("email") or "Admin"
 
-    if payload.mode == "new_lead" and (existing.get("status") or "new") != "new":
-        new_id = str(uuid.uuid4())
-        req_entry = build_offering_request_entry(
-            offerings=sel,
-            support_needed=sup,
-            programs_interested=prog,
-            source="upsell",
-            contact_name=existing.get("contact_name") or "",
-            phone=existing.get("phone") or "",
-            stage="new",
-            notes=payload.notes or "",
-            quoted_price=payload.quoted_price,
-            requested_at=now_iso,
-            is_upsell=True,
-        )
-        new_doc = {
-            "id": new_id,
-            "school_name": existing.get("school_name") or "",
-            "contact_name": existing.get("contact_name") or "",
-            "contact_role": existing.get("contact_role") or "",
-            "email": existing.get("email") or "",
-            "phone": existing.get("phone") or "",
-            "location": existing.get("location") or "",
-            "address": existing.get("address") or "",
-            "board": existing.get("board") or "",
-            "student_count": existing.get("student_count") or "",
-            "student_count_tier": existing.get("student_count_tier") or "",
-            "school_size": existing.get("school_size") or "",
-            "status": "new",
-            "source": "upsell",
-            "is_upsell": True,
-            "parent_inquiry_id": existing.get("parent_inquiry_id") or existing.get("id"),
-            "selected_offerings": sel,
-            "support_needed": sup,
-            "programs_interested": prog,
-            "offering_requests": [req_entry],
-            "last_offering_added_at": now_iso,
-            "quoted_price": payload.quoted_price,
-            "notes": payload.notes or "",
-            "comments": [{
-                "id": str(uuid.uuid4()),
-                "text": f"New offering lead created from {existing.get('status')} stage: {', '.join(merge_unique_strings(sel, sup, prog))}",
-                "author": actor_name,
-                "created_at": now_iso,
-            }],
-            "school_contacts": list(existing.get("school_contacts") or []),
-            "assigned_to": existing.get("assigned_to") or user.get("id") or user.get("email") or "",
-            "assigned_to_name": existing.get("assigned_to_name") or actor_name,
-            "added_by": user.get("id") or user.get("email") or "",
-            "added_by_name": actor_name,
-            "created_at": now_iso,
-            "updated_at": now_iso,
-        }
-        await db.school_inquiries.insert_one(new_doc)
-        await db.school_inquiries.update_one(
-            {"id": existing["id"]},
-            {
-                "$set": {"last_offering_added_at": now_iso, "updated_at": now_iso},
-                "$push": {
-                    "activity_log": {
-                        "type": "cross_stage_offering_added",
-                        "timestamp": now_iso,
-                        "description": f"New offering launched in New Leads: {', '.join(merge_unique_strings(sel, sup, prog))}",
-                        "child_inquiry_id": new_id,
-                        "by": actor_name,
-                    }
-                },
-            },
-        )
-        await _sync_school_to_telecalling(new_doc)
-        created = await db.school_inquiries.find_one({"id": new_id}, {"_id": 0})
-        return {"success": True, "mode": "new_lead", "inquiry": created}
-
-    # Default / same_stage: merge into current inquiry cleanly
     set_fields, activity_entries = merge_offerings_into_doc(
         existing,
         {
@@ -1354,6 +1266,94 @@ async def add_school_offering_endpoint(
         await _sync_school_to_telecalling(updated, set_fields, user)
     clear_payment_cache(f"school_payment_{inquiry_id}")
     return {"success": True, "mode": "same_stage", "inquiry": updated}
+
+
+@router.patch("/schools/inquiry/{inquiry_id}/offering-requests/{req_id}")
+async def update_offering_request_endpoint(
+    inquiry_id: str,
+    req_id: str,
+    payload: UpdateOfferingRequestPayload,
+    user: dict = Depends(get_current_user),
+):
+    """Update status/notes/price of a specific offering request on a school card."""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    existing = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="School inquiry not found")
+    if not await can_access_school(user, existing):
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    reqs = [dict(r) for r in (existing.get("offering_requests") or []) if isinstance(r, dict)]
+    matched = False
+    for r in reqs:
+        if payload.acknowledge_all_new and r.get("status") == "new_request":
+            r["status"] = existing.get("status") or "reviewed"
+            matched = True
+        elif r.get("id") == req_id:
+            if payload.status is not None:
+                r["status"] = str(payload.status).strip() or r.get("status") or "new_request"
+            if payload.notes is not None:
+                r["notes"] = str(payload.notes).strip()
+            if payload.quoted_price is not None:
+                r["quoted_price"] = payload.quoted_price
+            r["updated_at"] = now_iso
+            matched = True
+
+    if not matched and not payload.acknowledge_all_new:
+        raise HTTPException(status_code=404, detail="Offering request entry not found")
+
+    has_new = any(r.get("status") == "new_request" for r in reqs)
+    await db.school_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"offering_requests": reqs, "has_new_offering": has_new, "updated_at": now_iso}},
+    )
+    updated = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    return {"success": True, "inquiry": updated}
+
+
+@router.delete("/schools/inquiry/{inquiry_id}/offering-requests/{req_id}")
+async def delete_offering_request_endpoint(
+    inquiry_id: str,
+    req_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Delete an offering request batch and prune offerings no longer referenced."""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    existing = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="School inquiry not found")
+    if not await can_access_school(user, existing):
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    reqs = [dict(r) for r in (existing.get("offering_requests") or []) if isinstance(r, dict)]
+    remaining = [r for r in reqs if r.get("id") != req_id]
+    if len(remaining) == len(reqs):
+        raise HTTPException(status_code=404, detail="Offering request entry not found")
+
+    rebuilt_sel = merge_unique_strings(*(r.get("offerings") or [] for r in remaining))
+    rebuilt_sup = merge_unique_strings(*(r.get("support_needed") or [] for r in remaining))
+    rebuilt_prog = merge_unique_strings(*(r.get("programs_interested") or [] for r in remaining))
+    has_new = any(r.get("status") == "new_request" for r in remaining)
+
+    await db.school_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {
+            "offering_requests": remaining,
+            "selected_offerings": rebuilt_sel,
+            "support_needed": rebuilt_sup,
+            "programs_interested": rebuilt_prog,
+            "has_new_offering": has_new,
+            "updated_at": now_iso,
+        }},
+    )
+    updated = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if updated:
+        await _sync_school_to_telecalling(updated, None, user)
+    return {"success": True, "inquiry": updated}
 
 
 @router.post("/schools/inquiry/{target_id}/merge")
