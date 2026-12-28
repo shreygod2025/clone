@@ -72,6 +72,51 @@ const BOOKS = [
   { grade: 'Grade 8', theme: 'Human + Machine', src: 'https://customer-assets-v7afamib.emergentagent.net/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/el5uo7fb_A3%20Book%20Chart%20%287%29.png', spine: '#0284C7', flip: 'https://heyzine.com/flip-book/32be158b45.html' },
 ];
 
+const PARTS_BREAKDOWN = [
+  { i: Cog,   t: 'WitBrix Construction', s: 'Chassis, frames, wheels, mounts — snap-fit building system',              color: '#DC2626', img: '/kits/grade-2.png' },
+  { i: Code2, t: 'WitPro Coding Block',  s: 'Block-based to Python — grade by grade programming platform',              color: '#0EA5E9', img: '/kits/grade-5.png' },
+  { i: Brain, t: 'AI Vision Blox',       s: 'Vision, voice, ML — real AI projects from Grade 4 upward',                 color: '#7C3AED', img: '/school/advance/kit_grade_9.webp' },
+  { i: Cpu,   t: 'Electronics',          s: 'Micro-controllers, sensors, motors — plus open-source Arduino',            color: '#1E3A8A', img: '/kits/master-lab-2.png' },
+];
+
+const TAKE_HOME_KITS = [
+  { grade: 'Grade 1', theme: 'Be a Creator',    src: '/kits/grade-1.png', bg: '#FBBF24', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 2', theme: "Let's Explore",   src: '/kits/grade-2.png', bg: '#F97316', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 3', theme: 'Discover',        src: '/kits/grade-3.png', bg: '#84CC16', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 4', theme: 'Innovate',        src: '/kits/grade-4.png', bg: '#22C55E', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 5', theme: 'Prototype',       src: '/kits/grade-5.png', bg: '#1E3A8A', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 6', theme: 'Robot Academy',   src: '/kits/grade-6.png', bg: '#0F172A', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 7', theme: 'AI Matrix',       src: '/school/advance/kit_grade_7.webp', bg: '#7C3AED', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 8', theme: 'Human + Machine', src: '/school/advance/kit_grade_8.webp', bg: '#0891B2', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+];
+
+const BEGINNER_FAQS = [
+  { q: 'Which grades is the OLL Robotics & AI Lab program for?', a: 'Grades 1 to 8 (with progression tracks up to Grade 10). It is a year-round Robotics & AI program with age-appropriate builds, block-coding, Python and STEM problem-solving — aligned with NEP 2020 & NCF 2023.' },
+  { q: 'Does the program come with a Robotics lab kit for the school?', a: 'Yes. Each school receives grade-wise hands-on kits (1:1 kit-to-child ratio or Master Lab Kits with Witbrix, sensors, motors, Arduino) along with printed workbooks and a teacher’s manual.' },
+  { q: 'Is the curriculum accredited?', a: 'Yes. The OLL Robotics curriculum is STEM.org accredited and is aligned with CBSE, ICSE and major State Board learning outcomes.' },
+  { q: 'Do you provide teacher training?', a: 'Yes. All partner schools get structured teacher-training sessions, ongoing pedagogy support, 24×7 WhatsApp doubt solving, and access to lesson plans through the OLL LMS.' },
+  { q: 'Has OLL been featured on national television?', a: 'Yes — OLL was featured on Shark Tank India (Season 2) and Kaun Banega Crorepati with Amitabh Bachchan.' },
+  { q: 'How does a school get started?', a: 'Book a free live demo with our school program expert. We walk you through the lab setup, syllabus, kit and outcomes tailored to your board and student count.' },
+];
+
+const LAB_KITS = [
+  { title: 'Master Lab Kit · Junior',   sub: 'Grades 1–5 · Class-set of components',  src: '/kits/master-lab.png',   bg: '#0EA5E9' },
+  { title: 'Master Lab Kit · Advanced', sub: 'Grades 6–8 · Robotics, Coding & A.I.',  src: '/kits/master-lab-2.png', bg: '#1E3A8A' },
+];
+
+const TRUST_STATS = [
+  { k: '4.8/5', l: 'School Rating',   i: Star,           color: '#DC2626' },
+  { k: '98%',   l: 'Renewal Rate',    i: Heart,          color: '#1E3A8A' },
+  { k: '500+',  l: 'Schools',         i: School,         color: '#60A5FA' },
+  { k: '35',    l: 'Cities Reached',  i: MapPin,         color: '#DC2626' },
+];
+
+const GROWTH_PATH = [
+  { level: 'Foundation',   verb: 'Explore',           s: 'Beginner Robotics · Grades 1–4', color: '#60A5FA' },
+  { level: 'Intermediate', verb: 'Build & Compete',   s: 'Sensors, coding, teamwork · Grades 5–7', color: '#1E3A8A' },
+  { level: 'Advanced',     verb: 'Innovate',          s: 'IoT, automation, showcase · Grades 8–10', color: '#DC2626' },
+];
+
 export default function RoboticsBeginnerLanding() {
   const navigate = useNavigate();
   const [gateOpen, setGateOpen] = useState(false);
