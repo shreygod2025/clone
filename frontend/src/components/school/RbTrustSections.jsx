@@ -68,6 +68,10 @@ export const RB_SHARED_CSS = `
   .rb-orb { position: absolute; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; }
   .rb-orb-red { background: rgba(220,38,38,0.5); }
   .rb-orb-light { background: rgba(96,165,250,0.5); }
+  .rb-2col > * { min-width: 0; max-width: 100%; }
+  @media (max-width: 640px) {
+    [data-testid="rb-about-oll"], [data-testid="rb-real-schools"] { padding-left: 1rem !important; padding-right: 1rem !important; }
+  }
   .rb-skills-wrap { overflow: hidden; padding: 30px 0 40px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 30px, #000 calc(100% - 30px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 30px, #000 calc(100% - 30px), transparent 100%); }
   .rb-skills-track { display: flex; gap: 1rem; width: max-content; animation: rb-skills-scroll 42s linear infinite; }
   @keyframes rb-skills-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
@@ -331,8 +335,8 @@ export const RbRealSchools = () => {
           .rb-rs-dots { display: flex; justify-content: center; gap: 6px; margin-top: 1.5rem; flex-wrap: wrap; }
           .rb-rs-dot { width: 8px; height: 8px; border-radius: 999px; border: none; background: rgba(15,30,80,0.2); cursor: pointer; transition: all 0.25s ease; padding: 0; }
           .rb-rs-dot.is-active { width: 22px; background: #DC2626; }
-          @media (max-width: 900px) { .rb-rs-card { flex: 0 0 calc((100% - 1rem) / 2); } .rb-rs-track { transform: translateX(calc(-${schoolsIdx} * 50% - ${schoolsIdx} * 0.5rem)) !important; } }
-          @media (max-width: 600px) { .rb-rs-card { flex: 0 0 100%; } .rb-rs-track { transform: translateX(calc(-${schoolsIdx} * 100%)) !important; } .rb-rs-arrow { width: 40px; height: 40px; } }
+          @media (max-width: 900px) { .rb-rs-card { flex: 0 0 calc((100% - 1rem) / 2); } .rb-rs-track { transform: translateX(calc(-${schoolsIdx} * (50% + 0.5rem))) !important; } }
+          @media (max-width: 600px) { .rb-rs-carousel { padding: 0 2.75rem; } .rb-rs-card { flex: 0 0 100%; } .rb-rs-track { transform: translateX(calc(-${schoolsIdx} * (100% + 1rem))) !important; } .rb-rs-arrow { width: 38px; height: 38px; } }
         `}</style>
       </section>
     </>

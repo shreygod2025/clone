@@ -189,7 +189,10 @@ export default function RoboticsBeginnerLanding() {
           font-display: swap;
         }
 
-        .rb-page { min-height: 100vh; background: #FFFFFF; font-family: 'Inter', system-ui, sans-serif; color: #0A1F44; overflow-x: hidden; }
+        .rb-page { min-height: 100vh; background: #FFFFFF; font-family: 'Inter', system-ui, sans-serif; color: #0A1F44; overflow-x: clip; max-width: 100%; }
+        .rb-page section { max-width: 100%; box-sizing: border-box; }
+        .rb-2col > *, .rb-steam-grid > * { min-width: 0; max-width: 100%; }
+        .rb-page h1, .rb-page h2, .rb-page h3, .rb-page h4, .rb-page p, .rb-page li, .rb-page span { overflow-wrap: break-word; }
 
         /* Hero only — Zing Rust display face */
         .rb-hero-title { font-family: 'Zing Rust', 'Anton', 'Inter', sans-serif; letter-spacing: 0.005em; text-transform: uppercase; font-weight: 400; }
@@ -390,7 +393,7 @@ export default function RoboticsBeginnerLanding() {
         .rb-kits-sub { font-family: 'Proxima Nova', sans-serif; font-weight: 800; font-size: 0.75rem; letter-spacing: 0.22em; text-transform: uppercase; color: #DC2626; margin-bottom: 0.6rem; }
         .rb-kits-title { font-family: 'Proxima Nova', sans-serif; font-weight: 800; font-size: clamp(1.4rem, 2.4vw, 1.9rem); color: #0A1F44; margin-bottom: 1.5rem; line-height: 1.15; }
 
-        .rb-kit-placeholder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+        .rb-kit-placeholder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 1rem; }
         .rb-kit-ph { position: relative; aspect-ratio: 16/10; border-radius: 1rem; background: linear-gradient(135deg, #F1F5F9 0%, #E2E8F0 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; color: #64748B; border: 2px dashed #CBD5E1; overflow: hidden; transition: all 0.3s ease; }
         .rb-kit-ph:hover { border-color: #DC2626; color: #DC2626; transform: translateY(-4px); }
         .rb-kit-ph-label { font-family: 'Proxima Nova', sans-serif; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase; }
@@ -402,7 +405,7 @@ export default function RoboticsBeginnerLanding() {
         .rb-projects-video-title { font-family: 'Proxima Nova', sans-serif; font-weight: 800; font-size: clamp(1.05rem, 2vw, 1.4rem); color: #fff; letter-spacing: 0.02em; }
         .rb-projects-video-sub { font-family: 'Proxima Nova', sans-serif; font-size: 0.85rem; font-style: italic; color: rgba(255,255,255,0.7); margin-top: 0.5rem; }
 
-        .rb-parts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+        .rb-parts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 1rem; }
         .rb-part-card { position: relative; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 1.25rem; padding: 1.5rem 1.25rem; text-align: center; transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1); overflow: hidden; }
         .rb-part-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--pc); transform: scaleX(0); transform-origin: left; transition: transform 0.5s ease; }
         .rb-part-card:hover { transform: translateY(-6px); box-shadow: 0 20px 40px rgba(0,0,0,0.10); border-color: var(--pc); }
@@ -467,16 +470,33 @@ export default function RoboticsBeginnerLanding() {
         .rb-modal-close:hover { color: #DC2626; }
 
         @media (max-width: 900px) {
-          .rb-2col { grid-template-columns: 1fr !important; gap: 2rem !important; }
+          .rb-2col { grid-template-columns: 1fr !important; gap: 2.25rem !important; }
           .rb-hide-mobile { display: none !important; }
         }
-        @media (max-width: 640px) {
-          .rb-hero-title { word-break: break-word; }
+        @media (max-width: 768px) {
           .rb-steam-grid { grid-template-columns: 1fr !important; }
-          .rb-ladder-row { grid-template-columns: 5px 68px minmax(0, 1fr) auto !important; gap: 0.55rem !important; padding: 0.9rem 0.85rem 0.9rem 0 !important; }
-          .rb-ladder-num { font-size: 1.45rem !important; }
-          .rb-ladder-title { font-size: 1.15rem !important; }
+        }
+        @media (max-width: 640px) {
+          .rb-page { padding-bottom: 78px; }
+          .rb-page section[data-testid] { padding-left: 1rem !important; padding-right: 1rem !important; }
+          .rb-page [data-testid="rb-hero"] .rb-2col { padding: 0 !important; gap: 2.25rem !important; }
+          .rb-page [data-testid="rb-hero"] h1.rb-hero-title { font-size: clamp(1.7rem, 8.2vw, 2.35rem) !important; line-height: 1.04 !important; }
+          .rb-hero-title { word-break: break-word; }
+          .rb-page .rb-btn { max-width: 100%; white-space: normal; text-align: center; justify-content: center; }
+          .rb-page .rb-topbar .rb-btn { white-space: nowrap; }
+          .rb-ladder-row { grid-template-columns: 5px 56px minmax(0, 1fr) 40px !important; gap: 0.55rem !important; padding: 0.85rem 0.8rem 0.85rem 0 !important; }
+          .rb-ladder-num { font-size: 1.35rem !important; }
+          .rb-ladder-title { font-size: 1.08rem !important; }
+          .rb-ladder-sub { font-size: 0.84rem !important; }
+          .rb-ladder-icon { width: 38px !important; height: 38px !important; }
+          .rb-steam-grades-card { min-width: 0 !important; width: 100% !important; }
           .rb-lab-card { grid-template-columns: 1fr !important; padding: 1.15rem !important; }
+          .rb-offer { padding: 1.75rem 1.15rem !important; }
+          .rb-offer-pill { letter-spacing: 0.14em !important; font-size: 0.65rem !important; max-width: 100%; }
+          .rb-slots-caption { flex-wrap: wrap; gap: 0.4rem; }
+          .rb-growth-card { padding: 1rem !important; gap: 0.85rem !important; }
+          .rb-page [data-testid="rb-final-cta"] .rb-h1 { font-size: clamp(1.65rem, 7.6vw, 2.4rem) !important; line-height: 1.08 !important; }
+          .rb-page [data-testid="rb-final-cta"] .rb-btn { width: 100%; padding: 0.9rem 1.25rem !important; font-size: 0.95rem !important; }
         }
       `}</style>
 
@@ -518,10 +538,10 @@ export default function RoboticsBeginnerLanding() {
         <div style={{ position: 'absolute', inset: 0, opacity: 0.05, backgroundImage: 'linear-gradient(rgba(255,255,255,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.5) 1px, transparent 1px)', backgroundSize: '56px 56px', pointerEvents: 'none' }} />
 
         <div className="rb-2col" style={{ position: 'relative', maxWidth: 1240, margin: '0 auto', padding: '0 1.25rem', display: 'grid', gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: '3rem', alignItems: 'center', zIndex: 1 }}>
-          <div>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(220,38,38,0.15)', border: '1px solid rgba(220,38,38,0.4)', padding: '0.4rem 0.9rem', borderRadius: 999, fontSize: '0.75rem', fontWeight: 700 }}>
-              <Rocket size={14} style={{ color: '#FCA5A5' }} />
-              <span style={{ color: '#FCA5A5', letterSpacing: '0.12em', textTransform: 'uppercase' }}>For Schools · Robotics &amp; AI Lab · Grade 1–8</span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', maxWidth: '100%', background: 'rgba(220,38,38,0.15)', border: '1px solid rgba(220,38,38,0.4)', padding: '0.4rem 0.9rem', borderRadius: 999, fontSize: '0.75rem', fontWeight: 700 }}>
+              <Rocket size={14} style={{ color: '#FCA5A5', flexShrink: 0 }} />
+              <span style={{ color: '#FCA5A5', letterSpacing: '0.1em', textTransform: 'uppercase' }}>For Schools · Robotics &amp; AI Lab · Grade 1–8</span>
             </div>
             <h1 className="rb-hero-title" style={{ fontSize: 'clamp(2.2rem, 5.2vw, 4.2rem)', lineHeight: 0.98, marginTop: '1.1rem', marginBottom: '1rem' }}>
               AI and Robotics Lab<br />
@@ -550,7 +570,7 @@ export default function RoboticsBeginnerLanding() {
                   <Download size={16} /> Download Curriculum PDF
                 </a>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.65rem', marginTop: '1.6rem', maxWidth: 580 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 125px), 1fr))', gap: '0.65rem', marginTop: '1.6rem', maxWidth: 580 }}>
                 {[
                   { k: '500+', l: 'Partner Schools' },
                   { k: 'Grades 1–8', l: 'Age-Mapped Kits' },
@@ -567,7 +587,7 @@ export default function RoboticsBeginnerLanding() {
           </div>
 
           {/* Real Schools, Real Results — school video carousel */}
-          <div style={{ position: 'relative' }} data-testid="rb-school-video-carousel">
+          <div style={{ position: 'relative', minWidth: 0 }} data-testid="rb-school-video-carousel">
             <div className="rb-hand" style={{ position: 'absolute', top: -30, left: 4, color: '#FCA5A5', fontSize: '1.4rem', transform: 'rotate(-4deg)', zIndex: 2 }}>Real Schools, Real Results</div>
             <a
               href={`https://youtu.be/${currentVideo.id}`}
@@ -646,7 +666,7 @@ export default function RoboticsBeginnerLanding() {
             </h2>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '1rem' }}>
             {SCHOOL_GETS.map((c) => (
               <div key={c.t} style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '1.15rem', padding: '1.5rem', boxShadow: '0 6px 24px rgba(15,30,80,0.05)' }}>
                 <div style={{ width: 48, height: 48, borderRadius: 12, background: `${'#DC2626'}14`, display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.9rem' }}>
@@ -683,7 +703,7 @@ export default function RoboticsBeginnerLanding() {
           <div className="rb-2col" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.05fr) minmax(0, 1fr)', gap: '3rem', alignItems: 'center' }}>
 
             {/* ── LEFT: futuristic grade ladder ── */}
-            <div data-testid="rb-grade-ladder" style={{ display: 'grid', gap: '0.85rem' }}>
+            <div data-testid="rb-grade-ladder" style={{ display: 'grid', gap: '0.85rem', minWidth: 0 }}>
               {[
                 { rail: 'linear-gradient(180deg, #DC2626, #F87171)', glow: 'rgba(220,38,38,0.35)', num: '#FCA5A5', a: '1', b: '2', title: 'Mechanics',   sub: 'Construction',       icon: Cog },
                 { rail: 'linear-gradient(180deg, #EA580C, #FBBF24)', glow: 'rgba(234,88,12,0.32)', num: '#FDBA74', a: '3', b: '4', title: 'Robotics',    sub: 'Motorised Output',   icon: Cpu },
@@ -706,10 +726,10 @@ export default function RoboticsBeginnerLanding() {
                   {/* Title + sub */}
                   <div style={{ minWidth: 0 }}>
                     <div className="rb-h3 rb-ladder-title" style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 600, fontSize: '1.45rem', color: '#fff', lineHeight: 1.1, letterSpacing: '-0.005em' }}>{row.title}</div>
-                    <div style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 300, fontSize: '0.98rem', color: 'rgba(255,255,255,0.75)', marginTop: 4 }}>{row.sub}</div>
+                    <div className="rb-ladder-sub" style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 300, fontSize: '0.98rem', color: 'rgba(255,255,255,0.75)', marginTop: 4 }}>{row.sub}</div>
                   </div>
                   {/* Icon tile */}
-                  <div style={{ width: 48, height: 48, borderRadius: 12, background: row.rail, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', boxShadow: `0 8px 22px ${row.glow}` }}>
+                  <div className="rb-ladder-icon" style={{ width: 48, height: 48, borderRadius: 12, background: row.rail, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', boxShadow: `0 8px 22px ${row.glow}` }}>
                     <row.icon size={22} />
                   </div>
                 </div>
@@ -717,7 +737,7 @@ export default function RoboticsBeginnerLanding() {
             </div>
 
             {/* ── RIGHT: futuristic STEAM pentagon ── */}
-            <div data-testid="rb-steam">
+            <div data-testid="rb-steam" style={{ minWidth: 0 }}>
               <div style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif" }}>
                 <h3 className="rb-h3" style={{ fontSize: '1.75rem', color: '#fff', fontWeight: 600 }}>
                   Subject <span style={{ color: '#FCA5A5' }}>Integrated</span> Learning
@@ -772,7 +792,7 @@ export default function RoboticsBeginnerLanding() {
                 </svg>
 
                 {/* Improves grades in — glass card */}
-                <div style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '1rem', padding: '1.25rem 1.25rem', fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", minWidth: 190, backdropFilter: 'blur(10px)' }}>
+                <div className="rb-steam-grades-card" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '1rem', padding: '1.25rem 1.25rem', fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", minWidth: 190, backdropFilter: 'blur(10px)' }}>
                   <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#fff', letterSpacing: '0.04em' }}>Improves grades in</div>
                   <ul style={{ listStyle: 'none', padding: 0, margin: '0.75rem 0 0', display: 'grid', gap: '0.6rem' }}>
                     {[
@@ -1106,11 +1126,11 @@ export default function RoboticsBeginnerLanding() {
 
           <div style={{ display: 'grid', gap: '1rem' }}>
             {GROWTH_PATH.map((g, i) => (
-              <div key={g.level} style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '1.15rem', padding: '1.25rem 1.5rem', position: 'relative' }}>
+              <div key={g.level} className="rb-growth-card" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '1.15rem', padding: '1.25rem 1.5rem', position: 'relative' }}>
                 <div style={{ width: 56, height: 56, borderRadius: 16, background: `linear-gradient(135deg, ${g.color}, #0A1F44 130%)`, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <span className="rb-h3" style={{ fontSize: '1.3rem' }}>0{i + 1}</span>
                 </div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: '0.72rem', color: g.color, letterSpacing: '0.18em', textTransform: 'uppercase', fontWeight: 800 }}>{g.level}</div>
                   <h3 className="rb-h3" style={{ fontSize: '1.4rem', color: '#0A1F44', marginTop: 3 }}>{g.verb}</h3>
                   <div style={{ fontSize: '0.9rem', color: '#64748B', marginTop: 4 }}>{g.s}</div>
@@ -1146,7 +1166,7 @@ export default function RoboticsBeginnerLanding() {
               <Phone size={16} /> Talk to an OLL Expert
             </a>
           </div>
-          <div style={{ marginTop: '2.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem', background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 999, fontSize: '0.78rem', letterSpacing: '0.14em', textTransform: 'uppercase', fontWeight: 700 }}>
+          <div style={{ marginTop: '2.5rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', maxWidth: '100%', gap: '0.5rem', padding: '0.5rem 1rem', background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 999, fontSize: '0.78rem', letterSpacing: '0.12em', textTransform: 'uppercase', fontWeight: 700 }}>
             <PlayCircle size={14} /> Free · No commitment · 30-min walkthrough
           </div>
         </div>

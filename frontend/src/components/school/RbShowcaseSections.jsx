@@ -107,7 +107,9 @@ const SHOWCASE_CSS = `
   @media (max-width: 640px) {
     .rb-sec-pad { padding: 3.25rem 1rem !important; }
     .rb-2col { grid-template-columns: 1fr !important; gap: 1.75rem !important; }
+    .rb-2col > *, .rb-adm-wrap > * { min-width: 0; max-width: 100%; }
     .rb-quote-box { padding: 1.5rem 1.25rem !important; }
+    .rb-stage-floor-lbl { white-space: normal !important; width: 100%; text-align: center; padding: 0 1rem; letter-spacing: 0.16em !important; }
   }
 
   /* ── STEM Certificate — scroll-in scale animation ── */
@@ -244,7 +246,7 @@ export function RbNationalStage() {
               />
             ))}
           </div>
-          <div style={{ position: 'absolute', bottom: 18, left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 500, fontSize: '0.72rem', color: 'rgba(255,220,180,0.7)', letterSpacing: '0.28em', textTransform: 'uppercase' }}>
+          <div className="rb-stage-floor-lbl" style={{ position: 'absolute', bottom: 18, left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 500, fontSize: '0.72rem', color: 'rgba(255,220,180,0.7)', letterSpacing: '0.28em', textTransform: 'uppercase' }}>
             The Stage · IIT Bombay
           </div>
         </div>

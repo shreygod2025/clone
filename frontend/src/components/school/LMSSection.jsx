@@ -112,7 +112,7 @@ export default function LMSSection({
   };
 
   return (
-    <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20" data-testid={testid}>
+    <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20 overflow-x-hidden" data-testid={testid}>
       <style>{`
         /* CSS laptop frame */
         .lms-laptop { max-width: 900px; margin: 0 auto; }
@@ -162,6 +162,9 @@ export default function LMSSection({
           height: 22px;
           background: radial-gradient(ellipse at center, rgba(15,23,42,0.28) 0%, rgba(15,23,42,0) 65%);
           filter: blur(2px);
+        }
+        @media (max-width: 640px) {
+          .lms-laptop-base { margin: 0; }
         }
       `}</style>
 
