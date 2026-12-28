@@ -794,7 +794,7 @@ export default function RoboticsAdvanceLanding() {
         <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-10 shadow-sm">
           <div className="text-center max-w-2xl mx-auto mb-8">
             <div className="icse-script text-[#DC2626] text-3xl mb-1">applied robotics &amp; edge ai</div>
-            <h2 className="text-2xl sm:text-3xl font-black text-[#0A1F44]">
+            <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44]">
               8 Signature Real-Life Systems Built Across Grades 3–10
             </h2>
           </div>

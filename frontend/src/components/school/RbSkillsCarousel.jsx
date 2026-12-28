@@ -58,13 +58,25 @@ const SKILLS_CSS = `
   .rb-skill-card:nth-child(5n+3) { height: 360px; margin-top: 60px; }
   .rb-skill-card:nth-child(5n+4) { height: 400px; margin-top: 10px; }
   .rb-skill-card:nth-child(5n+5) { height: 340px; margin-top: 50px; }
+  @media (max-width: 640px) {
+    .rb-skills-sec { padding: 2.5rem 0.75rem !important; }
+    .rb-skills-box { border-radius: 22px !important; padding: 2.25rem 0 1.75rem !important; }
+    .rb-skills-wrap { padding: 14px 0 18px; }
+    .rb-skill-card { flex: 0 0 165px; border-radius: 16px; }
+    .rb-skill-card:nth-child(5n+1) { height: 220px; margin-top: 20px; }
+    .rb-skill-card:nth-child(5n+2) { height: 265px; margin-top: 0px; }
+    .rb-skill-card:nth-child(5n+3) { height: 230px; margin-top: 30px; }
+    .rb-skill-card:nth-child(5n+4) { height: 250px; margin-top: 8px; }
+    .rb-skill-card:nth-child(5n+5) { height: 220px; margin-top: 26px; }
+    .rb-skill-label { font-size: 0.92rem; left: 12px; right: 12px; bottom: 12px; }
+  }
 `;
 
 // "the easiest way to start" skills marquee (Robotics & AI Lab landing). Copy is configurable.
 export const RbSkillsCarousel = ({ eyebrow, title, subtitle, testid = 'rb-skills', bg = '#F8FAFC', eyebrowBelow = false }) => (
-  <section data-testid={testid} style={{ position: 'relative', padding: '4rem 1.5rem', background: bg, overflow: 'hidden' }}>
+  <section data-testid={testid} className="rb-skills-sec" style={{ position: 'relative', padding: '4rem 1.5rem', background: bg, overflow: 'hidden' }}>
     <style>{RB_SHARED_CSS + SKILLS_CSS}</style>
-    <div style={{ position: 'relative', maxWidth: 1280, margin: '0 auto', background: '#0A1F44', color: '#fff', borderRadius: '32px', overflow: 'hidden', padding: '3.5rem 0 3rem', boxShadow: '0 30px 80px rgba(10,31,68,0.35)' }}>
+    <div className="rb-skills-box" style={{ position: 'relative', maxWidth: 1280, margin: '0 auto', background: '#0A1F44', color: '#fff', borderRadius: '32px', overflow: 'hidden', padding: '3.5rem 0 3rem', boxShadow: '0 30px 80px rgba(10,31,68,0.35)' }}>
       <div className="rb-orb rb-orb-red" style={{ width: 420, height: 420, top: -140, right: -80 }} />
       <div className="rb-orb rb-orb-light" style={{ width: 380, height: 380, bottom: -140, left: -60 }} />
       <div style={{ position: 'relative', zIndex: 1 }}>

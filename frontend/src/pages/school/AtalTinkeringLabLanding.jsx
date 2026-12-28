@@ -674,7 +674,7 @@ export default function AtalTinkeringLabLanding() {
             <span className="text-xs font-extrabold uppercase tracking-wider text-[#DC2626] bg-red-50 border border-red-200 px-3 py-1 rounded-full">
               11-Pillar Complete ATL Support
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black text-[#0A1F44] mt-3">
+            <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44] mt-3">
               Everything Required to Run a Thriving ATL
             </h2>
             <p className="text-slate-600 text-sm sm:text-base mt-2 italic">
@@ -719,7 +719,7 @@ export default function AtalTinkeringLabLanding() {
           <div className="lg:col-span-6 space-y-6">
             <div>
               <div className="icse-script text-[#2563EB] text-3xl -mb-1">pedagogy &amp; compliance</div>
-              <h2 className="text-2xl sm:text-3xl font-black text-[#0A1F44]">
+              <h2 className="rb-h2 text-2xl sm:text-3xl text-[#0A1F44]">
                 Aligned to AIM ATL, NCERT &amp; CBSE
               </h2>
               <p className="text-sm text-slate-600 mt-2 leading-relaxed">
@@ -817,7 +817,7 @@ export default function AtalTinkeringLabLanding() {
             <span className="text-xs font-extrabold uppercase tracking-wider text-blue-300 bg-blue-500/15 border border-blue-400/30 px-3 py-1 rounded-full">
               Grades 6 to 12 Syllabus
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black mt-3">
+            <h2 className="rb-h2 text-2xl sm:text-4xl mt-3">
               Explore the Grade-Wise ATL Roadmap
             </h2>
             <p className="text-slate-300 text-sm sm:text-base mt-2 italic">
@@ -962,7 +962,7 @@ export default function AtalTinkeringLabLanding() {
             <span className="text-xs font-extrabold uppercase tracking-wider text-red-300 bg-red-500/20 px-3 py-1 rounded-full">
               ATL Audit &amp; Proposal
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black mt-3">Book a Free ATL Lab Servicing Consultation</h2>
+            <h2 className="rb-h2 text-2xl sm:text-4xl mt-3">Book a Free ATL Lab Servicing Consultation</h2>
             <p className="text-sm text-white/75 mt-2 italic">
               Get a customized ATL audit, teacher recruitment plan, 7-year curriculum demo, and equipment inventory review.
             </p>

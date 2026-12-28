@@ -30,6 +30,7 @@ import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import { RbAboutOLL, RbRealSchools } from '../../components/school/RbTrustSections';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
 const SESSION_FLOW = [
@@ -425,6 +426,7 @@ export default function StemPreschoolLanding() {
           font-weight: 400; letter-spacing: 0.01em; line-height: 0.96; text-transform: uppercase;
         }
         .icse-script { font-family: 'Caveat', cursive; font-weight: 700; letter-spacing: 0; text-transform: none; }
+        .rb-h2 { font-family: 'Proxima Nova', 'Montserrat', system-ui, sans-serif; font-weight: 300; letter-spacing: -0.015em; line-height: 1.06; }
         .icse-nav-pill { max-width: 1220px; margin: 0 auto; background: rgba(255,255,255,0.98); backdrop-filter: saturate(180%) blur(14px); border: 1px solid rgba(10,31,68,0.08); box-shadow: 0 20px 44px rgba(10,31,68,0.12); border-radius: 999px; display:flex; align-items:center; justify-content: space-between; padding: 8px 14px 8px 18px; }
         .icse-btn { display:inline-flex; align-items:center; gap:8px; padding:14px 26px; border-radius:999px; font-weight:700; font-size:0.82rem; letter-spacing:0.05em; text-transform:uppercase; transition:transform .2s ease, box-shadow .2s ease, background .2s ease; cursor:pointer; text-decoration:none; border:none; }
         .icse-btn.primary { background:#DC2626; color:#fff; box-shadow:0 14px 28px rgba(220,38,38,0.28); }
@@ -664,7 +666,7 @@ export default function StemPreschoolLanding() {
           <span className="text-xs font-extrabold uppercase tracking-wider text-[#DC2626] bg-red-50 border border-red-200 px-3 py-1 rounded-full">
             Learn. Play. Discover. Grow Every Day!
           </span>
-          <h2 className="text-2xl sm:text-4xl font-black text-[#0A1F44] mt-3">
+          <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44] mt-3">
             Why Introduce STEAM in <span className="text-[#DC2626]">Preschool?</span>
           </h2>
           <p className="text-slate-600 text-sm sm:text-base mt-2 italic">
@@ -698,7 +700,7 @@ export default function StemPreschoolLanding() {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-8">
             <div>
               <div className="icse-script text-[#FCA5A5] text-2xl">holistic early foundation</div>
-              <h2 className="text-2xl sm:text-4xl font-black mt-1">
+              <h2 className="rb-h2 text-2xl sm:text-4xl mt-1">
                 The 5 Pillars of <span className="text-[#FCA5A5]">STEAM</span>
               </h2>
             </div>
@@ -729,7 +731,7 @@ export default function StemPreschoolLanding() {
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between mb-8 gap-3">
           <div>
             <div className="icse-script text-[#DC2626] text-3xl -mb-1">4 joyful tracks</div>
-            <h2 className="text-2xl sm:text-4xl font-black text-[#0A1F44]">
+            <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44]">
               Our <span className="text-[#DC2626]">STEAM</span> Learning Modules
             </h2>
           </div>
@@ -781,7 +783,7 @@ export default function StemPreschoolLanding() {
             <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
               Complete 2026–27 Syllabus
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black text-[#0A1F44] mt-3">
+            <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44] mt-3">
               Explore Jr. KG &amp; Sr. KG Projects
             </h2>
             <p className="text-slate-600 text-sm sm:text-base mt-2 italic">
@@ -890,7 +892,7 @@ export default function StemPreschoolLanding() {
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between mb-8 gap-3">
           <div>
             <div className="icse-script text-[#DC2626] text-3xl -mb-1">turnkey implementation</div>
-            <h2 className="text-2xl sm:text-4xl font-black text-[#0A1F44]">
+            <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44]">
               What Your Preschool <span className="text-[#DC2626]">Gets</span>
             </h2>
           </div>
@@ -949,7 +951,7 @@ export default function StemPreschoolLanding() {
             <span className="text-xs font-extrabold uppercase tracking-wider text-red-300 bg-red-500/20 px-3 py-1 rounded-full">
               Preschool Partnership Demo
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black mt-3">Bring STEM Preschool to Your Campus</h2>
+            <h2 className="rb-h2 text-2xl sm:text-4xl mt-3">Bring STEM Preschool to Your Campus</h2>
             <p className="text-sm text-white/75 mt-2 italic">
               Request a free sample kit walkthrough, Jr. KG &amp; Sr. KG workbooks preview, and pricing tailored to your student strength.
             </p>
@@ -1040,6 +1042,7 @@ export default function StemPreschoolLanding() {
       </div>
 
       <SchoolTeacherEmpowerment />
+      <RbAllShowcaseSections />
       <div id="about" className="scroll-mt-24" data-testid="stem-about">
         <RbAboutOLL />
       </div>

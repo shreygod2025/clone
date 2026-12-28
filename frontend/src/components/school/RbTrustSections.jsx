@@ -42,7 +42,15 @@ export const SCHOOL_VIDEOS = [
 
 
 export const RB_SHARED_CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&family=Montserrat:wght@300;400;500;600;700;800;900&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Montserrat:wght@200;300;400;500;600;700;800;900&display=swap');
+  @font-face {
+    font-family: 'Zing Rust';
+    src: url('https://customer-assets-v7afamib.emergentagent.net/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/kfh1elso_zing.rust-demo-base.otf') format('opentype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  .rb-hero-title { font-family: 'Zing Rust', 'Anton', sans-serif; letter-spacing: 0.005em; text-transform: uppercase; font-weight: 400; }
   .rb-h2, .rb-h3 { font-family: 'Proxima Nova', 'Montserrat', 'Inter', sans-serif; font-weight: 300; letter-spacing: -0.01em; text-transform: none; }
   .rb-num { font-family: 'Proxima Nova', 'Montserrat', sans-serif; font-weight: 700; letter-spacing: -0.02em; }
   .rb-hand { font-family: 'Caveat', cursive; }

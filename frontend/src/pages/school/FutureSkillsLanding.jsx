@@ -25,6 +25,7 @@ import {
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
+import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import { getActiveBackendUrl, BACKUP_BACKEND_URL } from '../../utils/backendFailover';
@@ -1884,6 +1885,7 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
         </div>
       </section>
 
+      <RbAllShowcaseSections />
       {/* ══════════ FINAL CTA ══════════ */}
       <SchoolGrowthPath />
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16" data-testid="fs-final-cta">

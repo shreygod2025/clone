@@ -42,12 +42,16 @@ export default function SchoolFaqSection({
           </span>
           <h2
             id={`${testid}-heading`}
-            className="text-2xl sm:text-4xl font-black text-[#0A1F44] mt-3 tracking-tight"
+            className="text-2xl sm:text-4xl text-[#0A1F44] mt-3 tracking-tight"
+            style={{ fontFamily: "'Proxima Nova', 'Montserrat', system-ui, sans-serif", fontWeight: 300, lineHeight: 1.08 }}
           >
             {title}
           </h2>
           {subtitle && (
-            <p className="text-slate-600 text-sm sm:text-base mt-2.5 max-w-2xl mx-auto italic">
+            <p
+              className="text-slate-600 text-sm sm:text-base mt-2.5 max-w-2xl mx-auto italic"
+              style={{ fontFamily: "'Libre Baskerville', Georgia, serif" }}
+            >
               {subtitle}
             </p>
           )}
