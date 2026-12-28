@@ -153,6 +153,33 @@ class TestSchoolOfferingSync(unittest.TestCase):
         self.assertEqual(len(plans[0]["archived_sources"]), 1)
         self.assertEqual(plans[0]["archived_sources"][0][0], "new-2")
 
+    def test_unarchive_reopened_on_new_offering(self):
+        archived = {
+            "id": "arch-1",
+            "school_name": "Sunrise Academy",
+            "phone": "9820011223",
+            "location": "Mumbai",
+            "status": "archived",
+            "support_needed": ["robotics-books"],
+            "programs_interested": ["robotics"],
+            "created_at": "2026-11-01T10:00:00+00:00",
+            "comments": [],
+            "school_contacts": [],
+        }
+        incoming = {
+            "school_name": "Sunrise Academy",
+            "phone": "9820011223",
+            "support_needed": ["ai-seminar"],
+            "programs_interested": ["ai"],
+            "source": "manual",
+        }
+        set_fields, acts = merge_offerings_into_doc(archived, incoming, "2026-12-28T11:22:00+00:00", "Yash")
+        self.assertEqual(set_fields["status"], "new")
+        self.assertEqual(set_fields["unarchived_at"], "2026-12-28T11:22:00+00:00")
+        self.assertEqual(set_fields["support_needed"], ["robotics-books", "ai-seminar"])
+        self.assertTrue(set_fields["has_new_offering"])
+        self.assertIn("Unarchived", acts[0]["description"])
+
 
 if __name__ == "__main__":
     unittest.main()

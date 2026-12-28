@@ -19,6 +19,7 @@ STAGE_PRIORITY: Dict[str, int] = {
     "lost_customer": 1,
     "lost_lead": 1,
     "lost": 1,
+    "archived": 0,
 }
 
 _DUMMY_PHONES = {"987654321", "1234567890", "0123456789", "9999999999", "0000000000"}
@@ -386,7 +387,10 @@ def merge_offerings_into_doc(
     )
 
     summary_text = ", ".join(summary_labels) if summary_labels else "Additional Inquiry"
-    log_msg = f"New offering selected (updated on '{existing_stage}'): {summary_text}"
+    if existing_stage == "archived":
+        log_msg = f"Unarchived & updated with new offering(s): {summary_text}"
+    else:
+        log_msg = f"New offering selected (updated on '{existing_stage}'): {summary_text}"
     if incoming.get("notes"):
         log_msg = f"{log_msg} | Note: {str(incoming['notes']).strip()}"
 
@@ -416,8 +420,10 @@ def merge_offerings_into_doc(
         "notes": combined_notes,
         "school_contacts": _merge_school_contacts(existing.get("school_contacts"), incoming),
     }
-    if existing_stage in ("lost", "lost_lead", "lost_customer"):
+    if existing_stage in ("lost", "lost_lead", "lost_customer", "archived"):
         set_fields["status"] = "new"
+        if existing_stage == "archived":
+            set_fields["unarchived_at"] = now_iso
     elif existing_stage != "new":
         set_fields["is_upsell"] = True
 

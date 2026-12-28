@@ -364,8 +364,8 @@ async def _sync_school_to_telecalling(
         logging.getLogger(__name__).warning("school_inquiries -> telecalling sync failed: %s", exc)
 
 
-async def _find_same_school_matches(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Query active (non-archived, unmerged) inquiries matching `doc` as the same school."""
+async def _find_same_school_matches(doc: Dict[str, Any], include_archived: bool = False) -> List[Dict[str, Any]]:
+    """Query inquiries matching `doc` as the same school (resolving merged stubs cleanly)."""
     if not doc:
         return []
     doc_id = str(doc.get("id") or "").strip()
@@ -392,13 +392,28 @@ async def _find_same_school_matches(doc: Dict[str, Any]) -> List[Dict[str, Any]]
     if not or_clauses:
         return []
 
-    candidates = await db.school_inquiries.find(
-        {
-            "status": {"$ne": "archived"},
-            "$or": or_clauses,
-        },
-        {"_id": 0},
-    ).to_list(150)
+    query: Dict[str, Any] = {"$or": or_clauses}
+    if not include_archived:
+        query["status"] = {"$ne": "archived"}
+
+    candidates = await db.school_inquiries.find(query, {"_id": 0}).to_list(150)
+
+    # Resolve any matched merged_into stub back to its active target record
+    stub_targets = list({
+        str(c.get("merged_into")).strip()
+        for c in candidates
+        if c.get("merged_into")
+    })
+    if stub_targets:
+        seen_cand_ids = {c.get("id") for c in candidates if c.get("id")}
+        survivors = await db.school_inquiries.find(
+            {"id": {"$in": stub_targets}, "status": {"$ne": "archived"}},
+            {"_id": 0},
+        ).to_list(50)
+        for sv in survivors:
+            if sv.get("id") and sv["id"] not in seen_cand_ids and not sv.get("merged_into"):
+                candidates.append(sv)
+                seen_cand_ids.add(sv["id"])
 
     return [
         c for c in candidates
@@ -528,16 +543,18 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
     inquiry_dict['created_at'] = now_iso
     inquiry_dict['updated_at'] = now_iso
 
-    same_school_matches = await _find_same_school_matches(inquiry_dict)
+    same_school_matches = await _find_same_school_matches(inquiry_dict, include_archived=True)
 
-    # Direct Updation: whenever the same school already exists (same stage OR
-    # different stage), update that primary existing school record directly with
-    # the newly selected offerings & metadata instead of creating a duplicate card.
+    # Direct Updation: whenever the same school already exists (same stage, different
+    # stage, or manually archived), update that school record directly instead of
+    # creating a duplicate card (and auto-unarchive it if it was in Archive).
     incoming_status = inquiry_dict.get("status") or "new"
     if same_school_matches and not getattr(data, "force_new_lead", False):
-        if len(same_school_matches) > 1:
-            same_school_matches = await _auto_consolidate_same_stage_in_db(same_school_matches)
-        target_doc = pick_consolidation_target(same_school_matches) or same_school_matches[0]
+        active_matches = [m for m in same_school_matches if (m.get("status") or "").lower() != "archived"]
+        pool_for_target = active_matches or same_school_matches
+        if len(pool_for_target) > 1:
+            pool_for_target = await _auto_consolidate_same_stage_in_db(pool_for_target)
+        target_doc = pick_consolidation_target(pool_for_target) or pool_for_target[0]
         actor_label = added_by_name or data.contact_name or data.source or "Website / CRM"
         set_fields, activity_entries = merge_offerings_into_doc(
             target_doc, inquiry_dict, now_iso, actor_name=actor_label
