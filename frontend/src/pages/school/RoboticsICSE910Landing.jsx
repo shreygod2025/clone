@@ -29,6 +29,7 @@ import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolHeroVideoCard, { getPublicMediaUrl } from '../../components/school/SchoolHeroVideoCard';
 import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
@@ -120,55 +121,7 @@ const BOOK_COMPARISON = [
   { label: 'Lab Activities Detail',       g9: 'Python Basics (12) · Robotics with Arduino (7) · AI with PictoBlox (6) · ML with OLL Virtual Labs (5)',           g10: 'Advance Python (17) · Robotics with Arduino (10) · AI with PictoBlox (2) · ML with OLL Virtual Labs (10) · AI + Robotics (1)' },
 ];
 
-// Spotlight — top-scoring students rotated in the hero slider.
-// Real names + schools + scores lifted from the ICSE 2026 board results PDF.
-const FEATURED_WINNERS = [
-  {
-    name: 'Krishang Udasi',
-    school: 'Sanjeevani World School, Mumbai',
-    grade: 'Grade 10 · ICSE 2026',
-    score: '100 / 100',
-    subject: 'Robotics & AI',
-    quote: '"Every OLL project felt like magic I could code."',
-    photo: null,
-  },
-  {
-    name: 'Anany Abhay Srivastava',
-    school: 'N. L. Dalmia High School',
-    grade: 'Grade 10 · ICSE 2026',
-    score: '100 / 100',
-    subject: 'Robotics & AI',
-    quote: '"Every practical felt like solving a real-world puzzle."',
-    photo: null,
-  },
-  {
-    name: 'Aashlesha Dhanraj Kotian',
-    school: 'N. L. Dalmia High School',
-    grade: 'Grade 10 · ICSE 2026',
-    score: '100 / 100',
-    subject: 'Robotics & AI',
-    quote: '"OLL made AI + Python feel effortless by exam day."',
-    photo: null,
-  },
-  {
-    name: 'Hinesh Komal Nyati',
-    school: 'N. L. Dalmia High School',
-    grade: 'Grade 9 · ICSE 2026',
-    score: '100 / 100',
-    subject: 'Robotics & AI',
-    quote: '"Building the robot week after week made the theory stick."',
-    photo: null,
-  },
-  {
-    name: 'Ranveer Mukesh Singh',
-    school: 'N. L. Dalmia High School',
-    grade: 'Grade 9 · ICSE 2026',
-    score: '100 / 100',
-    subject: 'Robotics & AI',
-    quote: '"The kit turned every chapter into a project I owned."',
-    photo: null,
-  },
-];
+const HERO_VIDEO_URL = getPublicMediaUrl('school/icse-code66-hero.mp4');
 
 const ICSE_SCHOOLS = [
   { name: 'Sanjeevani World School',        src: '/school/icse-logos/1.png' },
@@ -373,15 +326,8 @@ export default function RoboticsICSE910Landing() {
   const [brochureForm, setBrochureForm] = useState({ school_name: '', phone: '' });
   const [brochureSubmitting, setBrochureSubmitting] = useState(false);
   const [brochureError, setBrochureError] = useState('');
-  const [winnerIdx, setWinnerIdx] = useState(0);
   // Sample-book flipbook lightbox — { grade, flip, cover }
   const [activeBook, setActiveBook] = useState(null);
-
-  // Auto-rotate the hero topper slider every 4s.
-  useEffect(() => {
-    const id = setInterval(() => setWinnerIdx((i) => (i + 1) % FEATURED_WINNERS.length), 4000);
-    return () => clearInterval(id);
-  }, []);
 
   useEffect(() => { window.scrollTo(0, 0); }, []);
   useEffect(() => {
@@ -699,82 +645,26 @@ export default function RoboticsICSE910Landing() {
               </div>
             </div>
 
-            {/* Hero visual — Featured Board Topper slider (Krishang + 4 NL Dalmia perfect-scorers). */}
-            <div className="relative icse-anim-fadeup icse-anim-delay-2" data-testid="icse-hero-featured-winner">
-              <div className="absolute -inset-6 rounded-[36px] bg-gradient-to-br from-[#60A5FA]/25 via-transparent to-[#DC2626]/25 blur-3xl icse-anim-spin" />
-              <div className="relative bg-white rounded-[32px] p-5 sm:p-6 border border-white/20 shadow-2xl icse-anim-float">
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="inline-flex items-center gap-1.5 bg-[#0A1F44] px-3 py-1 rounded-full">
-                    <Trophy className="w-3.5 h-3.5 text-white" />
-                    <span className="text-[10px] font-bold uppercase tracking-widest text-white">Board Topper · ICSE 2026</span>
-                  </div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 tabular-nums">
-                    {String(winnerIdx + 1).padStart(2, '0')} / {String(FEATURED_WINNERS.length).padStart(2, '0')}
-                  </div>
-                </div>
-                {(() => {
-                  const w = FEATURED_WINNERS[winnerIdx];
-                  return (
-                    <>
-                      <div className="flex items-center gap-5">
-                        <div className="relative flex-shrink-0">
-                          <div className="absolute -inset-2 rounded-full bg-gradient-to-br from-[#0A1F44] to-[#DC2626] blur-md opacity-60 icse-anim-pulse" />
-                          {w.photo ? (
-                            <img src={w.photo} alt={w.name} className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover object-top border-4 border-white shadow-xl" />
-                        ) : (
-                          <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-white shadow-xl flex items-center justify-center"
-                            style={{ background: 'linear-gradient(135deg,#0A1F44,#DC2626)' }}>
-                            <span className="icse-hero-h text-white text-4xl">
-                              {w.name.split(' ').map((n) => n[0]).join('').slice(0, 2)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="icse-hero-h text-[#0A1F44] text-2xl sm:text-3xl leading-tight">{w.name}</div>
-                        <div className="icse-light text-sm text-slate-600 mt-1 leading-snug">{w.school}</div>
-                        <div className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mt-1">{w.grade}</div>
-                      </div>
-                    </div>
-                    <div className="mt-5 pt-5 border-t border-amber-100 flex items-center justify-between gap-4">
-                      <div>
-                        <div className="icse-eyebrow text-[#0A1F44]">{w.subject}</div>
-                        <div className="icse-hero-h text-[1.75rem] sm:text-5xl mt-1" style={{
-                          background: 'linear-gradient(135deg,#0A1F44,#DC2626)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent',
-                        }}>
-                          {w.score}
-                        </div>
-                        <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-600 mt-0.5">Perfect Score</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="icse-light text-xs text-slate-500 max-w-[160px] italic">
-                          {w.quote}
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-              {/* Slider dot indicators */}
-              <div className="mt-4 flex items-center justify-center gap-2" data-testid="icse-hero-winner-dots">
-                {FEATURED_WINNERS.map((_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setWinnerIdx(i)}
-                    aria-label={`Show topper ${i + 1}`}
-                    className="transition-all duration-300 rounded-full"
-                    style={{
-                      width: i === winnerIdx ? 24 : 8,
-                      height: 8,
-                      background: i === winnerIdx ? 'linear-gradient(90deg,#0A1F44,#DC2626)' : '#CBD5E1',
-                    }}
-                    data-testid={`icse-hero-winner-dot-${i}`}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
+            {/* Hero visual — ICSE Group 3 Code 66 Intro Video */}
+            <SchoolHeroVideoCard
+              className="icse-anim-fadeup icse-anim-delay-2"
+              containerTestId="icse-hero-featured-winner"
+              videoTestId="icse-hero-video"
+              videoUrl={HERO_VIDEO_URL}
+              poster={KIT_BOX_PRODUCT}
+              posterAlt="ICSE Group 3 Code 66 Robotics and AI introduction video"
+              badge="ICSE Group 3 · Code 66"
+              badgeIcon={Trophy}
+              topRightText="Program Video"
+              eyebrow="Classes 9 & 10 Overview"
+              title="Robotics & AI — Code 66"
+              subtitle="CISCE Textbook, Practical Kit & OLL Virtual Labs"
+              highlight="STEM.org Accredited"
+              caption="2026–27 Edition"
+              glowStyle={{
+                background: 'linear-gradient(135deg, rgba(96,165,250,0.28), transparent, rgba(220,38,38,0.28))',
+              }}
+            />
         </div>
         </section>
       </div>

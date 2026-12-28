@@ -28,6 +28,7 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolHeroVideoCard, { getPublicMediaUrl } from '../../components/school/SchoolHeroVideoCard';
 import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
@@ -47,36 +48,7 @@ const OLL_LOGO_COLOR =
 
 const CANONICAL_PATH = '/school/stem-preschool';
 const OG_IMAGE = 'https://oll.co/franchise/hero-kid.webp';
-
-const HERO_SLIDES = [
-  {
-    badge: 'Jr. KG & Sr. KG · Ages 3–5',
-    tag: 'Module 01 · Hands-On Discovery',
-    title: 'Small Hands, Big Ideas',
-    subtitle: 'Science Experiments, Magnetism, Optics & Everyday Physics',
-    src: '/franchise/hero-kid.webp',
-    highlight: 'STEM.org Accredited',
-    edition: '2026–27 Curriculum',
-  },
-  {
-    badge: 'Screen-Free Coding Bot',
-    tag: 'Module 02 · Grid & Draw Modes',
-    title: 'Path Mode & Shape Drawing',
-    subtitle: 'Tactile directional buttons, mazes & geometric drawing on paper',
-    src: '/franchise/build-kid.webp',
-    highlight: 'No Screens Needed',
-    edition: '16 Projects / Grade',
-  },
-  {
-    badge: 'Paper Circuits & Lego',
-    tag: 'Module 03 · Safe Early Making',
-    title: 'Circuits, Towers & Mechanisms',
-    subtitle: '3V coin-cell LED crafts, traffic lights & earthquake-safe Lego towers',
-    src: '/franchise/eco-kids.webp',
-    highlight: 'NEP 2020 ECCE',
-    edition: '1:1 Kit Ratio',
-  },
-];
+const HERO_VIDEO_URL = getPublicMediaUrl('school/stem-preschool-hero.mp4');
 
 const EARLY_BENEFITS = [
   { Icon: Brain, title: 'Develops Curiosity', body: 'Children explore why magnets pull, how sound travels, and how light bends at their peak curiosity age.', color: '#DC2626', tint: '#FEE2E2' },
@@ -321,7 +293,6 @@ const FAQS = [
 
 export default function StemPreschoolLanding() {
   const navigate = useNavigate();
-  const [heroIdx, setHeroIdx] = useState(0);
   const [activeGrade, setActiveGrade] = useState('jrkg');
   const [form, setForm] = useState({
     school_name: '',
@@ -374,12 +345,6 @@ export default function StemPreschoolLanding() {
     window.scrollTo(0, 0);
   }, []);
 
-  useEffect(() => {
-    const id = setInterval(() => setHeroIdx((i) => (i + 1) % HERO_SLIDES.length), 4500);
-    return () => clearInterval(id);
-  }, []);
-
-  const activeSlide = HERO_SLIDES[heroIdx];
   const currentCurriculum = GRADE_CURRICULA[activeGrade];
 
   const handleChange = (e) => setForm((p) => ({ ...p, [e.target.name]: e.target.value }));
@@ -545,74 +510,24 @@ export default function StemPreschoolLanding() {
                 </div>
               </div>
 
-              {/* Hero Right: Floating Showcase Card */}
-              <div className="lg:col-span-5 relative" data-testid="stem-hero-card">
-                <div
-                  className="absolute -inset-4 rounded-[36px] opacity-30 blur-2xl pointer-events-none icse-anim-spin"
-                  style={{ background: 'conic-gradient(from 0deg, #DC2626, #2563EB, #8B5CF6, #059669, #DC2626)' }}
-                />
-                <div className="relative bg-white rounded-[30px] p-4 sm:p-5 border border-white/20 shadow-2xl icse-anim-float">
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="inline-flex items-center gap-1.5 bg-[#0A1F44] text-white px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest">
-                      <GraduationCap className="w-3.5 h-3.5 text-[#FCA5A5]" />
-                      {activeSlide.badge}
-                    </span>
-                    <span className="text-[11px] font-black text-slate-400 tabular-nums">
-                      0{heroIdx + 1} / 0{HERO_SLIDES.length}
-                    </span>
-                  </div>
-
-                  <div className="relative rounded-2xl overflow-hidden w-full h-[320px] sm:h-[360px] bg-[#081C44]">
-                    <img
-                      src={activeSlide.src}
-                      alt={activeSlide.title}
-                      fetchPriority="high"
-                      decoding="sync"
-                      width="540"
-                      height="360"
-                      className="w-full h-full object-contain transition-all duration-500"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
-                    <div className="absolute bottom-3 left-3 right-3 text-white">
-                      <div className="icse-script text-[#FCA5A5] text-xl leading-none">
-                        Learn · Play · Discover · Grow
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-black uppercase tracking-widest text-[#DC2626]">
-                        {activeSlide.tag}
-                      </div>
-                      <div className="text-[#0A1F44] font-black text-base truncate">{activeSlide.title}</div>
-                      <div className="text-xs text-slate-500 truncate italic">{activeSlide.subtitle}</div>
-                    </div>
-                    <div className="text-right flex-shrink-0">
-                      <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full">
-                        {activeSlide.highlight}
-                      </span>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">
-                        {activeSlide.edition}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-center gap-1.5 mt-3">
-                    {HERO_SLIDES.map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setHeroIdx(idx)}
-                        aria-label={`Slide ${idx + 1}`}
-                        className={`border-none p-0 cursor-pointer transition-all ${
-                          heroIdx === idx ? 'w-6 h-2 rounded-full bg-[#DC2626]' : 'w-2 h-2 rounded-full bg-slate-300'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
+              {/* Hero Right: 16:9 Program Intro Video */}
+              <SchoolHeroVideoCard
+                className="lg:col-span-5"
+                containerTestId="stem-hero-card"
+                videoTestId="stem-hero-video"
+                videoUrl={HERO_VIDEO_URL}
+                poster="/franchise/hero-kid.webp"
+                posterAlt="OLL STEM Preschool curriculum introduction video"
+                badge="Jr. KG & Sr. KG · Ages 3–5"
+                badgeIcon={GraduationCap}
+                topRightText="Program Video"
+                eyebrow="Watch Curriculum Intro"
+                title="Small Hands, Big Ideas"
+                subtitle="Science Experiments, Coding Bot, Paper Circuits & Lego"
+                highlight="STEM.org Accredited"
+                caption="2026–27 Curriculum"
+                overlayScript="Learn · Play · Discover · Grow"
+              />
             </div>
           </div>
         </section>
