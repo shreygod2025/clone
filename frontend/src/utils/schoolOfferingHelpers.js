@@ -173,7 +173,7 @@ export const isSameStage = (statusA, statusB) => {
 
 export const isSameSchoolRecord = (a, b) => {
   if (!a || !b) return false;
-  if (a.status === 'archived' || b.status === 'archived') return false;
+  if (['archived', 'merged'].includes(a.status) || ['archived', 'merged'].includes(b.status)) return false;
   if (a.merged_into || b.merged_into) return false;
 
   if (a.id && (a.id === b.parent_inquiry_id || b.id === a.parent_inquiry_id)) return true;

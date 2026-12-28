@@ -575,7 +575,7 @@ def merge_two_school_inquiries(
         "by": actor_name,
     }]
     source_archive = {
-        "status": "archived",
+        "status": "merged",
         "merged_into": target.get("id"),
         "merged_at": now_iso,
         "updated_at": now_iso,
@@ -647,7 +647,7 @@ def plan_same_stage_auto_consolidations(
             continue
         di = docs[i]
         st_i = stage_group_key(di.get("status"))
-        if st_i == "archived" or di.get("merged_into"):
+        if st_i in ("archived", "merged") or di.get("merged_into"):
             visited[i] = True
             continue
 
@@ -664,7 +664,7 @@ def plan_same_stage_auto_consolidations(
                     continue
                 dj = docs[j]
                 st_j = stage_group_key(dj.get("status"))
-                if st_j == "archived" or dj.get("merged_into"):
+                if st_j in ("archived", "merged") or dj.get("merged_into"):
                     visited[j] = True
                     continue
                 if not cross_stage and st_j != st_i:

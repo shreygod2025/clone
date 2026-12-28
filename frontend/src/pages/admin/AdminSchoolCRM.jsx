@@ -2897,7 +2897,8 @@ ${FOOTER}</div></body></html>`
           headers: getAuthHeaders(),
           ...(force ? { skipCache: true } : {}),
         });
-        const { consolidated, pendingServerMerges } = autoCombineSameStageInquiries(response.data || []);
+        const cleanRows = (response.data || []).filter((i) => i && !i.merged_into && i.status !== 'merged');
+        const { consolidated, pendingServerMerges } = autoCombineSameStageInquiries(cleanRows);
         setInquiries(consolidated);
 
         if (pendingServerMerges.length > 0 && !autoMergeSyncRef.current) {
@@ -5889,6 +5890,7 @@ ${FOOTER}</div></body></html>`
   };
 
   const filteredInquiries = inquiries.filter(inq => {
+    if (!inq || inq.merged_into || inq.status === 'merged') return false;
     const matchesSearch = inq.school_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       inq.contact_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       inq.phone?.includes(searchQuery);

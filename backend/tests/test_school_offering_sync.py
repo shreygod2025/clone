@@ -101,7 +101,7 @@ class TestSchoolOfferingSync(unittest.TestCase):
         target_set, acts, source_archive = merge_two_school_inquiries(target, source, "2026-12-27T15:00:00+00:00", "Admin")
         self.assertEqual(target_set["support_needed"], ["robotics-curriculum-kits", "ai-center-excellence", "agentic-ai-workshop"])
         self.assertEqual(len(target_set["offering_requests"]), 2)
-        self.assertEqual(source_archive["status"], "archived")
+        self.assertEqual(source_archive["status"], "merged")
         self.assertEqual(source_archive["merged_into"], "t-1")
         self.assertEqual(acts[0]["type"], "inquiries_merged")
 

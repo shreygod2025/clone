@@ -394,7 +394,7 @@ async def _find_same_school_matches(doc: Dict[str, Any], include_archived: bool 
 
     query: Dict[str, Any] = {"$or": or_clauses}
     if not include_archived:
-        query["status"] = {"$ne": "archived"}
+        query["status"] = {"$nin": ["archived", "merged"]}
 
     candidates = await db.school_inquiries.find(query, {"_id": 0}).to_list(150)
 
@@ -407,7 +407,7 @@ async def _find_same_school_matches(doc: Dict[str, Any], include_archived: bool 
     if stub_targets:
         seen_cand_ids = {c.get("id") for c in candidates if c.get("id")}
         survivors = await db.school_inquiries.find(
-            {"id": {"$in": stub_targets}, "status": {"$ne": "archived"}},
+            {"id": {"$in": stub_targets}, "status": {"$nin": ["archived", "merged"]}},
             {"_id": 0},
         ).to_list(50)
         for sv in survivors:
@@ -453,7 +453,7 @@ async def _auto_consolidate_same_stage_in_db(
             involved_ids.append(src_id)
 
     full_docs = await db.school_inquiries.find(
-        {"id": {"$in": list(dict.fromkeys(involved_ids))}, "status": {"$ne": "archived"}},
+        {"id": {"$in": list(dict.fromkeys(involved_ids))}, "status": {"$nin": ["archived", "merged"]}},
         {"_id": 0},
     ).to_list(len(involved_ids) + 10)
     full_docs = [d for d in full_docs if not d.get("merged_into")]
@@ -672,6 +672,10 @@ async def get_school_inquiries(
         raise HTTPException(status_code=403, detail="Access denied.")
 
     base_query = await get_authorized_school_query(user)
+    not_merged_filter = {
+        "status": {"$ne": "merged"},
+        "$or": [{"merged_into": {"$exists": False}}, {"merged_into": None}, {"merged_into": ""}],
+    }
     status_query = {}
     if status:
         if "," in status:
@@ -679,13 +683,12 @@ async def get_school_inquiries(
         else:
             status_query["status"] = status
 
+    clauses = [not_merged_filter]
     if base_query:
-        if status_query:
-            query = {"$and": [base_query, status_query]}
-        else:
-            query = base_query
-    else:
-        query = status_query
+        clauses.append(base_query)
+    if status_query:
+        clauses.append(status_query)
+    query = {"$and": clauses} if len(clauses) > 1 else not_merged_filter
 
     user_id = user.get("user_id", user.get("id", ""))
     user_email = (user.get("email") or "").strip()
