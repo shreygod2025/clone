@@ -4777,7 +4777,7 @@ async def startup_db_client():
                     "id": str(uuid.uuid4()),
                     "name": "Admin",
                     "description": "Full admin access — sees every CRM, every task, every user's performance, every support query.",
-                    "permissions": ["students", "schools", "educators", "support", "growth_partners", "team_applications", "reports", "expenses", "orders", "success_stories"],
+                    "permissions": ["students", "schools", "educators", "support", "growth_partners", "team_applications", "reports", "expenses", "orders", "success_stories", "edupreneur_crm"],
                     "kpis": [],
                     "is_system": True,
                     "is_active": True,

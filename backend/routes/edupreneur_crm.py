@@ -5,7 +5,7 @@ Implements the complete OLL Edupreneur CRM blueprint & Recruitment-to-Onboarding
    with mobile-number deduplication and full immutable activity history.
 2. Meta Lead Ads webhook & Public Landing Page application capture -> owner assignment -> Welcome WhatsApp.
 3. WhatsApp follow-up & engagement engine (AiSensy + consent & opt-out enforcement + email fallback).
-4. Seminar (₹9) & Onboarding (₹5,000) Cashfree payments + HMAC webhook verification + fixed webinar link & reminders.
+4. Seminar / Webinar (₹49) & Onboarding (₹5,000) Cashfree payments + HMAC webhook verification + fixed webinar link & reminders.
 5. Attendance import/sync (`Attended` / `No Show`, duration) + Post-webinar assessment + Selection -> payment request.
 6. LMS account provisioning, 12-module training & assessment tracking (>=80% gate), and strict activation rule
    (payment alone never activates; training completion + admin approval required).
@@ -49,12 +49,12 @@ router = APIRouter(prefix="/edupreneur-crm", tags=["Edupreneur CRM"])
 # ── Constants & Blueprint Pipeline ───────────────────────────────────────────
 
 PIPELINE_STAGES: List[Dict[str, str]] = [
-    {"value": "new_lead", "code": "01", "label": "New Lead"},
-    {"value": "seminar_paid", "code": "02", "label": "Seminar Paid"},
-    {"value": "attended", "code": "03", "label": "Attended"},
-    {"value": "converted", "code": "04", "label": "Converted (Onboarding)"},
-    {"value": "active", "code": "05", "label": "Active"},
-    {"value": "lost", "code": "06", "label": "Lost"},
+    {"value": "new_lead", "code": "01", "label": "Registered (Didn't Pay)", "description": "Lead registered, webinar payment pending"},
+    {"value": "seminar_paid", "code": "02", "label": "Payment Done", "description": "Webinar fee paid, awaiting session"},
+    {"value": "attended", "code": "03", "label": "Attended", "description": "Attended live webinar & assessment"},
+    {"value": "converted", "code": "04", "label": "Converted (Onboarding)", "description": "Selected & onboarding fee paid / LMS training"},
+    {"value": "active", "code": "05", "label": "Active", "description": "Certified & Partner CRM activated"},
+    {"value": "lost", "code": "06", "label": "Lost", "description": "Not suitable / dropped"},
 ]
 VALID_STAGES = {s["value"] for s in PIPELINE_STAGES}
 
@@ -100,7 +100,7 @@ AUTOMATION_MAP: List[Dict[str, Any]] = [
     {"no": 1, "name": "Meta -> CRM", "trigger": "New Meta Lead Ads lead (IG / FB)", "key": "meta_to_crm"},
     {"no": 2, "name": "Welcome WhatsApp", "trigger": "Lead added", "key": "welcome_whatsapp"},
     {"no": 3, "name": "Lead Follow-ups", "trigger": "No seminar payment (1d / 3d / 5d)", "key": "lead_followups"},
-    {"no": 4, "name": "Seminar Confirmation", "trigger": "₹9 Seminar payment verified", "key": "seminar_confirmation"},
+    {"no": 4, "name": "Webinar Confirmation", "trigger": "₹49 Webinar payment verified", "key": "seminar_confirmation"},
     {"no": 5, "name": "Joining Link + Reminders", "trigger": "Seminar paid (24h / 1h / 10m)", "key": "seminar_reminders"},
     {"no": 6, "name": "Attendance Update", "trigger": "Seminar completed / CSV sync", "key": "attendance_followup"},
     {"no": 7, "name": "₹5,000 Payment Follow-up", "trigger": "Selected after seminar (0h / 6h / 24h / 48h)", "key": "onboarding_followups"},
@@ -116,11 +116,13 @@ AUTOMATION_MAP: List[Dict[str, Any]] = [
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "id": "default",
     "landing_page_url": os.getenv("FRONTEND_URL", "https://oll.co").rstrip("/") + "/edupreneur",
-    "seminar_fee": 9,
+    "seminar_fee": 49,
     "onboarding_fee": 5000,
     "passing_score_pct": 80,
     "webinar_title": "OLL Edupreneur Launch Webinar — How to Start Your Own Education Business",
     "webinar_join_link": "https://meet.google.com/oll-edupreneur-workshop",
+    "webinar_date": "",
+    "webinar_time": "",
     "webinar_scheduled_at": "",
     "support_contact_name": "OLL Partner Support",
     "support_contact_phone": "+91 98200 00000",
@@ -199,6 +201,36 @@ def _require_crm_access(user: dict) -> None:
         raise HTTPException(status_code=403, detail="Edupreneur CRM permission required")
 
 
+def _sync_webinar_schedule_fields(settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep webinar_date (YYYY-MM-DD), webinar_time (HH:MM IST), and webinar_scheduled_at (ISO) in sync."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    w_date = (settings.get("webinar_date") or "").strip()
+    w_time = (settings.get("webinar_time") or "").strip()
+    w_iso = (settings.get("webinar_scheduled_at") or "").strip()
+
+    if w_date and w_time:
+        hhmm = w_time[:5]
+        settings["webinar_date"] = w_date
+        settings["webinar_time"] = hhmm
+        settings["webinar_scheduled_at"] = f"{w_date}T{hhmm}:00+05:30"
+    elif w_date and not w_time:
+        settings["webinar_date"] = w_date
+        settings["webinar_time"] = ""
+        settings["webinar_scheduled_at"] = f"{w_date}T17:00:00+05:30"
+    elif w_iso and (not w_date or not w_time):
+        try:
+            dt = datetime.fromisoformat(w_iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=ist)
+            else:
+                dt = dt.astimezone(ist)
+            settings["webinar_date"] = dt.strftime("%Y-%m-%d")
+            settings["webinar_time"] = dt.strftime("%H:%M")
+        except Exception:
+            pass
+    return settings
+
+
 async def _get_settings() -> Dict[str, Any]:
     doc = await db.edupreneur_settings.find_one({"id": "default"}, {"_id": 0})
     merged = {**DEFAULT_SETTINGS, **(doc or {})}
@@ -207,7 +239,7 @@ async def _get_settings() -> Dict[str, Any]:
             **DEFAULT_SETTINGS["whatsapp_templates"],
             **doc["whatsapp_templates"],
         }
-    return merged
+    return _sync_webinar_schedule_fields(merged)
 
 
 async def _append_activity(
@@ -233,13 +265,36 @@ async def _append_activity(
     await db.edupreneur_activity_logs.insert_one({"lead_id": lead_id, **entry})
 
 
+def _format_webinar_schedule_label(settings: dict) -> str:
+    w_date = (settings.get("webinar_date") or "").strip()
+    w_time = (settings.get("webinar_time") or "").strip()
+    if not w_date and not w_time:
+        return ""
+    parts = []
+    if w_date:
+        try:
+            parts.append(datetime.strptime(w_date, "%Y-%m-%d").strftime("%d %b %Y"))
+        except Exception:
+            parts.append(w_date)
+    if w_time:
+        try:
+            parts.append(datetime.strptime(w_time[:5], "%H:%M").strftime("%I:%M %p IST").lstrip("0"))
+        except Exception:
+            parts.append(f"{w_time} IST")
+    return " · ".join(parts)
+
+
 def _render_whatsapp_copy(event_key: str, lead: dict, settings: dict, extra: Optional[dict] = None) -> str:
     extra = extra or {}
     fn = _first_name(lead.get("name", ""))
     lp_url = settings.get("landing_page_url") or "https://oll.co/edupreneur"
-    join_link = extra.get("join_link") or lead.get("seminar_join_link") or settings.get("webinar_join_link") or ""
+    join_link = extra.get("join_link") or settings.get("webinar_join_link") or lead.get("seminar_join_link") or ""
     pay_link = extra.get("payment_link") or ""
     assess_link = extra.get("assessment_link") or ""
+    sem_fee = int(float(settings.get("seminar_fee", 49) or 49))
+    paid_amt = int(float(lead.get("seminar_amount") or sem_fee))
+    sched_label = _format_webinar_schedule_label(settings)
+    sched_text = f" ({sched_label})" if sched_label else ""
     templates = {
         "welcome": (
             f"Hi {fn}!\n\n"
@@ -249,13 +304,13 @@ def _render_whatsapp_copy(event_key: str, lead: dict, settings: dict, extra: Opt
             f"Meanwhile, discover the opportunity here: {lp_url}\n\n"
             "– Team OLL"
         ),
-        "followup_1d": f"Hi {fn}, checking in from Team OLL! Have you explored our Edupreneur playbook and ₹9 launch webinar details yet? Book your seat here: {lp_url}",
-        "followup_3d": f"Hi {fn}, schools across India are adopting Future Skills (ICT, Coding, AI & Robotics). Join our upcoming OLL Edupreneur Launch Webinar (₹9) to see how the partner model works: {lp_url}",
-        "followup_5d": f"Hi {fn}, final reminder from Team OLL: reserve your spot for the practical OLL Edupreneur Launch Webinar here: {lp_url}. Reply STOP if you'd prefer not to receive updates.",
-        "seminar_confirmed": f"Hi {fn}! Your ₹{lead.get('seminar_amount', 9)} registration for the OLL Edupreneur Launch Webinar is confirmed (Txn: {lead.get('seminar_transaction_id', 'verified')}). Join link: {join_link}",
-        "seminar_reminder_24h": f"Hi {fn}, reminder: your OLL Edupreneur Launch Webinar is in 24 hours. Webinar joining link: {join_link}",
-        "seminar_reminder_1h": f"Hi {fn}, your OLL Edupreneur Launch Webinar starts in 1 hour! Joining link: {join_link}",
-        "seminar_reminder_10m": f"Hi {fn}, we start in 10 minutes! Please join the OLL Edupreneur Launch Webinar here: {join_link}",
+        "followup_1d": f"Hi {fn}, checking in from Team OLL! Have you explored our Edupreneur playbook and ₹{sem_fee} launch webinar{sched_text} details yet? Book your seat here: {lp_url}",
+        "followup_3d": f"Hi {fn}, schools across India are adopting Future Skills (ICT, Coding, AI & Robotics). Join our upcoming OLL Edupreneur Launch Webinar (₹{sem_fee}){sched_text} to see how the partner model works: {lp_url}",
+        "followup_5d": f"Hi {fn}, final reminder from Team OLL: reserve your spot for the practical OLL Edupreneur Launch Webinar{sched_text} here: {lp_url}. Reply STOP if you'd prefer not to receive updates.",
+        "seminar_confirmed": f"Hi {fn}! Your ₹{paid_amt} registration for the OLL Edupreneur Launch Webinar{sched_text} is confirmed (Txn: {lead.get('seminar_transaction_id', 'verified')}). Join link: {join_link}",
+        "seminar_reminder_24h": f"Hi {fn}, reminder: your OLL Edupreneur Launch Webinar{sched_text} is in 24 hours. Webinar joining link: {join_link}",
+        "seminar_reminder_1h": f"Hi {fn}, your OLL Edupreneur Launch Webinar{sched_text} starts in 1 hour! Joining link: {join_link}",
+        "seminar_reminder_10m": f"Hi {fn}, we start in 10 minutes! Please join the OLL Edupreneur Launch Webinar{sched_text} here: {join_link}",
         "post_seminar_assessment": f"Thank you for attending the OLL Edupreneur Launch Webinar, {fn}! Please complete the short post-webinar assessment here: {assess_link}",
         "onboarding_selected": f"Congratulations {fn}! Your application has been selected to proceed to OLL Edupreneur onboarding. Please review terms & complete your ₹{extra.get('amount', 5000)} onboarding payment here: {pay_link}",
         "onboarding_reminder": f"Hi {fn}, friendly reminder to complete your OLL Edupreneur ₹{extra.get('amount', 5000)} onboarding step here: {pay_link}",
@@ -401,6 +456,9 @@ async def _ingest_edupreneur_lead(payload: Dict[str, Any], *, actor: str = "publ
             val = (payload.get(k) or "").strip() if isinstance(payload.get(k), str) else payload.get(k)
             if val and not existing.get(k):
                 updates[k] = val
+        if not existing.get("seminar_paid_at"):
+            updates["seminar_amount"] = settings.get("seminar_fee", 49)
+            updates["seminar_join_link"] = settings.get("webinar_join_link", "")
         await db.edupreneur_leads.update_one({"id": existing["id"]}, {"$set": updates})
         await _append_activity(
             existing["id"],
@@ -471,7 +529,7 @@ async def _ingest_edupreneur_lead(payload: Dict[str, Any], *, actor: str = "publ
         "lead_followups_stopped": False,
         # Seminar Payment & Attendance
         "seminar_payment_token": payment_token,
-        "seminar_amount": settings.get("seminar_fee", 9),
+        "seminar_amount": settings.get("seminar_fee", 49),
         "seminar_order_id": "",
         "seminar_transaction_id": "",
         "seminar_paid_at": "",
@@ -563,7 +621,8 @@ async def _mark_seminar_paid(
 ) -> dict:
     settings = await _get_settings()
     now_iso = _now_iso()
-    join_link = lead.get("seminar_join_link") or settings.get("webinar_join_link") or ""
+    join_link = settings.get("webinar_join_link") or lead.get("seminar_join_link") or ""
+    sched_label = _format_webinar_schedule_label(settings)
     await db.edupreneur_leads.update_one(
         {"id": lead["id"]},
         {"$set": {
@@ -581,17 +640,19 @@ async def _mark_seminar_paid(
     await _append_activity(
         lead["id"],
         "seminar_paid",
-        f"Seminar payment ₹{int(amount)} verified (Txn: {transaction_id}). Lead follow-ups stopped.",
+        f"Webinar payment ₹{int(amount)} verified (Txn: {transaction_id}). Lead follow-ups stopped.",
         actor=actor,
         meta={"amount": float(amount), "transaction_id": transaction_id, "order_id": order_id},
     )
     await _dispatch_whatsapp(updated, "seminar_confirmed", settings=settings, extra={"join_link": join_link}, actor="automation_3")
     if updated.get("email"):
+        sched_html = f"<p><strong>Schedule:</strong> {sched_label}</p>" if sched_label else ""
         await _send_email(
             updated["email"],
             "Confirmed: OLL Edupreneur Launch Webinar",
             f"<p>Hi {_first_name(updated['name'])},</p>"
             f"<p>Your ₹{int(amount)} webinar payment (Txn: <code>{transaction_id}</code>) is confirmed.</p>"
+            f"{sched_html}"
             f"<p><strong>Joining Link:</strong> <a href='{join_link}'>{join_link}</a></p>",
         )
     return updated
@@ -868,6 +929,8 @@ class SettingsUpdateRequest(BaseModel):
     passing_score_pct: Optional[float] = None
     webinar_title: Optional[str] = None
     webinar_join_link: Optional[str] = None
+    webinar_date: Optional[str] = None
+    webinar_time: Optional[str] = None
     webinar_scheduled_at: Optional[str] = None
     support_contact_name: Optional[str] = None
     support_contact_phone: Optional[str] = None
@@ -884,13 +947,16 @@ class SettingsUpdateRequest(BaseModel):
 
 @router.get("/public/config")
 async def get_public_edupreneur_config():
-    """Public data for the Edupreneur landing page (fees, commercial rates, workshop info)."""
+    """Public data for the Edupreneur landing page (fees, commercial rates, webinar schedule & info)."""
     settings = await _get_settings()
     return {
-        "seminar_fee": settings.get("seminar_fee", 9),
+        "seminar_fee": settings.get("seminar_fee", 49),
         "onboarding_fee": settings.get("onboarding_fee", 5000),
         "webinar_title": settings.get("webinar_title"),
-        "webinar_scheduled_at": settings.get("webinar_scheduled_at"),
+        "webinar_date": settings.get("webinar_date", ""),
+        "webinar_time": settings.get("webinar_time", ""),
+        "webinar_scheduled_at": settings.get("webinar_scheduled_at", ""),
+        "webinar_link_configured": bool((settings.get("webinar_join_link") or "").strip()),
         "commercial_model": FUTURE_SKILLS_CATALOG,
         "academy_modules": ACADEMY_MODULES,
     }
@@ -903,13 +969,20 @@ async def public_apply_edupreneur(data: PublicEdupreneurApplyRequest):
         raise HTTPException(status_code=400, detail="Please acknowledge the independent partner disclosure and terms")
     res = await _ingest_edupreneur_lead(data.model_dump(), actor="landing_page")
     lead = res["lead"]
+    settings = await _get_settings()
+    paid = bool(lead.get("seminar_paid_at"))
     return {
         "success": True,
         "duplicate": res["duplicate"],
         "lead_id": lead["id"],
         "stage": lead["stage"],
+        "seminar_paid": paid,
         "seminar_payment_token": lead.get("seminar_payment_token"),
-        "seminar_fee": lead.get("seminar_amount", 9),
+        "seminar_fee": lead.get("seminar_amount") if paid else settings.get("seminar_fee", 49),
+        "webinar_date": settings.get("webinar_date", ""),
+        "webinar_time": settings.get("webinar_time", ""),
+        "webinar_scheduled_at": settings.get("webinar_scheduled_at", ""),
+        "webinar_join_link": (settings.get("webinar_join_link") or lead.get("seminar_join_link") or "") if paid else "",
     }
 
 
@@ -938,7 +1011,10 @@ async def get_public_payment_info(kind: str, token: str):
         raise HTTPException(status_code=404, detail="Payment link not found")
     settings = await _get_settings()
     paid = bool(lead.get("seminar_paid_at")) if kind == "seminar" else bool(lead.get("onboarding_paid_at"))
-    amount = lead.get("seminar_amount", settings.get("seminar_fee", 9)) if kind == "seminar" else lead.get("onboarding_amount", settings.get("onboarding_fee", 5000))
+    if kind == "seminar":
+        amount = lead.get("seminar_amount", settings.get("seminar_fee", 49)) if paid else settings.get("seminar_fee", 49)
+    else:
+        amount = lead.get("onboarding_amount", settings.get("onboarding_fee", 5000))
     return {
         "kind": kind,
         "lead_id": lead["id"],
@@ -949,14 +1025,17 @@ async def get_public_payment_info(kind: str, token: str):
         "already_paid": paid,
         "transaction_id": lead.get("seminar_transaction_id") if kind == "seminar" else lead.get("onboarding_transaction_id"),
         "webinar_title": settings.get("webinar_title"),
-        "webinar_join_link": lead.get("seminar_join_link") or settings.get("webinar_join_link") if paid else "",
+        "webinar_date": settings.get("webinar_date", ""),
+        "webinar_time": settings.get("webinar_time", ""),
+        "webinar_scheduled_at": settings.get("webinar_scheduled_at", ""),
+        "webinar_join_link": (settings.get("webinar_join_link") or lead.get("seminar_join_link")) if paid else "",
         "selection_status": lead.get("selection_status"),
     }
 
 
 @router.post("/public/create-payment-session/{kind}/{token}")
 async def create_edupreneur_payment_session(kind: str, token: str):
-    """Create a Cashfree Drop-in session for ₹9 Seminar or ₹5,000 Onboarding payment."""
+    """Create a Cashfree Drop-in session for ₹49 Webinar or ₹5,000 Onboarding payment."""
     if kind not in ("seminar", "onboarding"):
         raise HTTPException(status_code=400, detail="Invalid payment kind")
     field = "seminar_payment_token" if kind == "seminar" else "onboarding_payment_token"
@@ -968,7 +1047,7 @@ async def create_edupreneur_payment_session(kind: str, token: str):
         raise HTTPException(status_code=403, detail="Only selected candidates can access the onboarding payment")
 
     settings = await _get_settings()
-    amount = float(lead.get("seminar_amount", settings.get("seminar_fee", 9)) if kind == "seminar" else lead.get("onboarding_amount", settings.get("onboarding_fee", 5000)))
+    amount = float(settings.get("seminar_fee", 49) if kind == "seminar" else lead.get("onboarding_amount", settings.get("onboarding_fee", 5000)))
     order_id = f"OLL-EDU-{'SEM' if kind == 'seminar' else 'ONB'}-{lead['id'][:8]}-{int(time.time())}"
 
     cf_app_id = os.getenv("CASHFREE_APP_ID", "")
@@ -1061,7 +1140,7 @@ async def verify_edupreneur_cashfree_order(order_id: str):
 
 @router.post("/payments/webhook")
 async def edupreneur_cashfree_webhook(request: Request):
-    """HMAC-verified Cashfree webhook for ₹9 Seminar and ₹5,000 Onboarding payments."""
+    """HMAC-verified Cashfree webhook for ₹49 Webinar and ₹5,000 Onboarding payments."""
     cf_secret = os.getenv("CASHFREE_SECRET_KEY", "")
     if not cf_secret:
         raise HTTPException(status_code=503, detail="CASHFREE_SECRET_KEY not configured")
@@ -1312,7 +1391,7 @@ async def update_edupreneur_lead(lead_id: str, data: UpdateLeadRequest, user: di
 
 @router.post("/leads/{lead_id}/record-payment")
 async def record_manual_payment(lead_id: str, data: ManualPaymentRecordRequest, user: dict = Depends(get_current_user)):
-    """Record or verify a Seminar (₹9) or Onboarding (₹5,000) payment manually by Admin."""
+    """Record or verify a Webinar (₹49) or Onboarding (₹5,000) payment manually by Admin."""
     _require_crm_access(user)
     lead = await db.edupreneur_leads.find_one({"id": lead_id}, {"_id": 0})
     if not lead:
@@ -1320,7 +1399,7 @@ async def record_manual_payment(lead_id: str, data: ManualPaymentRecordRequest, 
     settings = await _get_settings()
     actor = user.get("name") or user.get("email") or "admin"
     if data.kind == "seminar":
-        amt = float(data.amount if data.amount is not None else settings.get("seminar_fee", 9))
+        amt = float(data.amount if data.amount is not None else settings.get("seminar_fee", 49))
         updated = await _mark_seminar_paid(lead, transaction_id=data.transaction_id, amount=amt, actor=actor)
     elif data.kind == "onboarding":
         if lead.get("selection_status") != "selected":
@@ -1612,7 +1691,7 @@ async def trigger_manual_whatsapp(lead_id: str, event_key: str = Query("welcome"
     extra = {
         "payment_link": f"{frontend_base}/edupreneur/pay/onboarding/{lead.get('onboarding_payment_token', '')}",
         "assessment_link": f"{frontend_base}/edupreneur/assessment/{lead.get('assessment_token', '')}",
-        "join_link": lead.get("seminar_join_link") or settings.get("webinar_join_link"),
+        "join_link": settings.get("webinar_join_link") or lead.get("seminar_join_link"),
     }
     res = await _dispatch_whatsapp(lead, event_key, settings=settings, extra=extra, actor=user.get("name") or "admin")
     return res
@@ -1756,8 +1835,23 @@ async def update_edupreneur_settings(data: SettingsUpdateRequest, user: dict = D
     _require_crm_access(user)
     current = await _get_settings()
     updates = {k: v for k, v in data.model_dump().items() if v is not None}
-    merged = {**current, **updates, "id": "default", "updated_at": _now_iso()}
+    merged = _sync_webinar_schedule_fields({**current, **updates, "id": "default", "updated_at": _now_iso()})
     await db.edupreneur_settings.update_one({"id": "default"}, {"$set": merged}, upsert=True)
+
+    # Keep open leads' join link & unpaid webinar fee synced with admin settings
+    open_lead_set: Dict[str, Any] = {}
+    if updates.get("webinar_join_link") is not None:
+        open_lead_set["seminar_join_link"] = merged.get("webinar_join_link", "")
+    if open_lead_set:
+        await db.edupreneur_leads.update_many(
+            {"stage": {"$in": ["new_lead", "seminar_paid"]}},
+            {"$set": open_lead_set},
+        )
+    if updates.get("seminar_fee") is not None:
+        await db.edupreneur_leads.update_many(
+            {"stage": "new_lead", "seminar_paid_at": ""},
+            {"$set": {"seminar_amount": float(merged.get("seminar_fee", 49))}},
+        )
     return merged
 
 

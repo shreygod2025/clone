@@ -6,24 +6,26 @@ import { toast } from 'sonner';
 import {
   Users, Plus, Search, Upload, RefreshCw, MessageSquare, CreditCard,
   CheckCircle2, Award, BarChart3, Settings, ShieldCheck, Trophy, Clock,
-  ExternalLink, Copy, Send, Zap, Eye, XCircle, Sparkles
+  ExternalLink, Copy, Send, Zap, Eye, XCircle, Sparkles, Calendar, Link2, Pencil
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { formatWebinarDate, formatWebinarTime } from '../../utils/webinarFormat';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const STAGE_TABS = [
-  { value: 'all', label: 'All Leads', color: 'bg-slate-800' },
-  { value: 'new_lead', label: '01 New Lead', color: 'bg-blue-600' },
-  { value: 'seminar_paid', label: '02 Seminar Paid', color: 'bg-indigo-600' },
-  { value: 'attended', label: '03 Attended', color: 'bg-purple-600' },
-  { value: 'converted', label: '04 Converted (Onboarding)', color: 'bg-orange-600' },
-  { value: 'active', label: '05 Active', color: 'bg-emerald-600' },
-  { value: 'lost', label: '06 Lost', color: 'bg-red-600' },
+  { value: 'all', label: 'All Leads', subtitle: 'Entire funnel', color: 'bg-slate-800', badge: 'bg-slate-100 text-slate-700' },
+  { value: 'new_lead', label: "01 · Registered (Didn't Pay)", subtitle: 'Lead registered, payment pending', color: 'bg-amber-600', badge: 'bg-amber-50 text-amber-800 border border-amber-200' },
+  { value: 'seminar_paid', label: '02 · Payment Done', subtitle: 'Webinar fee paid', color: 'bg-indigo-600', badge: 'bg-indigo-50 text-indigo-800 border border-indigo-200' },
+  { value: 'attended', label: '03 · Attended', subtitle: 'Attended live webinar', color: 'bg-purple-600', badge: 'bg-purple-50 text-purple-800 border border-purple-200' },
+  { value: 'converted', label: '04 · Converted (Onboarding)', subtitle: 'Selected & ₹5,000 onboarding', color: 'bg-orange-600', badge: 'bg-orange-50 text-orange-800 border border-orange-200' },
+  { value: 'active', label: '05 · Active', subtitle: 'Certified & Partner CRM live', color: 'bg-emerald-600', badge: 'bg-emerald-50 text-emerald-800 border border-emerald-200' },
+  { value: 'lost', label: '06 · Lost', subtitle: 'Not suitable / dropped', color: 'bg-red-600', badge: 'bg-red-50 text-red-700 border border-red-200' },
 ];
+const STAGE_META = Object.fromEntries(STAGE_TABS.map((s) => [s.value, s]));
 
 export default function AdminEdupreneurCRM() {
   const { getAuthHeaders } = useAuth();
@@ -42,9 +44,13 @@ export default function AdminEdupreneurCRM() {
   const [addForm, setAddForm] = useState({ name: '', phone: '', email: '', city: '', profession: '', campaign: '', ad_set: '', ad_name: '', source: 'manual' });
   const [savingSettings, setSavingSettings] = useState(false);
   const [runningAuto, setRunningAuto] = useState(false);
+  const [showWebinarModal, setShowWebinarModal] = useState(false);
+  const [stageDraft, setStageDraft] = useState('');
 
   const [manualTxn, setManualTxn] = useState({ kind: 'seminar', transaction_id: '', amount: '' });
   const [lmsDraft, setLmsDraft] = useState({ modules_completed: 0, assessment_score: 0, training_started: false, sales_training_completed: false });
+
+  const seminarFee = settings?.seminar_fee ?? 49;
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -82,6 +88,10 @@ export default function AdminEdupreneurCRM() {
   }, [loadLeads]);
 
   useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
+
+  useEffect(() => {
     if (mainTab === 'reports') loadAnalytics();
     if (mainTab === 'settings') {
       loadSettings();
@@ -91,11 +101,13 @@ export default function AdminEdupreneurCRM() {
 
   const openDetail = async (lead) => {
     setSelectedLead(lead);
+    setStageDraft(lead.stage || 'new_lead');
     try {
       const res = await fetchClient.get(`${API}/edupreneur-crm/leads/${lead.id}`, { headers: getAuthHeaders(), skipCache: true });
       const ld = res.data?.lead;
       setLeadDetail(res.data);
       setSelectedLead(ld);
+      setStageDraft(ld.stage || 'new_lead');
       setLmsDraft({
         modules_completed: ld.modules_completed || 0,
         assessment_score: ld.assessment_score || 0,
@@ -135,7 +147,7 @@ export default function AdminEdupreneurCRM() {
         },
         { headers: getAuthHeaders() }
       );
-      toast.success(`${kind === 'seminar' ? '₹9 Seminar' : '₹5,000 Onboarding'} payment recorded!`);
+      toast.success(`${kind === 'seminar' ? `₹${manualTxn.amount || seminarFee} Webinar` : `₹${manualTxn.amount || settings?.onboarding_fee || 5000} Onboarding`} payment recorded!`);
       setManualTxn({ kind, transaction_id: '', amount: '' });
       openDetail(selectedLead);
       loadLeads();
@@ -244,12 +256,31 @@ export default function AdminEdupreneurCRM() {
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await fetchClient.put(`${API}/edupreneur-crm/settings`, settings, { headers: getAuthHeaders() });
-      toast.success('Edupreneur CRM settings saved');
+      const res = await fetchClient.put(`${API}/edupreneur-crm/settings`, settings, { headers: getAuthHeaders() });
+      if (res.data) setSettings(res.data);
+      setShowWebinarModal(false);
+      toast.success('Edupreneur webinar & CRM settings saved — reflected on landing page');
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to save settings');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleStageUpdate = async (newStage) => {
+    if (!selectedLead || !newStage || newStage === selectedLead.stage) return;
+    try {
+      await fetchClient.patch(
+        `${API}/edupreneur-crm/leads/${selectedLead.id}`,
+        { stage: newStage },
+        { headers: getAuthHeaders() }
+      );
+      toast.success(`Stage updated to ${STAGE_META[newStage]?.label || newStage}`);
+      openDetail({ ...selectedLead, stage: newStage });
+      loadLeads();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to update stage');
+      setStageDraft(selectedLead.stage);
     }
   };
 
@@ -299,6 +330,48 @@ export default function AdminEdupreneurCRM() {
         {/* PIPELINE TAB */}
         {mainTab === 'pipeline' && (
           <div className="space-y-4">
+            {/* Active Webinar Schedule & Fee Summary Bar */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-red-50 text-[#D63031] font-bold border border-red-200">
+                    Webinar Fee: ₹{seminarFee}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-slate-700">
+                  <Calendar className="w-4 h-4 text-[#1E3A5F]" />
+                  <strong>Date:</strong>{' '}
+                  <span>{settings?.webinar_date ? formatWebinarDate(settings.webinar_date, settings.webinar_scheduled_at) : 'Not set'}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-slate-700">
+                  <Clock className="w-4 h-4 text-[#1E3A5F]" />
+                  <strong>Time:</strong>{' '}
+                  <span>{settings?.webinar_time ? formatWebinarTime(settings.webinar_time, settings.webinar_scheduled_at) : 'Not set'}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-slate-700 max-w-md truncate">
+                  <Link2 className="w-4 h-4 text-[#1E3A5F] shrink-0" />
+                  <strong>Link:</strong>{' '}
+                  {settings?.webinar_join_link ? (
+                    <a href={settings.webinar_join_link} target="_blank" rel="noreferrer" className="text-blue-600 underline truncate">
+                      {settings.webinar_join_link}
+                    </a>
+                  ) : (
+                    <span>Not set</span>
+                  )}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowWebinarModal(true)}
+                className="shrink-0 border-[#1E3A5F]/30 text-[#1E3A5F] hover:bg-slate-50"
+                data-testid="edit-webinar-schedule-btn"
+              >
+                <Pencil className="w-3.5 h-3.5 mr-1.5" /> Set Webinar Date, Time &amp; Link
+              </Button>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative flex-1 min-w-[240px] max-w-md">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -322,11 +395,12 @@ export default function AdminEdupreneurCRM() {
                 <button
                   key={st.value}
                   onClick={() => setStageFilter(st.value)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
+                  title={st.subtitle}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition text-left ${
                     stageFilter === st.value ? `${st.color} text-white` : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  {st.label}
+                  <span>{st.label}</span>
                   <span className={`ml-2 px-1.5 py-0.5 rounded-full text-[11px] ${stageFilter === st.value ? 'bg-white/20' : 'bg-slate-100'}`}>
                     {counts[st.value] ?? 0}
                   </span>
@@ -341,8 +415,8 @@ export default function AdminEdupreneurCRM() {
                   <tr>
                     <th className="p-3 text-left">Candidate</th>
                     <th className="p-3 text-left">City / Profession</th>
-                    <th className="p-3 text-left">Stage</th>
-                    <th className="p-3 text-left">Seminar / Att.</th>
+                    <th className="p-3 text-left">CRM Stage</th>
+                    <th className="p-3 text-left">Webinar Payment &amp; Att.</th>
                     <th className="p-3 text-left">Onboarding / LMS</th>
                     <th className="p-3 text-left">Source / Campaign</th>
                     <th className="p-3 text-left">Owner</th>
@@ -355,7 +429,9 @@ export default function AdminEdupreneurCRM() {
                   ) : leads.length === 0 ? (
                     <tr><td colSpan={8} className="p-8 text-center text-slate-500">No Edupreneur leads in this stage yet.</td></tr>
                   ) : (
-                    leads.map((l) => (
+                    leads.map((l) => {
+                      const meta = STAGE_META[l.stage] || { label: l.stage, badge: 'bg-slate-100 text-slate-700' };
+                      return (
                       <tr key={l.id} className="hover:bg-slate-50">
                         <td className="p-3">
                           <div className="font-semibold text-[#1E3A5F]">{l.name}</div>
@@ -366,11 +442,23 @@ export default function AdminEdupreneurCRM() {
                           <div className="text-slate-400">{l.profession || l.applicant_category || '—'}</div>
                         </td>
                         <td className="p-3">
-                          <span className="px-2 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700">{l.stage}</span>
+                          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold inline-block ${meta.badge}`}>
+                            {meta.label}
+                          </span>
                         </td>
                         <td className="p-3 text-xs">
-                          <div>{l.seminar_paid_at ? `₹${l.seminar_amount} Paid` : 'Unpaid'}</div>
-                          <div className="text-slate-500">Att: {l.attendance_status || 'pending'} · Sel: {l.selection_status || 'pending'}</div>
+                          <div>
+                            {l.seminar_paid_at ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
+                                ₹{l.seminar_amount || seminarFee} Payment Done
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-semibold">
+                                Registered · Payment Pending (₹{seminarFee})
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-500 mt-1">Att: {l.attendance_status || 'pending'} · Sel: {l.selection_status || 'pending'}</div>
                         </td>
                         <td className="p-3 text-xs">
                           <div>{l.onboarding_paid_at ? `₹${l.onboarding_amount} Paid` : 'Not paid'}</div>
@@ -387,7 +475,8 @@ export default function AdminEdupreneurCRM() {
                           </Button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -472,37 +561,45 @@ export default function AdminEdupreneurCRM() {
                 </Button>
               </div>
               <div className="grid md:grid-cols-2 gap-3 text-xs">
+                <div className="md:col-span-2">
+                  <label className="font-semibold block mb-1">Webinar Title</label>
+                  <Input value={settings.webinar_title || ''} onChange={(e) => setSettings({ ...settings, webinar_title: e.target.value })} />
+                </div>
                 <div>
                   <label className="font-semibold block mb-1">Webinar Fee (₹)</label>
-                  <Input type="number" value={settings.seminar_fee} onChange={(e) => setSettings({ ...settings, seminar_fee: Number(e.target.value) })} />
+                  <Input type="number" value={settings.seminar_fee ?? 49} onChange={(e) => setSettings({ ...settings, seminar_fee: Number(e.target.value) })} />
                 </div>
                 <div>
                   <label className="font-semibold block mb-1">Onboarding Fee (₹)</label>
-                  <Input type="number" value={settings.onboarding_fee} onChange={(e) => setSettings({ ...settings, onboarding_fee: Number(e.target.value) })} />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="font-semibold block mb-1">Fixed Webinar Joining Link</label>
-                  <Input value={settings.webinar_join_link || ''} onChange={(e) => setSettings({ ...settings, webinar_join_link: e.target.value })} />
+                  <Input type="number" value={settings.onboarding_fee ?? 5000} onChange={(e) => setSettings({ ...settings, onboarding_fee: Number(e.target.value) })} />
                 </div>
                 <div>
-                  <label className="font-semibold block mb-1">Next Webinar ISO Time (for 24h/1h/10m reminders)</label>
-                  <Input value={settings.webinar_scheduled_at || ''} placeholder="2026-12-20T17:00:00+05:30" onChange={(e) => setSettings({ ...settings, webinar_scheduled_at: e.target.value })} />
+                  <label className="font-semibold block mb-1">Webinar Date (reflected on landing page)</label>
+                  <Input type="date" value={settings.webinar_date || ''} onChange={(e) => setSettings({ ...settings, webinar_date: e.target.value })} />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Webinar Time (IST — reflected on landing page)</label>
+                  <Input type="time" value={settings.webinar_time || ''} onChange={(e) => setSettings({ ...settings, webinar_time: e.target.value })} />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="font-semibold block mb-1">Webinar Joining Link</label>
+                  <Input type="url" placeholder="https://meet.google.com/..." value={settings.webinar_join_link || ''} onChange={(e) => setSettings({ ...settings, webinar_join_link: e.target.value })} />
                 </div>
                 <div>
                   <label className="font-semibold block mb-1">Meta Webhook Verify Token</label>
                   <Input value={settings.meta_verify_token || ''} onChange={(e) => setSettings({ ...settings, meta_verify_token: e.target.value })} />
                 </div>
+                <div>
+                  <label className="font-semibold block mb-1">OLL Support Contact Phone</label>
+                  <Input value={settings.support_contact_phone || ''} onChange={(e) => setSettings({ ...settings, support_contact_phone: e.target.value })} />
+                </div>
                 <div className="md:col-span-2">
                   <label className="font-semibold block mb-1">Meta Lead Ads Webhook Endpoint (Copy to Meta App)</label>
                   <Input readOnly value={`${API}/edupreneur-crm/webhooks/meta-leads`} />
                 </div>
-                <div>
+                <div className="md:col-span-2">
                   <label className="font-semibold block mb-1">Edupreneur WhatsApp Group Link</label>
                   <Input value={settings.edupreneur_whatsapp_group_link || ''} onChange={(e) => setSettings({ ...settings, edupreneur_whatsapp_group_link: e.target.value })} />
-                </div>
-                <div>
-                  <label className="font-semibold block mb-1">OLL Support Contact Phone</label>
-                  <Input value={settings.support_contact_phone || ''} onChange={(e) => setSettings({ ...settings, support_contact_phone: e.target.value })} />
                 </div>
               </div>
               <Button type="submit" disabled={savingSettings} className="bg-[#1E3A5F] text-white">
@@ -557,8 +654,22 @@ export default function AdminEdupreneurCRM() {
           {selectedLead && (
             <div className="space-y-5">
               <DialogHeader>
-                <DialogTitle className="flex items-center justify-between">
-                  <span>{selectedLead.name} — <span className="text-indigo-700">{selectedLead.stage}</span></span>
+                <DialogTitle className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                  <span>{selectedLead.name} — <span className="text-indigo-700">{STAGE_META[selectedLead.stage]?.label || selectedLead.stage}</span></span>
+                  <div className="flex items-center gap-2 text-xs font-normal">
+                    <select
+                      value={stageDraft || selectedLead.stage}
+                      onChange={(e) => setStageDraft(e.target.value)}
+                      className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700"
+                    >
+                      {STAGE_TABS.filter((s) => s.value !== 'all').map((s) => (
+                        <option key={s.value} value={s.value}>{s.label}</option>
+                      ))}
+                    </select>
+                    <Button size="sm" variant="outline" onClick={() => handleStageUpdate(stageDraft)} disabled={!stageDraft || stageDraft === selectedLead.stage}>
+                      Update Stage
+                    </Button>
+                  </div>
                 </DialogTitle>
               </DialogHeader>
 
@@ -569,16 +680,16 @@ export default function AdminEdupreneurCRM() {
                 <div><strong>Schools Connected:</strong> {selectedLead.schools_connected || '—'} | <strong>Consent WA:</strong> {selectedLead.whatsapp_opt_out ? 'Opted Out' : 'Active'}</div>
               </div>
 
-              {/* Stage 2: Seminar Payment & Attendance */}
+              {/* Stage 2: Webinar Payment & Attendance */}
               <div className="border border-slate-200 rounded-xl p-4 space-y-3">
-                <h3 className="font-bold text-sm text-[#1E3A5F]">02 &amp; 03 · Seminar Payment (₹{selectedLead.seminar_amount || 9}) &amp; Attendance</h3>
+                <h3 className="font-bold text-sm text-[#1E3A5F]">02 &amp; 03 · Webinar Payment (₹{selectedLead.seminar_paid_at ? (selectedLead.seminar_amount || seminarFee) : seminarFee}) &amp; Attendance</h3>
                 <div className="flex flex-wrap gap-2 items-center">
                   {selectedLead.seminar_paid_at ? (
                     <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">Paid (Txn: {selectedLead.seminar_transaction_id})</span>
                   ) : (
                     <>
-                      <Input className="w-48 h-8 text-xs" placeholder="Txn ID for ₹9 Seminar" value={manualTxn.transaction_id} onChange={(e) => setManualTxn({ kind: 'seminar', transaction_id: e.target.value, amount: '9' })} />
-                      <Button size="sm" onClick={() => handleRecordPayment('seminar')}>Mark ₹9 Paid</Button>
+                      <Input className="w-48 h-8 text-xs" placeholder={`Txn ID for ₹${seminarFee} Webinar`} value={manualTxn.transaction_id} onChange={(e) => setManualTxn({ kind: 'seminar', transaction_id: e.target.value, amount: String(seminarFee) })} />
+                      <Button size="sm" onClick={() => handleRecordPayment('seminar')}>Mark ₹{seminarFee} Paid</Button>
                     </>
                   )}
                   <Button size="sm" variant="outline" onClick={() => handleAttendance('attended')}>Mark Attended</Button>
@@ -651,6 +762,42 @@ export default function AdminEdupreneurCRM() {
                 </div>
               </div>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Quick Webinar Date, Time, Link & Fee Modal */}
+      <Dialog open={showWebinarModal} onOpenChange={setShowWebinarModal}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Configure Live Webinar Schedule &amp; Fee</DialogTitle></DialogHeader>
+          {settings && (
+            <form onSubmit={handleSaveSettings} className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold block mb-1">Webinar Title</label>
+                <Input value={settings.webinar_title || ''} onChange={(e) => setSettings({ ...settings, webinar_title: e.target.value })} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold block mb-1">Webinar Date</label>
+                  <Input type="date" value={settings.webinar_date || ''} onChange={(e) => setSettings({ ...settings, webinar_date: e.target.value })} />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Webinar Time (IST)</label>
+                  <Input type="time" value={settings.webinar_time || ''} onChange={(e) => setSettings({ ...settings, webinar_time: e.target.value })} />
+                </div>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Webinar Joining Link</label>
+                <Input type="url" required placeholder="https://meet.google.com/..." value={settings.webinar_join_link || ''} onChange={(e) => setSettings({ ...settings, webinar_join_link: e.target.value })} />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Webinar Fee (₹)</label>
+                <Input type="number" min={1} value={settings.seminar_fee ?? 49} onChange={(e) => setSettings({ ...settings, seminar_fee: Number(e.target.value) })} />
+              </div>
+              <Button type="submit" disabled={savingSettings} className="w-full bg-[#1E3A5F] text-white">
+                {savingSettings ? 'Saving...' : 'Save & Reflect on Front-end'}
+              </Button>
+            </form>
           )}
         </DialogContent>
       </Dialog>

@@ -111,6 +111,12 @@ const AdminLayout = ({ children, title }) => {
       return Boolean(isAdmin || isGPManager || userPermissions.includes('franchise_crm'));
     }
 
+    // Edupreneur CRM: Admins and users with edupreneur_crm permission
+    if (item.path === '/admin/edupreneur-crm') {
+      const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+      if (isAdmin) return true;
+    }
+
     // Telecalling: Allow GP Managers / Komal Mulay & Relationship Managers as well
     if (item.path === '/admin/telecalling') {
       if (isGPManager || isRelationshipManager) return true;

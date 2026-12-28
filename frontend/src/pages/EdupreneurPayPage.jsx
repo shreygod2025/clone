@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
-import { CheckCircle2, CreditCard, ExternalLink, ShieldCheck, ClipboardCheck, ArrowLeft } from 'lucide-react';
+import { CheckCircle2, CreditCard, ExternalLink, ShieldCheck, ClipboardCheck, ArrowLeft, Calendar, Clock } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { Button } from '../components/ui/button';
@@ -8,6 +8,7 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
+import { formatWebinarDate, formatWebinarTime } from '../utils/webinarFormat';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -79,9 +80,23 @@ export function EdupreneurPayPage() {
             <p className="text-sm text-slate-600">
               Hi <strong>{info.name}</strong>, your ₹{info.amount} payment (Txn: <code>{info.transaction_id}</code>) is verified.
             </p>
+            {kind === 'seminar' && (formatWebinarDate(info.webinar_date, info.webinar_scheduled_at) || formatWebinarTime(info.webinar_time, info.webinar_scheduled_at)) && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 flex flex-wrap items-center justify-center gap-4">
+                {formatWebinarDate(info.webinar_date, info.webinar_scheduled_at) && (
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Calendar className="w-3.5 h-3.5 text-[#D63031]" /> {formatWebinarDate(info.webinar_date, info.webinar_scheduled_at)}
+                  </span>
+                )}
+                {formatWebinarTime(info.webinar_time, info.webinar_scheduled_at) && (
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Clock className="w-3.5 h-3.5 text-[#1E3A5F]" /> {formatWebinarTime(info.webinar_time, info.webinar_scheduled_at)}
+                  </span>
+                )}
+              </div>
+            )}
             {kind === 'seminar' && info.webinar_join_link && (
               <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 space-y-2">
-                <div className="text-xs font-bold uppercase text-blue-800">Fixed Webinar Joining Link</div>
+                <div className="text-xs font-bold uppercase text-blue-800">Webinar Joining Link</div>
                 <a href={info.webinar_join_link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm font-bold text-blue-700 underline break-all">
                   {info.webinar_join_link} <ExternalLink className="w-4 h-4" />
                 </a>
@@ -107,6 +122,12 @@ export function EdupreneurPayPage() {
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-1.5">
               <div><strong>Candidate:</strong> {info.name}</div>
               <div><strong>Mobile:</strong> {info.phone}</div>
+              {kind === 'seminar' && formatWebinarDate(info.webinar_date, info.webinar_scheduled_at) && (
+                <div><strong>Webinar Date:</strong> {formatWebinarDate(info.webinar_date, info.webinar_scheduled_at)}</div>
+              )}
+              {kind === 'seminar' && formatWebinarTime(info.webinar_time, info.webinar_scheduled_at) && (
+                <div><strong>Webinar Time:</strong> {formatWebinarTime(info.webinar_time, info.webinar_scheduled_at)}</div>
+              )}
               <div className="text-xl font-extrabold text-[#0A1F44] pt-2">Amount Due: ₹{info.amount}</div>
             </div>
             {kind === 'onboarding' && info.selection_status !== 'selected' ? (

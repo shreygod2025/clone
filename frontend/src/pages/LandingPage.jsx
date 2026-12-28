@@ -10,6 +10,7 @@ import { InsideClassroom, MediaLightbox } from '../components/home/InsideClassro
 import { STI, STI_BG, STI_LOGO, STI_YF_LOGO, STI_CONTACT, STI_DISPLAY_FONT } from '../components/sharkTankTheme';
 import { useUserAuth } from '../context/UserAuthContext';
 import { prefetchSchoolByPath, notifyRouteTransitionStart } from '../utils/schoolPrefetch';
+import { formatWebinarSchedule } from '../utils/webinarFormat';
 
 // ── Shared assets from Robotics Beginner (theme parity) ────────────────────
 const PARTNER_LOGOS  = Array.from({ length: 46 }, (_, i) => `/school-logos/${i + 1}.png`);
@@ -50,10 +51,18 @@ const LandingPage = () => {
   const { isLoggedIn, user } = useUserAuth();
   const [mediaOpen, setMediaOpen] = useState(null);
   const [moreOpen, setMoreOpen] = useState(false);  // Techfest "View more" toggle (mobile only)
+  const [eduConfig, setEduConfig] = useState({ seminar_fee: 49, webinar_date: '', webinar_time: '' });
 
   // Scroll to top on mount
   useEffect(() => {
     window.scrollTo(0, 0);
+    const backendUrl = process.env.REACT_APP_BACKEND_URL || '';
+    if (backendUrl) {
+      fetch(`${backendUrl}/api/edupreneur-crm/public/config`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (d) setEduConfig(d); })
+        .catch(() => {});
+    }
   }, []);
 
 
@@ -282,7 +291,10 @@ const LandingPage = () => {
           >
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold uppercase tracking-wider">
-                New Partner Opportunity · ₹9 Launch Webinar
+                New Partner Opportunity · ₹{eduConfig?.seminar_fee || 49} Launch Webinar
+                {formatWebinarSchedule(eduConfig?.webinar_date, eduConfig?.webinar_time, eduConfig?.webinar_scheduled_at)
+                  ? ` · ${formatWebinarSchedule(eduConfig?.webinar_date, eduConfig?.webinar_time, eduConfig?.webinar_scheduled_at)}`
+                  : ''}
               </span>
               <h3 className="text-xl md:text-2xl font-bold" style={{ fontFamily: 'Manrope, sans-serif' }}>
                 Become an OLL Edupreneur — Launch Your Own Education Venture

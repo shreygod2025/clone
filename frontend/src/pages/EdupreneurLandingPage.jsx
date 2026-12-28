@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight, BookOpen, CheckCircle2, Cpu, ShieldCheck,
   Users, Clock, Award, Sparkles, AlertCircle, Layers, Check,
-  Rocket, Laptop, Boxes, BadgeCheck, TrendingUp
+  Rocket, Laptop, Boxes, BadgeCheck, TrendingUp, Calendar, Video, ExternalLink
 } from 'lucide-react';
 import Footer from '../components/Footer';
 import { RbAboutOLL, RB_SHARED_CSS } from '../components/school/RbTrustSections';
@@ -13,6 +13,7 @@ import { OLL_LOGO_COLOR, IMG } from './franchise/franchiseContent';
 import { toast } from 'sonner';
 import fetchClient from '@/utils/fetchClient';
 import { useSeo } from '../hooks/useSeo';
+import { formatWebinarDate, formatWebinarTime, formatWebinarSchedule } from '../utils/webinarFormat';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -169,10 +170,10 @@ const WEBINAR_AGENDA = [
   ['55–60 min', 'Live Q&A & Selection', 'Post-webinar assessment, 1-on-1 selection call & next steps.'],
 ];
 
-const JOURNEY_STEPS = [
+const getJourneySteps = (fee) => [
   { step: '01', title: 'Apply Online', desc: 'Share your background & reserve your seat for the Launch Webinar' },
   { step: '02', title: 'Get Screened', desc: 'OLL reviews your school network, region & partner readiness' },
-  { step: '03', title: 'Live Webinar (₹9)', desc: 'Attend the 60-min practical OLL Edupreneur Launch Webinar' },
+  { step: '03', title: `Live Webinar (₹${fee})`, desc: 'Attend the 60-min practical OLL Edupreneur Launch Webinar' },
   { step: '04', title: 'Selection Call', desc: 'Complete the post-webinar assessment & 1-on-1 review' },
   { step: '05', title: 'Launch & Grow', desc: 'Unlock 12-module Academy, certification & Partner CRM access' },
 ];
@@ -270,15 +271,26 @@ export default function EdupreneurLandingPage() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState(null);
-  const [config, setConfig] = useState({ seminar_fee: 9, onboarding_fee: 5000 });
+  const [config, setConfig] = useState({
+    seminar_fee: 49,
+    onboarding_fee: 5000,
+    webinar_title: '',
+    webinar_date: '',
+    webinar_time: '',
+    webinar_scheduled_at: '',
+    webinar_link_configured: false,
+  });
   const [activeTab, setActiveTab] = useState('webinar');
   const [showSticky, setShowSticky] = useState(false);
 
-  const webinarFee = config.seminar_fee || 9;
+  const webinarFee = config.seminar_fee || 49;
+  const webinarDateLabel = formatWebinarDate(config.webinar_date, config.webinar_scheduled_at);
+  const webinarTimeLabel = formatWebinarTime(config.webinar_time, config.webinar_scheduled_at);
+  const webinarScheduleLabel = formatWebinarSchedule(config.webinar_date, config.webinar_time, config.webinar_scheduled_at);
 
   useSeo({
     title: 'Become an OLL Edupreneur | Launch Your Own Education Venture',
-    description: 'Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Apply now for our ₹9 Live Launch Webinar.',
+    description: `Partner with OLL as an independent Edupreneur to bring Future Skills (ICT, Coding, AI & Robotics) to K-12 schools. Apply now for our ₹${webinarFee} Live Launch Webinar.`,
     canonical: 'https://oll.co/edupreneur',
   });
 
@@ -356,6 +368,27 @@ export default function EdupreneurLandingPage() {
               <span className="ed-proof-pill"><Boxes size={14} /> Zero Inventory Stocking</span>
               <span className="ed-proof-pill"><Rocket size={14} /> Full Backend Execution</span>
             </div>
+            {(webinarDateLabel || webinarTimeLabel) && (
+              <div
+                className="mt-4 inline-flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-2xl bg-white/10 border border-blue-400/40 text-xs text-blue-100"
+                data-testid="edupreneur-webinar-schedule-banner"
+              >
+                <span className="font-extrabold uppercase tracking-wider text-amber-300">Next Live Webinar:</span>
+                {webinarDateLabel && (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                    <Calendar size={14} className="text-red-300" /> {webinarDateLabel}
+                  </span>
+                )}
+                {webinarTimeLabel && (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                    <Clock size={14} className="text-blue-300" /> {webinarTimeLabel}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5 text-blue-200">
+                  <Video size={14} /> Join link unlocked after ₹{webinarFee} booking
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="fr-hero-actions">
@@ -371,7 +404,7 @@ export default function EdupreneurLandingPage() {
           <div className="fr-hero-art" data-testid="edupreneur-hero-showcase">
             <div className="ed-hero-card">
               <div className="ed-hero-card-badge">
-                <Sparkles size={14} /> Live Launch Webinar · Limited Seats
+                <Sparkles size={14} /> {webinarScheduleLabel ? `Live Webinar · ${webinarScheduleLabel}` : 'Live Launch Webinar · Limited Seats'}
               </div>
               <h2 className="ed-hero-card-title">
                 Everything You Need to <em>Succeed With Schools</em>
@@ -454,7 +487,7 @@ export default function EdupreneurLandingPage() {
             <p className="fr-sub">A clear, merit-based 5-stage pathway from your ₹{webinarFee} live orientation webinar to Partner CRM activation.</p>
           </div>
           <ol className="fr-steps">
-            {JOURNEY_STEPS.map((j, i) => (
+            {getJourneySteps(webinarFee).map((j, i) => (
               <li key={j.step} className={i % 2 === 1 ? 'red' : ''}>
                 <div className="fr-step-n">{j.step}</div>
                 <h3>{j.title}</h3>
@@ -488,7 +521,14 @@ export default function EdupreneurLandingPage() {
             <div className="fr-tabpanel">
               <div className="fr-icon big"><Clock size={30} /></div>
               <div style={{ flex: 1 }}>
-                <div className="fr-panel-t">60-Minute Live Launch Webinar</div>
+                <div className="fr-panel-t">{config.webinar_title || '60-Minute Live Launch Webinar'}</div>
+                {(webinarDateLabel || webinarTimeLabel) && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-amber-300 mt-1 mb-2">
+                    {webinarDateLabel && <span className="inline-flex items-center gap-1"><Calendar size={13} /> {webinarDateLabel}</span>}
+                    {webinarTimeLabel && <span className="inline-flex items-center gap-1"><Clock size={13} /> {webinarTimeLabel}</span>}
+                    <span className="text-blue-200 font-medium">· Joining link unlocked on ₹{webinarFee} registration</span>
+                  </div>
+                )}
                 <p className="fr-panel-s">Practical live session showing you exactly how to build a Future Skills school venture with OLL — clear answers, live product demo &amp; roadmap.</p>
                 <div className="fr-items">
                   {WEBINAR_AGENDA.map(([time, title, desc]) => (
@@ -548,30 +588,71 @@ export default function EdupreneurLandingPage() {
               <div className="text-center space-y-4 py-6" data-testid="edupreneur-apply-success">
                 <CheckCircle2 className="w-14 h-14 text-emerald-600 mx-auto" />
                 <h3 className="text-2xl font-bold text-[#0A1A5C]">
-                  {submittedResult.duplicate ? 'Your Application is Already Recorded!' : 'Application Received!'}
+                  {submittedResult.seminar_paid
+                    ? 'Your Webinar Seat is Confirmed!'
+                    : submittedResult.duplicate
+                      ? 'Your Application is Already Recorded!'
+                      : 'Application Received!'}
                 </h3>
-                <p className="text-sm text-slate-600">
-                  We&apos;ve sent a welcome message on WhatsApp. Complete your <strong>₹{submittedResult.seminar_fee || webinarFee} Launch Webinar</strong> seat booking right now:
-                </p>
-                <div className="flex flex-wrap justify-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/edupreneur/pay/seminar/${submittedResult.seminar_payment_token}`)}
-                    className="fr-cta"
-                    data-testid="proceed-seminar-pay-btn"
-                  >
-                    Pay ₹{submittedResult.seminar_fee || webinarFee} &amp; Book Seat <ArrowRight size={16} />
-                  </button>
-                  <button type="button" onClick={() => setSubmittedResult(null)} className="fr-ghost dark sm">
-                    Submit Another
-                  </button>
-                </div>
+                {(webinarDateLabel || webinarTimeLabel) && (
+                  <div className="inline-flex flex-wrap justify-center items-center gap-3 px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-[#0A1A5C]">
+                    {webinarDateLabel && <span className="inline-flex items-center gap-1"><Calendar size={13} className="text-[#E11D2E]" /> {webinarDateLabel}</span>}
+                    {webinarTimeLabel && <span className="inline-flex items-center gap-1"><Clock size={13} className="text-blue-700" /> {webinarTimeLabel}</span>}
+                  </div>
+                )}
+                {submittedResult.seminar_paid ? (
+                  <div className="space-y-3">
+                    <p className="text-sm text-slate-600">
+                      Your <strong>₹{submittedResult.seminar_fee || webinarFee} Launch Webinar</strong> registration is already paid. Join using the link below:
+                    </p>
+                    {submittedResult.webinar_join_link && (
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                        <a
+                          href={submittedResult.webinar_join_link}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800 underline break-all"
+                        >
+                          {submittedResult.webinar_join_link} <ExternalLink size={14} />
+                        </a>
+                      </div>
+                    )}
+                    <button type="button" onClick={() => setSubmittedResult(null)} className="fr-ghost dark sm">
+                      Register Another Person
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-sm text-slate-600">
+                      We&apos;ve sent a welcome message on WhatsApp. Complete your <strong>₹{submittedResult.seminar_fee || webinarFee} Launch Webinar</strong> seat booking right now:
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/edupreneur/pay/seminar/${submittedResult.seminar_payment_token}`)}
+                        className="fr-cta"
+                        data-testid="proceed-seminar-pay-btn"
+                      >
+                        Pay ₹{submittedResult.seminar_fee || webinarFee} &amp; Book Seat <ArrowRight size={16} />
+                      </button>
+                      <button type="button" onClick={() => setSubmittedResult(null)} className="fr-ghost dark sm">
+                        Submit Another
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4" data-testid="edupreneur-apply-form">
                 <div>
                   <span className="text-xs font-extrabold uppercase tracking-widest text-[#E11D2E]">Step 1 · Webinar Application</span>
                   <h3 className="text-xl font-extrabold text-[#0A1A5C] mt-0.5">Reserve Your ₹{webinarFee} Webinar Seat</h3>
+                  {(webinarDateLabel || webinarTimeLabel) && (
+                    <div className="mt-2 flex flex-wrap items-center gap-3 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-[#0A1A5C]">
+                      {webinarDateLabel && <span className="inline-flex items-center gap-1"><Calendar size={13} className="text-[#E11D2E]" /> {webinarDateLabel}</span>}
+                      {webinarTimeLabel && <span className="inline-flex items-center gap-1"><Clock size={13} className="text-blue-700" /> {webinarTimeLabel}</span>}
+                    </div>
+                  )}
                 </div>
                 <div className="fr-form-grid">
                   <label className="fr-field">
