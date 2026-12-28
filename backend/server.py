@@ -7,6 +7,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import re
 import logging
 import asyncio
 from pathlib import Path
@@ -179,7 +180,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
     logging.getLogger("server").exception("Unhandled exception on %s %s", request.method, request.url.path)
     headers = {}
     origin = request.headers.get("origin")
-    if origin:
+    if origin and _is_allowed_cors_origin(origin):
         headers["Access-Control-Allow-Origin"] = origin
         headers["Access-Control-Allow-Credentials"] = "true"
         headers["Vary"] = "Origin"
@@ -4317,10 +4318,13 @@ _static_dir = _os.path.join(_os.path.dirname(__file__), "static")
 _os.makedirs(_static_dir, exist_ok=True)
 app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
-# CORS: strict origin allowlist with credentials enabled (no wildcard/regex reflection)
+# CORS: explicit allowlist + validated origin regex with credentials enabled
 _DEFAULT_ALLOWED_ORIGINS = [
     "https://oll.co",
+    "https://www.oll.co",
     "https://clone-lake.vercel.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
 ]
 _cors_origins_raw = os.environ.get('CORS_ORIGINS', '').strip().strip('"\'')
 if _cors_origins_raw and _cors_origins_raw != '*':
@@ -4331,6 +4335,19 @@ if _cors_origins_raw and _cors_origins_raw != '*':
     ] or _DEFAULT_ALLOWED_ORIGINS
 else:
     _allow_origins = _DEFAULT_ALLOWED_ORIGINS
+
+_ALLOW_ORIGIN_REGEX = (
+    os.environ.get("CORS_ORIGIN_REGEX", "").strip().strip('"\'')
+    or r"^https://(clone(-[a-z0-9-]+)?\.vercel\.app|(www\.)?oll\.co)$"
+)
+_ALLOW_ORIGIN_PATTERN = re.compile(_ALLOW_ORIGIN_REGEX)
+
+
+def _is_allowed_cors_origin(origin: Optional[str]) -> bool:
+    if not origin:
+        return False
+    normalized = origin.strip().rstrip("/")
+    return normalized in _allow_origins or bool(_ALLOW_ORIGIN_PATTERN.match(normalized))
 
 _READ_ONLY_MUTATION_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _READ_ONLY_AUTH_ALLOWED_PATHS = {
@@ -4407,6 +4424,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_allow_origins,
+    allow_origin_regex=_ALLOW_ORIGIN_REGEX,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],

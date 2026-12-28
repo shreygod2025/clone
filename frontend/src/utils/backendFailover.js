@@ -99,6 +99,10 @@ export function isPrimaryBackendUrl(url) {
   return str === PRIMARY_BACKEND_URL || str.startsWith(`${PRIMARY_BACKEND_URL}/`) || str.startsWith(`${PRIMARY_BACKEND_URL}?`);
 }
 
+export function shouldUseVercelSameOriginProxy() {
+  return isVercelAppHost() && !isPrerenderEnv() && !isUsingBackupBackend();
+}
+
 export function rewriteToBackupUrl(url) {
   if (!hasDistinctBackup() || !isPrimaryBackendUrl(url)) return String(url || '');
   return BACKUP_BACKEND_URL + String(url).slice(PRIMARY_BACKEND_URL.length);
@@ -108,6 +112,16 @@ export function rewriteBackendUrl(url) {
   if (!url) return url;
   if (isUsingBackupBackend() && isPrimaryBackendUrl(url)) {
     return rewriteToBackupUrl(url);
+  }
+  if (shouldUseVercelSameOriginProxy() && isPrimaryBackendUrl(url)) {
+    const relativePath = String(url).slice(PRIMARY_BACKEND_URL.length);
+    if (
+      relativePath === '/api' ||
+      relativePath.startsWith('/api/') ||
+      relativePath.startsWith('/api?')
+    ) {
+      return relativePath;
+    }
   }
   return url;
 }
@@ -139,6 +153,11 @@ async function probeUrl(url, timeoutMs = HEALTH_TIMEOUT_MS) {
  */
 export async function checkPrimaryHealth(timeoutMs = HEALTH_TIMEOUT_MS) {
   if (!PRIMARY_BACKEND_URL) return true;
+
+  if (isVercelAppHost() && !isPrerenderEnv()) {
+    const proxyRes = await probeUrl('/api/health', timeoutMs);
+    return proxyRes.status === 200;
+  }
 
   const rootRes = await probeUrl(`${PRIMARY_BACKEND_URL}/health`, timeoutMs);
   if (rootRes.status === 200) return true;
@@ -189,16 +208,6 @@ export function ensureBackendReady() {
   if (!hasDistinctBackup() || isPrerenderEnv()) {
     return Promise.resolve(PRIMARY_BACKEND_URL);
   }
-  // Any frontend hosted on *.vercel.app uses the Render backup backend directly
-  if (isVercelAppHost()) {
-    if (!usingBackup) {
-      usingBackup = true;
-      console.info(
-        `[BackendFailover] Vercel host (${window.location.hostname}) detected — using Render backend (${BACKUP_BACKEND_URL}).`
-      );
-    }
-    return Promise.resolve(BACKUP_BACKEND_URL);
-  }
   if (usingBackup) {
     return Promise.resolve(BACKUP_BACKEND_URL);
   }
@@ -246,7 +255,7 @@ export function installFetchFailover() {
   if (fetchWrapped || typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return;
   }
-  if (!hasDistinctBackup() || isPrerenderEnv()) {
+  if ((!hasDistinctBackup() && !isVercelAppHost()) || isPrerenderEnv()) {
     return;
   }
 
@@ -272,8 +281,11 @@ export function installFetchFailover() {
       return nativeFetchRef(rebuildRequestWithUrl(input, backupUrl), init);
     }
 
+    const targetUrl = rewriteBackendUrl(rawUrl);
+    const primaryInput = targetUrl !== rawUrl ? rebuildRequestWithUrl(input, targetUrl) : input;
+
     try {
-      const response = await nativeFetchRef(input, init);
+      const response = await nativeFetchRef(primaryInput, init);
       if (isFailoverStatus(response.status) && hasDistinctBackup()) {
         // Verify /health before failing over on 503 so an upstream 3rd-party error doesn't switch backends unnecessarily
         const primaryStillHealthy = response.status === 503

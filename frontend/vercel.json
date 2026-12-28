@@ -1,4 +1,10 @@
 {
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://api.oll.co/api/:path*"
+    }
+  ],
   "redirects": [
     {
       "source": "/techfest/hero-video.mp4",
