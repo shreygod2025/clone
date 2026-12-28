@@ -20,7 +20,9 @@ export const FRANCHISE_CSS = `
 
 /* Nav */
 .fr-nav-wrap { position: sticky; top: 0; z-index: 50; padding: 12px 1rem 0; }
-.fr-nav { max-width: 1200px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 9px 12px 9px 20px; background: rgba(255,255,255,0.95); backdrop-filter: blur(16px); border-radius: 999px; box-shadow: 0 12px 34px rgba(3,10,40,0.45), 0 0 0 1px rgba(59,130,246,0.35); }
+.fr-nav { max-width: 1200px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 9px 12px 9px 20px; background: rgba(255,255,255,0.95); backdrop-filter: blur(16px); border-radius: 999px; box-shadow: 0 12px 34px rgba(3,10,40,0.45), 0 0 0 1px rgba(59,130,246,0.35); }
+.fr-nav > a { display: inline-flex; align-items: center; flex-shrink: 0; }
+.fr-nav img { width: auto; max-width: none; object-fit: contain; display: block; }
 .fr-nav-invest { font-size: 0.8rem; color: #475569; font-weight: 600; }
 .fr-nav-invest b { color: var(--fr-red); }
 @media (max-width: 640px) { .fr-nav-invest { display: none; } }

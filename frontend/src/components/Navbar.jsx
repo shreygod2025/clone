@@ -50,25 +50,27 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
         {/* Bottom glow line */}
         <div style={{ position: 'absolute', bottom: 0, left: '10%', right: '10%', height: 1, background: 'linear-gradient(90deg, transparent, rgba(0,229,255,0.4), transparent)' }} />
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8" style={{ position: 'relative' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 62 }}>
-            <a href="/" style={{ display: 'flex', alignItems: 'center' }}>
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8" style={{ position: 'relative' }}>
+          <div className="flex items-center justify-between gap-2 h-14 sm:h-[62px]">
+            <a href="/" className="flex items-center shrink-0">
               <img
                 src="https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png"
                 alt="OLL Logo"
-                style={{ height: 44, width: 'auto', filter: 'brightness(0) invert(1)' }}
+                className="h-8 sm:h-11 w-auto max-w-none object-contain"
+                style={{ filter: 'brightness(0) invert(1)' }}
               />
             </a>
             <button
               onClick={() => navigate('/summer-camp/book')}
               data-testid="camp-nav-book-btn"
+              className="shrink-0 whitespace-nowrap"
               style={{
                 background: '#D63031',
                 color: '#fff',
                 fontFamily: 'JetBrains Mono, monospace',
                 fontWeight: 700,
-                fontSize: '0.85rem',
-                padding: '0.6rem 1.5rem',
+                fontSize: '0.82rem',
+                padding: '0.52rem 1.1rem',
                 borderRadius: '12px',
                 border: 'none',
                 cursor: 'pointer',
@@ -103,13 +105,13 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
         top: 0,
         zIndex: 50,
       }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 62 }}>
-            <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: 12 }} data-testid="workshop-nav-logo">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-2 h-14 sm:h-[62px]">
+            <Link to="/" className="flex items-center gap-3 shrink-0" data-testid="workshop-nav-logo">
               <img
                 src="https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png"
                 alt="OLL Logo"
-                style={{ height: 40, width: 'auto' }}
+                className="h-8 sm:h-10 w-auto max-w-none object-contain"
               />
             </Link>
 
@@ -131,7 +133,7 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
                 window.dispatchEvent(new CustomEvent('open-workshop-enroll'));
               }}
               data-testid="workshop-nav-enroll-btn"
-              className="bg-[#1E40AF] hover:bg-[#1E3A8A] text-white font-bold px-5 sm:px-6 py-2.5 rounded-full shadow-lg shadow-blue-900/20 transition-all text-sm sm:text-base"
+              className="bg-[#1E40AF] hover:bg-[#1E3A8A] text-white font-bold px-4 sm:px-6 py-2 sm:py-2.5 rounded-full shadow-lg shadow-blue-900/20 transition-all text-xs sm:text-base shrink-0 whitespace-nowrap"
               style={{ fontFamily: '"Fredoka", "Nunito", sans-serif' }}
             >
               Enroll Now
@@ -155,19 +157,19 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
         top: 0,
         zIndex: 50,
       }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 62 }}>
-            <Link to="/future-skills" style={{ display: 'flex', alignItems: 'center' }} data-testid="fs-nav-logo">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-2 h-14 sm:h-[62px]">
+            <Link to="/future-skills" className="flex items-center shrink-0" data-testid="fs-nav-logo">
               <img
                 src="https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png"
                 alt="OLL Logo"
-                style={{ height: 44, width: 'auto' }}
+                className="h-8 sm:h-11 w-auto max-w-none object-contain"
               />
             </Link>
             <button
               onClick={() => (onBookDemo ? onBookDemo() : null)}
               data-testid="fs-nav-book-btn"
-              className="bg-gradient-to-r from-[#D63031] to-[#1E3A5F] hover:from-[#B52828] hover:to-[#0F1E33] text-white font-bold px-5 sm:px-6 py-2.5 rounded-xl shadow-lg shadow-blue-900/20 transition-all text-sm sm:text-base"
+              className="bg-gradient-to-r from-[#D63031] to-[#1E3A5F] hover:from-[#B52828] hover:to-[#0F1E33] text-white font-bold px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl shadow-lg shadow-blue-900/20 transition-all text-xs sm:text-base shrink-0 whitespace-nowrap"
             >
               {bookDemoLabel || 'Book Free Trial'}
             </button>
@@ -190,19 +192,19 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
         top: 0,
         zIndex: 50,
       }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 62 }}>
-            <Link to="/" style={{ display: 'flex', alignItems: 'center' }}>
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-2 h-14 sm:h-[62px]">
+            <Link to="/" className="flex items-center shrink-0">
               <img
                 src="https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png"
                 alt="OLL Logo"
-                style={{ height: 44, width: 'auto' }}
+                className="h-8 sm:h-11 w-auto max-w-none object-contain"
               />
             </Link>
             <button
               onClick={() => navigate('/ai-foundations/book?trial=1')}
               data-testid="aifoundations-nav-book-btn"
-              className="bg-[#1E3A5F] text-white font-bold px-5 sm:px-6 py-2.5 rounded-xl shadow-lg shadow-blue-900/20 hover:bg-[#0F1E33] transition-all text-sm sm:text-base"
+              className="bg-[#1E3A5F] text-white font-bold px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl shadow-lg shadow-blue-900/20 hover:bg-[#0F1E33] transition-all text-xs sm:text-base shrink-0 whitespace-nowrap"
             >
               Book Free Trial
             </button>
@@ -308,22 +310,42 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
             box-shadow: 0 8px 18px rgba(10,31,68,0.25); cursor: pointer;
           }
 
+          .oll-pillnav-logo {
+            display: inline-flex; align-items: center; flex-shrink: 0;
+          }
+          .oll-pillnav-logo img {
+            height: 40px; width: auto; max-width: none; object-fit: contain; display: block;
+          }
+          .oll-pillnav-links { flex-shrink: 0; }
+          .oll-pillnav-actions { flex-shrink: 0; }
+
           @media (max-width: 820px) {
+            .oll-pillnav { top: 14px; width: calc(100vw - 24px); padding: 0.45rem 0.55rem 0.45rem 0.9rem; gap: 0.45rem; }
+            .oll-pillnav-logo img { height: 32px; }
             .oll-pillnav-links { gap: 0; }
             .oll-pillnav-links a:not(.oll-pill-hl) { display: none; }
-            .oll-pillnav-links a.oll-pill-hl { padding: 0.35rem 0.7rem; font-size: 0.78rem; }
-            .oll-pillnav { padding: 0.5rem 0.5rem 0.5rem 1rem; gap: 0.5rem; }
-            .oll-pill-btn-outline, .oll-pill-btn-primary { padding: 0.55rem 0.9rem; font-size: 0.8rem; }
+            .oll-pillnav-links a.oll-pill-hl { padding: 0.35rem 0.7rem; font-size: 0.76rem; }
+            .oll-pill-btn-outline, .oll-pill-btn-primary { padding: 0.5rem 0.82rem; font-size: 0.8rem; }
+            .oll-pillnav-spacer { height: 78px; }
           }
           @media (max-width: 520px) {
             .oll-pill-hide-sm { display: none; }
+            .oll-pillnav { top: 12px; width: calc(100vw - 20px); padding: 0.4rem 0.45rem 0.4rem 0.85rem; gap: 0.35rem; }
+            .oll-pillnav-logo img { height: 28px; }
+            .oll-pillnav-links a.oll-pill-hl { padding: 0.3rem 0.6rem; font-size: 0.72rem; }
+            .oll-pill-btn-outline, .oll-pill-btn-primary { padding: 0.45rem 0.72rem; font-size: 0.76rem; }
+            .oll-pill-profile { width: 34px; height: 34px; }
+            .oll-pillnav-spacer { height: 72px; }
           }
-          /* Spacer so page content isn't hidden under the fixed pill */
-          .oll-pillnav-spacer { height: 92px; }
+          @media (max-width: 360px) {
+            .oll-pillnav-logo img { height: 25px; }
+            .oll-pillnav-links a.oll-pill-hl { padding: 0.28rem 0.52rem; font-size: 0.68rem; }
+            .oll-pill-btn-outline, .oll-pill-btn-primary { padding: 0.42rem 0.62rem; }
+          }
         `}</style>
 
         <nav className="oll-pillnav" data-testid="pill-navbar" aria-label="Primary">
-          <Link to={getHomeLink()} style={{ display: 'flex', alignItems: 'center' }} data-testid="pill-nav-logo">
+          <Link to={getHomeLink()} className="oll-pillnav-logo" data-testid="pill-nav-logo">
             <img
               src="https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png"
               alt="OLL — Skill Education Platform"
@@ -331,7 +353,6 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
               loading="eager"
               width="150"
               height="44"
-              style={{ height: 40, width: 'auto' }}
             />
           </Link>
 
@@ -407,9 +428,9 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
 
   return (
     <nav className="bg-white/80 backdrop-blur-lg border-b border-slate-200/50 sticky top-0 z-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <Link to={getHomeLink()} className="flex items-center gap-2">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between gap-2 h-16">
+          <Link to={getHomeLink()} className="flex items-center gap-2 shrink-0">
             <img 
               src="https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png" 
               alt="OLL Logo - Skill Education Platform"
@@ -417,7 +438,7 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
               loading="eager"
               width="150"
               height="52"
-              className="h-12 w-auto"
+              className="h-8 sm:h-11 md:h-12 w-auto max-w-none object-contain shrink-0"
             />
           </Link>
           
@@ -522,21 +543,21 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
           </div>
 
           {/* Mobile Menu Button */}
-          <div className="flex items-center gap-2 md:hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 md:hidden shrink-0">
             {isAboutVariant ? (
               <>
                 <Button
                   onClick={() => navigate('/join-team')}
                   variant="outline"
                   size="sm"
-                  className="text-xs px-2"
+                  className="text-xs px-2 shrink-0 whitespace-nowrap"
                 >
                   Join Team
                 </Button>
                 <Button
                   onClick={() => navigate('/growth-partner')}
                   size="sm"
-                  className="bg-[#D63031] text-xs px-2"
+                  className="bg-[#D63031] text-xs px-2 shrink-0 whitespace-nowrap"
                 >
                   Partner
                 </Button>
@@ -546,7 +567,7 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
                 {isLoggedIn && (
                   <button
                     onClick={() => navigate(getProfileLink())}
-                    className="p-2"
+                    className="p-1.5 sm:p-2 shrink-0"
                     data-testid="mobile-profile-btn"
                   >
                     <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
@@ -563,7 +584,7 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
                 {!isLoggedIn && (
                   <Button
                     onClick={() => navigate('/login')}
-                    className="bg-[#1E3A5F] hover:bg-[#2d4a6f] text-white text-sm px-3 py-1 h-8"
+                    className="bg-[#1E3A5F] hover:bg-[#2d4a6f] text-white text-xs sm:text-sm px-2.5 sm:px-3 py-1 h-8 shrink-0 whitespace-nowrap"
                     data-testid="mobile-login-btn"
                   >
                     Login
@@ -572,7 +593,7 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
                 {showBookDemo && !isEducator && (
                   <Button 
                     onClick={onBookDemo}
-                    className="bg-[#D63031] hover:bg-[#b52828] text-white text-sm px-3 py-1 h-8"
+                    className="bg-[#D63031] hover:bg-[#b52828] text-white text-xs sm:text-sm px-2.5 sm:px-3 py-1 h-8 shrink-0 whitespace-nowrap"
                     data-testid="mobile-book-demo-btn"
                   >
                     {bookDemoLabel === 'Book Now' ? 'Book Now' : 'Book Demo'}
@@ -581,11 +602,11 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
               </>
             )}
             <button 
-              className="p-2"
+              className="p-1.5 sm:p-2 shrink-0"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               data-testid="mobile-menu-btn"
             >
-              {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
+              {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
           </div>
         </div>

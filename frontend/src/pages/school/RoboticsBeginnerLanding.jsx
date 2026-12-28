@@ -323,6 +323,21 @@ export default function RoboticsBeginnerLanding() {
           box-shadow: 0 20px 48px rgba(10,31,68,0.28), 0 0 0 1px rgba(15,30,80,0.04) inset;
           white-space: nowrap;
         }
+        .rb-topbar-logo { display: flex; align-items: center; flex-shrink: 0; }
+        .rb-topbar-logo img { height: 44px; width: auto; max-width: none; object-fit: contain; display: block; }
+        .rb-topbar-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: 0.75rem; flex-shrink: 0; }
+        @media (max-width: 640px) {
+          .rb-topbar {
+            top: 12px;
+            width: calc(100vw - 20px);
+            padding: 0.42rem 0.5rem 0.42rem 0.85rem;
+            gap: 0.45rem;
+          }
+          .rb-topbar-logo img { height: 30px; }
+          .rb-topbar-actions { gap: 0.35rem; margin-left: 0; }
+          .rb-topbar .rb-btn-outline-dark { padding: 0.45rem 0.7rem; font-size: 0.78rem; }
+          .rb-topbar .rb-btn-primary { padding: 0.48rem 0.85rem !important; font-size: 0.76rem !important; }
+        }
         .rb-topbar .rb-btn-outline-dark { background: transparent; color: #0A1F44; border: 1.5px solid rgba(10,31,68,0.35); padding: 0.55rem 1.15rem; border-radius: 999px; font-weight: 700; font-size: 0.88rem; text-decoration: none; display: inline-flex; align-items: center; gap: 0.4rem; transition: all .2s ease; cursor: pointer; font-family: 'Proxima Nova', 'Montserrat', 'Inter', sans-serif; white-space: nowrap; }
         .rb-topbar .rb-btn-outline-dark:hover { background: #0A1F44; color: #fff; border-color: #0A1F44; }
         .rb-topbar .rb-btn { white-space: nowrap; }
@@ -568,10 +583,10 @@ export default function RoboticsBeginnerLanding() {
 
       {/* ─────────── FLOATING GLACIAL-BLUE PILL NAV ─────────── */}
       <div className="rb-topbar" data-testid="rb-topbar">
-        <a href="/" style={{ display: 'flex', alignItems: 'center' }}>
-          <img src={OLL_LOGO_COLOR} alt="OLL" style={{ height: 44 }} />
+        <a href="/" className="rb-topbar-logo">
+          <img src={OLL_LOGO_COLOR} alt="OLL" />
         </a>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.75rem' }}>
+        <div className="rb-topbar-actions">
           <a href={CURRICULUM_PDF} onClick={openGate} data-testid="rb-nav-download" className="rb-btn-outline-dark">
             <Download size={14} /> <span className="rb-hide-mobile">Download Curriculum</span>
           </a>
