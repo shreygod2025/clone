@@ -25,6 +25,8 @@ import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/sch
 import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
@@ -633,81 +635,86 @@ export default function CBSECTAILanding() {
       <div className="icse-orb-gold" style={{ bottom: '30%', left: '-100px' }} />
 
       {/* ── Sticky pill nav ─────────────────────────────────────────── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="cbse-nav" aria-label="Primary">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="cbse-nav" aria-label="Primary">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3" aria-label="OLL home">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Skills for All logo · CBSE CT & AI curriculum partner" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — Skills for All logo · CBSE CT & AI curriculum partner" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               CBSE · Classes 3–8<br/>CT &amp; AI Curriculum
             </span>
           </a>
           <div className="flex items-center gap-2">
             <button type="button" onClick={openBrochureModal}
-              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition"
+              className="hidden sm:inline-flex oll-nav-link outline-pill"
               data-testid="cbse-nav-brochure">
-              <Download className="w-3.5 h-3.5" /> Download Brochure
+              <Download className="w-4 h-4" /> Download Brochure
             </button>
-            <button onClick={goBookDemo} className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="cbse-nav-cta">
-              Book a Demo <ArrowRight className="w-3.5 h-3.5" />
+            <button onClick={goBookDemo} className="icse-btn primary" data-testid="cbse-nav-cta">
+              Book a Demo <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       </nav>
 
-      {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
-      <div style={{ paddingTop: 'clamp(2.5rem, 8vw, 5.5rem)' }}>
-        <SchoolBreadcrumbs
-          testid="cbse-breadcrumbs"
-          schemaId="ld-breadcrumbs-cbse-ctai"
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school' },
-            { label: 'Computer Science', href: '/school#computer-science' },
-            { label: 'CBSE · CT & AI (Classes 3-8)' },
-          ]}
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ══════════ SECTION 1 · HERO ══════════ */}
-      <section className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-10" data-testid="cbse-hero">
-        <div className="grid lg:grid-cols-[1.1fr_0.9fr] gap-10 items-center">
-          <div>
-            <div className="inline-flex items-center gap-2 bg-white/90 border border-rose-200 rounded-full px-3 py-1.5 shadow-sm icse-anim-fadeup">
-              <ShieldCheck className="w-3.5 h-3.5 text-rose-600" />
-              <span className="icse-eyebrow text-rose-700">CBSE Circular Acad-15/2026 · Session 2026-27</span>
+        {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            theme="dark"
+            testid="cbse-breadcrumbs"
+            schemaId="ld-breadcrumbs-cbse-ctai"
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school' },
+              { label: 'Computer Science', href: '/school#computer-science' },
+              { label: 'CBSE · CT & AI (Classes 3-8)' },
+            ]}
+          />
+        </div>
+
+        {/* ══════════ SECTION 1 · HERO ══════════ */}
+        <section className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-16" data-testid="cbse-hero">
+          <div className="grid lg:grid-cols-[1.1fr_0.9fr] gap-10 items-center">
+            <div>
+              <div className="inline-flex items-center gap-2 bg-red-500/15 border border-red-400/40 rounded-full px-3.5 py-1.5 shadow-sm icse-anim-fadeup">
+                <ShieldCheck className="w-4 h-4 text-[#FCA5A5]" />
+                <span className="icse-eyebrow text-[#FCA5A5]">CBSE Circular Acad-15/2026 · Session 2026-27</span>
+              </div>
+              <h1 className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
+                CBSE has mandated a{' '}
+                <span className="text-[#FCA5A5]">New Subject</span>.
+                <br/>
+                Still confused about <span className="text-[#FCA5A5]">CT &amp; AI</span>?
+                <br/>
+                <span className="icse-script text-[#60A5FA]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
+                  let us guide you.
+                </span>
+              </h1>
+              <p className="icse-light mt-6 text-white/85 text-base sm:text-lg max-w-xl icse-anim-fadeup icse-anim-delay-2">
+                Under NEP 2020, CBSE has launched a dedicated <strong className="text-white font-bold">Computational Thinking + Artificial Intelligence</strong> framework
+                for <strong className="text-white font-bold">Classes 3 to 8</strong> effective 2026-27. OLL is your turnkey partner —
+                interactive books, a virtual CT&amp;AI lab, and teacher-ready lesson plans on our LMS.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3 icse-anim-fadeup icse-anim-delay-3">
+                <button onClick={goBookDemo} className="icse-btn primary" data-testid="cbse-hero-cta">
+                  Book a School Demo <ArrowRight className="w-4 h-4" />
+                </button>
+                <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="cbse-hero-download">
+                  <Download className="w-4 h-4" /> Download Brochure
+                </button>
+              </div>
+              <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {TRUST_STATS.map((s) => (
+                  <div key={s.v} className="oll-hero-stat rounded-2xl px-3 py-3 text-center">
+                    <div className="icse-display text-2xl text-white">{s.k}</div>
+                    <div className="icse-eyebrow text-white/70 mt-1">{s.v}</div>
+                  </div>
+                ))}
+              </div>
             </div>
-            <h1 className="icse-hero-h mt-5 text-[#0A1F44] icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
-              CBSE has mandated a{' '}
-              <span style={{ color: '#DC2626' }}>New Subject</span>.
-              <br/>
-              Still confused about <span style={{ color: '#DC2626' }}>CT &amp; AI</span>?
-              <br/>
-              <span className="icse-script text-[#0A1F44]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
-                let us guide you.
-              </span>
-            </h1>
-            <p className="icse-light mt-6 text-slate-700 text-base sm:text-lg max-w-xl icse-anim-fadeup icse-anim-delay-2">
-              Under NEP 2020, CBSE has launched a dedicated <strong className="text-[#0A1F44] font-bold">Computational Thinking + Artificial Intelligence</strong> framework
-              for <strong className="text-[#0A1F44] font-bold">Classes 3 to 8</strong> effective 2026-27. OLL is your turnkey partner —
-              interactive books, a virtual CT&amp;AI lab, and teacher-ready lesson plans on our LMS.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3 icse-anim-fadeup icse-anim-delay-3">
-              <button onClick={goBookDemo} className="icse-btn primary" data-testid="cbse-hero-cta">
-                Book a School Demo <ArrowRight className="w-4 h-4" />
-              </button>
-              <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="cbse-hero-download">
-                <Download className="w-4 h-4" /> Download Brochure
-              </button>
-            </div>
-            <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {TRUST_STATS.map((s) => (
-                <div key={s.v} className="bg-white/80 border border-slate-100 rounded-2xl px-3 py-3 text-center">
-                  <div className="icse-display text-2xl text-[#0A1F44]">{s.k}</div>
-                  <div className="icse-eyebrow text-slate-500 mt-1">{s.v}</div>
-                </div>
-              ))}
-            </div>
-          </div>
           <div className="relative">
             <div className="relative bg-white rounded-[32px] border border-slate-100 shadow-xl p-6 sm:p-8 icse-anim-float">
               <div className="absolute -top-3 -right-3 bg-[#DC2626] text-white rounded-full text-[10px] font-black uppercase tracking-widest px-3 py-1.5 shadow-lg">
@@ -736,7 +743,8 @@ export default function CBSECTAILanding() {
             </div>
           </div>
         </div>
-      </section>
+        </section>
+      </div>
 
       {/* ══════════ SECTION 2 · WHAT IS CT & AI ══════════ */}
       <div className="cbse-band-blue" data-reveal>
@@ -1077,7 +1085,7 @@ export default function CBSECTAILanding() {
                 {TEAM.map((m) => (
                   <div key={m.name} style={{ textAlign: 'center', fontFamily: "'Proxima Nova', 'Montserrat', sans-serif" }}>
                     <div style={{ width: 140, height: 140, borderRadius: '50%', margin: '0 auto', overflow: 'hidden', background: '#FFFFFF', border: '3px solid #FBBF24', boxShadow: '0 20px 40px rgba(0,0,0,0.35), 0 0 0 6px rgba(251,191,36,0.18)' }}>
-                      <img src={m.img} alt={`${m.name} — ${m.role}`} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img src={m.img} alt={`${m.name} — ${m.role}`} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top' }} />
                     </div>
                     <div style={{ marginTop: '1rem', fontSize: '1.05rem', color: '#fff', fontWeight: 700, letterSpacing: '0.02em', textTransform: 'uppercase' }}>{m.name}</div>
                     <div style={{ marginTop: '0.35rem', fontSize: '0.85rem', color: '#FCA5A5', fontWeight: 600 }}>{m.role}</div>
@@ -1089,7 +1097,7 @@ export default function CBSECTAILanding() {
           </div>
 
           {/* As seen on — KBC + Shark Tank */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem', marginBottom: '2.5rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '1.25rem', marginBottom: '2.5rem' }}>
             <a href={KBC_YT} target="_blank" rel="noreferrer" data-testid="cbse-media-kbc"
               style={{ position: 'relative', borderRadius: '1.25rem', overflow: 'hidden', height: 260, border: '1px solid rgba(255,255,255,0.15)', textDecoration: 'none', display: 'block', boxShadow: '0 20px 40px rgba(0,0,0,0.3)' }}
               aria-label="Watch OLL on Kaun Banega Crorepati">

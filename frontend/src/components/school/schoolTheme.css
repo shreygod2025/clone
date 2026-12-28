@@ -1,0 +1,217 @@
+/* Shared Robotics-Beginner-style Glacial Navbar & Dark-Blue Hero Theme for School Landing Pages */
+
+.icse-page {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+.icse-page section .grid > *,
+.icse-page header .grid > *,
+.oll-blue-hero .grid > * {
+  min-width: 0;
+}
+
+.icse-page h1,
+.icse-page h2,
+.icse-page h3,
+.icse-page p {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.icse-page nav[data-testid] {
+  top: 22px;
+}
+
+.icse-page .icse-nav-pill {
+  width: min(1180px, calc(100vw - 48px));
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0.55rem 0.65rem 0.55rem 1.5rem;
+  gap: 0.75rem;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(224, 242, 254, 0.88) 100%);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  box-shadow: 0 20px 48px rgba(10, 31, 68, 0.28), 0 0 0 1px rgba(15, 30, 80, 0.04) inset;
+  white-space: nowrap;
+}
+
+.icse-page .icse-nav-pill > a img {
+  height: 44px !important;
+  width: auto;
+  max-width: none;
+  object-fit: contain;
+  display: block;
+}
+
+.icse-page .oll-nav-sub {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #0A1F44;
+  border-left: 1px solid rgba(10, 31, 68, 0.16);
+  padding-left: 0.85rem;
+  line-height: 1.25;
+}
+
+.icse-page .oll-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.95rem;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #0A1F44;
+  text-decoration: none;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.icse-page .oll-nav-link:hover {
+  background: rgba(10, 31, 68, 0.08);
+}
+
+.icse-page .oll-nav-link.outline-pill {
+  border: 1.5px solid rgba(10, 31, 68, 0.35);
+}
+
+.icse-page .oll-nav-link.outline-pill:hover {
+  background: #0A1F44;
+  color: #ffffff;
+  border-color: #0A1F44;
+}
+
+.icse-page .icse-nav-pill .icse-btn.primary {
+  padding: 0.6rem 1.25rem !important;
+  font-size: 0.88rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.01em !important;
+  text-transform: none !important;
+  white-space: nowrap;
+}
+
+@media (max-width: 1199px) {
+  .icse-page .oll-nav-sub {
+    display: none !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .icse-page nav[data-testid] {
+    top: 12px;
+  }
+  .icse-page .icse-nav-pill {
+    width: calc(100vw - 20px);
+    padding: 0.42rem 0.5rem 0.42rem 0.9rem;
+    gap: 0.45rem;
+  }
+  .icse-page .icse-nav-pill > a img {
+    height: 30px !important;
+  }
+  .icse-page .oll-nav-link {
+    display: none !important;
+  }
+  .icse-page .icse-nav-pill .icse-btn.primary {
+    padding: 0.48rem 0.9rem !important;
+    font-size: 0.78rem !important;
+    min-height: 38px !important;
+  }
+}
+
+/* Dark Navy Hero Band (#0A1F44 + ambient orbs + subtle 56px grid) */
+.oll-blue-hero {
+  position: relative;
+  background: #0A1F44;
+  color: #ffffff;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.oll-blue-breadcrumbs-wrap {
+  position: relative;
+  z-index: 2;
+  padding-top: clamp(4.75rem, 8.5vw, 6.5rem);
+  padding-bottom: 0.25rem;
+}
+
+@media (max-width: 640px) {
+  .oll-blue-breadcrumbs-wrap {
+    padding-top: clamp(4.25rem, 12vw, 5.25rem);
+  }
+  .oll-blue-hero h1.icse-hero-h {
+    font-size: clamp(1.7rem, 8.2vw, 2.55rem) !important;
+    line-height: 1.04 !important;
+  }
+  .oll-blue-hero h2.icse-hero-h {
+    font-size: clamp(1.65rem, 7.8vw, 2.4rem) !important;
+    line-height: 1.06 !important;
+  }
+  .oll-blue-hero .icse-script {
+    font-size: clamp(1.25rem, 5.2vw, 1.75rem) !important;
+  }
+  .oll-blue-hero .icse-btn {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    justify-content: center;
+  }
+}
+
+.oll-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.oll-orb-red {
+  background: rgba(220, 38, 38, 0.45);
+}
+
+.oll-orb-blue {
+  background: rgba(30, 58, 138, 0.55);
+}
+
+.oll-orb-light {
+  background: rgba(96, 165, 250, 0.42);
+}
+
+.oll-blue-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.5) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.5) 1px, transparent 1px);
+  background-size: 56px 56px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.oll-blue-hero .icse-btn.outline {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.38);
+  backdrop-filter: blur(8px);
+}
+
+.oll-blue-hero .icse-btn.outline:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.oll-hero-stat {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(10px);
+}

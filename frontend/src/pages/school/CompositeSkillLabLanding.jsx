@@ -18,6 +18,8 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
@@ -484,105 +486,98 @@ export default function CompositeSkillLabLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="csl-nav">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="csl-nav">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — CBSE Composite Skill Lab" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — CBSE Composite Skill Lab" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               Composite Skill Lab<br />CBSE Skill-75/2024 · Gr 6–10
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a href="#equipment-inventory" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#equipment-inventory" className="hidden lg:inline-flex oll-nav-link">
               8 Equipment Lists
             </a>
-            <a href="#grade-curriculum" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#grade-curriculum" className="hidden lg:inline-flex oll-nav-link">
               110-Hr Syllabus
             </a>
-            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8] px-3 py-2 rounded-full hover:bg-blue-50 transition border-none bg-transparent cursor-pointer">
+            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex oll-nav-link outline-pill">
               Brochure PDF
             </button>
-            <a href="#setup-consultation" className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="csl-nav-cta">
-              Request Lab Setup <ArrowRight className="w-3.5 h-3.5" />
+            <a href="#setup-consultation" className="icse-btn primary" data-testid="csl-nav-cta">
+              Request Lab Setup <ArrowRight className="w-4 h-4" />
             </a>
           </div>
         </div>
       </nav>
 
-      {/* ── Breadcrumbs ── */}
-      <div style={{ paddingTop: 'clamp(1.25rem, 6vw, 5.25rem)' }}>
-        <SchoolBreadcrumbs
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school-offerings' },
-            { label: 'Composite Skill Lab (CBSE Skill-75)' },
-          ]}
-          theme="light"
-          testid="csl-breadcrumbs"
-          schemaId="csl-breadcrumb-schema"
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── OPEN EDITORIAL HERO (Zing Rust + Ambient Orbs + Live 3-Work-Forms Switcher) ── */}
-      <header className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #3B82F6 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-12 -right-20 w-[440px] h-[440px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #10B981 0%, transparent 70%)' }}
-        />
+        {/* ── Breadcrumbs ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school-offerings' },
+              { label: 'Composite Skill Lab (CBSE Skill-75)' },
+            ]}
+            theme="dark"
+            testid="csl-breadcrumbs"
+            schemaId="csl-breadcrumb-schema"
+          />
+        </div>
 
-        <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Left Hero Copy */}
-          <div className="lg:col-span-6 space-y-5">
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 text-[#1D4ED8] px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
-              <ShieldCheck className="w-4 h-4" />
-              Mandated · CBSE Circular Skill-75/2024
+        {/* ── OPEN EDITORIAL HERO (Dark Navy + Ambient Orbs + Live 3-Work-Forms Switcher) ── */}
+        <header className="relative z-10 pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Hero Copy */}
+            <div className="lg:col-span-6 space-y-5">
+              <div className="inline-flex items-center gap-2 bg-blue-400/15 border border-blue-300/40 text-blue-200 px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
+                <ShieldCheck className="w-4 h-4" />
+                Mandated · CBSE Circular Skill-75/2024
+              </div>
+
+              <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
+                Turnkey CBSE
+                <span className="block text-[#60A5FA]">Composite Skill Lab</span>
+              </h1>
+
+              <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-xl">
+                <span className="icse-script text-2xl sm:text-3xl text-emerald-300 mr-1.5">110 hours a year</span>
+                of mandatory hands-on vocational mastery across Grades 6–10 — engineered with 204+ inspection-ready tools, NCERT Kaushal Bodh kits, student workbooks &amp; LMS.
+              </p>
+
+              <div className="flex flex-wrap gap-3 pt-1">
+                <a href="#setup-consultation" className="icse-btn primary" data-testid="csl-hero-cta">
+                  Get Turnkey Quote &amp; Floorplan <ArrowRight className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setGateOpen(true)}
+                  className="icse-btn outline"
+                  data-testid="csl-hero-brochure-btn"
+                >
+                  <Download className="w-4 h-4" /> Download CBSE Brochure
+                </button>
+              </div>
+
+              {/* Crisp Key Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
+                {[
+                  { val: '8 Lists', lbl: 'CBSE Skill-75' },
+                  { val: '204+ Items', lbl: 'Lab Equipment' },
+                  { val: '62 Activities', lbl: 'Kaushal Bodh' },
+                  { val: '600 sq ft', lbl: 'Or 2×400 sq ft' },
+                ].map((s) => (
+                  <div key={s.lbl} className="oll-hero-stat rounded-2xl p-3">
+                    <div className="font-black text-white text-base sm:text-lg leading-tight">{s.val}</div>
+                    <div className="text-[11px] font-semibold text-white/70 mt-0.5">{s.lbl}</div>
+                  </div>
+                ))}
+              </div>
             </div>
-
-            <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
-              Turnkey CBSE
-              <span className="block text-[#1D4ED8]">Composite Skill Lab</span>
-            </h1>
-
-            <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-xl">
-              <span className="icse-script text-2xl sm:text-3xl text-[#16A34A] mr-1.5">110 hours a year</span>
-              of mandatory hands-on vocational mastery across Grades 6–10 — engineered with 204+ inspection-ready tools, NCERT Kaushal Bodh kits, student workbooks &amp; LMS.
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-1">
-              <a href="#setup-consultation" className="icse-btn primary" data-testid="csl-hero-cta">
-                Get Turnkey Quote &amp; Floorplan <ArrowRight className="w-4 h-4" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setGateOpen(true)}
-                className="icse-btn outline"
-                data-testid="csl-hero-brochure-btn"
-              >
-                <Download className="w-4 h-4" /> Download CBSE Brochure
-              </button>
-            </div>
-
-            {/* Crisp Key Metrics */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
-              {[
-                { val: '8 Lists', lbl: 'CBSE Skill-75' },
-                { val: '204+ Items', lbl: 'Lab Equipment' },
-                { val: '62 Activities', lbl: 'Kaushal Bodh' },
-                { val: '600 sq ft', lbl: 'Or 2×400 sq ft' },
-              ].map((s) => (
-                <div key={s.lbl} className="bg-white/90 border border-slate-200 rounded-2xl p-3 shadow-sm">
-                  <div className="font-black text-[#0A1F44] text-base sm:text-lg leading-tight">{s.val}</div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-0.5">{s.lbl}</div>
-                </div>
-              ))}
-            </div>
-          </div>
 
           {/* Right Column: Interactive "3 NCF-SE Forms of Work" Live Architecture Card */}
           <div className="lg:col-span-6">
@@ -675,7 +670,8 @@ export default function CompositeSkillLabLanding() {
             </div>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* ── CBSE NORMS & 4 TURNKEY PILLARS STRIP ── */}
       <section className="py-10 bg-white border-y border-slate-200 px-4 sm:px-6">
@@ -969,7 +965,7 @@ export default function CompositeSkillLabLanding() {
               }}
               data-testid="csl-inquiry-form"
             >
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: '1rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#CBD5E1', marginBottom: '0.35rem' }}>School Name *</label>
                   <input type="text" name="school_name" required value={form.school_name} onChange={handleChange} placeholder="e.g. Delhi Public School"

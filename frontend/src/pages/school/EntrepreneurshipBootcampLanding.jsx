@@ -18,6 +18,8 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
@@ -352,104 +354,97 @@ export default function EntrepreneurshipBootcampLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="bootcamp-nav">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="bootcamp-nav">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Financial Literacy & Entrepreneurship Bootcamp" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — Financial Literacy & Entrepreneurship Bootcamp" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               Entrepreneurship &amp; Fin-Lit<br />NEP 2020 · Ages 3–16
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a href="#founder-journey" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#founder-journey" className="hidden lg:inline-flex oll-nav-link">
               Founder Story
             </a>
-            <a href="#curriculum" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#curriculum" className="hidden lg:inline-flex oll-nav-link">
               Part A &amp; B Syllabus
             </a>
-            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#D97706] px-3 py-2 rounded-full hover:bg-amber-50 transition border-none bg-transparent cursor-pointer">
+            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex oll-nav-link outline-pill">
               Syllabus PDF
             </button>
-            <a href="#inquiry" className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="bootcamp-nav-cta">
-              Book Bootcamp <ArrowRight className="w-3.5 h-3.5" />
+            <a href="#inquiry" className="icse-btn primary" data-testid="bootcamp-nav-cta">
+              Book Bootcamp <ArrowRight className="w-4 h-4" />
             </a>
           </div>
         </div>
       </nav>
 
-      {/* ── Breadcrumbs ── */}
-      <div style={{ paddingTop: 'clamp(1.25rem, 6vw, 5.25rem)' }}>
-        <SchoolBreadcrumbs
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school-offerings' },
-            { label: 'Entrepreneurship & Fin-Lit Bootcamp' },
-          ]}
-          theme="light"
-          testid="bootcamp-breadcrumbs"
-          schemaId="bootcamp-breadcrumb-schema"
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── OPEN EDITORIAL HERO (Zing Rust + Live Outcomes Switcher) ── */}
-      <header className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-20 -left-20 w-[440px] h-[440px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #F59E0B 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-14 -right-20 w-[440px] h-[440px] rounded-full opacity-20 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #DC2626 0%, transparent 70%)' }}
-        />
+        {/* ── Breadcrumbs ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school-offerings' },
+              { label: 'Entrepreneurship & Fin-Lit Bootcamp' },
+            ]}
+            theme="dark"
+            testid="bootcamp-breadcrumbs"
+            schemaId="bootcamp-breadcrumb-schema"
+          />
+        </div>
 
-        <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Left Hero Copy */}
-          <div className="lg:col-span-6 space-y-5">
-            <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-200 text-[#B45309] px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
-              <Sparkles className="w-4 h-4" />
-              NEP 2020 Life Skills · Ages 3–16
+        {/* ── OPEN EDITORIAL HERO (Dark Navy + Live Outcomes Switcher) ── */}
+        <header className="relative z-10 pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Hero Copy */}
+            <div className="lg:col-span-6 space-y-5">
+              <div className="inline-flex items-center gap-2 bg-amber-400/15 border border-amber-300/40 text-amber-200 px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
+                <Sparkles className="w-4 h-4" />
+                NEP 2020 Life Skills · Ages 3–16
+              </div>
+
+              <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.4rem, 5.8vw, 4.3rem)' }}>
+                Entrepreneurship &amp;
+                <span className="block text-amber-300">Financial Literacy</span>
+              </h1>
+
+              <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-xl">
+                <span className="icse-script text-2xl sm:text-3xl text-amber-300 mr-1.5">From piggy banks to startup pitches</span>
+                — experiential bootcamps featuring mock banks, stock market simulators, product stalls &amp; Shark-Tank pitch days built by Shreyaan Daga.
+              </p>
+
+              <div className="flex flex-wrap gap-3 pt-1">
+                <a href="#inquiry" className="icse-btn primary" data-testid="bootcamp-hero-cta">
+                  Host Bootcamp at School <ArrowRight className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setGateOpen(true)}
+                  className="icse-btn outline"
+                  data-testid="bootcamp-syllabus-btn"
+                >
+                  <Download className="w-4 h-4" /> Download Syllabus PDF
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
+                {[
+                  { val: '3 Age Bands', lbl: '3–7, 8–11, 12–16' },
+                  { val: '6 Live Labs', lbl: 'Banks to Stocks' },
+                  { val: '5–10 Days', lbl: 'Or Year-Round' },
+                  { val: 'Shark Tank', lbl: 'Founder Pedigree' },
+                ].map((s) => (
+                  <div key={s.lbl} className="oll-hero-stat rounded-2xl p-3">
+                    <div className="font-black text-white text-base sm:text-lg leading-tight">{s.val}</div>
+                    <div className="text-[11px] font-semibold text-white/70 mt-0.5">{s.lbl}</div>
+                  </div>
+                ))}
+              </div>
             </div>
-
-            <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.4rem, 5.8vw, 4.3rem)' }}>
-              Entrepreneurship &amp;
-              <span className="block text-[#D97706]">Financial Literacy</span>
-            </h1>
-
-            <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-xl">
-              <span className="icse-script text-2xl sm:text-3xl text-[#DC2626] mr-1.5">From piggy banks to startup pitches</span>
-              — experiential bootcamps featuring mock banks, stock market simulators, product stalls &amp; Shark-Tank pitch days built by Shreyaan Daga.
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-1">
-              <a href="#inquiry" className="icse-btn primary" data-testid="bootcamp-hero-cta">
-                Host Bootcamp at School <ArrowRight className="w-4 h-4" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setGateOpen(true)}
-                className="icse-btn outline"
-                data-testid="bootcamp-syllabus-btn"
-              >
-                <Download className="w-4 h-4" /> Download Syllabus PDF
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
-              {[
-                { val: '3 Age Bands', lbl: '3–7, 8–11, 12–16' },
-                { val: '6 Live Labs', lbl: 'Banks to Stocks' },
-                { val: '5–10 Days', lbl: 'Or Year-Round' },
-                { val: 'Shark Tank', lbl: 'Founder Pedigree' },
-              ].map((s) => (
-                <div key={s.lbl} className="bg-white/95 border border-slate-200 rounded-2xl p-3 shadow-sm">
-                  <div className="font-black text-[#0A1F44] text-base sm:text-lg leading-tight">{s.val}</div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-0.5">{s.lbl}</div>
-                </div>
-              ))}
-            </div>
-          </div>
 
           {/* Right Column: Live "Piggy Bank to Startup Pitch" Interactive Age-Band Outcome Card */}
           <div className="lg:col-span-6">
@@ -530,7 +525,8 @@ export default function EntrepreneurshipBootcampLanding() {
             </div>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* ── SHREYAAN DAGA INTERACTIVE 5-STEP FOUNDER JOURNEY ── */}
       <section id="founder-journey" className="py-16 sm:py-20 bg-white border-y border-slate-200 px-4 sm:px-6">

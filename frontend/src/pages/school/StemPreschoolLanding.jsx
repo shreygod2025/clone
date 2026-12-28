@@ -27,6 +27,8 @@ import LMSSection from '../../components/school/LMSSection';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import { RbAboutOLL, RbRealSchools } from '../../components/school/RbTrustSections';
@@ -455,212 +457,208 @@ export default function StemPreschoolLanding() {
         .icse-anim-spin { animation: sparkleSpin 18s linear infinite; }
       `}</style>
 
-      {/* ── Sticky Pill Nav (desktop/tablet) ── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="stem-nav" aria-label="Primary">
+      {/* ── Sticky Pill Nav ── */}
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="stem-nav" aria-label="Primary">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — STEM Preschool Partner" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — STEM Preschool Partner" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               STEM Preschool<br />Jr. KG &amp; Sr. KG (Ages 3–5)
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a href="#modules" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#modules" className="hidden lg:inline-flex oll-nav-link">
               Modules
             </a>
-            <a href="#curriculum" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#curriculum" className="hidden lg:inline-flex oll-nav-link">
               Jr &amp; Sr KG Syllabus
             </a>
-            <a href="#lms" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#lms" className="hidden lg:inline-flex oll-nav-link">
               LMS
             </a>
-            <a href="#inquiry" className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="stem-nav-cta">
-              Partner with OLL <ArrowRight className="w-3.5 h-3.5" />
+            <a href="#inquiry" className="icse-btn primary" data-testid="stem-nav-cta">
+              Partner with OLL <ArrowRight className="w-4 h-4" />
             </a>
           </div>
         </div>
       </nav>
 
-      {/* ── Visible Breadcrumbs ── */}
-      <div style={{ paddingTop: 'clamp(1.25rem, 6vw, 5.25rem)' }}>
-        <SchoolBreadcrumbs
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school-offerings' },
-            { label: 'STEM Preschool (Jr. KG & Sr. KG)' },
-          ]}
-          schemaId="stem-preschool-breadcrumbs-schema"
-          testid="stem-breadcrumbs"
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── HERO SECTION ── */}
-      <section className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-20 px-4 sm:px-6 lg:px-8" data-testid="stem-hero">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #DC2626 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-14 -right-24 w-[420px] h-[420px] rounded-full opacity-20 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #2563EB 0%, transparent 70%)' }}
-        />
-        <div className="max-w-7xl mx-auto relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            {/* Hero Left */}
-            <div className="lg:col-span-7 space-y-5">
-              <div className="icse-script text-[#DC2626] text-3xl -mb-2">small hands, big ideas</div>
-              <div className="inline-flex items-center gap-2 rounded-full bg-red-50 border border-red-200 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#DC2626]">
-                <Award className="w-4 h-4" /> STEM.org Accredited · NEP 2020 ECCE Aligned
-              </div>
+        {/* ── Visible Breadcrumbs ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school-offerings' },
+              { label: 'STEM Preschool (Jr. KG & Sr. KG)' },
+            ]}
+            theme="dark"
+            schemaId="stem-preschool-breadcrumbs-schema"
+            testid="stem-breadcrumbs"
+          />
+        </div>
 
-              <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
-                STEM Preschool
-                <span className="block text-[#DC2626]">Jr. KG &amp; Sr. KG</span>
-              </h1>
-
-              <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-2xl">
-                Bring <strong className="text-[#0A1F44]">100% screen-free STEAM learning</strong> to ages 3 to 5.
-                With hands-on Science Experiments, tactile Coding Bots, safe Paper Circuits, and Lego Construction,
-                children <span className="icse-script text-2xl sm:text-3xl text-[#0A1F44] px-1">Think, Build, Create &amp; Innovate</span> every week.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <a
-                  href="#inquiry"
-                  className="icse-btn primary"
-                  data-testid="stem-hero-cta"
-                >
-                  Partner with OLL <ArrowRight className="w-4 h-4" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => navigate('/school?product=stem-preschool&source=stem-preschool-landing')}
-                  className="icse-btn outline"
-                  data-testid="stem-hero-demo"
-                >
-                  Book a School Demo
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-200">
-                {[
-                  '100% Screen-Free',
-                  '16 Projects / Grade',
-                  'Child-Safe Kits Included',
-                  'Teacher Training & LMS',
-                ].map((txt) => (
-                  <div key={txt} className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                    <span>{txt}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Hero Right: Floating Showcase Card */}
-            <div className="lg:col-span-5 relative" data-testid="stem-hero-card">
-              <div
-                className="absolute -inset-4 rounded-[36px] opacity-30 blur-2xl pointer-events-none icse-anim-spin"
-                style={{ background: 'conic-gradient(from 0deg, #DC2626, #2563EB, #8B5CF6, #059669, #DC2626)' }}
-              />
-              <div className="relative bg-white rounded-[30px] p-4 sm:p-5 border border-slate-200 shadow-2xl icse-anim-float">
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="inline-flex items-center gap-1.5 bg-[#0A1F44] text-white px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest">
-                    <GraduationCap className="w-3.5 h-3.5 text-[#FCA5A5]" />
-                    {activeSlide.badge}
-                  </span>
-                  <span className="text-[11px] font-black text-slate-400 tabular-nums">
-                    0{heroIdx + 1} / 0{HERO_SLIDES.length}
-                  </span>
+        {/* ── HERO SECTION ── */}
+        <section className="relative z-10 pt-4 pb-12 sm:pt-8 sm:pb-14 px-4 sm:px-6 lg:px-8" data-testid="stem-hero">
+          <div className="max-w-7xl mx-auto relative z-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+              {/* Hero Left */}
+              <div className="lg:col-span-7 space-y-5">
+                <div className="icse-script text-[#FCA5A5] text-3xl -mb-2">small hands, big ideas</div>
+                <div className="inline-flex items-center gap-2 rounded-full bg-red-500/15 border border-red-400/40 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FCA5A5]">
+                  <Award className="w-4 h-4" /> STEM.org Accredited · NEP 2020 ECCE Aligned
                 </div>
 
-                <div className="relative rounded-2xl overflow-hidden w-full h-[320px] sm:h-[360px] bg-slate-100">
-                  <img
-                    src={activeSlide.src}
-                    alt={activeSlide.title}
-                    fetchPriority="high"
-                    decoding="sync"
-                    width="540"
-                    height="360"
-                    className="w-full h-full object-cover transition-all duration-500"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
-                  <div className="absolute bottom-3 left-3 right-3 text-white">
-                    <div className="icse-script text-[#FCA5A5] text-xl leading-none">
-                      Learn · Play · Discover · Grow
-                    </div>
-                  </div>
+                <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
+                  STEM Preschool
+                  <span className="block text-[#FCA5A5]">Jr. KG &amp; Sr. KG</span>
+                </h1>
+
+                <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-2xl">
+                  Bring <strong className="text-white">100% screen-free STEAM learning</strong> to ages 3 to 5.
+                  With hands-on Science Experiments, tactile Coding Bots, safe Paper Circuits, and Lego Construction,
+                  children <span className="icse-script text-2xl sm:text-3xl text-[#FCA5A5] px-1">Think, Build, Create &amp; Innovate</span> every week.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <a
+                    href="#inquiry"
+                    className="icse-btn primary"
+                    data-testid="stem-hero-cta"
+                  >
+                    Partner with OLL <ArrowRight className="w-4 h-4" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/school?product=stem-preschool&source=stem-preschool-landing')}
+                    className="icse-btn outline"
+                    data-testid="stem-hero-demo"
+                  >
+                    Book a School Demo
+                  </button>
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-[#DC2626]">
-                      {activeSlide.tag}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-white/15">
+                  {[
+                    '100% Screen-Free',
+                    '16 Projects / Grade',
+                    'Child-Safe Kits Included',
+                    'Teacher Training & LMS',
+                  ].map((txt) => (
+                    <div key={txt} className="flex items-center gap-1.5 text-xs font-bold text-white/90">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                      <span>{txt}</span>
                     </div>
-                    <div className="text-[#0A1F44] font-black text-base truncate">{activeSlide.title}</div>
-                    <div className="text-xs text-slate-500 truncate italic">{activeSlide.subtitle}</div>
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full">
-                      {activeSlide.highlight}
-                    </span>
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">
-                      {activeSlide.edition}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-1.5 mt-3">
-                  {HERO_SLIDES.map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setHeroIdx(idx)}
-                      aria-label={`Slide ${idx + 1}`}
-                      className={`border-none p-0 cursor-pointer transition-all ${
-                        heroIdx === idx ? 'w-6 h-2 rounded-full bg-[#DC2626]' : 'w-2 h-2 rounded-full bg-slate-300'
-                      }`}
-                    />
                   ))}
+                </div>
+              </div>
+
+              {/* Hero Right: Floating Showcase Card */}
+              <div className="lg:col-span-5 relative" data-testid="stem-hero-card">
+                <div
+                  className="absolute -inset-4 rounded-[36px] opacity-30 blur-2xl pointer-events-none icse-anim-spin"
+                  style={{ background: 'conic-gradient(from 0deg, #DC2626, #2563EB, #8B5CF6, #059669, #DC2626)' }}
+                />
+                <div className="relative bg-white rounded-[30px] p-4 sm:p-5 border border-white/20 shadow-2xl icse-anim-float">
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="inline-flex items-center gap-1.5 bg-[#0A1F44] text-white px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest">
+                      <GraduationCap className="w-3.5 h-3.5 text-[#FCA5A5]" />
+                      {activeSlide.badge}
+                    </span>
+                    <span className="text-[11px] font-black text-slate-400 tabular-nums">
+                      0{heroIdx + 1} / 0{HERO_SLIDES.length}
+                    </span>
+                  </div>
+
+                  <div className="relative rounded-2xl overflow-hidden w-full h-[320px] sm:h-[360px] bg-slate-100">
+                    <img
+                      src={activeSlide.src}
+                      alt={activeSlide.title}
+                      fetchPriority="high"
+                      decoding="sync"
+                      width="540"
+                      height="360"
+                      className="w-full h-full object-cover object-top transition-all duration-500"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
+                    <div className="absolute bottom-3 left-3 right-3 text-white">
+                      <div className="icse-script text-[#FCA5A5] text-xl leading-none">
+                        Learn · Play · Discover · Grow
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-black uppercase tracking-widest text-[#DC2626]">
+                        {activeSlide.tag}
+                      </div>
+                      <div className="text-[#0A1F44] font-black text-base truncate">{activeSlide.title}</div>
+                      <div className="text-xs text-slate-500 truncate italic">{activeSlide.subtitle}</div>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full">
+                        {activeSlide.highlight}
+                      </span>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">
+                        {activeSlide.edition}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-1.5 mt-3">
+                    {HERO_SLIDES.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setHeroIdx(idx)}
+                        aria-label={`Slide ${idx + 1}`}
+                        className={`border-none p-0 cursor-pointer transition-all ${
+                          heroIdx === idx ? 'w-6 h-2 rounded-full bg-[#DC2626]' : 'w-2 h-2 rounded-full bg-slate-300'
+                        }`}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── TRUST STATS BAR ── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-14">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {[
-            { num: '400+', label: 'Partner Schools Across India', Icon: School, color: '#DC2626' },
-            { num: '1,57,500+', label: 'Young Learners Impacted', Icon: Users, color: '#2563EB' },
-            { num: '1,250+', label: 'Educators Certified', Icon: Award, color: '#059669' },
-            { num: '35+ Cities', label: 'Pan-India Presence', Icon: MapPin, color: '#D97706' },
-          ].map((st) => (
-            <div
-              key={st.label}
-              className="bg-white rounded-2xl border border-slate-200 p-5 flex items-center gap-3.5 shadow-sm"
-            >
+        {/* ── TRUST STATS BAR ── */}
+        <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[
+              { num: '400+', label: 'Partner Schools Across India', Icon: School, color: '#FCA5A5' },
+              { num: '1,57,500+', label: 'Young Learners Impacted', Icon: Users, color: '#93C5FD' },
+              { num: '1,250+', label: 'Educators Certified', Icon: Award, color: '#6EE7B7' },
+              { num: '35+ Cities', label: 'Pan-India Presence', Icon: MapPin, color: '#FCD34D' },
+            ].map((st) => (
               <div
-                className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0"
-                style={{ background: `${st.color}15`, color: st.color }}
+                key={st.label}
+                className="oll-hero-stat rounded-2xl p-5 flex items-center gap-3.5"
               >
-                <st.Icon className="w-6 h-6" />
+                <div
+                  className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0"
+                  style={{ background: 'rgba(255,255,255,0.10)', color: st.color }}
+                >
+                  <st.Icon className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-xl sm:text-2xl font-black text-white leading-tight">{st.num}</div>
+                  <div className="text-xs font-semibold text-white/75 mt-0.5">{st.label}</div>
+                </div>
               </div>
-              <div>
-                <div className="text-xl sm:text-2xl font-black text-[#0A1F44] leading-tight">{st.num}</div>
-                <div className="text-xs font-semibold text-slate-500 mt-0.5">{st.label}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+            ))}
+          </div>
+        </section>
+      </div>
 
       {/* ── 5 EARLY STEAM BENEFITS ── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-16">
         <div className="text-center max-w-3xl mx-auto mb-10">
           <div className="icse-script text-[#DC2626] text-3xl mb-1">curious minds · brighter futures</div>
           <span className="text-xs font-extrabold uppercase tracking-wider text-[#DC2626] bg-red-50 border border-red-200 px-3 py-1 rounded-full">
@@ -757,7 +755,7 @@ export default function StemPreschoolLanding() {
                 </div>
               </div>
               <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
-                <img src={m.image} alt={m.imageAlt} className="w-full h-full object-cover" loading="lazy" />
+                <img src={m.image} alt={m.imageAlt} className="w-full h-full object-cover object-top" loading="lazy" />
               </div>
               <div className="p-4 flex-1 flex flex-col justify-between">
                 <p className="text-xs text-slate-600 leading-relaxed">{m.desc}</p>

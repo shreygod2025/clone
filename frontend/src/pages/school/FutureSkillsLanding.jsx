@@ -28,6 +28,8 @@ import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/sch
 import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import { getActiveBackendUrl, BACKUP_BACKEND_URL } from '../../utils/backendFailover';
 
 // ── shared assets ──────────────────────────────────────────────────────────
@@ -1008,6 +1010,9 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
         .icse-mobile-cta .icse-btn { flex: 1; justify-content: center; padding: 12px 14px !important; font-size: 0.75rem !important; }
 
         /* Mobile-dynamic */
+        @media (max-width: 900px) {
+          [data-testid="fs-pain"] .fs-pain-grid { grid-template-columns: 1fr !important; }
+        }
         @media (max-width: 640px) {
           .icse-nav-pill { padding: 6px 10px 6px 12px; }
           .icse-nav-pill img { height: 34px !important; }
@@ -1017,6 +1022,9 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
           .icse-hero-h { line-height: 1.02 !important; letter-spacing: -0.01em; }
           .icse-mobile-cta { display: flex; }
           section { padding-top: 3rem !important; padding-bottom: 3rem !important; }
+          .fs-stage { padding: 36px 14px 32px !important; }
+          .fs-lab-panel { padding: 28px 16px 32px !important; border-radius: 26px !important; }
+          [data-testid="fs-intro"] { padding: 3.25rem 0.9rem 4rem !important; }
           [data-testid="fs-hero"] .grid { gap: 1.5rem !important; }
           [data-testid="fs-speciality"] .grid { grid-template-columns: 1fr !important; }
           [data-testid="fs-speciality"] .icse-card { text-align: left !important; }
@@ -1033,77 +1041,82 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
       <div className="icse-orb-gold" style={{ bottom: '40%', left: '-100px' }} />
 
       {/* ── Sticky nav ─────────────────────────────────────────── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="fs-nav" aria-label="Primary">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="fs-nav" aria-label="Primary">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3" aria-label="OLL home">
-            <img src={OLL_LOGO_COLOR} alt={`OLL — ${board} Future Skills 4-in-1 curriculum partner`} className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt={`OLL — ${board} Future Skills 4-in-1 curriculum partner`} className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               {board} · Grades 1-8<br/>Future Skills · 4-in-1
             </span>
           </a>
           <div className="flex items-center gap-2">
             <button type="button" onClick={openBrochureModal}
-              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition"
+              className="hidden sm:inline-flex oll-nav-link outline-pill"
               data-testid="fs-nav-brochure">
-              <Download className="w-3.5 h-3.5" /> Download Brochure
+              <Download className="w-4 h-4" /> Download Brochure
             </button>
-            <button onClick={goBookDemo} className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="fs-nav-cta">
-              Book a Demo <ArrowRight className="w-3.5 h-3.5" />
+            <button onClick={goBookDemo} className="icse-btn primary" data-testid="fs-nav-cta">
+              Book a Demo <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       </nav>
 
-      {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
-      <div style={{ paddingTop: 'clamp(2.5rem, 8vw, 5.5rem)' }}>
-        <SchoolBreadcrumbs
-          testid={`fs-${boardLower}-breadcrumbs`}
-          schemaId={`ld-breadcrumb-fs-${boardLower}`}
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school' },
-            { label: 'Computer Science', href: '/school#computer-science' },
-            { label: `${board} · Future Skills (Classes 1-8)` },
-          ]}
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ══════════ SECTION 1 · THE 4-SUBJECT NIGHTMARE ══════════ */}
-      <section className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-14" data-testid="fs-pain" aria-labelledby="fs-pain-heading">
-        {/* ── SEO-first H1 + intro copy (indexable, keyword-rich) ── */}
-        <div className="text-center max-w-4xl mx-auto mb-8 sm:mb-10">
-          <h1 className="icse-display text-[#0A1F44] text-3xl sm:text-4xl md:text-5xl leading-[1.1] tracking-tight" data-testid="fs-h1">
-            ICT, AI, Robotics and Coding Curriculum for {board}
-          </h1>
-          <p className="mt-4 sm:mt-5 text-slate-600 text-[15px] sm:text-base leading-relaxed font-light">
-            {board === 'CBSE'
-              ? 'OLL brings you India’s most comprehensive All-in-1 CBSE ICT + Coding + AI + Robotics curriculum for Classes 1 to 8 — aligned with CBSE Subject Codes 417 and 843, delivered as printed Practical Activity Books, browser-based Virtual Labs, a school LMS with Teaching Resources, and hands-on Teacher Training on AI and Python. Replace 4 fragmented subjects with 1 integrated future-skills program that fits a single weekly period and one lightweight workbook per grade.'
-              : 'OLL brings you India’s most comprehensive All-in-1 ICSE ICT + Coding + AI + Robotics curriculum for Classes 1 to 8 — designed by IIT Alumni and delivered as printed Practical Activity Books, browser-based Virtual Labs, a school LMS with Teaching Resources, and hands-on Teacher Training on AI and Python. Replace 4 fragmented subjects with 1 integrated future-skills program that fits a single weekly period and one lightweight workbook per grade.'}
-          </p>
-          <p className="mt-4 text-[#DC2626] text-sm sm:text-base font-black uppercase tracking-widest" data-testid="fs-h1-badge">
-            Designed for {board} Schools · Classes 1 to 8
-          </p>
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-700">{board} · Classes 1 – 8</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-700">Practical Activity Books</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-700">Virtual Labs</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-700">LMS + Teacher Training</span>
-            {board === 'CBSE' && <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-700">Subject Code 417 &amp; 843</span>}
-          </div>
+        {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            theme="dark"
+            testid={`fs-${boardLower}-breadcrumbs`}
+            schemaId={`ld-breadcrumb-fs-${boardLower}`}
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school' },
+              { label: 'Computer Science', href: '/school#computer-science' },
+              { label: `${board} · Future Skills (Classes 1-8)` },
+            ]}
+          />
         </div>
 
-        <div className="text-center">
-          <div className="inline-flex items-center gap-2 bg-white/90 border border-rose-200 rounded-full px-3 py-1.5 shadow-sm icse-anim-fadeup">
-            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-            <span className="icse-eyebrow text-rose-700">The school leader’s nightmare</span>
+        {/* ══════════ SECTION 1 · THE 4-SUBJECT NIGHTMARE ══════════ */}
+        <section className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-16" data-testid="fs-pain" aria-labelledby="fs-pain-heading">
+          {/* ── SEO-first H1 + intro copy (indexable, keyword-rich) ── */}
+          <div className="text-center max-w-4xl mx-auto mb-8 sm:mb-10">
+            <h1 className="icse-display text-white text-3xl sm:text-4xl md:text-5xl leading-[1.1] tracking-tight" data-testid="fs-h1">
+              ICT, AI, Robotics and Coding Curriculum for {board}
+            </h1>
+            <p className="mt-4 sm:mt-5 text-white/85 text-[15px] sm:text-base leading-relaxed font-light">
+              {board === 'CBSE'
+                ? 'OLL brings you India’s most comprehensive All-in-1 CBSE ICT + Coding + AI + Robotics curriculum for Classes 1 to 8 — aligned with CBSE Subject Codes 417 and 843, delivered as printed Practical Activity Books, browser-based Virtual Labs, a school LMS with Teaching Resources, and hands-on Teacher Training on AI and Python. Replace 4 fragmented subjects with 1 integrated future-skills program that fits a single weekly period and one lightweight workbook per grade.'
+                : 'OLL brings you India’s most comprehensive All-in-1 ICSE ICT + Coding + AI + Robotics curriculum for Classes 1 to 8 — designed by IIT Alumni and delivered as printed Practical Activity Books, browser-based Virtual Labs, a school LMS with Teaching Resources, and hands-on Teacher Training on AI and Python. Replace 4 fragmented subjects with 1 integrated future-skills program that fits a single weekly period and one lightweight workbook per grade.'}
+            </p>
+            <p className="mt-4 text-[#FCA5A5] text-sm sm:text-base font-black uppercase tracking-widest" data-testid="fs-h1-badge">
+              Designed for {board} Schools · Classes 1 to 8
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/20 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white">{board} · Classes 1 – 8</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/20 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white">Practical Activity Books</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/20 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white">Virtual Labs</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/20 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white">LMS + Teacher Training</span>
+              {board === 'CBSE' && <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/20 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white">Subject Code 417 &amp; 843</span>}
+            </div>
           </div>
-          <h2 id="fs-pain-heading" className="icse-hero-h mt-5 text-[#0A1F44] icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
-            4 subjects. <span style={{ color: '#DC2626' }}>4 headaches.</span><br/>
-            <span className="icse-script text-[#0A1F44]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
-              ICT, Coding, AI, Robotics — all at once?
-            </span>
-          </h2>
-        </div>
+
+          <div className="text-center">
+            <div className="inline-flex items-center gap-2 bg-red-500/15 border border-red-400/40 rounded-full px-3.5 py-1.5 shadow-sm icse-anim-fadeup">
+              <AlertTriangle className="w-4 h-4 text-[#FCA5A5]" />
+              <span className="icse-eyebrow text-[#FCA5A5]">The school leader’s nightmare</span>
+            </div>
+            <h2 id="fs-pain-heading" className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
+              4 subjects. <span className="text-[#FCA5A5]">4 headaches.</span><br/>
+              <span className="icse-script text-[#60A5FA]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
+                ICT, Coding, AI, Robotics — all at once?
+              </span>
+            </h2>
+          </div>
 
         {/* Animated 4-chip row */}
         <div className="mt-10 flex flex-wrap justify-center gap-3" data-testid="fs-pain-chips">
@@ -1188,10 +1201,11 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
           </div>
         </div>
 
-        <p className="text-center text-slate-500 icse-light mt-10 max-w-2xl mx-auto">
-          Sound familiar? You are not alone. <strong className="text-[#DC2626]">1,000+ school leaders</strong> walked into 2026 with the same problem — until they found a smarter path forward.
+        <p className="text-center text-white/80 icse-light mt-10 max-w-2xl mx-auto">
+          Sound familiar? You are not alone. <strong className="text-[#FCA5A5]">1,000+ school leaders</strong> walked into 2026 with the same problem — until they found a smarter path forward.
         </p>
-      </section>
+        </section>
+      </div>
 
       {/* ══════════ SECTION 2 · INTRODUCING FUTURE SKILLS (curtain reveal) ══════════ */}
       <section className="relative overflow-hidden" data-testid="fs-intro" aria-labelledby="fs-intro-heading"
@@ -1950,7 +1964,7 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
                 {TEAM.map((m) => (
                   <div key={m.name} style={{ textAlign: 'center', fontFamily: "'Proxima Nova', 'Montserrat', sans-serif" }}>
                     <div style={{ width: 140, height: 140, borderRadius: '50%', margin: '0 auto', overflow: 'hidden', background: '#FFFFFF', border: '3px solid #FBBF24', boxShadow: '0 20px 40px rgba(0,0,0,0.35), 0 0 0 6px rgba(251,191,36,0.18)' }}>
-                      <img src={m.img} alt={`${m.name} — ${m.role}`} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img src={m.img} alt={`${m.name} — ${m.role}`} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top' }} />
                     </div>
                     <div style={{ marginTop: '1rem', fontSize: '1.05rem', color: '#fff', fontWeight: 700, letterSpacing: '0.02em', textTransform: 'uppercase' }}>{m.name}</div>
                     <div style={{ marginTop: '0.35rem', fontSize: '0.85rem', color: '#FCA5A5', fontWeight: 600 }}>{m.role}</div>
@@ -1962,7 +1976,7 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
           </div>
 
           {/* As seen on */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem', marginBottom: '2.5rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '1.25rem', marginBottom: '2.5rem' }}>
             {[
               { href: KBC_YT,        img: KBC_IMG,        label: 'Sony · KBC',            title: 'Kaun Banega Crorepati', sub: 'Featured as India\'s leading EdTech for kids', accent: '#FCA5A5', testid: 'fs-media-kbc' },
               { href: SHARK_TANK_YT, img: SHARK_TANK_IMG, label: 'Sony LIV · Season Finale', title: 'Shark Tank India',   sub: 'Pitched to India\'s top investors on national TV', accent: '#60A5FA', testid: 'fs-media-shark-tank' },

@@ -26,6 +26,8 @@ import LMSSection from '../../components/school/LMSSection';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
@@ -445,98 +447,93 @@ export default function AtalTinkeringLabLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="atl-nav">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="atl-nav">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Official Atal Tinkering Lab Partner" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — Official Atal Tinkering Lab Partner" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               Atal Tinkering Lab (ATL)<br />Servicing &amp; Curriculum · Gr 6–12
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a href="#support-pillars" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#support-pillars" className="hidden lg:inline-flex oll-nav-link">
               11-Pillar Support
             </a>
-            <a href="#atl-curriculum" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#atl-curriculum" className="hidden lg:inline-flex oll-nav-link">
               Grades 6–12 Syllabus
             </a>
-            <a href="#atl-inquiry" className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="atl-nav-cta">
-              Book ATL Audit <ArrowRight className="w-3.5 h-3.5" />
+            <a href="#atl-inquiry" className="icse-btn primary" data-testid="atl-nav-cta">
+              Book ATL Audit <ArrowRight className="w-4 h-4" />
             </a>
           </div>
         </div>
       </nav>
 
-      {/* ── Breadcrumbs ── */}
-      <div style={{ paddingTop: 'clamp(1.25rem, 6vw, 5.25rem)' }}>
-        <SchoolBreadcrumbs
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school-offerings' },
-            { label: 'Atal Tinkering Lab (ATL) Servicing' },
-          ]}
-          schemaId="atl-breadcrumbs-schema"
-          testid="atl-breadcrumbs"
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── OPEN EDITORIAL HERO SECTION (Zing Rust + Ambient Orbs + Live ATL Slide Preview) ── */}
-      <header className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-20 px-4 sm:px-6" data-testid="atl-hero">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 w-[440px] h-[440px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #DC2626 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-14 -right-24 w-[440px] h-[440px] rounded-full opacity-20 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #0284C7 0%, transparent 70%)' }}
-        />
-        <div className="max-w-7xl mx-auto relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Hero Left */}
-          <div className="lg:col-span-6 space-y-5">
-            <div className="inline-flex items-center gap-2 rounded-full bg-sky-50 border border-sky-200 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">
-              <ShieldCheck className="w-4 h-4 text-[#DC2626]" /> AIM ATL Levels I, II &amp; III · NCERT &amp; CBSE Mapped
+        {/* ── Breadcrumbs ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school-offerings' },
+              { label: 'Atal Tinkering Lab (ATL) Servicing' },
+            ]}
+            theme="dark"
+            schemaId="atl-breadcrumbs-schema"
+            testid="atl-breadcrumbs"
+          />
+        </div>
+
+        {/* ── OPEN EDITORIAL HERO SECTION (Dark Navy + Ambient Orbs + Live ATL Slide Preview) ── */}
+        <header className="relative z-10 pt-4 pb-16 sm:pt-8 sm:pb-20 px-4 sm:px-6" data-testid="atl-hero">
+          <div className="max-w-7xl mx-auto relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Hero Left */}
+            <div className="lg:col-span-6 space-y-5">
+              <div className="inline-flex items-center gap-2 rounded-full bg-sky-400/15 border border-sky-300/35 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-sky-200">
+                <ShieldCheck className="w-4 h-4 text-[#FCA5A5]" /> AIM ATL Levels I, II &amp; III · NCERT &amp; CBSE Mapped
+              </div>
+
+              <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.4rem, 5.8vw, 4.3rem)' }}>
+                Atal Tinkering Lab
+                <span className="block text-[#FCA5A5]">Servicing &amp; Curriculum</span>
+              </h1>
+
+              <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-xl">
+                <span className="icse-script text-2xl sm:text-3xl text-[#FCA5A5] mr-1.5">Centres of Innovation</span>
+                — turn your school’s ATL into an active <strong className="text-white">Grades 6–12</strong> makerspace with 168 structured sessions, educator hiring (6-month replacement guarantee), quarterly RM audits &amp; IIT Bombay Techfest prep.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <a href="#atl-inquiry" className="icse-btn primary" data-testid="atl-hero-cta">
+                  Request Free ATL Audit <ArrowRight className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => navigate('/school?product=atal-tinkering-lab&source=atl-landing')}
+                  className="icse-btn outline"
+                  data-testid="atl-hero-demo"
+                >
+                  Schedule Walkthrough
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
+                {[
+                  { k: '7 Years', l: 'Grades 6–12 Track' },
+                  { k: '168', l: 'Sessions (80 min)' },
+                  { k: '11 Pillars', l: 'Turnkey Support' },
+                  { k: '60 Kids', l: 'Batch Capacity' },
+                ].map((m) => (
+                  <div key={m.l} className="oll-hero-stat rounded-2xl px-3 py-3">
+                    <div className="text-base sm:text-lg font-black text-white leading-tight">{m.k}</div>
+                    <div className="text-[11px] text-white/70 font-semibold mt-0.5">{m.l}</div>
+                  </div>
+                ))}
+              </div>
             </div>
-
-            <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.4rem, 5.8vw, 4.3rem)' }}>
-              Atal Tinkering Lab
-              <span className="block text-[#DC2626]">Servicing &amp; Curriculum</span>
-            </h1>
-
-            <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-xl">
-              <span className="icse-script text-2xl sm:text-3xl text-[#0A1F44] mr-1.5">Centres of Innovation</span>
-              — turn your school’s ATL into an active <strong className="text-[#0A1F44]">Grades 6–12</strong> makerspace with 168 structured sessions, educator hiring (6-month replacement guarantee), quarterly RM audits &amp; IIT Bombay Techfest prep.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <a href="#atl-inquiry" className="icse-btn primary" data-testid="atl-hero-cta">
-                Request Free ATL Audit <ArrowRight className="w-4 h-4" />
-              </a>
-              <button
-                type="button"
-                onClick={() => navigate('/school?product=atal-tinkering-lab&source=atl-landing')}
-                className="icse-btn outline"
-                data-testid="atl-hero-demo"
-              >
-                Schedule Walkthrough
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
-              {[
-                { k: '7 Years', l: 'Grades 6–12 Track' },
-                { k: '168', l: 'Sessions (80 min)' },
-                { k: '11 Pillars', l: 'Turnkey Support' },
-                { k: '60 Kids', l: 'Batch Capacity' },
-              ].map((m) => (
-                <div key={m.l} className="rounded-2xl bg-white/95 border border-slate-200 px-3 py-3 shadow-sm">
-                  <div className="text-base sm:text-lg font-black text-[#0A1F44] leading-tight">{m.k}</div>
-                  <div className="text-[11px] text-slate-500 font-semibold mt-0.5">{m.l}</div>
-                </div>
-              ))}
-            </div>
-          </div>
 
           {/* Hero Right */}
           <div className="lg:col-span-6 relative" data-testid="atl-hero-card">
@@ -598,7 +595,8 @@ export default function AtalTinkeringLabLanding() {
             </div>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* ── CHOOSE YOUR ATL SERVICE TRACK (Interactive Pre-Selector) ── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12" data-testid="atl-track-selector">

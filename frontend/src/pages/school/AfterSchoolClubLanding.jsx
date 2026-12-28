@@ -18,6 +18,8 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
@@ -289,119 +291,112 @@ export default function AfterSchoolClubLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="afterschool-nav">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="afterschool-nav">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — After-School Robo Club" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — After-School Robo Club" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               After-School Robo Club<br />Ages 3–16 · In-School Hub
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a href="#robolab-equipment" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#robolab-equipment" className="hidden lg:inline-flex oll-nav-link">
               RoboLab Specs
             </a>
-            <a href="#models-pricing" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#models-pricing" className="hidden lg:inline-flex oll-nav-link">
               Revenue Models
             </a>
-            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#DC2626] px-3 py-2 rounded-full hover:bg-red-50 transition border-none bg-transparent cursor-pointer">
+            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex oll-nav-link outline-pill">
               Brochure PDF
             </button>
-            <a href="#inquiry" className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="afterschool-nav-cta">
-              Launch Club <ArrowRight className="w-3.5 h-3.5" />
+            <a href="#inquiry" className="icse-btn primary" data-testid="afterschool-nav-cta">
+              Launch Club <ArrowRight className="w-4 h-4" />
             </a>
           </div>
         </div>
       </nav>
 
-      {/* ── Breadcrumbs ── */}
-      <div style={{ paddingTop: 'clamp(1.25rem, 6vw, 5.25rem)' }}>
-        <SchoolBreadcrumbs
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school-offerings' },
-            { label: 'After-School Robo Club' },
-          ]}
-          theme="light"
-          testid="afterschool-breadcrumbs"
-          schemaId="afterschool-breadcrumb-schema"
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── OPEN EDITORIAL HERO (Instant-load visual + Interactive Campus Revenue Calculator) ── */}
-      <header className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-20 -left-20 w-[440px] h-[440px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #EF4444 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-10 -right-16 w-[440px] h-[440px] rounded-full opacity-20 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #1E3A8A 0%, transparent 70%)' }}
-        />
+        {/* ── Breadcrumbs ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school-offerings' },
+              { label: 'After-School Robo Club' },
+            ]}
+            theme="dark"
+            testid="afterschool-breadcrumbs"
+            schemaId="afterschool-breadcrumb-schema"
+          />
+        </div>
 
-        <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Left Hero Copy */}
-          <div className="lg:col-span-6 space-y-5">
-            <div className="inline-flex items-center gap-2 bg-red-50 border border-red-200 text-[#DC2626] px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
-              <Rocket className="w-4 h-4" />
-              Turnkey Evening &amp; Weekend Innovation Hub
+        {/* ── OPEN EDITORIAL HERO (Instant-load visual + Interactive Campus Revenue Calculator) ── */}
+        <header className="relative z-10 pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Hero Copy */}
+            <div className="lg:col-span-6 space-y-5">
+              <div className="inline-flex items-center gap-2 bg-red-500/15 border border-red-400/40 text-[#FCA5A5] px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
+                <Rocket className="w-4 h-4" />
+                Turnkey Evening &amp; Weekend Innovation Hub
+              </div>
+
+              <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
+                After-School
+                <span className="block text-[#FCA5A5]">Robo Club</span>
+              </h1>
+
+              <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-xl">
+                <span className="icse-script text-2xl sm:text-3xl text-[#FCA5A5] mr-1.5">Monetize idle classrooms</span>
+                with a full Robotics, AI Vision, Python &amp; 3D Printing center for Ages 3–16 — attracting neighborhood students with zero operational burden.
+              </p>
+
+              <div className="flex flex-wrap gap-3 pt-1">
+                <a href="#inquiry" className="icse-btn primary" data-testid="afterschool-hero-cta">
+                  Partner With OLL <ArrowRight className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setGateOpen(true)}
+                  className="icse-btn outline"
+                  data-testid="afterschool-brochure-btn"
+                >
+                  <Download className="w-4 h-4" /> Download Club Brochure
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
+                {[
+                  { val: 'Ages 3–16', lbl: '3 Learning Stages' },
+                  { val: '0% Royalty', lbl: 'School-Managed' },
+                  { val: '14 Tools', lbl: '3D Print + Laser' },
+                  { val: 'IIT Bombay', lbl: 'Techfest Finale' },
+                ].map((s) => (
+                  <div key={s.lbl} className="oll-hero-stat rounded-2xl p-3">
+                    <div className="font-black text-white text-base sm:text-lg leading-tight">{s.val}</div>
+                    <div className="text-[11px] font-semibold text-white/70 mt-0.5">{s.lbl}</div>
+                  </div>
+                ))}
+              </div>
             </div>
 
-            <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
-              After-School
-              <span className="block text-[#DC2626]">Robo Club</span>
-            </h1>
-
-            <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-xl">
-              <span className="icse-script text-2xl sm:text-3xl text-[#0A1F44] mr-1.5">Monetize idle classrooms</span>
-              with a full Robotics, AI Vision, Python &amp; 3D Printing center for Ages 3–16 — attracting neighborhood students with zero operational burden.
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-1">
-              <a href="#inquiry" className="icse-btn primary" data-testid="afterschool-hero-cta">
-                Partner With OLL <ArrowRight className="w-4 h-4" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setGateOpen(true)}
-                className="icse-btn outline"
-                data-testid="afterschool-brochure-btn"
-              >
-                <Download className="w-4 h-4" /> Download Club Brochure
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
-              {[
-                { val: 'Ages 3–16', lbl: '3 Learning Stages' },
-                { val: '0% Royalty', lbl: 'School-Managed' },
-                { val: '14 Tools', lbl: '3D Print + Laser' },
-                { val: 'IIT Bombay', lbl: 'Techfest Finale' },
-              ].map((s) => (
-                <div key={s.lbl} className="bg-white/95 border border-slate-200 rounded-2xl p-3 shadow-sm">
-                  <div className="font-black text-[#0A1F44] text-base sm:text-lg leading-tight">{s.val}</div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-0.5">{s.lbl}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Right Column: Instant Hero Photo (27KB WebP, fetchPriority="high") + Interactive Club Revenue Estimator */}
-          <div className="lg:col-span-6">
-            <div className="rounded-[2rem] bg-white border border-slate-200 shadow-[0_28px_70px_rgba(10,31,68,0.12)] overflow-hidden">
-              {/* Crisp Top Visual Banner (loads in <40ms, zero heavy PDF render) */}
-              <div className="relative h-56 sm:h-64 bg-gradient-to-br from-[#0A1F44] via-[#1E293B] to-[#0F172A] overflow-hidden">
-                <img
-                  src="/franchise/hero-kid.webp"
-                  alt="Students building robots and 3D prototypes at OLL After-School Robo Club"
-                  fetchPriority="high"
-                  decoding="sync"
-                  width="640"
-                  height="380"
-                  className="w-full h-full object-cover object-center opacity-85"
-                />
+            {/* Right Column: Instant Hero Photo (27KB WebP, fetchPriority="high") + Interactive Club Revenue Estimator */}
+            <div className="lg:col-span-6">
+              <div className="rounded-[2rem] bg-white border border-white/20 shadow-[0_28px_70px_rgba(10,31,68,0.28)] overflow-hidden">
+                {/* Crisp Top Visual Banner (loads in <40ms, zero heavy PDF render) */}
+                <div className="relative h-56 sm:h-64 bg-gradient-to-br from-[#0A1F44] via-[#1E293B] to-[#0F172A] overflow-hidden">
+                  <img
+                    src="/franchise/hero-kid.webp"
+                    alt="Students building robots and 3D prototypes at OLL After-School Robo Club"
+                    fetchPriority="high"
+                    decoding="sync"
+                    width="640"
+                    height="380"
+                    className="w-full h-full object-cover object-top opacity-85"
+                  />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0A1F44] via-[#0A1F44]/35 to-transparent flex flex-col justify-between p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="bg-amber-400 text-[#0A1F44] text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full">
@@ -492,7 +487,8 @@ export default function AfterSchoolClubLanding() {
             </div>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* ── 4 STRATEGIC PILLARS STRIP ── */}
       <section className="py-12 bg-white border-y border-slate-200 px-4 sm:px-6">

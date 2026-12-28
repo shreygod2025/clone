@@ -467,8 +467,16 @@ export default function RoboticsBeginnerLanding() {
         .rb-modal-close:hover { color: #DC2626; }
 
         @media (max-width: 900px) {
-          .rb-2col { grid-template-columns: 1fr !important; }
+          .rb-2col { grid-template-columns: 1fr !important; gap: 2rem !important; }
           .rb-hide-mobile { display: none !important; }
+        }
+        @media (max-width: 640px) {
+          .rb-hero-title { word-break: break-word; }
+          .rb-steam-grid { grid-template-columns: 1fr !important; }
+          .rb-ladder-row { grid-template-columns: 5px 68px minmax(0, 1fr) auto !important; gap: 0.55rem !important; padding: 0.9rem 0.85rem 0.9rem 0 !important; }
+          .rb-ladder-num { font-size: 1.45rem !important; }
+          .rb-ladder-title { font-size: 1.15rem !important; }
+          .rb-lab-card { grid-template-columns: 1fr !important; padding: 1.15rem !important; }
         }
       `}</style>
 
@@ -672,7 +680,7 @@ export default function RoboticsBeginnerLanding() {
             </p>
           </div>
 
-          <div className="rb-2col" style={{ display: 'grid', gridTemplateColumns: '1.05fr 1fr', gap: '3rem', alignItems: 'center' }}>
+          <div className="rb-2col" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.05fr) minmax(0, 1fr)', gap: '3rem', alignItems: 'center' }}>
 
             {/* ── LEFT: futuristic grade ladder ── */}
             <div data-testid="rb-grade-ladder" style={{ display: 'grid', gap: '0.85rem' }}>
@@ -682,22 +690,22 @@ export default function RoboticsBeginnerLanding() {
                 { rail: 'linear-gradient(180deg, #06B6D4, #60A5FA)', glow: 'rgba(6,182,212,0.32)', num: '#7DD3FC', a: '5', b: '6', title: 'Electronics', sub: 'Input & Logic',      icon: Zap },
                 { rail: 'linear-gradient(180deg, #1E3A8A, #6366F1)', glow: 'rgba(99,102,241,0.35)', num: '#A5B4FC', a: '7', b: '8', title: 'Programming', sub: 'Internet of Things', icon: Wifi },
               ].map((row) => (
-                <div key={row.title} style={{ position: 'relative', display: 'grid', gridTemplateColumns: '6px 96px 1fr auto', alignItems: 'center', gap: '0.9rem', padding: '1.15rem 1.25rem 1.15rem 0', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '14px', backdropFilter: 'blur(10px)', overflow: 'hidden', boxShadow: `0 12px 30px ${row.glow}` }}>
+                <div key={row.title} className="rb-ladder-row" style={{ position: 'relative', display: 'grid', gridTemplateColumns: '6px 96px minmax(0, 1fr) auto', alignItems: 'center', gap: '0.9rem', padding: '1.15rem 1.25rem 1.15rem 0', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '14px', backdropFilter: 'blur(10px)', overflow: 'hidden', boxShadow: `0 12px 30px ${row.glow}` }}>
                   {/* Left rail */}
                   <div style={{ height: '75%', width: 6, background: row.rail, borderRadius: '0 4px 4px 0', boxShadow: `0 0 20px ${row.glow}` }} />
                   {/* Numbers + brace */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', paddingLeft: '0.35rem' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                      <div className="rb-hero-title" style={{ fontSize: '2rem', color: row.num, lineHeight: 1, textShadow: `0 0 18px ${row.glow}` }}>{row.a}</div>
-                      <div className="rb-hero-title" style={{ fontSize: '2rem', color: row.num, lineHeight: 1, textShadow: `0 0 18px ${row.glow}` }}>{row.b}</div>
+                      <div className="rb-hero-title rb-ladder-num" style={{ fontSize: '2rem', color: row.num, lineHeight: 1, textShadow: `0 0 18px ${row.glow}` }}>{row.a}</div>
+                      <div className="rb-hero-title rb-ladder-num" style={{ fontSize: '2rem', color: row.num, lineHeight: 1, textShadow: `0 0 18px ${row.glow}` }}>{row.b}</div>
                     </div>
                     <svg width="14" height="60" viewBox="0 0 14 60" style={{ color: row.num, opacity: 0.75 }} aria-hidden>
                       <path d="M11 2 C 4 2, 4 16, 2 30 C 4 44, 4 58, 11 58" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
                     </svg>
                   </div>
                   {/* Title + sub */}
-                  <div>
-                    <div className="rb-h3" style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 600, fontSize: '1.45rem', color: '#fff', lineHeight: 1.1, letterSpacing: '-0.005em' }}>{row.title}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="rb-h3 rb-ladder-title" style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 600, fontSize: '1.45rem', color: '#fff', lineHeight: 1.1, letterSpacing: '-0.005em' }}>{row.title}</div>
                     <div style={{ fontFamily: "'Proxima Nova', 'Montserrat', sans-serif", fontWeight: 300, fontSize: '0.98rem', color: 'rgba(255,255,255,0.75)', marginTop: 4 }}>{row.sub}</div>
                   </div>
                   {/* Icon tile */}
@@ -719,7 +727,7 @@ export default function RoboticsBeginnerLanding() {
                 </p>
               </div>
 
-              <div style={{ marginTop: '1.75rem', display: 'grid', gridTemplateColumns: '1fr auto', gap: '1.5rem', alignItems: 'center' }}>
+              <div className="rb-steam-grid" style={{ marginTop: '1.75rem', display: 'grid', gridTemplateColumns: '1fr auto', gap: '1.5rem', alignItems: 'center' }}>
                 {/* SVG pentagon with gradient slices + glow */}
                 <svg viewBox="0 0 300 300" style={{ width: '100%', maxWidth: 320, display: 'block', filter: 'drop-shadow(0 30px 60px rgba(220,38,38,0.25))' }} aria-label="STEAM pentagon">
                   <defs>

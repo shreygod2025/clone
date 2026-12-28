@@ -17,6 +17,8 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
@@ -462,106 +464,100 @@ export default function RoboticsAdvanceLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="advance-nav">
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="advance-nav">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Official Advance Robotics partner" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — Official Advance Robotics partner" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               Advance Robotics &amp; AI<br />Grades 3 to 10
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a href="#grade-explorer" className="hidden lg:inline-flex text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition">
+            <a href="#grade-explorer" className="hidden lg:inline-flex oll-nav-link">
               Grades 3–10 Kits
             </a>
             <button
               type="button"
               onClick={() => setGateOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition border-none bg-transparent cursor-pointer"
+              className="hidden sm:inline-flex oll-nav-link outline-pill"
               data-testid="advance-nav-download"
             >
-              <Download className="w-3.5 h-3.5" /> Curriculum PDF
+              <Download className="w-4 h-4" /> Curriculum PDF
             </button>
-            <a href="#book-demo-section" className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="advance-nav-cta">
-              Book Demo <ArrowRight className="w-3.5 h-3.5" />
+            <a href="#book-demo-section" className="icse-btn primary" data-testid="advance-nav-cta">
+              Book Demo <ArrowRight className="w-4 h-4" />
             </a>
           </div>
         </div>
       </nav>
 
-      {/* ── Breadcrumbs ── */}
-      <div style={{ paddingTop: 'clamp(1.25rem, 6vw, 5.25rem)' }}>
-        <SchoolBreadcrumbs
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school-offerings' },
-            { label: 'Robotics', href: '/school/robotics-ai-lab-for-schools-turnkey-solution/' },
-            { label: 'Advance Robotics & AI (Grades 3–10)' },
-          ]}
-          schemaId="advance-robotics-breadcrumbs-schema"
-          testid="advance-breadcrumbs"
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── OPEN EDITORIAL HERO (Zing Rust + Ambient Orbs + Interactive 4-Stage Kit Switcher) ── */}
-      <header className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 w-[440px] h-[440px] rounded-full opacity-25 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #DC2626 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-14 -right-24 w-[440px] h-[440px] rounded-full opacity-20 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #2563EB 0%, transparent 70%)' }}
-        />
+        {/* ── Breadcrumbs ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school-offerings' },
+              { label: 'Robotics', href: '/school/robotics-ai-lab-for-schools-turnkey-solution/' },
+              { label: 'Advance Robotics & AI (Grades 3–10)' },
+            ]}
+            theme="dark"
+            schemaId="advance-robotics-breadcrumbs-schema"
+            testid="advance-breadcrumbs"
+          />
+        </div>
 
-        <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Left Hero Copy */}
-          <div className="lg:col-span-6 space-y-5">
-            <div className="inline-flex items-center gap-2 bg-red-50 border border-red-200 text-[#DC2626] px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
-              <Award className="w-4 h-4" />
-              STEM.org Certified · NEP 2020 Aligned · 2027–28
+        {/* ── OPEN EDITORIAL HERO (Dark Navy + Ambient Orbs + Interactive 4-Stage Kit Switcher) ── */}
+        <header className="relative z-10 pt-4 pb-16 sm:pt-8 sm:pb-24 px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto relative z-10 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Hero Copy */}
+            <div className="lg:col-span-6 space-y-5">
+              <div className="inline-flex items-center gap-2 bg-red-500/15 border border-red-400/40 text-[#FCA5A5] px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider">
+                <Award className="w-4 h-4" />
+                STEM.org Certified · NEP 2020 Aligned · 2027–28
+              </div>
+
+              <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
+                Advance Robotics
+                <span className="block text-[#FCA5A5]">&amp; AI Curriculum</span>
+              </h1>
+
+              <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-xl">
+                <span className="icse-script text-2xl sm:text-3xl text-[#FCA5A5] mr-1.5">From snap-fit gears to Voice AI</span>
+                — a progressive Grades 3–10 lab program combining custom hardware kits, printed books, teacher LMS &amp; IIT Bombay Techfest pathways.
+              </p>
+
+              <div className="flex flex-wrap gap-3 pt-1">
+                <a href="#book-demo-section" className="icse-btn primary" data-testid="advance-hero-demo-btn">
+                  Book Campus Demo <ArrowRight className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setGateOpen(true)}
+                  className="icse-btn outline"
+                  data-testid="advance-hero-brochure-btn"
+                >
+                  <Download className="w-4 h-4" /> 2027–28 Brochure PDF
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
+                {[
+                  { val: '500+', lbl: 'Partner Schools' },
+                  { val: '116+', lbl: 'Hands-On Builds' },
+                  { val: 'Gr 3–10', lbl: '8 Grade Kits' },
+                  { val: '4.8 / 5', lbl: 'Parent Rating' },
+                ].map((s) => (
+                  <div key={s.lbl} className="oll-hero-stat rounded-2xl p-3">
+                    <div className="font-black text-white text-base sm:text-lg leading-tight">{s.val}</div>
+                    <div className="text-[11px] font-semibold text-white/70 mt-0.5">{s.lbl}</div>
+                  </div>
+                ))}
+              </div>
             </div>
-
-            <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
-              Advance Robotics
-              <span className="block text-[#DC2626]">&amp; AI Curriculum</span>
-            </h1>
-
-            <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-xl">
-              <span className="icse-script text-2xl sm:text-3xl text-[#0A1F44] mr-1.5">From snap-fit gears to Voice AI</span>
-              — a progressive Grades 3–10 lab program combining custom hardware kits, printed books, teacher LMS &amp; IIT Bombay Techfest pathways.
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-1">
-              <a href="#book-demo-section" className="icse-btn primary" data-testid="advance-hero-demo-btn">
-                Book Campus Demo <ArrowRight className="w-4 h-4" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setGateOpen(true)}
-                className="icse-btn outline"
-                data-testid="advance-hero-brochure-btn"
-              >
-                <Download className="w-4 h-4" /> 2027–28 Brochure PDF
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
-              {[
-                { val: '500+', lbl: 'Partner Schools' },
-                { val: '116+', lbl: 'Hands-On Builds' },
-                { val: 'Gr 3–10', lbl: '8 Grade Kits' },
-                { val: '4.8 / 5', lbl: 'Parent Rating' },
-              ].map((s) => (
-                <div key={s.lbl} className="bg-white/95 border border-slate-200 rounded-2xl p-3 shadow-sm">
-                  <div className="font-black text-[#0A1F44] text-base sm:text-lg leading-tight">{s.val}</div>
-                  <div className="text-[11px] font-semibold text-slate-500 mt-0.5">{s.lbl}</div>
-                </div>
-              ))}
-            </div>
-          </div>
 
           {/* Right Column: Interactive 4-Stage Kit Stack Progression Card (Fast Hero Image) */}
           <div className="lg:col-span-6">
@@ -634,7 +630,8 @@ export default function RoboticsAdvanceLanding() {
             </div>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* ── GLOBAL BENCHMARKS: US & CHINA → INDIA NEP 2020 (Clean Cards Instead of PDF Dumps) ── */}
       <section className="py-12 bg-white border-y border-slate-200 px-4 sm:px-6">

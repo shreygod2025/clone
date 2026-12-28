@@ -28,6 +28,8 @@ import {
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
+import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import '../../components/school/schoolTheme.css';
 import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
@@ -627,102 +629,107 @@ export default function RoboticsICSE910Landing() {
       <div className="icse-orb-blue" style={{ top: '20%',    right: '-140px' }} />
       <div className="icse-orb-gold" style={{ bottom: '30%', left: '-100px' }} />
 
-      {/* ── Sticky Nav (desktop/tablet only — mobile uses the sticky bottom CTA bar). ─── */}
-      <nav className="fixed top-3 left-0 right-0 z-50 px-3 hidden sm:block" data-testid="icse-nav">
+      {/* ── Sticky Nav ── */}
+      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="icse-nav">
         <div className="icse-nav-pill">
           <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Skills for All logo · Official ICSE Robotics & AI kit partner" className="h-9 sm:h-10 w-auto" />
-            <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-widest text-[#0A1F44] border-l border-slate-200 pl-3 leading-tight">
+            <img src={OLL_LOGO_COLOR} alt="OLL — Skills for All logo · Official ICSE Robotics & AI kit partner" className="h-11 w-auto" />
+            <span className="hidden md:inline oll-nav-sub">
               ICSE Class 9 &amp; 10<br/>Robotics · Code 66
             </span>
           </a>
           <div className="flex items-center gap-2">
             <button type="button" onClick={openBrochureModal}
-              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A1F44] px-3 py-2 rounded-full hover:bg-slate-100 transition"
+              className="hidden sm:inline-flex oll-nav-link outline-pill"
               data-testid="icse-nav-download">
-              <Download className="w-3.5 h-3.5" /> Curriculum PDF
+              <Download className="w-4 h-4" /> Curriculum PDF
             </button>
-            <button onClick={goBookDemo} className="icse-btn primary" style={{ padding: '10px 20px', fontSize: '0.72rem' }} data-testid="icse-nav-cta">
-              Book Demo <ArrowRight className="w-3.5 h-3.5" />
+            <button onClick={goBookDemo} className="icse-btn primary" data-testid="icse-nav-cta">
+              Book Demo <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       </nav>
 
-      {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
-      <div style={{ paddingTop: 'clamp(2.5rem, 8vw, 5.5rem)' }}>
-        <SchoolBreadcrumbs
-          testid="icse-breadcrumbs"
-          schemaId="ld-breadcrumbs-icse910"
-          items={[
-            { label: 'Home', href: '/' },
-            { label: 'For Schools', href: '/school' },
-            { label: 'Robotics', href: '/school#robotics' },
-            { label: 'ICSE · Class 9 & 10 (Group 3 · Code 66)' },
-          ]}
-        />
-      </div>
+      {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
+      <div className="oll-blue-hero">
+        <SchoolHeroBackdrop />
 
-      {/* ── Hero ──────────────────────────────────────────────────────── */}
-      <section className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-10" data-testid="icse-hero">
-        <div className="grid lg:grid-cols-[1.05fr_0.95fr] gap-10 items-center">
-          <div>
-            <div className="inline-flex items-center gap-2 bg-white/90 border border-emerald-200 rounded-full px-3 py-1.5 shadow-sm icse-anim-fadeup">
-              <Trophy className="w-3.5 h-3.5 text-amber-600" />
-              <span className="icse-eyebrow text-amber-700">ICSE Topper Recommends</span>
-            </div>
-            <h1 className="icse-hero-h mt-5 text-[#0A1F44] icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.4vw, 4.2rem)' }}>
-              Your 9<span className="lowercase">th</span> &amp; 10<span className="lowercase">th</span> Grade students can{' '}
-              <span style={{ color: '#DC2626' }}>TOP</span>{' '}
-              in the ICSE <span style={{ color: '#DC2626' }}>Robotics &amp; AI</span> Board Exams
-            </h1>
-            <p className="icse-light mt-6 text-slate-700 text-base sm:text-lg max-w-xl icse-anim-fadeup icse-anim-delay-2">
-              The complete <strong className="text-[#0A1F44] font-bold">ICSE Group 3 · Code 66</strong> Robotics program.
-              30+ hands-on activities, AI &amp; Python projects, and a build-to-innovate lab kit that
-              takes students from Blinking LED to a Multi-Sensor Autonomous Robot.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3 icse-anim-fadeup icse-anim-delay-3">
-              <button onClick={goBookDemo} className="icse-btn primary" data-testid="icse-hero-cta">
-                Book a School Demo <ArrowRight className="w-4 h-4" />
-              </button>
-              <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="icse-hero-download">
-                <Download className="w-4 h-4" /> Download Brochure
-              </button>
-            </div>
-            <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {TRUST_STATS.map((s, i) => (
-                <div key={s.v}
-                  className={`bg-white/80 border border-slate-100 rounded-3xl px-3 py-4 text-center shadow-sm icse-anim-fadeup icse-anim-delay-${i + 1}`}
-                >
-                  <div className="icse-hero-h text-3xl text-[#0A1F44]">{s.k}</div>
-                  <div className="text-[10px] uppercase tracking-widest text-slate-500 mt-1 icse-light">{s.v}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
+        <div className="oll-blue-breadcrumbs-wrap">
+          <SchoolBreadcrumbs
+            theme="dark"
+            testid="icse-breadcrumbs"
+            schemaId="ld-breadcrumbs-icse910"
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'For Schools', href: '/school' },
+              { label: 'Robotics', href: '/school#robotics' },
+              { label: 'ICSE · Class 9 & 10 (Group 3 · Code 66)' },
+            ]}
+          />
+        </div>
 
-          {/* Hero visual — Featured Board Topper slider (Krishang + 4 NL Dalmia perfect-scorers). */}
-          <div className="relative icse-anim-fadeup icse-anim-delay-2" data-testid="icse-hero-featured-winner">
-            <div className="absolute -inset-6 rounded-[36px] bg-gradient-to-br from-[#0A1F44]/25 via-transparent to-[#DC2626]/25 blur-3xl icse-anim-spin" />
-            <div className="relative bg-white rounded-[32px] p-5 sm:p-6 border border-amber-100 shadow-2xl icse-anim-float">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <div className="inline-flex items-center gap-1.5 bg-[#0A1F44] px-3 py-1 rounded-full">
-                  <Trophy className="w-3.5 h-3.5 text-white" />
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-white">Board Topper · ICSE 2026</span>
-                </div>
-                <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 tabular-nums">
-                  {String(winnerIdx + 1).padStart(2, '0')} / {String(FEATURED_WINNERS.length).padStart(2, '0')}
-                </div>
+        {/* ── Hero ──────────────────────────────────────────────────────── */}
+        <section className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-16" data-testid="icse-hero">
+          <div className="grid lg:grid-cols-[1.05fr_0.95fr] gap-10 items-center">
+            <div>
+              <div className="inline-flex items-center gap-2 bg-amber-400/15 border border-amber-300/40 rounded-full px-3.5 py-1.5 shadow-sm icse-anim-fadeup">
+                <Trophy className="w-4 h-4 text-amber-300" />
+                <span className="icse-eyebrow text-amber-200">ICSE Topper Recommends</span>
               </div>
-              {(() => {
-                const w = FEATURED_WINNERS[winnerIdx];
-                return (
-                  <>
-                    <div className="flex items-center gap-5">
-                      <div className="relative flex-shrink-0">
-                        <div className="absolute -inset-2 rounded-full bg-gradient-to-br from-[#0A1F44] to-[#DC2626] blur-md opacity-60 icse-anim-pulse" />
-                        {w.photo ? (
-                          <img src={w.photo} alt={w.name} className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover border-4 border-white shadow-xl" />
+              <h1 className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.4vw, 4.2rem)' }}>
+                Your 9<span className="lowercase">th</span> &amp; 10<span className="lowercase">th</span> Grade students can{' '}
+                <span className="text-[#FCA5A5]">TOP</span>{' '}
+                in the ICSE <span className="text-[#FCA5A5]">Robotics &amp; AI</span> Board Exams
+              </h1>
+              <p className="icse-light mt-6 text-white/85 text-base sm:text-lg max-w-xl icse-anim-fadeup icse-anim-delay-2">
+                The complete <strong className="text-white font-bold">ICSE Group 3 · Code 66</strong> Robotics program.
+                30+ hands-on activities, AI &amp; Python projects, and a build-to-innovate lab kit that
+                takes students from Blinking LED to a Multi-Sensor Autonomous Robot.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3 icse-anim-fadeup icse-anim-delay-3">
+                <button onClick={goBookDemo} className="icse-btn primary" data-testid="icse-hero-cta">
+                  Book a School Demo <ArrowRight className="w-4 h-4" />
+                </button>
+                <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="icse-hero-download">
+                  <Download className="w-4 h-4" /> Download Brochure
+                </button>
+              </div>
+              <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {TRUST_STATS.map((s, i) => (
+                  <div key={s.v}
+                    className={`oll-hero-stat rounded-3xl px-3 py-4 text-center icse-anim-fadeup icse-anim-delay-${i + 1}`}
+                  >
+                    <div className="icse-hero-h text-3xl text-white">{s.k}</div>
+                    <div className="text-[10px] uppercase tracking-widest text-white/70 mt-1 icse-light">{s.v}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Hero visual — Featured Board Topper slider (Krishang + 4 NL Dalmia perfect-scorers). */}
+            <div className="relative icse-anim-fadeup icse-anim-delay-2" data-testid="icse-hero-featured-winner">
+              <div className="absolute -inset-6 rounded-[36px] bg-gradient-to-br from-[#60A5FA]/25 via-transparent to-[#DC2626]/25 blur-3xl icse-anim-spin" />
+              <div className="relative bg-white rounded-[32px] p-5 sm:p-6 border border-white/20 shadow-2xl icse-anim-float">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="inline-flex items-center gap-1.5 bg-[#0A1F44] px-3 py-1 rounded-full">
+                    <Trophy className="w-3.5 h-3.5 text-white" />
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-white">Board Topper · ICSE 2026</span>
+                  </div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 tabular-nums">
+                    {String(winnerIdx + 1).padStart(2, '0')} / {String(FEATURED_WINNERS.length).padStart(2, '0')}
+                  </div>
+                </div>
+                {(() => {
+                  const w = FEATURED_WINNERS[winnerIdx];
+                  return (
+                    <>
+                      <div className="flex items-center gap-5">
+                        <div className="relative flex-shrink-0">
+                          <div className="absolute -inset-2 rounded-full bg-gradient-to-br from-[#0A1F44] to-[#DC2626] blur-md opacity-60 icse-anim-pulse" />
+                          {w.photo ? (
+                            <img src={w.photo} alt={w.name} className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover object-top border-4 border-white shadow-xl" />
                         ) : (
                           <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-white shadow-xl flex items-center justify-center"
                             style={{ background: 'linear-gradient(135deg,#0A1F44,#DC2626)' }}>
@@ -778,7 +785,8 @@ export default function RoboticsICSE910Landing() {
             </div>
           </div>
         </div>
-      </section>
+        </section>
+      </div>
 
       {/* ── Board Exam Toppers marquee ────────────────────────────────── */}
       <section className="relative max-w-6xl mx-auto px-4 sm:px-6 py-14" data-testid="icse-toppers">
@@ -799,7 +807,7 @@ export default function RoboticsICSE910Landing() {
           <div className="relative overflow-hidden py-4 mt-10">
             <div className="flex gap-4 icse-marquee w-max">
               {[...BOARD_TOPPERS, ...BOARD_TOPPERS].map((w, i) => (
-                <div key={i} className="bg-white/95 backdrop-blur border border-white/20 rounded-3xl shadow-xl p-5 min-w-[300px] flex items-center gap-4" data-testid={`icse-topper-${i}`}>
+                <div key={i} className="bg-white/95 backdrop-blur border border-white/20 rounded-3xl shadow-xl p-5 min-w-[260px] sm:min-w-[300px] flex items-center gap-4" data-testid={`icse-topper-${i}`}>
                   <div className="w-16 h-16 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: `linear-gradient(135deg, ${w.color}, ${w.color}CC)` }}>
                     <span className="icse-display text-white text-xl">{w.name.split(' ').map((n) => n[0]).join('').slice(0, 2)}</span>
                   </div>
@@ -1198,7 +1206,7 @@ export default function RoboticsICSE910Landing() {
               {TEAM.map((m) => (
                 <div key={m.name} className="text-center">
                   <div className="w-32 h-32 rounded-full mx-auto overflow-hidden bg-white" style={{ border: '3px solid #FBBF24', boxShadow: '0 20px 40px rgba(0,0,0,0.35), 0 0 0 6px rgba(251,191,36,0.18)' }}>
-                    <img src={m.img} alt={`${m.name} — ${m.role}`} loading="lazy" className="w-full h-full object-cover" />
+                    <img src={m.img} alt={`${m.name} — ${m.role}`} loading="lazy" className="w-full h-full object-cover object-top" />
                   </div>
                   <div className="mt-4 text-white font-bold text-sm uppercase tracking-wide">{m.name}</div>
                   <div className="text-[#FCA5A5] font-bold text-xs mt-1">{m.role}</div>

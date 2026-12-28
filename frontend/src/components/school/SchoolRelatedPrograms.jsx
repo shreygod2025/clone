@@ -131,7 +131,7 @@ export default function SchoolRelatedPrograms({ current, theme = 'light', testid
           </p>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '1rem' }}>
           {items.map((it) => (
             <Link key={it.key} to={it.href} data-testid={`${testid}-card-${it.key}`}
               style={{
