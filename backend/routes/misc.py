@@ -2519,6 +2519,7 @@ import re as _re
 _TRUSTED = [
     r'res\.cloudinary\.com',
     r'[^.]+\.emergent\.host',
+    r'[^.]+\.containers\.snapdeploy\.app',
     r'vendor-panel-6kjc\.onrender\.com',
 ]
 
@@ -2605,9 +2606,13 @@ async def proxy_file(
             logging.warning(f"[Proxy] Cloudinary sign failed ({e}), trying direct fetch")
             # Fall through with original URL
 
-    # ── VendorPlus / emergent.host: add API key ───────────────────────────────
-    elif "emergent.host" in url or "vendor-panel-6kjc.onrender.com" in url:
-        vp_key = os.environ.get("PROCUREWAY_API_KEY", "") if "onrender.com" in url else os.environ.get("VENDORPLUS_API_KEY", "")
+    # ── VendorPlus / emergent.host / Snapdeploy: add API key ───────────────────
+    elif "emergent.host" in url or "containers.snapdeploy.app" in url or "vendor-panel-6kjc.onrender.com" in url:
+        vp_key = (
+            os.environ.get("PROCUREWAY_API_KEY", "")
+            if ("onrender.com" in url or "containers.snapdeploy.app" in url)
+            else os.environ.get("VENDORPLUS_API_KEY", "")
+        )
         if vp_key:
             fetch_headers["X-API-Key"] = vp_key
 

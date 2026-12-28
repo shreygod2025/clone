@@ -1887,7 +1887,24 @@ async def clear_auto_synced_expenses(user: dict = Depends(get_current_user)):
 # PO API INTEGRATION (PROCUREWAY)
 # ========================
 
-PO_API_BASE_URL = os.environ.get("PO_API_BASE_URL", "https://vendor-panel-6kjc.onrender.com/api/external")
+_DEFAULT_VENDOR_HOST = "https://vendor-panel-5bd72.containers.snapdeploy.app"
+_RETIRED_VENDOR_HOSTS = (
+    "vendorplus-4.emergent.host",
+    "oll-procure.preview.emergentagent.com",
+    "vendor-panel-6kjc.onrender.com",
+)
+
+
+def _is_retired_vendor_url(url: str) -> bool:
+    return any(h in (url or "") for h in _RETIRED_VENDOR_HOSTS)
+
+
+_RAW_PO_API = os.environ.get("PO_API_BASE_URL", "").strip()
+PO_API_BASE_URL = (
+    f"{_DEFAULT_VENDOR_HOST}/api/external"
+    if not _RAW_PO_API or _is_retired_vendor_url(_RAW_PO_API)
+    else _RAW_PO_API.rstrip("/")
+)
 # SEC-004: no fallback API key. If the env var is unset, `fetch_po_data`
 # fails closed with a clear 503 so we never expose a baked-in key.
 PO_API_KEY = os.environ.get("PROCUREWAY_API_KEY", "")
@@ -1936,7 +1953,19 @@ async def fetch_po_data(endpoint: str, params: dict = None, timeout: float = 60.
             return None
 
 
-VENDOR_PUBLIC_API = os.environ.get("VENDOR_PUBLIC_API", "https://vendor-panel-6kjc.onrender.com/api/public")
+def _derive_public_vendor_api(po_url: str) -> str:
+    """Derive `/api/public` base from `PO_API_BASE_URL` when `VENDOR_PUBLIC_API` is unset."""
+    if not po_url:
+        return f"{_DEFAULT_VENDOR_HOST}/api/public"
+    base = re.sub(r"/api/(?:external|public)/?$", "", po_url.rstrip("/"))
+    return f"{base}/api/public"
+
+
+_RAW_VENDOR_PUBLIC_API = os.environ.get("VENDOR_PUBLIC_API", "").strip()
+if _RAW_VENDOR_PUBLIC_API and not _is_retired_vendor_url(_RAW_VENDOR_PUBLIC_API):
+    VENDOR_PUBLIC_API = _RAW_VENDOR_PUBLIC_API.rstrip("/")
+else:
+    VENDOR_PUBLIC_API = _derive_public_vendor_api(PO_API_BASE_URL)
 
 
 async def fetch_vendor_products():

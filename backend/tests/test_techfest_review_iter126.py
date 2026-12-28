@@ -108,7 +108,7 @@ def test_reject_edit_resubmit_approve(admin_h, team_h):
 @pytest.mark.parametrize("coll", ["shop_orders", "shop_product_overrides", "support_queries", "school_expenses",
                                   "shop_purchase_orders", "school_inquiries"])
 def test_no_old_vendor_hosts(coll):
-    bad = [d["_id"] for d in db[coll].find({}) if "vendorplus-4" in str(d) or "oll-procure" in str(d)]
+    bad = [d["_id"] for d in db[coll].find({}) if "vendorplus-4" in str(d) or "oll-procure" in str(d) or "vendor-panel-6kjc.onrender.com" in str(d)]
     assert bad == []
 
 
@@ -120,17 +120,19 @@ def test_po_tracking_urls():
 def test_migration_rewrite_unit():
     import sys
     sys.path.insert(0, "/app/backend")
-    from routes.vendor_link_migration import rewrite
+    from routes.vendor_link_migration import API_HOST, rewrite
     assert rewrite("https://vendorplus-4.emergent.host/track/ABC") == "https://vendor-panel-1rt3.vercel.app/track/ABC"
-    assert rewrite("https://vendorplus-4.emergent.host/api/files/x.png") == "https://vendor-panel-6kjc.onrender.com/api/files/x.png"
-    assert rewrite("https://oll-procure.preview.emergentagent.com/api/files/y") == "https://vendor-panel-6kjc.onrender.com/api/files/y"
+    assert rewrite("https://vendorplus-4.emergent.host/api/files/x.png") == f"{API_HOST}/api/files/x.png"
+    assert rewrite("https://oll-procure.preview.emergentagent.com/api/files/y") == f"{API_HOST}/api/files/y"
+    assert rewrite("https://vendor-panel-6kjc.onrender.com/api/files/y.png") == f"{API_HOST}/api/files/y.png"
     assert rewrite({"a": ["https://oll-procure.preview.emergentagent.com/login"]}) == {"a": ["https://vendor-panel-1rt3.vercel.app/login"]}
+    api_bare = API_HOST.split("://", 1)[1]
     assert rewrite("https://images.weserv.nl/?url=vendorplus-4.emergent.host/api/files/z.jpg") == \
-        "https://images.weserv.nl/?url=vendor-panel-6kjc.onrender.com/api/files/z.jpg"
+        f"https://images.weserv.nl/?url={api_bare}/api/files/z.jpg"
 
 
 def test_shop_products_images(admin_h):
     r = requests.get(f"{BASE_URL}/api/shop/products")
     assert r.status_code == 200
     body = r.text
-    assert "vendorplus-4" not in body and "oll-procure" not in body
+    assert "vendorplus-4" not in body and "oll-procure" not in body and "vendor-panel-6kjc.onrender.com" not in body

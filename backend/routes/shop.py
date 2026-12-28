@@ -114,22 +114,32 @@ def _sample_image_for(product_id: str) -> str:
     return SAMPLE_IMAGES[h % len(SAMPLE_IMAGES)]
 
 
-# The vendor panel stores image URLs pointing to a stale preview host that
-# returns 404. The same file IDs ARE served by the active vendor host. Rewrite
-# the URL so images load on the storefront.
-_VENDOR_IMAGE_HOST_REWRITES = {
-    "oll-procure.preview.emergentagent.com": "vendor-panel-6kjc.onrender.com",
-    "vendorplus-4.emergent.host": "vendor-panel-6kjc.onrender.com",
-}
+# The vendor panel stores image URLs pointing to retired preview/Render hosts
+# that are suspended or 404. Rewrite them to the active vendor API host so
+# storefront images load cleanly.
+def _live_vendor_image_host() -> str:
+    from urllib.parse import urlparse
+    host = urlparse(VENDOR_PUBLIC_API or PO_API_BASE_URL or "").netloc
+    if host and "vendor-panel-6kjc.onrender.com" not in host:
+        return host
+    return "vendor-panel-5bd72.containers.snapdeploy.app"
+
+
+_VENDOR_RETIRED_HOSTS = (
+    "oll-procure.preview.emergentagent.com",
+    "vendorplus-4.emergent.host",
+    "vendor-panel-6kjc.onrender.com",
+)
 
 
 def _normalize_vendor_image(url: Optional[str]) -> Optional[str]:
     if not url or not isinstance(url, str):
         return url
+    live_host = _live_vendor_image_host()
     rewritten = url
-    for stale, live in _VENDOR_IMAGE_HOST_REWRITES.items():
+    for stale in _VENDOR_RETIRED_HOSTS:
         if stale in rewritten:
-            rewritten = rewritten.replace(stale, live)
+            rewritten = rewritten.replace(stale, live_host)
             break
     return _optimized_image_url(rewritten)
 
