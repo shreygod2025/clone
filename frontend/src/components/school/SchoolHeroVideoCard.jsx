@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Play, RotateCcw, Video } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { RotateCcw, Video, Volume2, VolumeX } from 'lucide-react';
 
 const MEDIA_BASE = process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co';
 
@@ -13,7 +13,7 @@ export function getPublicMediaUrl(assetKey) {
 
 /**
  * Reusable 16:9 hero video showcase card for school landing pages.
- * Renders an instant poster + play trigger first so heavy MP4s only stream on interaction.
+ * Autoplays muted immediately (browser-compliant) with a clear Unmute toggle and native controls.
  */
 export default function SchoolHeroVideoCard({
   videoUrl,
@@ -33,12 +33,35 @@ export default function SchoolHeroVideoCard({
   videoTestId,
   glowStyle,
 }) {
-  const [playing, setPlaying] = useState(false);
+  const videoRef = useRef(null);
+  const [isMuted, setIsMuted] = useState(true);
   const [hasError, setHasError] = useState(false);
 
-  const handlePlay = () => {
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || hasError) return;
+    el.muted = true;
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {});
+    }
+  }, [videoUrl, hasError]);
+
+  const toggleMute = () => {
+    const el = videoRef.current;
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    if (el) {
+      el.muted = nextMuted;
+      if (el.paused) {
+        const p = el.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    }
+  };
+
+  const handleRetry = () => {
     setHasError(false);
-    setPlaying(true);
   };
 
   return (
@@ -75,46 +98,65 @@ export default function SchoolHeroVideoCard({
           className="relative rounded-2xl overflow-hidden w-full aspect-video bg-[#081C44]"
           data-testid={videoTestId}
         >
-          {playing && !hasError ? (
-            <video
-              src={videoUrl}
-              poster={poster}
-              controls
-              autoPlay
-              playsInline
-              preload="metadata"
-              onError={() => setHasError(true)}
-              aria-label={posterAlt || title}
-              className="w-full h-full object-cover bg-black"
-            />
+          {!hasError ? (
+            <>
+              <video
+                ref={videoRef}
+                src={videoUrl}
+                poster={poster}
+                autoPlay
+                muted={isMuted}
+                loop
+                controls
+                playsInline
+                preload="auto"
+                onError={() => setHasError(true)}
+                aria-label={posterAlt || title}
+                className="w-full h-full object-cover bg-black"
+              />
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-[#0A1F44]/85 hover:bg-[#DC2626] text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1.5 shadow-lg backdrop-blur-sm border border-white/20 cursor-pointer transition-colors"
+              >
+                {isMuted ? (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5" />
+                    <span>Tap for Sound</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Sound On</span>
+                  </>
+                )}
+              </button>
+            </>
           ) : (
             <button
               type="button"
-              onClick={handlePlay}
-              aria-label={`Play ${title || 'program'} video`}
+              onClick={handleRetry}
+              aria-label={`Retry loading ${title || 'program'} video`}
               className="group relative w-full h-full block border-0 p-0 cursor-pointer bg-[#081C44] text-left"
             >
               {poster && (
                 <img
                   src={poster}
                   alt={posterAlt}
-                  fetchPriority="high"
-                  decoding="sync"
-                  className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
+                  className="w-full h-full object-cover object-top"
                 />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-black/15" />
-
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/20" />
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-4">
-                <span className="w-16 h-16 rounded-full bg-[#DC2626] text-white flex items-center justify-center shadow-[0_12px_32px_rgba(220,38,38,0.55)] ring-4 ring-white/30 transition-transform duration-200 group-hover:scale-110">
-                  {hasError ? <RotateCcw className="w-6 h-6" /> : <Play className="w-7 h-7 fill-white ml-0.5" />}
+                <span className="w-14 h-14 rounded-full bg-[#DC2626] text-white flex items-center justify-center shadow-xl ring-4 ring-white/30">
+                  <RotateCcw className="w-6 h-6" />
                 </span>
                 <span className="inline-flex items-center gap-1.5 bg-white/95 text-[#0A1F44] text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full shadow">
-                  {hasError ? 'Tap to Retry Video' : 'Watch Program Video'}
+                  Tap to Retry Video
                 </span>
               </div>
-
-              {overlayScript && !hasError && (
+              {overlayScript && (
                 <div className="absolute bottom-3 left-3 right-3 text-white pointer-events-none">
                   <div className="icse-script text-[#FCA5A5] text-lg sm:text-xl leading-none">
                     {overlayScript}
