@@ -27,6 +27,7 @@ import { RbAboutOLL, RbRealSchools, SCHOOL_VIDEOS } from '../../components/schoo
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import { RbSkillsCarousel } from '../../components/school/RbSkillsCarousel';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import {
   ArrowRight, Phone, Download, ChevronLeft, ChevronRight, Trophy,
   School, GraduationCap, MapPin, Cpu, Code2, Brain, Boxes, Lightbulb,
@@ -80,10 +81,10 @@ const PARENT_QUOTES = [
 ];
 
 const PARTS_BREAKDOWN = [
-  { i: Cog,   t: 'WitBrix Construction', s: 'Chassis, frames, wheels, mounts — snap-fit building system',              color: '#DC2626', img: '/kits/pillar-witbrix.png' },
-  { i: Code2, t: 'WitPro Coding Block',  s: 'Block-based to Python — grade by grade programming platform',              color: '#0EA5E9', img: '/kits/pillar-witpro.png' },
-  { i: Brain, t: 'AI Vision Blox',       s: 'Vision, voice, ML — real AI projects from Grade 4 upward',                 color: '#7C3AED', img: '/kits/pillar-ai-vision.png' },
-  { i: Cpu,   t: 'Electronics',          s: 'Micro-controllers, sensors, motors — plus open-source Arduino',            color: '#1E3A8A', img: '/kits/pillar-electronics.png' },
+  { i: Cog,   t: 'WitBrix Construction', s: 'Chassis, frames, wheels, mounts — snap-fit building system',              color: '#DC2626', img: '/kits/grade-2.png' },
+  { i: Code2, t: 'WitPro Coding Block',  s: 'Block-based to Python — grade by grade programming platform',              color: '#0EA5E9', img: '/kits/grade-5.png' },
+  { i: Brain, t: 'AI Vision Blox',       s: 'Vision, voice, ML — real AI projects from Grade 4 upward',                 color: '#7C3AED', img: '/school/advance/kit_grade_9.webp' },
+  { i: Cpu,   t: 'Electronics',          s: 'Micro-controllers, sensors, motors — plus open-source Arduino',            color: '#1E3A8A', img: '/kits/master-lab-2.png' },
 ];
 
 const TAKE_HOME_KITS = [
@@ -93,8 +94,17 @@ const TAKE_HOME_KITS = [
   { grade: 'Grade 4', theme: 'Innovate',        src: '/kits/grade-4.png', bg: '#22C55E', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
   { grade: 'Grade 5', theme: 'Prototype',       src: '/kits/grade-5.png', bg: '#1E3A8A', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
   { grade: 'Grade 6', theme: 'Robot Academy',   src: '/kits/grade-6.png', bg: '#0F172A', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 7', theme: 'AI Matrix',       src: '/kits/grade-7.png', bg: '#7C3AED', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 8', theme: 'Human + Machine', src: '/kits/grade-8.png', bg: '#0891B2', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 7', theme: 'AI Matrix',       src: '/school/advance/kit_grade_7.webp', bg: '#7C3AED', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 8', theme: 'Human + Machine', src: '/school/advance/kit_grade_8.webp', bg: '#0891B2', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+];
+
+const BEGINNER_FAQS = [
+  { q: 'Which grades is the OLL Robotics & AI Lab program for?', a: 'Grades 1 to 8 (with progression tracks up to Grade 10). It is a year-round Robotics & AI program with age-appropriate builds, block-coding, Python and STEM problem-solving — aligned with NEP 2020 & NCF 2023.' },
+  { q: 'Does the program come with a Robotics lab kit for the school?', a: 'Yes. Each school receives grade-wise hands-on kits (1:1 kit-to-child ratio or Master Lab Kits with Witbrix, sensors, motors, Arduino) along with printed workbooks and a teacher’s manual.' },
+  { q: 'Is the curriculum accredited?', a: 'Yes. The OLL Robotics curriculum is STEM.org accredited and is aligned with CBSE, ICSE and major State Board learning outcomes.' },
+  { q: 'Do you provide teacher training?', a: 'Yes. All partner schools get structured teacher-training sessions, ongoing pedagogy support, 24×7 WhatsApp doubt solving, and access to lesson plans through the OLL LMS.' },
+  { q: 'Has OLL been featured on national television?', a: 'Yes — OLL was featured on Shark Tank India (Season 2) and Kaun Banega Crorepati with Amitabh Bachchan.' },
+  { q: 'How does a school get started?', a: 'Book a free live demo with our school program expert. We walk you through the lab setup, syllabus, kit and outcomes tailored to your board and student count.' },
 ];
 
 const LAB_KITS = [
@@ -197,96 +207,43 @@ export default function RoboticsBeginnerLanding() {
   const goWin = (i) => setWinIdx((i + SCHOOL_VIDEOS.length) % SCHOOL_VIDEOS.length);
   const currentVideo = SCHOOL_VIDEOS[winIdx];
 
-  // ── SEO: imperative <head> injection (react-helmet-async unreliable) ──
-  useEffect(() => {
-    const CANONICAL = 'https://oll.co/school/robotics-ai-lab-for-schools-turnkey-solution/';
-    const TITLE = 'AI and Robotics Lab for Schools · Grades 1-8 | OLL Turnkey Solution';
-    const DESC = "OLL's turnkey Robotics & AI Lab for schools — end-to-end program for Grades 1-8 with curriculum, kits, teacher training and STEM.org accreditation. Aligned with NEP 2020 & NCF 2023.";
-    const KEYWORDS = "robotics and ai lab for schools, robotics lab setup, ai lab for schools, turnkey robotics program, robotics for schools, school robotics program, robotics curriculum India, STEM lab setup, ICSE robotics, CBSE robotics, NEP 2020 robotics, NCF 2023, robotics grade 1 to 8, STEM.org accredited, school robotics lab, K-12 robotics, ai education for kids";
-    const OG_IMG = 'https://customer-assets.emergentagent.com/job_bd46440b-dd5c-4da0-88ea-ad65b8f91d70/artifacts/1a3c9g9x_KBC%20%26%20Shark%20Tank%20Website.png';
-    document.title = TITLE;
-    const upsertMeta = (key, value, attr = 'name') => {
-      let el = document.head.querySelector(`meta[${attr}="${key}"]`);
-      if (!el) { el = document.createElement('meta'); el.setAttribute(attr, key); document.head.appendChild(el); }
-      el.setAttribute('content', value);
-    };
-    upsertMeta('description', DESC);
-    upsertMeta('keywords', KEYWORDS);
-    upsertMeta('robots', 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1');
-    upsertMeta('theme-color', '#0A1F44');
-    upsertMeta('og:type', 'product', 'property');
-    upsertMeta('og:url', CANONICAL, 'property');
-    upsertMeta('og:title', 'AI & Robotics Lab for Schools (Grade 1–8) | OLL Turnkey Solution', 'property');
-    upsertMeta('og:description', "OLL's turnkey Robotics & AI Lab for schools — curriculum, kits, teacher training, competitions and STEM.org-accredited outcomes. Grades 1–8. Featured on Shark Tank India & KBC.", 'property');
-    upsertMeta('og:image', OG_IMG, 'property');
-    upsertMeta('og:image:width', '1200', 'property');
-    upsertMeta('og:image:height', '630', 'property');
-    upsertMeta('og:site_name', 'OLL', 'property');
-    upsertMeta('og:locale', 'en_IN', 'property');
-    upsertMeta('twitter:card', 'summary_large_image');
-    upsertMeta('twitter:url', CANONICAL);
-    upsertMeta('twitter:title', 'AI & Robotics Lab for Schools (Grade 1–8) | OLL');
-    upsertMeta('twitter:description', 'Turnkey Robotics & AI Lab for Grades 1–8. Curriculum, kits, teacher training & STEM.org-accredited outcomes.');
-    upsertMeta('twitter:image', OG_IMG);
-    let canon = document.head.querySelector('link[rel="canonical"]');
-    if (!canon) { canon = document.createElement('link'); canon.rel = 'canonical'; document.head.appendChild(canon); }
-    canon.href = CANONICAL;
-    const schemas = [
-      {
-        "@context": "https://schema.org", "@type": "Course",
-        "name": "AI & Robotics Lab Program for Schools (Grade 1–8)",
-        "description": "OLL's turnkey Robotics & AI Lab program for schools — end-to-end curriculum for Grades 1–8 with lab kits, teacher training, competitions and STEM.org-accredited outcomes. Aligned with NEP 2020 & NCF 2023. Designed for CBSE, ICSE and State Board schools.",
-        "url": CANONICAL, "inLanguage": "en",
-        "educationalLevel": "Primary & Middle School (Grades 1–8)",
-        "coursePrerequisites": "None — a year-round Robotics & AI program.",
-        "teaches": ["Robotics", "Artificial Intelligence", "Electronics", "Mechanics", "Block Coding", "Python", "IoT", "STEM Reasoning", "Design Thinking"],
-        "provider": { "@type": "EducationalOrganization", "name": "OLL", "url": "https://oll.co", "logo": "https://oll.co/favicon.png", "sameAs": ["https://www.instagram.com/ollindia/", "https://www.linkedin.com/company/ollindia/", "https://www.youtube.com/@ollindia"] },
-        "hasCourseInstance": { "@type": "CourseInstance", "courseMode": "onsite", "location": { "@type": "Place", "name": "Partner Schools across India" }, "courseWorkload": "PT2H" },
-        "audience": { "@type": "EducationalAudience", "educationalRole": "student", "audienceType": "Children · Grades 1–8" },
-        "aggregateRating": { "@type": "AggregateRating", "ratingValue": "4.8", "reviewCount": "500", "bestRating": "5", "worstRating": "1" },
-        "offers": { "@type": "Offer", "category": "School Program", "priceCurrency": "INR", "availability": "https://schema.org/InStock", "url": "https://oll.co/school" }
-      },
-      {
-        "@context": "https://schema.org", "@type": "BreadcrumbList",
-        "itemListElement": [
-          { "@type": "ListItem", "position": 1, "name": "OLL", "item": "https://oll.co/" },
-          { "@type": "ListItem", "position": 2, "name": "For Schools", "item": "https://oll.co/school" },
-          { "@type": "ListItem", "position": 3, "name": "Robotics", "item": "https://oll.co/school#robotics" },
-          { "@type": "ListItem", "position": 4, "name": "Robotics & AI Lab (Grade 1–8)", "item": CANONICAL }
-        ]
-      },
-      {
-        "@context": "https://schema.org", "@type": "FAQPage",
-        "mainEntity": [
-          { "@type": "Question", "name": "Which grades is the OLL Robotics & AI Lab program for?", "acceptedAnswer": { "@type": "Answer", "text": "Grades 1 to 8. It is a year-round Robotics & AI program with age-appropriate builds, block-coding, Python and STEM problem-solving — aligned with NEP 2020 & NCF 2023." } },
-          { "@type": "Question", "name": "Does the program come with a Robotics lab kit for the school?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Each school receives grade-wise hands-on kits (sensors, motors, structural parts, storage) along with printed workbooks and a teacher's manual." } },
-          { "@type": "Question", "name": "Is the curriculum accredited?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The OLL Robotics curriculum is STEM.org accredited and is aligned with CBSE, ICSE and major State Board learning outcomes." } },
-          { "@type": "Question", "name": "Do you provide teacher training?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. All partner schools get structured teacher-training sessions, ongoing pedagogy support and access to lesson plans through the OLL LMS." } },
-          { "@type": "Question", "name": "Has OLL been featured on national television?", "acceptedAnswer": { "@type": "Answer", "text": "Yes — OLL was featured on Shark Tank India (Season 2) and Kaun Banega Crorepati with Amitabh Bachchan." } },
-          { "@type": "Question", "name": "How does a school get started?", "acceptedAnswer": { "@type": "Answer", "text": "Book a free live demo with our school program expert. We walk you through the lab setup, syllabus, kit and outcomes tailored to your board and student count." } }
-        ]
-      },
-      {
-        "@context": "https://schema.org", "@type": "Product",
-        "name": "OLL Robotics & AI Lab — Grade 1–8 School Program",
-        "description": "Turnkey Robotics & AI Lab program for CBSE / ICSE / State Board schools: year-long curriculum for Grades 1–8, hands-on kits, teacher training and STEM.org-accredited outcomes. Aligned with NEP 2020 & NCF 2023.",
-        "image": ["https://oll.co/favicon.png"],
-        "brand": { "@type": "Brand", "name": "OLL" },
-        "category": "K-12 School Programs · Robotics",
-        "aggregateRating": { "@type": "AggregateRating", "ratingValue": "4.8", "reviewCount": "500", "bestRating": "5", "worstRating": "1" },
-        "offers": { "@type": "AggregateOffer", "priceCurrency": "INR", "lowPrice": "0", "offerCount": "1", "availability": "https://schema.org/InStock", "url": "https://oll.co/school" }
-      }
-    ];
-    const addedIds = [];
-    schemas.forEach((obj, i) => {
-      const id = `rb-jsonld-${i}`;
-      let el = document.getElementById(id);
-      if (!el) { el = document.createElement('script'); el.type = 'application/ld+json'; el.id = id; document.head.appendChild(el); }
-      el.textContent = JSON.stringify(obj);
-      addedIds.push(id);
-    });
-    return () => { addedIds.forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); }); };
-  }, []);
+  // ── SEO: unified imperative <head> + JSON-LD injector ──
+  useSchoolPageSeo({
+    idPrefix: 'robotics-beginner',
+    canonicalPath: '/school/robotics-ai-lab-for-schools-turnkey-solution/',
+    title: 'AI and Robotics Lab for Schools · Grades 1-8 | OLL Turnkey Solution',
+    description:
+      "OLL's turnkey Robotics & AI Lab for schools — end-to-end program for Grades 1-8 with curriculum, kits, teacher training and STEM.org accreditation. Aligned with NEP 2020 & NCF 2023.",
+    keywords:
+      'robotics and ai lab for schools, robotics lab setup, ai lab for schools, turnkey robotics program, robotics for schools, school robotics program, robotics curriculum India, STEM lab setup, ICSE robotics, CBSE robotics, NEP 2020 robotics, NCF 2023, robotics grade 1 to 8, STEM.org accredited, school robotics lab, K-12 robotics, ai education for kids',
+    ogTitle: 'AI & Robotics Lab for Schools (Grade 1–8) | OLL Turnkey Solution',
+    ogDescription:
+      "OLL's turnkey Robotics & AI Lab for schools — curriculum, kits, teacher training, competitions and STEM.org-accredited outcomes. Grades 1–8. Featured on Shark Tank India & KBC.",
+    ogImage:
+      'https://customer-assets.emergentagent.com/job_bd46440b-dd5c-4da0-88ea-ad65b8f91d70/artifacts/1a3c9g9x_KBC%20%26%20Shark%20Tank%20Website.png',
+    ogImageAlt: 'OLL AI and Robotics Lab for Schools Grades 1 to 8',
+    courseSchema: {
+      name: 'AI & Robotics Lab Program for Schools (Grade 1–8)',
+      description:
+        "OLL's turnkey Robotics & AI Lab program for schools — end-to-end curriculum for Grades 1–8 with lab kits, teacher training, competitions and STEM.org-accredited outcomes. Aligned with NEP 2020 & NCF 2023.",
+      educationalLevel: 'Primary & Middle School (Grades 1–8)',
+      teaches: ['Robotics', 'Artificial Intelligence', 'Electronics', 'Mechanics', 'Block Coding', 'Python', 'IoT', 'STEM Reasoning', 'Design Thinking'],
+      hasCourseInstance: { '@type': 'CourseInstance', courseMode: 'onsite', location: { '@type': 'Place', name: 'Partner Schools across India' }, courseWorkload: 'PT2H' },
+      aggregateRating: { '@type': 'AggregateRating', ratingValue: '4.8', reviewCount: '500', bestRating: '5', worstRating: '1' },
+    },
+    serviceSchema: {
+      name: 'Turnkey School AI & Robotics Lab Setup (Grades 1–8)',
+      serviceType: 'School STEM, Robotics & AI Lab Program',
+      description: 'End-to-end school Robotics & AI Lab with grade-wise kits, books, teacher LMS, and IIT Bombay Techfest pathway.',
+    },
+    productSchema: {
+      name: 'OLL Robotics & AI Lab — Grade 1–8 School Program',
+      description: 'Turnkey Robotics & AI Lab program for CBSE / ICSE / State Board schools with hands-on kits, printed books, and STEM.org accreditation.',
+      image: ['https://oll.co/kits/master-lab.png'],
+      category: 'K-12 School Programs · Robotics',
+    },
+    faqs: BEGINNER_FAQS,
+  });
 
   return (
     <div className="rb-page">
@@ -671,6 +628,27 @@ export default function RoboticsBeginnerLanding() {
               <p style={{ fontWeight: 300, fontSize: '0.95rem', lineHeight: 1.55, color: 'rgba(255,255,255,0.7)', maxWidth: 620, marginTop: '0.8rem' }}>
                 Curriculum for {SKILLS_LIST}.
               </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1.5rem' }}>
+                <button type="button" onClick={bookDemo} className="rb-btn rb-btn-primary" data-testid="rb-hero-demo">
+                  Book a School Demo <ArrowRight size={16} />
+                </button>
+                <a href={CURRICULUM_PDF} onClick={openGate} className="rb-btn rb-btn-ghost-white" data-testid="rb-hero-download">
+                  <Download size={16} /> Download Curriculum PDF
+                </a>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.65rem', marginTop: '1.6rem', maxWidth: 580 }}>
+                {[
+                  { k: '500+', l: 'Partner Schools' },
+                  { k: 'Grades 1–8', l: 'Age-Mapped Kits' },
+                  { k: '12 Months', l: 'Damage Warranty' },
+                  { k: 'STEM.org', l: 'Accredited Lab' },
+                ].map((m) => (
+                  <div key={m.l} style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.16)', borderRadius: 14, padding: '0.65rem 0.85rem' }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#fff' }}>{m.k}</div>
+                    <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.68)', marginTop: 2 }}>{m.l}</div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1522,19 +1500,22 @@ export default function RoboticsBeginnerLanding() {
         </div>
       )}
       <SchoolFaqSection
-        faqs={[
-          { q: 'Which grades is the OLL Robotics & AI Lab program for?', a: 'Grades 1 to 8 (with progression tracks up to Grade 10). It is a year-round Robotics & AI program with age-appropriate builds, block-coding, Python and STEM problem-solving — aligned with NEP 2020 & NCF 2023.' },
-          { q: 'Does the program come with a Robotics lab kit for the school?', a: 'Yes. Each school receives grade-wise hands-on kits (1:1 kit-to-child ratio or Master Lab Kits with Witbrix, sensors, motors, Arduino) along with printed workbooks and a teacher’s manual.' },
-          { q: 'Is the curriculum accredited?', a: 'Yes. The OLL Robotics curriculum is STEM.org accredited and is aligned with CBSE, ICSE and major State Board learning outcomes.' },
-          { q: 'Do you provide teacher training?', a: 'Yes. All partner schools get structured teacher-training sessions, ongoing pedagogy support, 24×7 WhatsApp doubt solving, and access to lesson plans through the OLL LMS.' },
-          { q: 'Has OLL been featured on national television?', a: 'Yes — OLL was featured on Shark Tank India (Season 2) and Kaun Banega Crorepati with Amitabh Bachchan.' },
-          { q: 'How does a school get started?', a: 'Book a free live demo with our school program expert. We walk you through the lab setup, syllabus, kit and outcomes tailored to your board and student count.' },
-        ]}
+        faqs={BEGINNER_FAQS}
         title="Robotics Foundations FAQs"
         subtitle="Answers to common questions from principals, trustees, and STEM coordinators."
         testid="rb-faq"
       />
       <SchoolRelatedPrograms current="robotics-beginner" theme="light" testid="rb-related-programs" />
+
+      {/* Mobile sticky bottom CTA */}
+      <div className="sm:hidden fixed left-0 right-0 bottom-0 z-50 px-3 py-2.5 bg-white/95 backdrop-blur border-t border-slate-200 flex gap-2 shadow-lg" data-testid="rb-mobile-cta">
+        <button type="button" onClick={openGate} className="flex-1 py-2.5 px-3 rounded-full border border-[#0A1F44] text-[#0A1F44] text-xs font-extrabold uppercase tracking-wider bg-white inline-flex items-center justify-center gap-1.5">
+          <Download size={14} /> Syllabus
+        </button>
+        <button type="button" onClick={bookDemo} className="flex-1 py-2.5 px-3 rounded-full bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wider border-none inline-flex items-center justify-center gap-1.5">
+          Book Demo <ArrowRight size={14} />
+        </button>
+      </div>
 
       {/* ── Sample Book flipbook lightbox — embeds the Heyzine flipbook per grade ── */}
       {activeBook && (

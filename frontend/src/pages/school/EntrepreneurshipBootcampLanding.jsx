@@ -19,10 +19,27 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
+import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const API = process.env.REACT_APP_BACKEND_URL;
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
+
+const BOOTCAMP_SPRINT = [
+  { day: 'Day 1', title: 'Money Sense & Opportunity Spotting', desc: 'Interactive Needs vs Wants lab + spotting real campus & neighborhood problems.' },
+  { day: 'Day 2', title: 'Mock Bank & Costing Workshop', desc: 'Unit economics, pricing, profit margins, banking & budgeting challenges.' },
+  { day: 'Day 3', title: 'Product Prototyping & Branding', desc: 'Teams design tangible prototypes, brand names, logos & packaging.' },
+  { day: 'Day 4', title: 'Virtual Stock Simulator & Marketing', desc: 'Risk, compounding simulation + rehearsal of live sales & customer pitches.' },
+  { day: 'Day 5', title: 'Campus Marketplace & Shark Pitch Day', desc: 'Live parent/peer marketplace showcase + final startup jury pitch.' },
+];
+
+const ENT_GALLERY = [
+  { src: '/school/entrepreneurship/ent_page_1.webp', title: 'Bootcamp Program Cover', tag: 'Overview' },
+  { src: '/school/entrepreneurship/ent_page_3.webp', title: 'Founder Journey & Pedigree', tag: 'Shark Tank' },
+  { src: '/school/entrepreneurship/ent_page_5.webp', title: 'Financial Literacy Labs', tag: 'Part A' },
+  { src: '/school/entrepreneurship/ent_page_7.webp', title: 'Age-Band Curriculum Matrix', tag: 'Ages 3–16' },
+  { src: '/school/entrepreneurship/ent_page_9.webp', title: 'Venture Creation & Pitching', tag: 'Part B' },
+  { src: '/school/entrepreneurship/ent_page_11.webp', title: 'Campus Marketplace Showcase', tag: 'Demo Day' },
+];
 
 const CANONICAL_PATH =
   '/school/entrepreneurship-and-financial-literacy-bootcamp-for-schools';
@@ -227,6 +244,11 @@ export default function EntrepreneurshipBootcampLanding() {
       educationalLevel: 'Ages 3 to 16 (Pre-K to Grade 10)',
       teaches: ['Financial Literacy', 'Budgeting & Saving', 'Investing & Stock Markets', 'Product Prototyping', 'Branding & Sales', 'Startup Pitching'],
     },
+    serviceSchema: {
+      name: 'Turnkey In-School Entrepreneurship & Financial Literacy Bootcamp',
+      serviceType: 'School Life-Skills Bootcamp & Curriculum',
+      description: '5–10 day in-school experiential bootcamp or year-round skill program with mock banks, stock simulation, and pitch day showcase.',
+    },
     faqs: BOOTCAMP_FAQS,
   });
 
@@ -254,29 +276,24 @@ export default function EntrepreneurshipBootcampLanding() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.school_name.trim() || form.phone.replace(/\D/g, '').length < 10) {
-      toast.error('Please enter school name and a valid 10-digit phone number.');
-      return;
-    }
     setSubmitting(true);
     try {
-      await fetch(`${API}/api/schools/inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_name: form.school_name.trim(),
-          contact_name: form.contact_name.trim() || 'Principal / Coordinator',
-          email: form.email.trim() || `lead_${form.phone.replace(/\D/g, '')}@pending.oll.co`,
-          phone: form.phone.trim(),
-          city: form.city.trim() || 'Not specified',
-          source: 'entrepreneurship_bootcamp_landing',
-          notes: `Format: ${form.format}. Message: ${form.message.trim() || 'Interested in Financial Literacy & Entrepreneurship Bootcamp'}`,
-        }),
+      await submitSchoolInquiry({
+        schoolName: form.school_name,
+        contactName: form.contact_name,
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        board: 'All Boards',
+        offerings: ['Entrepreneurship & Financial Literacy Bootcamp (Ages 3-16)'],
+        programs: ['Financial Literacy & Entrepreneurship Bootcamp'],
+        source: 'entrepreneurship_bootcamp_landing',
+        notes: `Format: ${form.format}. Message: ${form.message.trim() || 'Interested in Financial Literacy & Entrepreneurship Bootcamp'}`,
       });
       setSubmitted(true);
       toast.success('Inquiry submitted! Our Bootcamp Coordinator will reach out within 24 hours.');
-    } catch {
-      toast.error('Submission failed. Please call our team directly at +91 93249 97060.');
+    } catch (err) {
+      toast.error(err.message || 'Submission failed. Please call our team directly at +91 93249 97060.');
     } finally {
       setSubmitting(false);
     }
@@ -683,6 +700,55 @@ export default function EntrepreneurshipBootcampLanding() {
             <button type="button" onClick={() => setGateOpen(true)} className="icse-btn primary" data-testid="bootcamp-curriculum-cta">
               <Download className="w-4 h-4" /> Download Full 3-Band Lesson Plans PDF
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ── 5-DAY SPRINT BLUEPRINT & OFFICIAL BROCHURE SHEETS ── */}
+      <section className="py-16 px-4 sm:px-6" style={{ background: '#FAFBFD' }} data-testid="bootcamp-sprint-gallery">
+        <div className="max-w-7xl mx-auto space-y-12">
+          <div>
+            <div className="text-center max-w-2xl mx-auto mb-8">
+              <div className="icse-script text-[#D97706] text-3xl -mb-1">day-by-day campus execution</div>
+              <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44]">
+                5-Day Sprint from <span className="text-[#D97706]">Idea to Shark Pitch</span>
+              </h2>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              {BOOTCAMP_SPRINT.map((s) => (
+                <div key={s.day} className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-[#B45309] text-[10px] font-black uppercase tracking-wider">
+                    {s.day}
+                  </span>
+                  <h3 className="font-black text-sm text-[#0A1F44] mt-2">{s.title}</h3>
+                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{s.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#0A1F44] mb-4">
+              Curriculum Showcase Sheets (Tap to Zoom)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {ENT_GALLERY.map((sheet) => (
+                <button
+                  key={sheet.src}
+                  type="button"
+                  onClick={() => setPreviewImage({ src: sheet.src, title: sheet.title, caption: `Entrepreneurship & Financial Literacy · ${sheet.tag}` })}
+                  className="group rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all text-left cursor-pointer p-0"
+                >
+                  <div className="aspect-[3/4] bg-slate-100 overflow-hidden relative">
+                    <img src={sheet.src} alt={sheet.title} loading="lazy" className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform" />
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#0A1F44]/85 text-white text-[9px] font-extrabold uppercase">
+                      {sheet.tag}
+                    </span>
+                  </div>
+                  <div className="p-2.5 text-xs font-bold text-[#0A1F44] line-clamp-2">{sheet.title}</div>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>

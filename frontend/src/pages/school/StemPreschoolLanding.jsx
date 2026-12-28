@@ -30,8 +30,14 @@ import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import { RbAboutOLL, RbRealSchools } from '../../components/school/RbTrustSections';
+import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const API = process.env.REACT_APP_BACKEND_URL;
+const SESSION_FLOW = [
+  { step: '01', time: '8 mins', title: 'Story & Wonder Hook', desc: 'Facilitator sparks curiosity with a real-world question — zero slides or screens needed.', color: '#DC2626' },
+  { step: '02', time: '16 mins', title: 'Tactile Child-Safe Build', desc: 'Small pairs assemble Science bottles, Paper Circuits, Coding Bot mazes, or Lego gears.', color: '#2563EB' },
+  { step: '03', time: '10 mins', title: 'Test, Observe & Tweak', desc: 'Young learners press, light up, steer & debug through joyful trial and discovery.', color: '#059669' },
+  { step: '04', time: '6 mins', title: 'Show-and-Tell + Home Snapshot', desc: 'Kids present what they built while teachers log weekly parent portfolio updates.', color: '#D97706' },
+];
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
 
@@ -346,6 +352,17 @@ export default function StemPreschoolLanding() {
       teaches: ['Early Science', 'Screen-Free Coding', 'Paper Circuits', 'Lego Engineering', 'STEAM Problem Solving'],
       hasCourseInstance: [{ '@type': 'CourseInstance', courseMode: 'onsite', location: 'India' }],
     },
+    serviceSchema: {
+      name: 'Turnkey STEM Preschool Partnership Program',
+      serviceType: 'Early Childhood STEAM Curriculum & Kit Supply',
+      description: 'Child-safe screen-free preschool STEAM kits, illustrated teacher manuals, educator certification, and LMS tracking.',
+    },
+    productSchema: {
+      name: 'OLL STEM Preschool Classroom STEAM Kits (Jr. KG & Sr. KG)',
+      description: '16 hands-on projects per grade across Science Experiments, Coding Bot, Paper Circuits, and Lego Construction.',
+      image: [OG_IMAGE],
+      category: 'Preschool STEAM Curriculum & Kits',
+    },
     faqs: FAQS,
   });
 
@@ -365,34 +382,24 @@ export default function StemPreschoolLanding() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.school_name.trim() || form.phone.replace(/\D/g, '').length < 10) {
-      toast.error('Please enter your preschool name and a valid 10-digit phone number.');
-      return;
-    }
     setSubmitting(true);
     try {
-      await fetch(`${API}/api/schools/inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_name: form.school_name.trim(),
-          contact_name: form.contact_name.trim() || 'Principal / Center Head',
-          email: form.email.trim() || `lead_${form.phone.replace(/\D/g, '')}@pending.oll.co`,
-          phone: form.phone.trim(),
-          city: form.city.trim(),
-          board: 'Preschool / ECCE',
-          selected_offerings: ['STEM Preschool (Jr. KG & Sr. KG)'],
-          programs_interested: ['STEM Preschool Curriculum 2026-27'],
-          source: 'stem-preschool-landing',
-          notes: `Preschool grades: ${form.grades}. City: ${form.city || 'N/A'}. Message: ${form.message || 'None'}`,
-          assign_option: 'admin',
-        }),
+      await submitSchoolInquiry({
+        schoolName: form.school_name,
+        contactName: form.contact_name || 'Principal / Center Head',
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        board: 'Preschool / ECCE',
+        offerings: ['STEM Preschool (Jr. KG & Sr. KG)'],
+        programs: ['STEM Preschool Curriculum 2026-27'],
+        source: 'stem-preschool-landing',
+        notes: `Preschool grades: ${form.grades}. City: ${form.city || 'N/A'}. Message: ${form.message || 'None'}`,
       });
       setSubmitted(true);
       toast.success('Partnership demo request received! Our preschool specialist will contact you shortly.');
-    } catch {
-      setSubmitted(true);
-      toast.success('Your request has been noted. Our team will reach out shortly.');
+    } catch (err) {
+      toast.error(err.message || 'Unable to submit request. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -901,6 +908,33 @@ export default function StemPreschoolLanding() {
               <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{body}</p>
             </div>
           ))}
+        </div>
+
+        {/* Inside a 40-Min Screen-Free Preschool Session */}
+        <div className="mt-14 rounded-3xl bg-slate-50 border border-slate-200 p-6 sm:p-8" data-testid="stem-session-flow">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
+            <div>
+              <div className="icse-script text-[#2563EB] text-2xl -mb-0.5">effortless classroom routine</div>
+              <h3 className="text-xl sm:text-2xl font-black text-[#0A1F44]">Inside a 40-Minute Screen-Free Session</h3>
+            </div>
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full self-start">
+              Zero Screens · Child-Safe Materials
+            </span>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {SESSION_FLOW.map((s) => (
+              <div key={s.step} className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="text-xs font-black px-2.5 py-0.5 rounded-full text-white" style={{ background: s.color }}>
+                    Step {s.step}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">{s.time}</span>
+                </div>
+                <div className="font-extrabold text-sm text-[#0A1F44]">{s.title}</div>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{s.desc}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

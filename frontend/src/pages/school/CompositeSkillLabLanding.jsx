@@ -19,10 +19,27 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
+import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const API = process.env.REACT_APP_BACKEND_URL;
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
+
+const CSL_ROOM_LAYOUTS = {
+  single: {
+    label: 'Single 600 sq ft Hall',
+    badge: 'Standard CBSE Option A',
+    bays: ['Hydroponics & Life Forms Zone (150 sq ft)', 'Electronics, 3D & Mechatronics Bay (250 sq ft)', 'Apparel, Carpentry & Healthcare Pod (200 sq ft)'],
+    capacity: '40 students / period · 8 modular worktables',
+    img: '/school/composite/csl_page_1.webp',
+  },
+  split: {
+    label: 'Split 2 × 400 sq ft Labs',
+    badge: 'Parallel Grades Option B',
+    bays: ['Lab 1 (400 sq ft): Agriculture, Food & Healthcare Services', 'Lab 2 (400 sq ft): Carpentry, Electronics, 3D & Apparel Stations'],
+    capacity: 'Up to 60 students across 2 rooms simultaneously',
+    img: '/school/composite/csl_page_4.webp',
+  },
+};
 
 const CANONICAL_PATH =
   '/school/composite-skill-lab-cbse-skill-education-grades-6-to-10';
@@ -334,6 +351,7 @@ export default function CompositeSkillLabLanding() {
   const [activeWorkIdx, setActiveWorkIdx] = useState(0);
   const [activeInvIdx, setActiveInvIdx] = useState(0);
   const [selectedGradeIdx, setSelectedGradeIdx] = useState(0);
+  const [roomLayoutMode, setRoomLayoutMode] = useState('single');
   const [previewImage, setPreviewImage] = useState(null);
 
   useSchoolPageSeo({
@@ -390,34 +408,24 @@ export default function CompositeSkillLabLanding() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.school_name.trim() || form.phone.replace(/\D/g, '').length < 10) {
-      toast.error('Please enter school name and a valid 10-digit phone number.');
-      return;
-    }
     setSubmitting(true);
     try {
-      await fetch(`${API}/api/schools/inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_name: form.school_name.trim(),
-          contact_name: form.contact_name.trim() || 'Principal / Coordinator',
-          email: form.email.trim() || `lead_${form.phone.replace(/\D/g, '')}@pending.oll.co`,
-          phone: form.phone.trim(),
-          city: form.city.trim(),
-          board: form.board,
-          selected_offerings: ['Composite Skill Lab (Grades 6-10)'],
-          programs_interested: ['CBSE Skill-75/2024 Composite Skill Lab'],
-          source: 'composite-skill-lab-landing',
-          notes: `Inquiry for CBSE Composite Skill Lab setup. City: ${form.city}. Message: ${form.message}`,
-          assign_option: 'admin',
-        }),
+      await submitSchoolInquiry({
+        schoolName: form.school_name,
+        contactName: form.contact_name,
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        board: form.board,
+        offerings: ['Composite Skill Lab (Grades 6-10)'],
+        programs: ['CBSE Skill-75/2024 Composite Skill Lab'],
+        source: 'composite-skill-lab-landing',
+        notes: `Inquiry for CBSE Composite Skill Lab (${CSL_ROOM_LAYOUTS[roomLayoutMode].label}). City: ${form.city || 'N/A'}. Message: ${form.message || 'None'}`,
       });
       setSubmitted(true);
       toast.success('Your Composite Skill Lab demo request has been received!');
-    } catch {
-      setSubmitted(true);
-      toast.success('Your request was received. Our lab specialist will connect shortly.');
+    } catch (err) {
+      toast.error(err.message || 'Submission failed. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -853,23 +861,57 @@ export default function CompositeSkillLabLanding() {
 
             {/* CBSE Space & Infrastructure Readiness */}
             <div className="lg:col-span-5">
-              <div className="rounded-3xl bg-[#0A1F44] text-white p-6 sm:p-8 shadow-xl">
-                <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-emerald-300 mb-2">
-                  <School className="w-4 h-4" /> Infrastructure Norms
+              <div className="rounded-3xl bg-[#0A1F44] text-white p-6 sm:p-8 shadow-xl space-y-5">
+                <div>
+                  <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-emerald-300 mb-2">
+                    <School className="w-4 h-4" /> CBSE Room Space Planner
+                  </div>
+                  <h3 className="text-2xl font-black">CBSE Room Readiness Checklist</h3>
+                  <div className="mt-3 inline-flex rounded-xl bg-white/10 p-1 gap-1 w-full">
+                    {Object.entries(CSL_ROOM_LAYOUTS).map(([key, cfg]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setRoomLayoutMode(key)}
+                        className={`flex-1 py-2 px-2.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer border-none ${
+                          roomLayoutMode === key ? 'bg-emerald-500 text-[#0A1F44]' : 'bg-transparent text-white/80 hover:text-white'
+                        }`}
+                      >
+                        {cfg.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <h3 className="text-2xl font-black mb-4">CBSE Room Readiness Checklist</h3>
-                <p className="text-sm text-slate-300 mb-5 leading-relaxed">
-                  Our architects inspect your campus layout and map zones cleanly before a single crate ships.
-                </p>
-                <ul className="space-y-3">
+
+                <div className="rounded-2xl bg-white/8 border border-white/15 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span className="text-emerald-300 uppercase tracking-wider">{CSL_ROOM_LAYOUTS[roomLayoutMode].badge}</span>
+                    <span className="text-slate-300">{CSL_ROOM_LAYOUTS[roomLayoutMode].capacity}</span>
+                  </div>
+                  {CSL_ROOM_LAYOUTS[roomLayoutMode].bays.map((b) => (
+                    <div key={b} className="text-xs text-white/90 flex items-start gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{b}</span>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImage({ src: CSL_ROOM_LAYOUTS[roomLayoutMode].img, title: CSL_ROOM_LAYOUTS[roomLayoutMode].label, caption: CSL_ROOM_LAYOUTS[roomLayoutMode].capacity })}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 hover:underline bg-transparent border-none cursor-pointer p-0 pt-1"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" /> Preview Floorplan Sheet
+                  </button>
+                </div>
+
+                <ul className="space-y-2.5">
                   {ROOM_CHECKLIST.map((line) => (
-                    <li key={line} className="flex items-start gap-2.5 text-sm text-slate-100">
+                    <li key={line} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-100">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
                       <span>{line}</span>
                     </li>
                   ))}
                 </ul>
-                <div className="mt-6 pt-5 border-t border-white/15">
+                <div className="pt-4 border-t border-white/15">
                   <a
                     href="#setup-consultation"
                     className="icse-btn primary w-full justify-center"

@@ -43,7 +43,12 @@ const SPOT_CHECK_ROUTES = [
   '/summer-camp',
   '/workshops/fathers-day-robotics',
   '/future-skills',
+  '/school/robotics-ai-lab-for-schools-turnkey-solution',
+  '/school/advance-robotics-and-ai-curriculum-books-with-kits-for-grades-3-to-10',
   '/school/stem-preschool',
+  '/school/after-school-robo-club-robotics-ai-stem-learning-center',
+  '/school/composite-skill-lab-cbse-skill-education-grades-6-to-10',
+  '/school/entrepreneurship-and-financial-literacy-bootcamp-for-schools',
   '/school/atal-tinkering-lab-atl-servicing-curriculum-and-support',
 ];
 

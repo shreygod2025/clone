@@ -18,7 +18,7 @@ import {
   ArrowRight, Award, BookOpen, Calendar, CheckCircle2, ClipboardCheck, Cpu,
   GraduationCap, HeadphonesIcon, Layers, LayoutGrid, MapPin, Megaphone,
   Monitor, Package, Paintbrush, Play, Rocket, School, ShieldCheck, Sparkles,
-  Trophy, UserCheck, Users, Wrench, Zap, Clock, Compass, Target
+  Trophy, UserCheck, Users, Wrench, Zap, Clock, Compass, Target, Maximize2, X
 } from 'lucide-react';
 
 import Footer from '../../components/Footer';
@@ -27,11 +27,35 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
-import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
+import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
+import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const API = process.env.REACT_APP_BACKEND_URL;
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
+
+const ATL_TRACKS = [
+  {
+    id: 'Existing ATL Needs Servicing & Curriculum',
+    badge: 'Most Popular · Under-Utilized ATL Revival',
+    title: 'Revive an Existing ATL into an Active Hub',
+    points: ['Audit existing P1–P4 tools & replenish missing/damaged items', 'Deploy 7-year 168-session Grades 6–12 timetable immediately', 'Teacher training, quarterly RM audits & IIT Bombay competition prep'],
+    color: '#DC2626',
+  },
+  {
+    id: 'New ATL Setup + Annual Support',
+    badge: 'NITI Aayog Compliant · Turnkey Build',
+    title: 'Complete New ATL Setup + Branding',
+    points: ['End-to-end 60-student equipment packages (P1–P4) & safety SOPs', 'Custom ATL interior design, signage, pegboards & showcase stations', 'STEM.org lab accreditation + parent exhibition launch'],
+    color: '#2563EB',
+  },
+  {
+    id: 'Need ATL Teacher Recruitment & Training',
+    badge: '6-Month Replacement Guarantee',
+    title: 'Educator Hiring, Upskilling & LMS',
+    points: ['OLL recruits, vets & trains your dedicated ATL innovation mentor', '6-month complimentary educator replacement protection', '24×7 academic support + automated student progress dashboards'],
+    color: '#059669',
+  },
+];
 
 const CANONICAL_PATH = '/school/atal-tinkering-lab-atl-servicing-curriculum-and-support';
 const OG_IMAGE = 'https://oll.co/school/afterschool/asc_page_6.webp';
@@ -306,6 +330,7 @@ export default function AtalTinkeringLabLanding() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [previewImage, setPreviewImage] = useState(null);
 
   useSchoolPageSeo({
     idPrefix: 'atal-tinkering-lab',
@@ -352,34 +377,24 @@ export default function AtalTinkeringLabLanding() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.school_name.trim() || form.phone.replace(/\D/g, '').length < 10) {
-      toast.error('Please enter your school name and a valid 10-digit phone number.');
-      return;
-    }
     setSubmitting(true);
     try {
-      await fetch(`${API}/api/schools/inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_name: form.school_name.trim(),
-          contact_name: form.contact_name.trim() || 'Principal / ATL Coordinator',
-          email: form.email.trim() || `lead_${form.phone.replace(/\D/g, '')}@pending.oll.co`,
-          phone: form.phone.trim(),
-          city: form.city.trim(),
-          board: 'CBSE / ATL',
-          selected_offerings: ['Atal Tinkering Lab (ATL) Servicing & Curriculum'],
-          programs_interested: ['ATL Curriculum & Complete School Support (Grades 6-12)'],
-          source: 'atal-tinkering-lab-landing',
-          notes: `ATL Status: ${form.atl_status}. City: ${form.city || 'N/A'}. Message: ${form.message || 'None'}`,
-          assign_option: 'admin',
-        }),
+      await submitSchoolInquiry({
+        schoolName: form.school_name,
+        contactName: form.contact_name || 'Principal / ATL Coordinator',
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        board: 'CBSE / ATL',
+        offerings: ['Atal Tinkering Lab (ATL) Servicing & Curriculum'],
+        programs: ['ATL Curriculum & Complete School Support (Grades 6-12)'],
+        source: 'atal-tinkering-lab-landing',
+        notes: `ATL Status: ${form.atl_status}. City: ${form.city || 'N/A'}. Message: ${form.message || 'None'}`,
       });
       setSubmitted(true);
       toast.success('ATL audit & proposal request received! Our ATL Specialist will contact you within 24 hours.');
-    } catch {
-      setSubmitted(true);
-      toast.success('Your request has been received. Our ATL Specialist will connect shortly.');
+    } catch (err) {
+      toast.error(err.message || 'Unable to submit request. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -395,6 +410,13 @@ export default function AtalTinkeringLabLanding() {
 
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@200;300;400;500;600;700;800;900&family=Caveat:wght@400;700&display=swap');
+        @font-face {
+          font-family: 'Zing Rust';
+          src: url('https://customer-assets-v7afamib.emergentagent.net/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/kfh1elso_zing.rust-demo-base.otf') format('opentype');
+          font-weight: 400; font-style: normal; font-display: swap;
+        }
+        .icse-hero-h { font-family: 'Zing Rust', 'Anton', sans-serif; font-weight: 400; letter-spacing: 0.01em; line-height: 0.96; text-transform: uppercase; }
+        .rb-h2 { font-family: 'Proxima Nova', 'Montserrat', system-ui, sans-serif; font-weight: 300; letter-spacing: -0.015em; line-height: 1.06; }
         .icse-script { font-family: 'Caveat', cursive; font-weight: 700; letter-spacing: 0; text-transform: none; }
         .icse-nav-pill { max-width: 1220px; margin: 0 auto; background: rgba(255,255,255,0.98); backdrop-filter: saturate(180%) blur(14px); border: 1px solid rgba(10,31,68,0.08); box-shadow: 0 20px 44px rgba(10,31,68,0.12); border-radius: 999px; display:flex; align-items:center; justify-content: space-between; padding: 8px 14px 8px 18px; }
         .icse-btn { display:inline-flex; align-items:center; gap:8px; padding:14px 26px; border-radius:999px; font-weight:700; font-size:0.82rem; letter-spacing:0.05em; text-transform:uppercase; transition:transform .2s ease, box-shadow .2s ease, background .2s ease; cursor:pointer; text-decoration:none; border:none; }
@@ -458,117 +480,167 @@ export default function AtalTinkeringLabLanding() {
         />
       </div>
 
-      {/* ── HERO SECTION ── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-14" data-testid="atl-hero">
+      {/* ── OPEN EDITORIAL HERO SECTION (Zing Rust + Ambient Orbs + Live ATL Slide Preview) ── */}
+      <header className="relative overflow-hidden pt-4 pb-16 sm:pt-8 sm:pb-20 px-4 sm:px-6" data-testid="atl-hero">
         <div
-          className="rounded-[2rem] p-6 sm:p-10 lg:p-12 text-white shadow-2xl relative overflow-hidden"
-          style={{
-            background:
-              'radial-gradient(ellipse at top right, rgba(220,38,38,0.22), transparent 55%), radial-gradient(ellipse at bottom left, rgba(59,130,246,0.24), transparent 55%), linear-gradient(135deg, #041338 0%, #0A1F44 100%)',
-          }}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center relative z-10">
-            {/* Hero Left */}
-            <div className="lg:col-span-7 space-y-5">
-              <div className="icse-script text-[#FCA5A5] text-3xl -mb-2">centres of innovation</div>
-              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/20 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#93C5FD]">
-                <ShieldCheck className="w-4 h-4 text-[#FCA5A5]" /> AIM ATL Levels I, II &amp; III · NCERT &amp; CBSE Mapped
-              </div>
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -left-24 w-[440px] h-[440px] rounded-full opacity-25 blur-3xl"
+          style={{ background: 'radial-gradient(circle, #DC2626 0%, transparent 70%)' }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-14 -right-24 w-[440px] h-[440px] rounded-full opacity-20 blur-3xl"
+          style={{ background: 'radial-gradient(circle, #0284C7 0%, transparent 70%)' }}
+        />
+        <div className="max-w-7xl mx-auto relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          {/* Hero Left */}
+          <div className="lg:col-span-6 space-y-5">
+            <div className="inline-flex items-center gap-2 rounded-full bg-sky-50 border border-sky-200 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">
+              <ShieldCheck className="w-4 h-4 text-[#DC2626]" /> AIM ATL Levels I, II &amp; III · NCERT &amp; CBSE Mapped
+            </div>
 
-              <h1 className="text-3xl sm:text-5xl lg:text-[3.35rem] font-black tracking-tight leading-[1.08]">
-                Atal Tinkering Lab (ATL){' '}
-                <span className="text-[#FCA5A5] italic font-serif">Servicing &amp; Curriculum</span>
-              </h1>
+            <h1 className="icse-hero-h text-[#0A1F44]" style={{ fontSize: 'clamp(2.4rem, 5.8vw, 4.3rem)' }}>
+              Atal Tinkering Lab
+              <span className="block text-[#DC2626]">Servicing &amp; Curriculum</span>
+            </h1>
 
-              <p className="text-base sm:text-lg text-white/80 leading-relaxed max-w-2xl">
-                Transform your school’s ATL into a high-impact innovation hub across <strong className="text-white">Grades 6 to 12</strong>.
-                End-to-end lab servicing: <strong className="text-white">168 structured sessions</strong>, teacher hiring with a 6-month replacement guarantee,
-                quarterly RM audits, lab interiors, inventory management, and <strong className="text-white">IIT Bombay Techfest</strong> prep.
-              </p>
+            <p className="text-lg sm:text-xl text-slate-600 leading-relaxed max-w-xl">
+              <span className="icse-script text-2xl sm:text-3xl text-[#0A1F44] mr-1.5">Centres of Innovation</span>
+              — turn your school’s ATL into an active <strong className="text-[#0A1F44]">Grades 6–12</strong> makerspace with 168 structured sessions, educator hiring (6-month replacement guarantee), quarterly RM audits &amp; IIT Bombay Techfest prep.
+            </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <a href="#atl-inquiry" className="icse-btn primary" data-testid="atl-hero-cta">
-                  Request Free ATL Audit <ArrowRight className="w-4 h-4" />
-                </a>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <a href="#atl-inquiry" className="icse-btn primary" data-testid="atl-hero-cta">
+                Request Free ATL Audit <ArrowRight className="w-4 h-4" />
+              </a>
+              <button
+                type="button"
+                onClick={() => navigate('/school?product=atal-tinkering-lab&source=atl-landing')}
+                className="icse-btn outline"
+                data-testid="atl-hero-demo"
+              >
+                Schedule Walkthrough
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
+              {[
+                { k: '7 Years', l: 'Grades 6–12 Track' },
+                { k: '168', l: 'Sessions (80 min)' },
+                { k: '11 Pillars', l: 'Turnkey Support' },
+                { k: '60 Kids', l: 'Batch Capacity' },
+              ].map((m) => (
+                <div key={m.l} className="rounded-2xl bg-white/95 border border-slate-200 px-3 py-3 shadow-sm">
+                  <div className="text-base sm:text-lg font-black text-[#0A1F44] leading-tight">{m.k}</div>
+                  <div className="text-[11px] text-slate-500 font-semibold mt-0.5">{m.l}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Hero Right */}
+          <div className="lg:col-span-6 relative" data-testid="atl-hero-card">
+            <div className="relative bg-white text-[#0A1F44] rounded-[2rem] p-4 sm:p-5 border border-slate-200 shadow-[0_28px_70px_rgba(10,31,68,0.12)] icse-anim-float">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <span className="inline-flex items-center gap-1.5 bg-[#0A1F44] text-white px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest">
+                  <Cpu className="w-3.5 h-3.5 text-[#FCA5A5]" />
+                  {activeSlide.badge}
+                </span>
                 <button
                   type="button"
-                  onClick={() => navigate('/school?product=atal-tinkering-lab&source=atl-landing')}
-                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full font-bold text-xs sm:text-sm uppercase tracking-wider bg-white/10 hover:bg-white/20 text-white border border-white/25 cursor-pointer transition"
-                  data-testid="atl-hero-demo"
+                  onClick={() => setPreviewImage({ src: activeSlide.src, title: activeSlide.title, caption: activeSlide.subtitle })}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0284C7] hover:underline bg-transparent border-none cursor-pointer p-0"
                 >
-                  Schedule School Walkthrough
+                  <Maximize2 className="w-3.5 h-3.5" /> Zoom Sheet (0{heroIdx + 1}/0{HERO_SLIDES.length})
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-white/15">
-                {[
-                  { k: '7 Years', l: 'Grades 6–12 Track' },
-                  { k: '168', l: 'Total Sessions (80m)' },
-                  { k: '11 Pillars', l: 'Complete Support' },
-                  { k: '60 Students', l: 'Batch Capacity' },
-                ].map((m) => (
-                  <div key={m.l} className="rounded-xl bg-white/8 border border-white/10 px-3 py-2.5">
-                    <div className="text-lg sm:text-xl font-black text-white">{m.k}</div>
-                    <div className="text-[11px] text-white/70 font-semibold">{m.l}</div>
+              <div className="relative rounded-2xl overflow-hidden w-full h-[300px] sm:h-[340px] bg-slate-900">
+                <img
+                  src={activeSlide.src}
+                  alt={activeSlide.title}
+                  fetchPriority="high"
+                  decoding="sync"
+                  className="w-full h-full object-cover object-top transition-all duration-500"
+                />
+                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/60 to-transparent" />
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-[#DC2626]">{activeSlide.tag}</div>
+                  <div className="font-black text-base text-[#0A1F44] truncate">{activeSlide.title}</div>
+                  <div className="text-xs text-slate-500 truncate italic">{activeSlide.subtitle}</div>
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <span className="inline-block bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full">
+                    {activeSlide.highlight}
+                  </span>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">
+                    {activeSlide.edition}
                   </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-center gap-1.5 mt-3">
+                {HERO_SLIDES.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setHeroIdx(idx)}
+                    aria-label={`Slide ${idx + 1}`}
+                    className={`border-none p-0 cursor-pointer transition-all ${
+                      heroIdx === idx ? 'w-6 h-2 rounded-full bg-[#DC2626]' : 'w-2 h-2 rounded-full bg-slate-300'
+                    }`}
+                  />
                 ))}
               </div>
             </div>
-
-            {/* Hero Right */}
-            <div className="lg:col-span-5 relative" data-testid="atl-hero-card">
-              <div className="relative bg-white text-[#0A1F44] rounded-[28px] p-4 sm:p-5 shadow-2xl icse-anim-float">
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="inline-flex items-center gap-1.5 bg-[#0A1F44] text-white px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest">
-                    <Cpu className="w-3.5 h-3.5 text-[#FCA5A5]" />
-                    {activeSlide.badge}
-                  </span>
-                  <span className="text-[11px] font-black text-slate-400 tabular-nums">
-                    0{heroIdx + 1} / 0{HERO_SLIDES.length}
-                  </span>
-                </div>
-
-                <div className="relative rounded-2xl overflow-hidden w-full h-[300px] sm:h-[340px] bg-slate-900">
-                  <img
-                    src={activeSlide.src}
-                    alt={activeSlide.title}
-                    className="w-full h-full object-cover object-top transition-all duration-500"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/60 to-transparent" />
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-[#DC2626]">{activeSlide.tag}</div>
-                    <div className="font-black text-base text-[#0A1F44] truncate">{activeSlide.title}</div>
-                    <div className="text-xs text-slate-500 truncate italic">{activeSlide.subtitle}</div>
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <span className="inline-block bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full">
-                      {activeSlide.highlight}
-                    </span>
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">
-                      {activeSlide.edition}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-1.5 mt-3">
-                  {HERO_SLIDES.map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setHeroIdx(idx)}
-                      aria-label={`Slide ${idx + 1}`}
-                      className={`border-none p-0 cursor-pointer transition-all ${
-                        heroIdx === idx ? 'w-6 h-2 rounded-full bg-[#DC2626]' : 'w-2 h-2 rounded-full bg-slate-300'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
           </div>
+        </div>
+      </header>
+
+      {/* ── CHOOSE YOUR ATL SERVICE TRACK (Interactive Pre-Selector) ── */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12" data-testid="atl-track-selector">
+        <div className="grid md:grid-cols-3 gap-5">
+          {ATL_TRACKS.map((trk) => {
+            const active = form.atl_status === trk.id;
+            return (
+              <div
+                key={trk.id}
+                onClick={() => setForm((p) => ({ ...p, atl_status: trk.id }))}
+                className={`rounded-3xl p-6 border transition-all cursor-pointer flex flex-col justify-between ${
+                  active ? 'bg-white border-[#0A1F44] shadow-xl -translate-y-1' : 'bg-white border-slate-200 shadow-sm hover:shadow-md'
+                }`}
+              >
+                <div>
+                  <span
+                    className="inline-block px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider mb-3"
+                    style={{ background: `${trk.color}15`, color: trk.color }}
+                  >
+                    {trk.badge}
+                  </span>
+                  <h3 className="font-black text-lg text-[#0A1F44]">{trk.title}</h3>
+                  <ul className="mt-4 space-y-2">
+                    {trk.points.map((pt) => (
+                      <li key={pt} className="flex items-start gap-2 text-xs text-slate-600 leading-snug">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: trk.color }} />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <a
+                  href="#atl-inquiry"
+                  onClick={() => setForm((p) => ({ ...p, atl_status: trk.id }))}
+                  className="mt-5 inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider"
+                  style={{ color: trk.color }}
+                >
+                  Select This Track <ArrowRight className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -971,6 +1043,7 @@ export default function AtalTinkeringLabLanding() {
       <SchoolTeacherEmpowerment />
       <SchoolProofSections />
       <SchoolGrowthPath />
+      <SchoolDemoCta />
 
       <SchoolFaqSection
         faqs={FAQS}
@@ -981,6 +1054,37 @@ export default function AtalTinkeringLabLanding() {
 
       <SchoolRelatedPrograms current="atal-tinkering-lab" theme="light" testid="atl-related-programs" />
       <Footer />
+
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6"
+          onClick={() => setPreviewImage(null)}
+          data-testid="atl-image-lightbox"
+        >
+          <div
+            className="relative bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
+              <div className="pr-4">
+                <h3 className="text-[#0A1F44] font-black text-base sm:text-lg leading-tight">{previewImage.title}</h3>
+                {previewImage.caption && <p className="text-xs text-slate-500 font-medium mt-0.5 line-clamp-1">{previewImage.caption}</p>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewImage(null)}
+                className="w-9 h-9 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-700 flex items-center justify-center transition-colors cursor-pointer border-none flex-shrink-0"
+                aria-label="Close Preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4 sm:p-6 bg-slate-900/5 flex items-center justify-center">
+              <img src={previewImage.src} alt={previewImage.title} className="max-w-full max-h-[70vh] object-contain rounded-xl shadow-lg bg-white" />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Mobile-only sticky bottom CTA ── */}
       <div className="icse-mobile-cta" data-testid="atl-mobile-cta">

@@ -57,12 +57,20 @@ export function useSchoolPageSeo({
   ogDescription,
   ogImage,
   ogImageAlt,
+  ogType = 'website',
   themeColor = '#0A1F44',
   courseSchema,
   serviceSchema,
   productSchema,
   faqs = [],
 }) {
+  const schemaKey = JSON.stringify({
+    courseSchema,
+    serviceSchema,
+    productSchema,
+    faqs,
+  });
+
   useEffect(() => {
     const origin =
       typeof window !== 'undefined' && window.location.hostname.endsWith('oll.co')
@@ -86,7 +94,7 @@ export function useSchoolPageSeo({
     upsertLink('alternate', canonicalUrl, { hreflang: 'en-in' });
     upsertLink('alternate', canonicalUrl, { hreflang: 'x-default' });
 
-    upsertMeta('og:type', 'website', 'property');
+    upsertMeta('og:type', ogType, 'property');
     upsertMeta('og:site_name', 'OLL — Skills for All', 'property');
     upsertMeta('og:title', ogTitle || title, 'property');
     upsertMeta('og:description', ogDescription || description, 'property');
@@ -102,6 +110,7 @@ export function useSchoolPageSeo({
 
     upsertMeta('twitter:card', 'summary_large_image');
     upsertMeta('twitter:site', '@ollindia');
+    upsertMeta('twitter:creator', '@ollindia');
     upsertMeta('twitter:url', canonicalUrl);
     upsertMeta('twitter:title', ogTitle || title);
     upsertMeta('twitter:description', ogDescription || description);
@@ -109,6 +118,21 @@ export function useSchoolPageSeo({
       upsertMeta('twitter:image', ogImage);
       upsertMeta('twitter:image:alt', ogImageAlt || ogTitle || title);
     }
+
+    upsertJsonLd(`ld-webpage-${idPrefix}`, {
+      '@context': 'https://schema.org',
+      '@type': 'WebPage',
+      name: ogTitle || title,
+      description: ogDescription || description,
+      url: canonicalUrl,
+      inLanguage: 'en-IN',
+      ...(ogImage ? { primaryImageOfPage: { '@type': 'ImageObject', url: ogImage } } : {}),
+      isPartOf: {
+        '@type': 'WebSite',
+        name: 'OLL — Skills for All',
+        url: SITE,
+      },
+    });
 
     if (courseSchema) {
       upsertJsonLd(`ld-course-${idPrefix}`, {
@@ -196,7 +220,9 @@ export function useSchoolPageSeo({
     ogDescription,
     ogImage,
     ogImageAlt,
+    ogType,
     themeColor,
+    schemaKey,
     courseSchema,
     serviceSchema,
     productSchema,

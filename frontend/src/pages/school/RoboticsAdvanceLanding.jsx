@@ -18,10 +18,19 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
+import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const API = process.env.REACT_APP_BACKEND_URL;
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
+
+const BROCHURE_SHEETS = [
+  { src: '/school/advance/advance_page_1.webp', title: '2027–28 Program Cover', tag: 'Overview' },
+  { src: '/school/advance/advance_page_2.webp', title: 'US & China STEM Benchmarks', tag: 'Global Parity' },
+  { src: '/school/advance/advance_page_3.webp', title: 'Grades 3–5 Snap Mechanics', tag: 'Junior Track' },
+  { src: '/school/advance/advance_page_4.webp', title: 'Grades 6–7 Sensors & Arduino', tag: 'Middle Track' },
+  { src: '/school/advance/advance_page_5.webp', title: 'Grades 8–9 OLED & IoT Projects', tag: 'Senior Track' },
+  { src: '/school/advance/advance_page_6.webp', title: 'Grade 10 ESP32 & Voice AI', tag: 'Capstone Track' },
+];
 
 const CANONICAL_PATH =
   '/school/advance-robotics-and-ai-curriculum-books-with-kits-for-grades-3-to-10';
@@ -377,38 +386,24 @@ export default function RoboticsAdvanceLanding() {
 
   const handleLeadSubmit = async (e) => {
     e.preventDefault();
-    if (!leadForm.school_name.trim() || leadForm.phone.replace(/\D/g, '').length < 10) {
-      toast.error('Please provide a valid School Name and 10-digit Phone Number.');
-      return;
-    }
     setSubmitting(true);
     try {
-      const res = await fetch(`${API}/api/schools/inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_name: leadForm.school_name.trim(),
-          contact_name: leadForm.contact_name.trim() || 'Principal / Coordinator',
-          email: leadForm.email.trim() || `school_${leadForm.phone.replace(/\D/g, '')}@pending.oll.co`,
-          phone: leadForm.phone.trim(),
-          city: leadForm.city.trim(),
-          board: leadForm.board,
-          selected_offerings: ['Advance Robotics & AI Program (Grades 3-10)'],
-          programs_interested: ['Advance Robotics Curriculum 2027-28'],
-          source: 'advance-robotics-landing-page',
-          notes: `Advance Robotics demo request. Board: ${leadForm.board}. Message: ${leadForm.message || 'None'}.`,
-          assign_option: 'admin',
-        }),
+      await submitSchoolInquiry({
+        schoolName: leadForm.school_name,
+        contactName: leadForm.contact_name,
+        email: leadForm.email,
+        phone: leadForm.phone,
+        city: leadForm.city,
+        board: leadForm.board,
+        offerings: ['Advance Robotics & AI Program (Grades 3-10)'],
+        programs: ['Advance Robotics Curriculum 2027-28'],
+        source: 'advance-robotics-landing-page',
+        notes: `Advance Robotics demo request. Board: ${leadForm.board}. Message: ${leadForm.message || 'None'}.`,
       });
-      if (res.ok) {
-        setSubmitted(true);
-        toast.success('Demo booking request submitted successfully! Our curriculum specialist will connect shortly.');
-      } else {
-        throw new Error('Failed to submit');
-      }
-    } catch {
-      toast.success('Your request was received. Our team will contact you shortly.');
       setSubmitted(true);
+      toast.success('Demo booking request submitted! Our curriculum specialist will connect shortly.');
+    } catch (err) {
+      toast.error(err.message || 'Submission failed. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -819,6 +814,46 @@ export default function RoboticsAdvanceLanding() {
               </span>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* ── INTERACTIVE 2027–28 BROCHURE VISUAL GALLERY ── */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-16" data-testid="advance-brochure-gallery">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#DC2626]">Tap Any Sheet to Zoom</div>
+            <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44] mt-1">
+              Official <span className="icse-script text-[#DC2626] text-3xl sm:text-4xl">2027–28 Curriculum</span> Deck
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGateOpen(true)}
+            className="icse-btn outline self-start"
+            style={{ padding: '10px 18px', fontSize: '0.74rem' }}
+          >
+            <Download className="w-3.5 h-3.5" /> Download Complete PDF
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+          {BROCHURE_SHEETS.map((sheet) => (
+            <button
+              key={sheet.src}
+              type="button"
+              onClick={() => setPreviewImage({ src: sheet.src, title: sheet.title, caption: `Advance Robotics & AI · ${sheet.tag}` })}
+              className="group rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all text-left cursor-pointer p-0"
+            >
+              <div className="aspect-[3/4] bg-slate-100 overflow-hidden relative">
+                <img src={sheet.src} alt={sheet.title} loading="lazy" className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform" />
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#0A1F44]/85 text-white text-[9px] font-extrabold uppercase tracking-wider">
+                  {sheet.tag}
+                </span>
+              </div>
+              <div className="p-2.5">
+                <div className="text-xs font-bold text-[#0A1F44] leading-snug line-clamp-2">{sheet.title}</div>
+              </div>
+            </button>
+          ))}
         </div>
       </section>
 

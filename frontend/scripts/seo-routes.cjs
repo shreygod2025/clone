@@ -399,38 +399,38 @@ ROUTES['/school'] = {
 };
 
 ROUTES['/school/advance-robotics-and-ai-curriculum-books-with-kits-for-grades-3-to-10'] = {
-  title: 'Advance Robotics & AI Curriculum & Kits for Grades 3-10 | OLL for Schools',
-  description: 'Advance Robotics & AI curriculum, snap-fit mechanics, rechargeable coding hubs, sensor modules & voice AI for Grades 3 to 10.',
-  ogTitle: 'Advance Robotics & AI Curriculum (Grades 3-10) · OLL',
-  ogDescription: 'Turnkey Grade 3-10 Robotics & AI curriculum, kits, teacher training & IIT Bombay finale.',
-  ogImage: OG.roboticsBuild,
+  title: 'Advance Robotics & AI Curriculum & Kits · Grades 3–10 | OLL',
+  description: 'Turnkey Advance Robotics, IoT & AI curriculum with snap-fit kits, Arduino, OLED displays & ESP32 Voice AI for Grades 3–10. STEM.org certified & NEP 2020 aligned.',
+  ogTitle: 'Advance Robotics & AI Curriculum & Kits (Grades 3–10) | OLL',
+  ogDescription: 'Complete Grade 3–10 robotics, IoT & AI curriculum with 116+ hands-on builds, snap-fit kits, Arduino/ESP32 stacks, teacher training & IIT Bombay finale.',
+  ogImage: `${SITE}/school/advance/advance_page_1.webp`,
   ogType: 'website',
 };
 
 ROUTES['/school/composite-skill-lab-cbse-skill-education-grades-6-to-10'] = {
-  title: 'Composite Skill Lab (CSL) for CBSE Schools · Grades 6–10 · NEP 2020 | OLL',
-  description: 'Turnkey Composite Skill Lab setup compliant with CBSE Circular Skill-75/2024. Multi-sector hands-on learning in Life Forms, Machines & Human Services.',
-  ogTitle: 'CBSE Composite Skill Lab (CSL) · Grades 6–10 · OLL',
-  ogDescription: '110 hours/year multi-skill education lab setup: Hydroponics, Electronics, Mechatronics, Apparel, Healthcare & Kaushal Bodh.',
-  ogImage: OG.school,
+  title: 'Composite Skill Lab (CSL) for CBSE Schools · Grades 6–10 | OLL',
+  description: 'Turnkey Composite Skill Lab setup compliant with CBSE Circular Skill-75/2024 & NEP 2020. 110 hrs/year multi-sector kits, Grade 6–10 books, Kaushal Bodh & LMS.',
+  ogTitle: 'CBSE Composite Skill Lab (CSL) Turnkey Setup · Grades 6–10 | OLL',
+  ogDescription: 'Compliant with CBSE Skill-75/2024: Agriculture & Hydroponics, AI/Electronics, Apparel, Carpentry, Healthcare, Retail POS & 110-hr Grades 6–10 curriculum.',
+  ogImage: `${SITE}/school/composite/csl_page_1.webp`,
   ogType: 'website',
 };
 
 ROUTES['/school/after-school-robo-club-robotics-ai-stem-learning-center'] = {
-  title: 'After-School Robo Club · In-School Robotics & AI Learning Center | OLL',
-  description: 'Turn available school space into a revenue-generating After-School Robo Club for ages 3–16. 3D printers, laser cutters, AI vision & IIT Bombay finale.',
-  ogTitle: 'After-School Robo Club · Robotics & AI Learning Center · OLL',
-  ogDescription: 'Turnkey in-school club: 3D printing, laser cutting, competition training & flexible revenue sharing for schools.',
-  ogImage: OG.roboticsKit,
+  title: 'After-School Robo Club · In-School Robotics & AI Center | OLL',
+  description: 'Turn school classrooms after hours into a revenue-generating Robotics, AI, Coding & 3D Printing center for ages 3–16. Turnkey hardware, IIT Bombay finale & flexible models.',
+  ogTitle: 'After-School Robo Club · In-School Robotics & AI Center | OLL',
+  ogDescription: 'Turnkey After-School Robo Club for ages 3–16: 3D printers, laser cutters, AI vision, School-Managed or OLL-Managed models & IIT Bombay Techfest finale.',
+  ogImage: `${SITE}/school/afterschool/asc_page_1.webp`,
   ogType: 'website',
 };
 
 ROUTES['/school/entrepreneurship-and-financial-literacy-bootcamp-for-schools'] = {
   title: 'Financial Literacy & Entrepreneurship Bootcamp for Schools · Ages 3–16 | OLL',
-  description: 'Experiential Financial Literacy & Entrepreneurship bootcamp for schools. Mock banks, simulations, product design, and startup pitches.',
-  ogTitle: 'Financial Literacy & Entrepreneurship Bootcamp for Schools · OLL',
-  ogDescription: 'Real-world money management and entrepreneurial skills for students ages 3–16. Founded by Shark Tank prodigy Shreyaan Daga.',
-  ogImage: OG.entrepreneur,
+  description: 'Experiential Financial Literacy & Entrepreneurship bootcamp for schools (Ages 3–16). Mock banks, stock simulator, product prototyping & startup pitch decks by OLL.',
+  ogTitle: 'Financial Literacy & Entrepreneurship Bootcamp for Schools | OLL',
+  ogDescription: '18-module experiential money management & startup venture bootcamp for Ages 3–7, 8–11 & 12–16. Backed by Shark Tank India & KBC.',
+  ogImage: `${SITE}/school/entrepreneurship/ent_page_1.webp`,
   ogType: 'website',
 };
 

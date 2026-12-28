@@ -19,10 +19,19 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
+import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const API = process.env.REACT_APP_BACKEND_URL;
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
+
+const ROBOLAB_GALLERY = [
+  { src: '/school/afterschool/asc_page_2.webp', title: 'Turnkey Campus Value Proposition', tag: 'Concept' },
+  { src: '/school/afterschool/asc_page_4.webp', title: '3-Stage Mastery Ages 3–16', tag: 'Pathway' },
+  { src: '/school/afterschool/asc_page_6.webp', title: 'RoboLab 3D Architectural Layout', tag: 'Blueprint' },
+  { src: '/school/afterschool/asc_page_8.webp', title: 'Industrial 3D Printing & Laser Bays', tag: 'Hardware' },
+  { src: '/school/afterschool/asc_page_10.webp', title: 'School-Managed vs OLL-Managed Economics', tag: 'Models' },
+  { src: '/school/afterschool/asc_page_12.webp', title: 'IIT Bombay Techfest National Finale', tag: 'Outcomes' },
+];
 
 const CANONICAL_PATH =
   '/school/after-school-robo-club-robotics-ai-stem-learning-center';
@@ -145,6 +154,7 @@ export default function AfterSchoolClubLanding() {
   const [activeEquipTab, setActiveEquipTab] = useState('all');
   const [activeAgeIdx, setActiveAgeIdx] = useState(1);
   const [studentsCount, setStudentsCount] = useState(60);
+  const [simModel, setSimModel] = useState('school'); // 'school' | 'oll'
   const [previewImage, setPreviewImage] = useState(null);
 
   useSchoolPageSeo({
@@ -196,29 +206,24 @@ export default function AfterSchoolClubLanding() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.school_name.trim() || form.phone.replace(/\D/g, '').length < 10) {
-      toast.error('Please enter school name and a valid 10-digit phone number.');
-      return;
-    }
     setSubmitting(true);
     try {
-      await fetch(`${API}/api/schools/inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_name: form.school_name.trim(),
-          contact_name: form.contact_name.trim() || 'Principal / Coordinator',
-          email: form.email.trim() || `lead_${form.phone.replace(/\D/g, '')}@pending.oll.co`,
-          phone: form.phone.trim(),
-          city: form.city.trim() || 'Not specified',
-          source: 'after_school_robo_club_landing',
-          notes: `Model Preference: ${form.model}. Message: ${form.message.trim() || 'Interested in After-School Robo Club setup'}`,
-        }),
+      await submitSchoolInquiry({
+        schoolName: form.school_name,
+        contactName: form.contact_name,
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        board: 'CBSE / ICSE / All Boards',
+        offerings: ['After-School Robo Club (Ages 3-16)'],
+        programs: ['OLL After-School Robo Club'],
+        source: 'after_school_robo_club_landing',
+        notes: `Model Preference: ${form.model}. Est Batch Size: ${studentsCount}. Message: ${form.message.trim() || 'Interested in After-School Robo Club setup'}`,
       });
       setSubmitted(true);
       toast.success('Inquiry submitted! Our Club Director will contact you within 24 hours.');
-    } catch {
-      toast.error('Submission failed. Please call our team directly at +91 93249 97060.');
+    } catch (err) {
+      toast.error(err.message || 'Submission failed. Please call our team directly at +91 93249 97060.');
     } finally {
       setSubmitting(false);
     }
@@ -425,13 +430,26 @@ export default function AfterSchoolClubLanding() {
 
               {/* Interactive Campus Revenue Simulator */}
               <div className="p-6 sm:p-7 space-y-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#0A1F44]">
                     <Calculator className="w-4 h-4 text-[#DC2626]" /> Live Campus Batch Simulator
                   </div>
-                  <span className="text-xs font-bold text-[#DC2626] bg-red-50 px-2.5 py-0.5 rounded-full">
-                    {studentsCount} Learners / Month
-                  </span>
+                  <div className="inline-flex rounded-full bg-slate-100 p-0.5 text-[10px] font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => { setSimModel('school'); setForm((p) => ({ ...p, model: 'School-Managed Model' })); }}
+                      className={`px-2.5 py-1 rounded-full cursor-pointer border-none transition ${simModel === 'school' ? 'bg-[#0A1F44] text-white' : 'bg-transparent text-slate-600'}`}
+                    >
+                      0% Royalty
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setSimModel('oll'); setForm((p) => ({ ...p, model: 'OLL-Managed Model' })); }}
+                      className={`px-2.5 py-1 rounded-full cursor-pointer border-none transition ${simModel === 'oll' ? 'bg-[#DC2626] text-white' : 'bg-transparent text-slate-600'}`}
+                    >
+                      OLL-Managed
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -453,20 +471,22 @@ export default function AfterSchoolClubLanding() {
 
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
-                    <div className="text-[11px] font-bold text-slate-500 uppercase">Est. Monthly Club Fee Pool</div>
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Monthly Fee Pool ({studentsCount} kids)</div>
                     <div className="text-xl sm:text-2xl font-black text-[#0A1F44] mt-0.5">
                       ₹{estMonthlyGross.toLocaleString('en-IN')}
                     </div>
                   </div>
                   <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5">
-                    <div className="text-[11px] font-bold text-emerald-700 uppercase">Annual Center Run-Rate</div>
+                    <div className="text-[11px] font-bold text-emerald-700 uppercase">
+                      {simModel === 'school' ? 'Annual School Pool (0% Royalty)' : 'Est. Annual Club Run-Rate'}
+                    </div>
                     <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-0.5">
                       ₹{(estAnnualGross / 100000).toFixed(1)} Lakhs
                     </div>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500 leading-snug">
-                  Simulated at ₹2,000/mo All-in-One Future Skills rate. Choose School-Managed (0% royalty) or OLL-Managed (turnkey revenue share).
+                  Simulated at ₹2,000/mo All-in-One Future Skills fee. Toggle above to sync preferred model with your campus quote request.
                 </p>
               </div>
             </div>
@@ -611,6 +631,33 @@ export default function AfterSchoolClubLanding() {
                   <div className="font-bold text-sm text-white">{kit.name}</div>
                   <div className="text-[11px] text-slate-300 mt-1">{kit.tag}</div>
                 </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Click-to-Zoom RoboLab Architectural & Program Gallery */}
+          <div className="mt-10" data-testid="afterschool-brochure-gallery">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#0A1F44]">
+                Official RoboLab Layouts &amp; Model Sheets (Tap to Zoom)
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {ROBOLAB_GALLERY.map((sheet) => (
+                <button
+                  key={sheet.src}
+                  type="button"
+                  onClick={() => setPreviewImage({ src: sheet.src, title: sheet.title, caption: `After-School Robo Club · ${sheet.tag}` })}
+                  className="group rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden hover:shadow-lg hover:-translate-y-1 transition-all text-left cursor-pointer p-0"
+                >
+                  <div className="aspect-[3/4] bg-slate-100 overflow-hidden relative">
+                    <img src={sheet.src} alt={sheet.title} loading="lazy" className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform" />
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#0A1F44]/85 text-white text-[9px] font-extrabold uppercase">
+                      {sheet.tag}
+                    </span>
+                  </div>
+                  <div className="p-2.5 text-xs font-bold text-[#0A1F44] line-clamp-2">{sheet.title}</div>
+                </button>
               ))}
             </div>
           </div>
