@@ -5,10 +5,40 @@ import UserPicker, { filterAndSortUsers } from '../UserPicker';
 import {
   Calendar, User as UserIcon, Flag, X, Search, ChevronDown, Check,
   Repeat, Link2, Tag as TagIcon, FolderKanban as FolderIcon,
-  Paperclip, Upload, FileText, Trash2
+  Paperclip, Upload, FileText, Trash2, Download
 } from 'lucide-react';
 
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+const BACKEND_ORIGIN = process.env.REACT_APP_BACKEND_URL || '';
+const API = `${BACKEND_ORIGIN}/api`;
+const PROXY_HOST_RE = /res\.cloudinary\.com|[^.]+\.emergent\.host|vendor-panel-6kjc\.onrender\.com/i;
+
+const extractJwtToken = (getAuthHeaders) => {
+  const hdr = typeof getAuthHeaders === 'function' ? getAuthHeaders()?.Authorization : '';
+  if (hdr && /^Bearer\s+/i.test(hdr)) return hdr.replace(/^Bearer\s+/i, '').trim();
+  return (typeof localStorage !== 'undefined' && localStorage.getItem('oll_token')) || '';
+};
+
+const resolveAttachmentUrl = (rawUrl, getAuthHeaders, downloadFilename = '') => {
+  if (!rawUrl) return '#';
+  const trimmed = String(rawUrl).trim();
+  if (trimmed.startsWith('/api/files/') && !trimmed.startsWith('/api/files/proxy')) {
+    const params = new URLSearchParams({ url: trimmed });
+    if (downloadFilename) {
+      params.set('download', '1');
+      params.set('name', downloadFilename);
+    }
+    return `${API}/files/proxy?${params.toString()}`;
+  }
+  if (trimmed.startsWith('/api/')) {
+    return `${BACKEND_ORIGIN}${trimmed}`;
+  }
+  if (!PROXY_HOST_RE.test(trimmed)) return trimmed;
+  const token = extractJwtToken(getAuthHeaders);
+  const params = new URLSearchParams({ url: trimmed });
+  if (downloadFilename) params.set('filename', downloadFilename);
+  if (token) params.set('token', token);
+  return `${API}/proxy/file?${params.toString()}`;
+};
 
 const PRIORITY_META = {
   low:    { label: 'Low',    dot: 'bg-slate-300' },
@@ -224,22 +254,40 @@ export const AttachmentsPanel = ({ attachments = [], onChange, getAuthHeaders, c
 
       {attachments.length > 0 && (
         <div className="space-y-1.5 mb-2">
-          {attachments.map((a, i) => (
-            <div key={i} className="flex items-center gap-2 px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs" data-testid={`attachment-item-${i}`}>
-              {a.kind === 'link'
-                ? <Link2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                : <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              }
-              <a href={a.url} target="_blank" rel="noopener noreferrer"
-                className="flex-1 truncate text-slate-700 hover:text-blue-600 hover:underline">
-                {a.name || a.url}
-              </a>
-              <button type="button" onClick={() => remove(i)}
-                className="p-0.5 text-slate-400 hover:text-red-600" data-testid={`attachment-remove-${i}`}>
-                <Trash2 className="w-3 h-3" />
-              </button>
-            </div>
-          ))}
+          {attachments.map((a, i) => {
+            const viewHref = a.kind === 'link'
+              ? (a.url || '#')
+              : resolveAttachmentUrl(a.url, getAuthHeaders);
+            const isProxyableFile = a.kind !== 'link' && (
+              PROXY_HOST_RE.test(a.url || '') || String(a.url || '').startsWith('/api/')
+            );
+            const downloadHref = isProxyableFile
+              ? resolveAttachmentUrl(a.url, getAuthHeaders, a.name || '')
+              : null;
+            return (
+              <div key={i} className="flex items-center gap-2 px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs" data-testid={`attachment-item-${i}`}>
+                {a.kind === 'link'
+                  ? <Link2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                  : <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                }
+                <a href={viewHref} target="_blank" rel="noopener noreferrer"
+                  className="flex-1 truncate text-slate-700 hover:text-blue-600 hover:underline">
+                  {a.name || a.url}
+                </a>
+                {downloadHref && (
+                  <a href={downloadHref} download={a.name || true} target="_blank" rel="noopener noreferrer"
+                    title="Download attachment"
+                    className="p-0.5 text-slate-400 hover:text-blue-600" data-testid={`attachment-download-${i}`}>
+                    <Download className="w-3 h-3" />
+                  </a>
+                )}
+                <button type="button" onClick={() => remove(i)}
+                  className="p-0.5 text-slate-400 hover:text-red-600" data-testid={`attachment-remove-${i}`}>
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
