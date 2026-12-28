@@ -29,6 +29,7 @@ import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSection
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import { getActiveBackendUrl, BACKUP_BACKEND_URL } from '../../utils/backendFailover';
 
@@ -1041,26 +1042,16 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
       <div className="icse-orb-gold" style={{ bottom: '40%', left: '-100px' }} />
 
       {/* ── Sticky nav ─────────────────────────────────────────── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="fs-nav" aria-label="Primary">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3" aria-label="OLL home">
-            <img src={OLL_LOGO_COLOR} alt={`OLL — ${board} Future Skills 4-in-1 curriculum partner`} className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              {board} · Grades 1-8<br/>Future Skills · 4-in-1
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={openBrochureModal}
-              className="hidden sm:inline-flex oll-nav-link outline-pill"
-              data-testid="fs-nav-brochure">
-              <Download className="w-4 h-4" /> Download Brochure
-            </button>
-            <button onClick={goBookDemo} className="icse-btn primary" data-testid="fs-nav-cta">
-              Book a Demo <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt={`OLL — ${board} Future Skills 4-in-1 curriculum partner`}
+        navTestId="fs-nav"
+        subtitle={<>{board} · Grades 1-8<br/>Future Skills · 4-in-1</>}
+        links={[
+          { label: 'Download Brochure', onClick: openBrochureModal, icon: Download, variant: 'outline', testid: 'fs-nav-brochure' },
+        ]}
+        primaryCta={{ label: 'Book a Demo', onClick: goBookDemo, testid: 'fs-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -2087,16 +2078,6 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
       <SchoolRelatedPrograms current={`future-skills-${boardLower}`} theme="light" testid={`fs-${boardLower}-related-programs`} />
 
       <Footer />
-
-      {/* Mobile sticky CTA */}
-      <div className="icse-mobile-cta" data-testid="fs-mobile-cta">
-        <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="fs-mobile-cta-brochure">
-          <Download className="w-3.5 h-3.5" /> Brochure
-        </button>
-        <button onClick={goBookDemo} className="icse-btn primary" data-testid="fs-mobile-cta-demo">
-          Book a Demo <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
 
       {/* Sample book flipbook lightbox — embeds the FlippingBook / Heyzine flipbook per grade */}
       {activeBook && (

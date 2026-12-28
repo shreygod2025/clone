@@ -28,6 +28,8 @@ import { RbNationalStage, RbStemAccreditation, RbParentPride } from '../../compo
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import { RbSkillsCarousel } from '../../components/school/RbSkillsCarousel';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
+import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import {
   ArrowRight, Phone, Download, ChevronLeft, ChevronRight, Trophy,
@@ -477,7 +479,6 @@ export default function RoboticsBeginnerLanding() {
           .rb-steam-grid { grid-template-columns: 1fr !important; }
         }
         @media (max-width: 640px) {
-          .rb-page { padding-bottom: 78px; }
           .rb-page section[data-testid] { padding-left: 1rem !important; padding-right: 1rem !important; }
           .rb-page [data-testid="rb-hero"] .rb-2col { padding: 0 !important; gap: 2.25rem !important; }
           .rb-page [data-testid="rb-hero"] h1.rb-hero-title { font-size: clamp(1.7rem, 8.2vw, 2.35rem) !important; line-height: 1.04 !important; }
@@ -501,19 +502,16 @@ export default function RoboticsBeginnerLanding() {
       `}</style>
 
       {/* ─────────── FLOATING GLACIAL-BLUE PILL NAV ─────────── */}
-      <div className="rb-topbar" data-testid="rb-topbar">
-        <a href="/" className="rb-topbar-logo">
-          <img src={OLL_LOGO_COLOR} alt="OLL" />
-        </a>
-        <div className="rb-topbar-actions">
-          <a href={CURRICULUM_PDF} onClick={openGate} data-testid="rb-nav-download" className="rb-btn-outline-dark">
-            <Download size={14} /> <span className="rb-hide-mobile">Download Curriculum</span>
-          </a>
-          <button onClick={bookDemo} data-testid="rb-top-cta" className="rb-btn rb-btn-primary" style={{ padding: '0.55rem 1.15rem', fontSize: '0.88rem' }}>
-            Book a Demo <ArrowRight size={14} />
-          </button>
-        </div>
-      </div>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL"
+        navTestId="rb-topbar"
+        primaryBg="linear-gradient(90deg, #DC2626 0%, #1E3A8A 100%)"
+        links={[
+          { label: 'Download Curriculum', href: CURRICULUM_PDF, onClick: openGate, icon: Download, variant: 'outline', testid: 'rb-nav-download' },
+        ]}
+        primaryCta={{ label: 'Book a Demo', onClick: bookDemo, testid: 'rb-top-cta' }}
+      />
 
       {/* ── Visible breadcrumb trail (also emits BreadcrumbList JSON-LD) ── */}
       <div style={{ background: '#0A1F44', paddingTop: 'clamp(4.5rem, 9vw, 7rem)', paddingBottom: '0.5rem' }}>
@@ -1239,16 +1237,6 @@ export default function RoboticsBeginnerLanding() {
         testid="rb-faq"
       />
       <SchoolRelatedPrograms current="robotics-beginner" theme="light" testid="rb-related-programs" />
-
-      {/* Mobile sticky bottom CTA */}
-      <div className="sm:hidden fixed left-0 right-0 bottom-0 z-50 px-3 py-2.5 bg-white/95 backdrop-blur border-t border-slate-200 flex gap-2 shadow-lg" data-testid="rb-mobile-cta">
-        <button type="button" onClick={openGate} className="flex-1 py-2.5 px-3 rounded-full border border-[#0A1F44] text-[#0A1F44] text-xs font-extrabold uppercase tracking-wider bg-white inline-flex items-center justify-center gap-1.5">
-          <Download size={14} /> Syllabus
-        </button>
-        <button type="button" onClick={bookDemo} className="flex-1 py-2.5 px-3 rounded-full bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wider border-none inline-flex items-center justify-center gap-1.5">
-          Book Demo <ArrowRight size={14} />
-        </button>
-      </div>
 
       {/* ── Sample Book flipbook lightbox — embeds the Heyzine flipbook per grade ── */}
       {activeBook && (

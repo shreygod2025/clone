@@ -1,14 +1,26 @@
 /* Shared Robotics-Beginner-style Glacial Navbar & Dark-Blue Hero Theme for School Landing Pages */
 
-.icse-page {
+.icse-page,
+.rb-page {
+  width: 100%;
+  max-width: 100vw;
   overflow-x: clip;
+  box-sizing: border-box;
+}
+
+.icse-page section,
+.icse-page header,
+.rb-page section,
+.rb-page header {
   max-width: 100%;
+  box-sizing: border-box;
 }
 
 .icse-page section .grid > *,
 .icse-page header .grid > *,
 .oll-blue-hero .grid > * {
   min-width: 0;
+  max-width: 100%;
 }
 
 .icse-page h1,
@@ -19,15 +31,26 @@
   overflow-wrap: break-word;
 }
 
-.icse-page nav[data-testid] {
+/* Floating Glacial-Blue Pill Navbar */
+.oll-floating-nav {
+  position: fixed;
   top: 22px;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  padding: 0 12px;
+  pointer-events: none;
 }
 
-.icse-page .icse-nav-pill {
+.oll-nav-pill {
+  pointer-events: auto;
   width: min(1180px, calc(100vw - 48px));
   max-width: 1180px;
   margin: 0 auto;
   padding: 0.55rem 0.65rem 0.55rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(224, 242, 254, 0.88) 100%);
   backdrop-filter: blur(22px) saturate(180%);
@@ -38,15 +61,23 @@
   white-space: nowrap;
 }
 
-.icse-page .icse-nav-pill > a img {
-  height: 44px !important;
+.oll-nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  text-decoration: none;
+}
+
+.oll-nav-brand img {
+  height: 44px;
   width: auto;
   max-width: none;
   object-fit: contain;
   display: block;
 }
 
-.icse-page .oll-nav-sub {
+.oll-nav-sub {
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -57,8 +88,14 @@
   line-height: 1.25;
 }
 
-.icse-page .oll-nav-link {
-  display: inline-flex;
+.oll-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.oll-nav-link {
   align-items: center;
   gap: 0.4rem;
   padding: 0.55rem 0.95rem;
@@ -75,64 +112,61 @@
   transition: background 0.2s ease, color 0.2s ease;
 }
 
-.icse-page .oll-nav-link:hover {
+.oll-nav-link:hover {
   background: rgba(10, 31, 68, 0.08);
 }
 
-.icse-page .oll-nav-link.outline-pill {
+.oll-nav-link.outline-pill {
   border: 1.5px solid rgba(10, 31, 68, 0.35);
 }
 
-.icse-page .oll-nav-link.outline-pill:hover {
+.oll-nav-link.outline-pill:hover {
   background: #0A1F44;
   color: #ffffff;
   border-color: #0A1F44;
 }
 
-.icse-page .icse-nav-pill .icse-btn.primary {
-  padding: 0.6rem 1.25rem !important;
-  font-size: 0.88rem !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.01em !important;
-  text-transform: none !important;
+.oll-nav-cta-btn {
+  padding: 0.6rem 1.25rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   white-space: nowrap;
+  box-shadow: 0 12px 26px rgba(10, 31, 68, 0.22);
 }
 
 @media (max-width: 1199px) {
-  .icse-page .oll-nav-sub {
+  .oll-nav-sub {
     display: none !important;
   }
 }
 
 @media (max-width: 640px) {
-  .icse-page nav[data-testid] {
+  .oll-floating-nav {
     top: 12px;
+    padding: 0 10px;
   }
-  .icse-page .icse-nav-pill {
-    width: calc(100vw - 20px);
-    padding: 0.42rem 0.5rem 0.42rem 0.9rem;
-    gap: 0.45rem;
+  .oll-nav-pill {
+    width: 100%;
+    padding: 0.42rem 0.5rem 0.42rem 0.95rem;
+    gap: 0.5rem;
   }
-  .icse-page .icse-nav-pill > a img {
-    height: 30px !important;
+  .oll-nav-brand img {
+    height: 32px;
   }
-  .icse-page .oll-nav-link {
-    display: none !important;
-  }
-  .icse-page .icse-nav-pill .icse-btn.primary {
-    padding: 0.48rem 0.9rem !important;
-    font-size: 0.78rem !important;
-    min-height: 38px !important;
+  .icse-page {
+    padding-bottom: 0 !important;
   }
 }
 
 /* Dark Navy Hero Band (#0A1F44 + ambient orbs + subtle 56px grid) */
 .oll-blue-hero {
   position: relative;
+  width: 100%;
+  max-width: 100%;
   background: #0A1F44;
   color: #ffffff;
   overflow: hidden;
-  max-width: 100%;
 }
 
 .oll-blue-breadcrumbs-wrap {

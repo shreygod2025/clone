@@ -20,6 +20,7 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
@@ -487,30 +488,19 @@ export default function CompositeSkillLabLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="csl-nav">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — CBSE Composite Skill Lab" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              Composite Skill Lab<br />CBSE Skill-75/2024 · Gr 6–10
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <a href="#equipment-inventory" className="hidden lg:inline-flex oll-nav-link">
-              8 Equipment Lists
-            </a>
-            <a href="#grade-curriculum" className="hidden lg:inline-flex oll-nav-link">
-              110-Hr Syllabus
-            </a>
-            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex oll-nav-link outline-pill">
-              Brochure PDF
-            </button>
-            <a href="#setup-consultation" className="icse-btn primary" data-testid="csl-nav-cta">
-              Request Lab Setup <ArrowRight className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — CBSE Composite Skill Lab"
+        navTestId="csl-nav"
+        accentColor="#1D4ED8"
+        subtitle={<>Composite Skill Lab<br />CBSE Skill-75/2024 · Gr 6–10</>}
+        links={[
+          { label: '8 Equipment Lists', href: '#equipment-inventory' },
+          { label: '110-Hr Syllabus', href: '#grade-curriculum' },
+          { label: 'Brochure PDF', onClick: () => setGateOpen(true), icon: Download, variant: 'outline' },
+        ]}
+        primaryCta={{ label: 'Request Lab Setup', href: '#setup-consultation', testid: 'csl-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -1096,15 +1086,6 @@ export default function CompositeSkillLabLanding() {
         source="composite-skill-lab-gate"
         testid="csl-curriculum-gate"
       />
-
-      <div className="icse-mobile-cta" data-testid="csl-mobile-cta">
-        <button type="button" onClick={() => setGateOpen(true)} className="icse-btn outline" data-testid="csl-mobile-cta-brochure">
-          <Download className="w-3.5 h-3.5" /> Blueprint PDF
-        </button>
-        <a href="#setup-consultation" className="icse-btn primary" data-testid="csl-mobile-cta-demo">
-          Request Setup <ArrowRight className="w-3.5 h-3.5" />
-        </a>
-      </div>
     </div>
   );
 }

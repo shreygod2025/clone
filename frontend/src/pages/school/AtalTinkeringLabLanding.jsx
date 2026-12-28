@@ -27,6 +27,7 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolProofSections, SchoolGrowthPath, SchoolDemoCta } from '../../components/school/SchoolLandingSharedTail';
@@ -448,27 +449,17 @@ export default function AtalTinkeringLabLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="atl-nav">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Official Atal Tinkering Lab Partner" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              Atal Tinkering Lab (ATL)<br />Servicing &amp; Curriculum · Gr 6–12
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <a href="#support-pillars" className="hidden lg:inline-flex oll-nav-link">
-              11-Pillar Support
-            </a>
-            <a href="#atl-curriculum" className="hidden lg:inline-flex oll-nav-link">
-              Grades 6–12 Syllabus
-            </a>
-            <a href="#atl-inquiry" className="icse-btn primary" data-testid="atl-nav-cta">
-              Book ATL Audit <ArrowRight className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — Official Atal Tinkering Lab Partner"
+        navTestId="atl-nav"
+        subtitle={<>Atal Tinkering Lab (ATL)<br />Servicing &amp; Curriculum · Gr 6–12</>}
+        links={[
+          { label: '11-Pillar Support', href: '#support-pillars' },
+          { label: 'Grades 6–12 Syllabus', href: '#atl-curriculum' },
+        ]}
+        primaryCta={{ label: 'Book ATL Audit', href: '#atl-inquiry', testid: 'atl-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -1086,16 +1077,6 @@ export default function AtalTinkeringLabLanding() {
           </div>
         </div>
       )}
-
-      {/* ── Mobile-only sticky bottom CTA ── */}
-      <div className="icse-mobile-cta" data-testid="atl-mobile-cta">
-        <a href="#atl-curriculum" className="icse-btn outline">
-          Gr 6–12 Track
-        </a>
-        <a href="#atl-inquiry" className="icse-btn primary">
-          Book ATL Audit <ArrowRight className="w-3.5 h-3.5" />
-        </a>
-      </div>
     </div>
   );
 }

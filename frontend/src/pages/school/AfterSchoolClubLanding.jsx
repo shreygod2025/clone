@@ -20,6 +20,7 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
@@ -292,30 +293,18 @@ export default function AfterSchoolClubLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="afterschool-nav">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — After-School Robo Club" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              After-School Robo Club<br />Ages 3–16 · In-School Hub
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <a href="#robolab-equipment" className="hidden lg:inline-flex oll-nav-link">
-              RoboLab Specs
-            </a>
-            <a href="#models-pricing" className="hidden lg:inline-flex oll-nav-link">
-              Revenue Models
-            </a>
-            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex oll-nav-link outline-pill">
-              Brochure PDF
-            </button>
-            <a href="#inquiry" className="icse-btn primary" data-testid="afterschool-nav-cta">
-              Launch Club <ArrowRight className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — After-School Robo Club"
+        navTestId="afterschool-nav"
+        subtitle={<>After-School Robo Club<br />Ages 3–16 · In-School Hub</>}
+        links={[
+          { label: 'RoboLab Specs', href: '#robolab-equipment' },
+          { label: 'Revenue Models', href: '#models-pricing' },
+          { label: 'Brochure PDF', onClick: () => setGateOpen(true), icon: Download, variant: 'outline' },
+        ]}
+        primaryCta={{ label: 'Launch Club', href: '#inquiry', testid: 'afterschool-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -900,15 +889,6 @@ export default function AfterSchoolClubLanding() {
         source="after-school-robo-club-gate"
         testid="afterschool-curriculum-gate"
       />
-
-      <div className="icse-mobile-cta" data-testid="afterschool-mobile-cta">
-        <button type="button" onClick={() => setGateOpen(true)} className="icse-btn outline" data-testid="afterschool-mobile-cta-brochure">
-          <Download className="w-3.5 h-3.5" /> Brochure
-        </button>
-        <a href="#inquiry" className="icse-btn primary" data-testid="afterschool-mobile-cta-demo">
-          Setup Club <ArrowRight className="w-3.5 h-3.5" />
-        </a>
-      </div>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
@@ -355,30 +356,19 @@ export default function EntrepreneurshipBootcampLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="bootcamp-nav">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Financial Literacy & Entrepreneurship Bootcamp" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              Entrepreneurship &amp; Fin-Lit<br />NEP 2020 · Ages 3–16
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <a href="#founder-journey" className="hidden lg:inline-flex oll-nav-link">
-              Founder Story
-            </a>
-            <a href="#curriculum" className="hidden lg:inline-flex oll-nav-link">
-              Part A &amp; B Syllabus
-            </a>
-            <button type="button" onClick={() => setGateOpen(true)} className="hidden md:inline-flex oll-nav-link outline-pill">
-              Syllabus PDF
-            </button>
-            <a href="#inquiry" className="icse-btn primary" data-testid="bootcamp-nav-cta">
-              Book Bootcamp <ArrowRight className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — Financial Literacy & Entrepreneurship Bootcamp"
+        navTestId="bootcamp-nav"
+        accentColor="#D97706"
+        subtitle={<>Entrepreneurship &amp; Fin-Lit<br />NEP 2020 · Ages 3–16</>}
+        links={[
+          { label: 'Founder Story', href: '#founder-journey' },
+          { label: 'Part A & B Syllabus', href: '#curriculum' },
+          { label: 'Syllabus PDF', onClick: () => setGateOpen(true), icon: Download, variant: 'outline' },
+        ]}
+        primaryCta={{ label: 'Book Bootcamp', href: '#inquiry', testid: 'bootcamp-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -899,15 +889,6 @@ export default function EntrepreneurshipBootcampLanding() {
         source="entrepreneurship-bootcamp-gate"
         testid="bootcamp-curriculum-gate"
       />
-
-      <div className="icse-mobile-cta" data-testid="bootcamp-mobile-cta">
-        <button type="button" onClick={() => setGateOpen(true)} className="icse-btn outline" data-testid="bootcamp-mobile-cta-syllabus">
-          <Download className="w-3.5 h-3.5" /> Syllabus PDF
-        </button>
-        <a href="#inquiry" className="icse-btn primary" data-testid="bootcamp-mobile-cta-demo">
-          Book Bootcamp <ArrowRight className="w-3.5 h-3.5" />
-        </a>
-      </div>
     </div>
   );
 }

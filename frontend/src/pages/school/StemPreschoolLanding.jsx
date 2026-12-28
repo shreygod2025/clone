@@ -28,6 +28,7 @@ import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
@@ -458,30 +459,18 @@ export default function StemPreschoolLanding() {
       `}</style>
 
       {/* ── Sticky Pill Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="stem-nav" aria-label="Primary">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — STEM Preschool Partner" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              STEM Preschool<br />Jr. KG &amp; Sr. KG (Ages 3–5)
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <a href="#modules" className="hidden lg:inline-flex oll-nav-link">
-              Modules
-            </a>
-            <a href="#curriculum" className="hidden lg:inline-flex oll-nav-link">
-              Jr &amp; Sr KG Syllabus
-            </a>
-            <a href="#lms" className="hidden lg:inline-flex oll-nav-link">
-              LMS
-            </a>
-            <a href="#inquiry" className="icse-btn primary" data-testid="stem-nav-cta">
-              Partner with OLL <ArrowRight className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — STEM Preschool Partner"
+        navTestId="stem-nav"
+        subtitle={<>STEM Preschool<br />Jr. KG &amp; Sr. KG (Ages 3–5)</>}
+        links={[
+          { label: 'Modules', href: '#modules' },
+          { label: 'Jr & Sr KG Syllabus', href: '#curriculum' },
+          { label: 'LMS', href: '#lms' },
+        ]}
+        primaryCta={{ label: 'Partner with OLL', href: '#inquiry', testid: 'stem-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -1061,16 +1050,6 @@ export default function StemPreschoolLanding() {
       <SchoolRelatedPrograms current="stem-preschool" theme="light" testid="stem-related-programs" />
 
       <Footer />
-
-      {/* ── Mobile-only sticky bottom CTA ── */}
-      <div className="icse-mobile-cta" data-testid="stem-mobile-cta">
-        <a href="#curriculum" className="icse-btn outline">
-          Syllabus
-        </a>
-        <a href="#inquiry" className="icse-btn primary">
-          Partner with OLL <ArrowRight className="w-3.5 h-3.5" />
-        </a>
-      </div>
     </div>
   );
 }

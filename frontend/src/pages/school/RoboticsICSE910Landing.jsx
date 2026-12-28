@@ -29,6 +29,7 @@ import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
@@ -630,26 +631,16 @@ export default function RoboticsICSE910Landing() {
       <div className="icse-orb-gold" style={{ bottom: '30%', left: '-100px' }} />
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="icse-nav">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Skills for All logo · Official ICSE Robotics & AI kit partner" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              ICSE Class 9 &amp; 10<br/>Robotics · Code 66
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={openBrochureModal}
-              className="hidden sm:inline-flex oll-nav-link outline-pill"
-              data-testid="icse-nav-download">
-              <Download className="w-4 h-4" /> Curriculum PDF
-            </button>
-            <button onClick={goBookDemo} className="icse-btn primary" data-testid="icse-nav-cta">
-              Book Demo <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — Skills for All logo · Official ICSE Robotics & AI kit partner"
+        navTestId="icse-nav"
+        subtitle={<>ICSE Class 9 &amp; 10<br/>Robotics · Code 66</>}
+        links={[
+          { label: 'Curriculum PDF', onClick: openBrochureModal, icon: Download, variant: 'outline', testid: 'icse-nav-download' },
+        ]}
+        primaryCta={{ label: 'Book Demo', onClick: goBookDemo, testid: 'icse-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -1457,16 +1448,6 @@ export default function RoboticsICSE910Landing() {
       )}
 
       <Footer />
-
-      {/* ── Mobile-only sticky bottom CTA (thumb-reachable) ─────────── */}
-      <div className="icse-mobile-cta" data-testid="icse-mobile-cta">
-        <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="icse-mobile-cta-brochure">
-          <Download className="w-3.5 h-3.5" /> Brochure
-        </button>
-        <button onClick={goBookDemo} className="icse-btn primary" data-testid="icse-mobile-cta-demo">
-          Book a Demo <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
 
       {/* ── Brochure Lead-Capture Modal ─────────────────────────────── */}
       {showBrochureModal && (

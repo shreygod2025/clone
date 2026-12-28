@@ -26,6 +26,7 @@ import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSection
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 
 const OLL_LOGO_COLOR =
@@ -635,26 +636,16 @@ export default function CBSECTAILanding() {
       <div className="icse-orb-gold" style={{ bottom: '30%', left: '-100px' }} />
 
       {/* ── Sticky pill nav ─────────────────────────────────────────── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="cbse-nav" aria-label="Primary">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3" aria-label="OLL home">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Skills for All logo · CBSE CT & AI curriculum partner" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              CBSE · Classes 3–8<br/>CT &amp; AI Curriculum
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={openBrochureModal}
-              className="hidden sm:inline-flex oll-nav-link outline-pill"
-              data-testid="cbse-nav-brochure">
-              <Download className="w-4 h-4" /> Download Brochure
-            </button>
-            <button onClick={goBookDemo} className="icse-btn primary" data-testid="cbse-nav-cta">
-              Book a Demo <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — Skills for All logo · CBSE CT & AI curriculum partner"
+        navTestId="cbse-nav"
+        subtitle={<>CBSE · Classes 3–8<br/>CT &amp; AI Curriculum</>}
+        links={[
+          { label: 'Download Brochure', onClick: openBrochureModal, icon: Download, variant: 'outline', testid: 'cbse-nav-brochure' },
+        ]}
+        primaryCta={{ label: 'Book a Demo', onClick: goBookDemo, testid: 'cbse-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -1228,16 +1219,6 @@ export default function CBSECTAILanding() {
       <SchoolRelatedPrograms current="cbse-ct-ai" theme="light" testid="cbse-related-programs" />
 
       <Footer />
-
-      {/* ── Mobile sticky CTA ─────────────────────────────────────── */}
-      <div className="icse-mobile-cta" data-testid="cbse-mobile-cta">
-        <button type="button" onClick={openBrochureModal} className="icse-btn outline" data-testid="cbse-mobile-cta-brochure">
-          <Download className="w-3.5 h-3.5" /> Brochure
-        </button>
-        <button onClick={goBookDemo} className="icse-btn primary" data-testid="cbse-mobile-cta-demo">
-          Book a Demo <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
 
       {/* ── Sample Book flipbook lightbox — embeds the real Heyzine sample per grade ── */}
       {activeBook !== null && (() => {

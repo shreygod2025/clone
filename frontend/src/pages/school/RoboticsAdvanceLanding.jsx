@@ -19,6 +19,7 @@ import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
+import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
@@ -465,32 +466,17 @@ export default function RoboticsAdvanceLanding() {
       `}</style>
 
       {/* ── Sticky Nav ── */}
-      <nav className="fixed top-4 sm:top-[22px] left-0 right-0 z-50 px-3" data-testid="advance-nav">
-        <div className="icse-nav-pill">
-          <a href="/" className="flex items-center gap-3">
-            <img src={OLL_LOGO_COLOR} alt="OLL — Official Advance Robotics partner" className="h-11 w-auto" />
-            <span className="hidden md:inline oll-nav-sub">
-              Advance Robotics &amp; AI<br />Grades 3 to 10
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
-            <a href="#grade-explorer" className="hidden lg:inline-flex oll-nav-link">
-              Grades 3–10 Kits
-            </a>
-            <button
-              type="button"
-              onClick={() => setGateOpen(true)}
-              className="hidden sm:inline-flex oll-nav-link outline-pill"
-              data-testid="advance-nav-download"
-            >
-              <Download className="w-4 h-4" /> Curriculum PDF
-            </button>
-            <a href="#book-demo-section" className="icse-btn primary" data-testid="advance-nav-cta">
-              Book Demo <ArrowRight className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-      </nav>
+      <SchoolPillNav
+        logoSrc={OLL_LOGO_COLOR}
+        logoAlt="OLL — Official Advance Robotics partner"
+        navTestId="advance-nav"
+        subtitle={<>Advance Robotics &amp; AI<br />Grades 3 to 10</>}
+        links={[
+          { label: 'Grades 3–10 Kits', href: '#grade-explorer' },
+          { label: 'Curriculum PDF', onClick: () => setGateOpen(true), icon: Download, variant: 'outline', testid: 'advance-nav-download' },
+        ]}
+        primaryCta={{ label: 'Book Demo', href: '#book-demo-section', testid: 'advance-nav-cta' }}
+      />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
       <div className="oll-blue-hero">
@@ -1003,15 +989,6 @@ export default function RoboticsAdvanceLanding() {
         source="advance-robotics-curriculum-download-gate"
         testid="advance-curriculum-gate"
       />
-
-      <div className="icse-mobile-cta" data-testid="advance-mobile-cta">
-        <button type="button" onClick={() => setGateOpen(true)} className="icse-btn outline" data-testid="advance-mobile-cta-brochure">
-          <Download className="w-3.5 h-3.5" /> Brochure
-        </button>
-        <a href="#book-demo-section" className="icse-btn primary" data-testid="advance-mobile-cta-demo">
-          Book Demo <ArrowRight className="w-3.5 h-3.5" />
-        </a>
-      </div>
     </div>
   );
 }
