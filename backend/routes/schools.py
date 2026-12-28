@@ -31,23 +31,29 @@ try:
     from utils.school_offering_sync import (
         normalize_phone_key,
         normalize_school_name,
+        stage_group_key,
         inquiries_belong_to_same_school,
         merge_unique_strings,
         build_offering_request_entry,
         merge_offerings_into_doc,
         merge_two_school_inquiries,
         pick_primary_cross_stage_parent,
+        pick_consolidation_target,
+        plan_same_stage_auto_consolidations,
     )
 except ImportError:
     from ..utils.school_offering_sync import (
         normalize_phone_key,
         normalize_school_name,
+        stage_group_key,
         inquiries_belong_to_same_school,
         merge_unique_strings,
         build_offering_request_entry,
         merge_offerings_into_doc,
         merge_two_school_inquiries,
         pick_primary_cross_stage_parent,
+        pick_consolidation_target,
+        plan_same_stage_auto_consolidations,
     )
 
 router = APIRouter()
@@ -357,6 +363,138 @@ async def _sync_school_to_telecalling(
         logging.getLogger(__name__).warning("school_inquiries -> telecalling sync failed: %s", exc)
 
 
+async def _find_same_school_matches(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Query active (non-archived, unmerged) inquiries matching `doc` as the same school."""
+    if not doc:
+        return []
+    doc_id = str(doc.get("id") or "").strip()
+    parent_id = str(doc.get("parent_inquiry_id") or "").strip()
+    phone_key = normalize_phone_key(doc.get("phone"))
+    raw_name = str(doc.get("school_name") or "").strip()
+    name_norm = normalize_school_name(raw_name)
+
+    or_clauses: List[Dict[str, Any]] = []
+    if parent_id:
+        or_clauses.append({"id": parent_id})
+        or_clauses.append({"parent_inquiry_id": parent_id})
+    if doc_id:
+        or_clauses.append({"parent_inquiry_id": doc_id})
+    if phone_key:
+        flex_phone_regex = r"\D*".join(re.escape(ch) for ch in phone_key)
+        or_clauses.append({"phone": {"$regex": flex_phone_regex}})
+    if raw_name:
+        or_clauses.append({"school_name": {"$regex": f"^{re.escape(raw_name)}$", "$options": "i"}})
+
+    if not or_clauses:
+        return []
+
+    candidates = await db.school_inquiries.find(
+        {
+            "status": {"$ne": "archived"},
+            "$or": or_clauses,
+        },
+        {"_id": 0},
+    ).to_list(100)
+
+    return [
+        c for c in candidates
+        if not c.get("merged_into")
+        and (not doc_id or c.get("id") != doc_id)
+        and inquiries_belong_to_same_school(c, doc)
+        and (c.get("school_name") or name_norm)
+    ]
+
+
+async def _auto_consolidate_same_stage_in_db(
+    inquiries: List[Dict[str, Any]],
+    user: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Detect any same-school duplicates sharing the same CRM stage in `inquiries`,
+    automatically merge & update them cleanly in MongoDB using full un-slimmed
+    documents, archive the duplicates, and return the consolidated list.
+    """
+    if len(inquiries) < 2:
+        return inquiries
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor_name = (user or {}).get("name") or (user or {}).get("email") or "Auto Sync"
+
+    _, preview_plans = plan_same_stage_auto_consolidations(inquiries, now_iso, actor_name=actor_name)
+    if not preview_plans:
+        return inquiries
+
+    # Fetch full un-slimmed docs ONLY for IDs participating in duplicate groups
+    involved_ids: List[str] = []
+    for plan in preview_plans:
+        if plan.get("target_id"):
+            involved_ids.append(plan["target_id"])
+        for src_id, _ in plan.get("archived_sources") or []:
+            involved_ids.append(src_id)
+
+    full_docs = await db.school_inquiries.find(
+        {"id": {"$in": list(dict.fromkeys(involved_ids))}, "status": {"$ne": "archived"}},
+        {"_id": 0},
+    ).to_list(len(involved_ids) + 10)
+    full_docs = [d for d in full_docs if not d.get("merged_into")]
+
+    _, full_plans = plan_same_stage_auto_consolidations(full_docs, now_iso, actor_name=actor_name)
+    if not full_plans:
+        return inquiries
+
+    updated_targets: Dict[str, Dict[str, Any]] = {}
+    archived_ids = set()
+
+    for plan in full_plans:
+        target_id = plan["target_id"]
+        set_fields = plan["set_fields"]
+        act_entries = plan["activity_entries"]
+
+        update_ops: Dict[str, Any] = {"$set": set_fields}
+        if act_entries:
+            update_ops["$push"] = {"activity_log": {"$each": act_entries}}
+        await db.school_inquiries.update_one({"id": target_id}, update_ops)
+
+        for src_id, src_archive in plan["archived_sources"]:
+            await db.school_inquiries.update_one({"id": src_id}, {"$set": src_archive})
+            await db.school_inquiries.update_many(
+                {"parent_inquiry_id": src_id},
+                {"$set": {"parent_inquiry_id": target_id}},
+            )
+            archived_ids.add(src_id)
+
+        clear_payment_cache(f"school_payment_{target_id}")
+        merged_full = plan.get("merged_doc") or await db.school_inquiries.find_one({"id": target_id}, {"_id": 0})
+        if merged_full:
+            await _sync_school_to_telecalling(merged_full, set_fields, user)
+            updated_targets[target_id] = merged_full
+
+    # Patch the returned list in-place while preserving its slimmed projection shape
+    consolidated_out: List[Dict[str, Any]] = []
+    for item in inquiries:
+        iid = item.get("id")
+        if iid in archived_ids:
+            continue
+        if iid in updated_targets:
+            merged_full = updated_targets[iid]
+            patched = dict(item)
+            for key in (
+                "school_name", "location", "board", "address", "student_count", "school_size",
+                "fee_range", "email", "contact_name", "contact_role", "quoted_price",
+                "meeting_date", "meeting_time", "selected_offerings", "support_needed",
+                "programs_interested", "offering_requests", "last_offering_added_at",
+                "documents", "comments", "notes", "school_contacts", "followup_tasks",
+                "telecalling_contact_id", "updated_at",
+            ):
+                if key in merged_full:
+                    patched[key] = merged_full[key]
+            consolidated_out.append(patched)
+        else:
+            consolidated_out.append(item)
+
+    return consolidated_out
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 @router.post("/schools/inquiry", response_model=SchoolInquiry)
 async def create_school_inquiry(data: SchoolInquiryCreate):
@@ -385,38 +523,19 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
     inquiry_dict['created_at'] = now_iso
     inquiry_dict['updated_at'] = now_iso
 
-    # Check for existing school records (matching by parent_inquiry_id, phone, or school_name+city)
-    phone_key = normalize_phone_key(data.phone)
-    name_norm = normalize_school_name(data.school_name)
-    or_clauses = []
-    if getattr(data, 'parent_inquiry_id', None):
-        or_clauses.append({"id": data.parent_inquiry_id})
-    if phone_key:
-        or_clauses.append({"phone": {"$regex": re.escape(phone_key)}})
-    if data.school_name and data.school_name.strip():
-        escaped_name = re.escape(data.school_name.strip())
-        or_clauses.append({"school_name": {"$regex": f"^{escaped_name}$", "$options": "i"}})
+    same_school_matches = await _find_same_school_matches(inquiry_dict)
 
-    same_school_matches = []
-    if or_clauses:
-        candidates = await db.school_inquiries.find(
-            {"status": {"$ne": "archived"}, "$or": or_clauses},
-            {"_id": 0},
-        ).to_list(50)
-        same_school_matches = [
-            c for c in candidates
-            if inquiries_belong_to_same_school(c, inquiry_dict)
-            and (c.get("school_name") or name_norm)
-        ]
-
-    # CASE 1: Same school ALREADY exists on the SAME stage ('new') -> merge offerings cleanly into it
+    # CASE 1: Same school ALREADY exists on the SAME stage -> auto-combine & update cleanly
     incoming_status = inquiry_dict.get("status") or "new"
-    same_stage_matches = [m for m in same_school_matches if (m.get("status") or "new") == incoming_status]
+    incoming_stage = stage_group_key(incoming_status)
+    same_stage_matches = [
+        m for m in same_school_matches
+        if stage_group_key(m.get("status")) == incoming_stage
+    ]
     if same_stage_matches and not getattr(data, "force_new_lead", False):
-        target_doc = max(
-            same_stage_matches,
-            key=lambda d: str(d.get("updated_at") or d.get("created_at") or ""),
-        )
+        if len(same_stage_matches) > 1:
+            same_stage_matches = await _auto_consolidate_same_stage_in_db(same_stage_matches)
+        target_doc = pick_consolidation_target(same_stage_matches) or same_stage_matches[0]
         actor_label = added_by_name or data.contact_name or data.source or "Website / CRM"
         set_fields, activity_entries = merge_offerings_into_doc(
             target_doc, inquiry_dict, now_iso, actor_name=actor_label
@@ -618,6 +737,7 @@ async def get_school_inquiries(
         }},
     ]
     inquiries = await db.school_inquiries.aggregate(pipeline, batchSize=1000).to_list(1000)
+    inquiries = await _auto_consolidate_same_stage_in_db(inquiries, user)
     
     # Add ownership flag for display purposes
     is_admin_or_mgr = is_school_admin_or_manager(user) or user.get("role") in ["admin", "super_admin"]
@@ -1067,11 +1187,25 @@ async def update_school_inquiry(
                 )
     
     inquiry = await db.school_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if inquiry and any(k in update_data for k in ("status", "phone", "school_name")):
+        target_stage = stage_group_key(inquiry.get("status"))
+        if target_stage != "archived":
+            same_school = await _find_same_school_matches(inquiry)
+            same_stage_others = [
+                m for m in same_school
+                if stage_group_key(m.get("status")) == target_stage
+            ]
+            if same_stage_others:
+                consolidated = await _auto_consolidate_same_stage_in_db([inquiry, *same_stage_others], user)
+                if consolidated:
+                    survivor_id = consolidated[0].get("id") or inquiry_id
+                    inquiry = await db.school_inquiries.find_one({"id": survivor_id}, {"_id": 0}) or consolidated[0]
+                    clear_payment_cache(f"school_payment_{survivor_id}")
     if inquiry:
         await _sync_school_to_telecalling(inquiry, update_data, user)
-    if isinstance(inquiry.get('created_at'), str):
+    if inquiry and isinstance(inquiry.get('created_at'), str):
         inquiry['created_at'] = datetime.fromisoformat(inquiry['created_at'])
-    if isinstance(inquiry.get('updated_at'), str):
+    if inquiry and isinstance(inquiry.get('updated_at'), str):
         inquiry['updated_at'] = datetime.fromisoformat(inquiry['updated_at'])
     
     # Clear school payment cache for this school

@@ -32,6 +32,7 @@ import {
   resolveOfferingTitle,
   getCombinedInquiryOfferings,
   inquiryMatchesOfferingFilter,
+  autoCombineSameStageInquiries,
 } from '../../utils/schoolOfferingHelpers';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -1474,7 +1475,7 @@ const AdminSchoolCRM = () => {
     quoted_price: '',
     submitting: false,
   });
-  const [mergingInquiryId, setMergingInquiryId] = useState(null);
+  const autoMergeSyncRef = useRef(false);
   const [expandedOfferingCards, setExpandedOfferingCards] = useState({});
   // LMS sync state — feeds the "Sync LMS" button + last-synced pill
   const [lmsSyncing, setLmsSyncing] = useState(false);
@@ -2837,34 +2838,6 @@ ${FOOTER}</div></body></html>`
     }
   };
 
-  const handleMergeDuplicateInquiries = async (targetInquiry, sourceInquiries) => {
-    const sources = (sourceInquiries || []).filter((s) => s && s.id && s.id !== targetInquiry.id);
-    if (sources.length === 0) return;
-    if (!window.confirm(
-      `Merge ${sources.length} duplicate record(s) for "${targetInquiry.school_name}" into this card? All offerings, contacts, comments & notes will be combined.`
-    )) return;
-    setMergingInquiryId(targetInquiry.id);
-    try {
-      let latest = targetInquiry;
-      for (const src of sources) {
-        const res = await fetchClient.post(
-          `${API}/schools/inquiry/${targetInquiry.id}/merge`,
-          { source_id: src.id },
-          { headers: getAuthHeaders() }
-        );
-        if (res?.data?.inquiry) latest = res.data.inquiry;
-      }
-      toast.success(`Merged ${sources.length} duplicate record(s) cleanly into "${latest.school_name}"`);
-      if (historyModal) setHistoryModal(latest);
-      if (viewInquiry?.id === targetInquiry.id) setViewInquiry(latest);
-      await fetchInquiries({ background: true, force: true });
-    } catch (error) {
-      toast.error(error?.response?.data?.detail || 'Failed to merge school records');
-    } finally {
-      setMergingInquiryId(null);
-    }
-  };
-
   // Deduplicate concurrent inquiry refetches — 39 call sites in this file
   // means a single Save can trigger 3-4 fetches in quick succession from
   // chained handlers. Merging them into one keeps the CRM snappy.
@@ -2881,7 +2854,40 @@ ${FOOTER}</div></body></html>`
           headers: getAuthHeaders(),
           ...(force ? { skipCache: true } : {}),
         });
-        setInquiries(response.data);
+        const { consolidated, pendingServerMerges } = autoCombineSameStageInquiries(response.data || []);
+        setInquiries(consolidated);
+
+        if (pendingServerMerges.length > 0 && !autoMergeSyncRef.current) {
+          autoMergeSyncRef.current = true;
+          (async () => {
+            let persistedAny = false;
+            for (const grp of pendingServerMerges) {
+              for (const srcId of grp.sourceIds || []) {
+                try {
+                  await fetchClient.post(
+                    `${API}/schools/inquiry/${grp.targetId}/merge`,
+                    { source_id: srcId },
+                    { headers: getAuthHeaders() }
+                  );
+                  persistedAny = true;
+                } catch (_) {
+                  // Ignore if already consolidated or server endpoint not yet deployed
+                }
+              }
+            }
+            if (persistedAny) {
+              try {
+                const refreshed = await fetchClient.get(`${API}/schools/inquiries`, {
+                  headers: getAuthHeaders(),
+                  skipCache: true,
+                });
+                const { consolidated: nextList } = autoCombineSameStageInquiries(refreshed.data || []);
+                setInquiries(nextList);
+              } catch (_) {}
+            }
+            autoMergeSyncRef.current = false;
+          })();
+        }
       } catch (error) {
         if (!background) toast.error('Failed to fetch inquiries');
       } finally {
@@ -2901,7 +2907,10 @@ ${FOOTER}</div></body></html>`
   // Call sites can pass `null` for patch to just trigger the background sync.
   const patchInquiryLocally = (id, patch) => {
     if (patch && id) {
-      setInquiries(prev => prev.map(i => i.id === id ? { ...i, ...patch } : i));
+      setInquiries((prev) => {
+        const mapped = prev.map((i) => (i.id === id ? { ...i, ...patch } : i));
+        return autoCombineSameStageInquiries(mapped).consolidated;
+      });
     }
     // Fire-and-forget background refetch — no loading flicker.
     fetchInquiries({ background: true });
@@ -6081,31 +6090,12 @@ ${FOOTER}</div></body></html>`
           </p>
         )}
         {(() => {
-          const { sameStageSiblings, otherStageSiblings } = getSiblingGroups(inquiry, inquiries);
-          if (sameStageSiblings.length === 0 && otherStageSiblings.length === 0 && (inquiry.offering_requests || []).length <= 1) {
+          const { otherStageSiblings } = getSiblingGroups(inquiry, inquiries);
+          if (otherStageSiblings.length === 0 && (inquiry.offering_requests || []).length <= 1) {
             return null;
           }
           return (
             <div className="flex flex-col gap-1 mt-1" data-testid={`school-stage-links-${inquiry.id}`}>
-              {sameStageSiblings.length > 0 && (
-                <div className="flex items-center justify-between gap-1.5 bg-amber-50 border border-amber-300 rounded-md px-2 py-1 text-[10px] text-amber-900">
-                  <span className="font-medium truncate">
-                    Same school also in this stage ({sameStageSiblings.length + 1})
-                  </span>
-                  <button
-                    type="button"
-                    disabled={mergingInquiryId === inquiry.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleMergeDuplicateInquiries(inquiry, sameStageSiblings);
-                    }}
-                    className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0 disabled:opacity-50"
-                    data-testid={`merge-duplicates-${inquiry.id}`}
-                  >
-                    {mergingInquiryId === inquiry.id ? 'Merging...' : 'Merge'}
-                  </button>
-                </div>
-              )}
               {otherStageSiblings.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {otherStageSiblings.slice(0, 3).map((sib) => {
@@ -6150,7 +6140,7 @@ ${FOOTER}</div></body></html>`
                   data-testid={`offering-updates-badge-${inquiry.id}`}
                 >
                   <Sparkles className="w-2.5 h-2.5" />
-                  {inquiry.offering_requests.length} Offering Requests Merged
+                  {inquiry.offering_requests.length} Offering Updates Combined
                 </button>
               )}
             </div>
@@ -7984,9 +7974,9 @@ ${FOOTER}</div></body></html>`
 
                   {/* Offering Requests History & Sibling Stages */}
                   {(() => {
-                    const { sameStageSiblings, otherStageSiblings } = getSiblingGroups(viewInquiry, inquiries);
+                    const { otherStageSiblings } = getSiblingGroups(viewInquiry, inquiries);
                     const reqs = viewInquiry.offering_requests || [];
-                    if (reqs.length === 0 && sameStageSiblings.length === 0 && otherStageSiblings.length === 0) return null;
+                    if (reqs.length === 0 && otherStageSiblings.length === 0) return null;
                     return (
                       <div className="bg-indigo-50/70 border border-indigo-200 rounded-lg p-3 space-y-2.5" data-testid="view-inquiry-offering-tracker">
                         <div className="flex items-center justify-between gap-2">
@@ -7999,18 +7989,6 @@ ${FOOTER}</div></body></html>`
                             + Add Offering
                           </button>
                         </div>
-                        {sameStageSiblings.length > 0 && (
-                          <div className="bg-amber-50 border border-amber-300 rounded p-2 flex items-center justify-between gap-2 text-xs text-amber-900">
-                            <span>Duplicate lead(s) in this same stage: <strong>{sameStageSiblings.length}</strong></span>
-                            <button
-                              type="button"
-                              onClick={() => handleMergeDuplicateInquiries(viewInquiry, sameStageSiblings)}
-                              className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold"
-                            >
-                              Merge into This Card
-                            </button>
-                          </div>
-                        )}
                         {otherStageSiblings.length > 0 && (
                           <div className="space-y-1">
                             <p className="text-[11px] font-medium text-indigo-700">Other Stages for This School:</p>
@@ -17606,7 +17584,7 @@ ${FOOTER}</div></body></html>`
         <DialogContent className="max-w-3xl max-h-[85vh] overflow-hidden flex flex-col" data-testid="history-modal">
           {historyModal && (() => {
             const anchor = historyModal;
-            const { sameStageSiblings, allRelated } = getSiblingGroups(anchor, inquiries);
+            const { allRelated } = getSiblingGroups(anchor, inquiries);
             const sortedStages = [...allRelated];
 
             return (
@@ -17628,23 +17606,6 @@ ${FOOTER}</div></body></html>`
                   </p>
                 </DialogHeader>
 
-                {sameStageSiblings.length > 0 && (
-                  <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 flex items-center justify-between gap-3 text-xs text-amber-900">
-                    <span>
-                      <strong>{sameStageSiblings.length + 1} records</strong> found on the <strong>same stage</strong> ({(SCHOOL_STAGE_META[anchor.status]?.label || anchor.status)}). Consolidate them into one clean card without losing any offerings or notes.
-                    </span>
-                    <button
-                      type="button"
-                      disabled={mergingInquiryId === anchor.id}
-                      onClick={() => handleMergeDuplicateInquiries(anchor, sameStageSiblings)}
-                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0 disabled:opacity-50"
-                      data-testid="history-merge-same-stage-btn"
-                    >
-                      {mergingInquiryId === anchor.id ? 'Merging...' : 'Merge Same-Stage'}
-                    </button>
-                  </div>
-                )}
-
                 <div className="overflow-y-auto pr-2 space-y-3">
                   {sortedStages.map((s, idx) => {
                     const meta = SCHOOL_STAGE_META[s.status] || { label: s.status, color: 'bg-slate-600', tab: s.status };
@@ -17652,7 +17613,6 @@ ${FOOTER}</div></body></html>`
                     const specificItems = combinedOfferings.filter((x) => x.kind !== 'program');
                     const programItems = combinedOfferings.filter((x) => x.kind === 'program');
                     const reqHistory = s.offering_requests || [];
-                    const isSameStageAsAnchor = s.id !== anchor.id && (SCHOOL_STAGE_META[s.status]?.tab || s.status) === (SCHOOL_STAGE_META[anchor.status]?.tab || anchor.status);
 
                     return (
                       <div
@@ -17689,15 +17649,6 @@ ${FOOTER}</div></body></html>`
                                 className="text-[11px] px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium"
                               >
                                 Open Stage →
-                              </button>
-                            )}
-                            {isSameStageAsAnchor && (
-                              <button
-                                type="button"
-                                onClick={() => handleMergeDuplicateInquiries(anchor, [s])}
-                                className="text-[11px] px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium"
-                              >
-                                Merge into Current
                               </button>
                             )}
                           </div>

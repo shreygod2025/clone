@@ -179,3 +179,224 @@ export const inquiryMatchesOfferingFilter = (inquiry, filterVal, offeringsList =
     return raw === targetRaw || resolved === targetRaw || resolved === targetTitle;
   });
 };
+
+const mergeStringListsUnique = (...lists) => {
+  const seen = new Set();
+  const out = [];
+  for (const src of lists) {
+    const arr = Array.isArray(src) ? src : [];
+    for (const raw of arr) {
+      const val = String(raw || '').trim();
+      if (!val) continue;
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(val);
+      }
+    }
+  }
+  return out;
+};
+
+const pickMoreSpecificText = (existingVal, incomingVal) => {
+  const ex = String(existingVal || '').trim();
+  const inc = String(incomingVal || '').trim();
+  if (!ex) return inc;
+  if (!inc || ex.toLowerCase() === inc.toLowerCase()) return ex;
+  const exNorm = normalizeSchoolName(ex);
+  const incNorm = normalizeSchoolName(inc);
+  if (exNorm && incNorm && (incNorm.includes(exNorm) || locationsCompatible(ex, inc)) && inc.length > ex.length) {
+    return inc;
+  }
+  return ex;
+};
+
+const ensureInitialOfferingReqList = (doc) => {
+  const existing = Array.isArray(doc?.offering_requests) ? doc.offering_requests.filter(Boolean) : [];
+  if (existing.length > 0) return [...existing];
+  const sel = mergeStringListsUnique(doc?.selected_offerings);
+  const sup = mergeStringListsUnique(doc?.support_needed);
+  const prog = mergeStringListsUnique(doc?.programs_interested);
+  if (sel.length === 0 && sup.length === 0 && prog.length === 0) return [];
+  return [{
+    id: `req-${doc?.id || 'init'}`,
+    offerings: sel,
+    support_needed: sup,
+    programs_interested: prog,
+    source: doc?.source || 'website',
+    contact_name: doc?.contact_name || '',
+    phone: String(doc?.phone || ''),
+    stage: doc?.status || 'new',
+    quoted_price: doc?.quoted_price ?? null,
+    notes: String(doc?.notes || '').trim(),
+    requested_at: doc?.created_at || '',
+    is_upsell: Boolean(doc?.is_upsell),
+  }];
+};
+
+const pickTargetScore = (doc) => [
+  doc?.onboarding_workflow ? 1 : 0,
+  doc?.onboarding_data ? 1 : 0,
+  doc?.conversion_amount ? 1 : 0,
+  (doc?.documents || []).length,
+  doc?.meeting_date ? 1 : 0,
+  doc?.quoted_price ? 1 : 0,
+  doc?.telecalling_contact_id ? 1 : 0,
+  (doc?.offering_requests || []).length,
+  String(doc?.updated_at || doc?.created_at || ''),
+];
+
+const compareScoreTuples = (a, b) => {
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] > b[i]) return 1;
+    if (a[i] < b[i]) return -1;
+  }
+  return 0;
+};
+
+export const autoCombineSameStageInquiries = (inquiries = []) => {
+  if (!Array.isArray(inquiries) || inquiries.length < 2) {
+    return { consolidated: Array.isArray(inquiries) ? inquiries : [], pendingServerMerges: [] };
+  }
+
+  const n = inquiries.length;
+  const visited = new Array(n).fill(false);
+  const mergedById = new Map();
+  const droppedIds = new Set();
+  const pendingServerMerges = [];
+
+  for (let i = 0; i < n; i += 1) {
+    if (visited[i]) continue;
+    const di = inquiries[i];
+    if (!di || di.status === 'archived' || di.merged_into) {
+      visited[i] = true;
+      continue;
+    }
+
+    const queue = [i];
+    visited[i] = true;
+    const comp = [];
+    while (queue.length > 0) {
+      const curIdx = queue.shift();
+      const dCur = inquiries[curIdx];
+      comp.push(dCur);
+      for (let j = 0; j < n; j += 1) {
+        if (visited[j]) continue;
+        const dj = inquiries[j];
+        if (!dj || dj.status === 'archived' || dj.merged_into) {
+          visited[j] = true;
+          continue;
+        }
+        if (isSameStage(dCur.status, dj.status) && isSameSchoolRecord(dCur, dj)) {
+          visited[j] = true;
+          queue.push(j);
+        }
+      }
+    }
+
+    if (comp.length < 2) continue;
+
+    let target = comp[0];
+    let bestScore = pickTargetScore(target);
+    for (let k = 1; k < comp.length; k += 1) {
+      const s = pickTargetScore(comp[k]);
+      if (compareScoreTuples(s, bestScore) > 0) {
+        target = comp[k];
+        bestScore = s;
+      }
+    }
+
+    const others = comp
+      .filter((d) => d.id !== target.id)
+      .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+
+    const combined = { ...target };
+    let reqs = ensureInitialOfferingReqList(combined);
+    const seenReqIds = new Set(reqs.map((r) => r.id).filter(Boolean));
+    let notesParts = [String(combined.notes || '').trim()].filter(Boolean);
+    const comments = Array.isArray(combined.comments) ? [...combined.comments] : [];
+    const seenCommentKeys = new Set(comments.map((c) => `${c.created_at || ''}|${String(c.text || '').trim()}`));
+    const docs = Array.isArray(combined.documents) ? [...combined.documents] : [];
+    const seenDocUrls = new Set(docs.map((d) => String(d?.url || '').trim()).filter(Boolean));
+    const contacts = Array.isArray(combined.school_contacts) ? [...combined.school_contacts] : [];
+    const seenPhones = new Set(contacts.map((c) => normalizePhoneKey(c?.phone_number || c?.phone)).filter(Boolean));
+
+    for (const src of others) {
+      droppedIds.add(src.id);
+      combined.selected_offerings = mergeStringListsUnique(combined.selected_offerings, src.selected_offerings);
+      combined.support_needed = mergeStringListsUnique(combined.support_needed, src.support_needed);
+      combined.programs_interested = mergeStringListsUnique(combined.programs_interested, src.programs_interested);
+      combined.school_name = pickMoreSpecificText(combined.school_name, src.school_name);
+      combined.location = pickMoreSpecificText(combined.location, src.location);
+
+      for (const f of ['board', 'address', 'student_count', 'school_size', 'fee_range', 'email', 'contact_name', 'contact_role']) {
+        if (!String(combined[f] || '').trim() && String(src[f] || '').trim()) {
+          combined[f] = String(src[f]).trim();
+        }
+      }
+      if (!combined.quoted_price && src.quoted_price) combined.quoted_price = src.quoted_price;
+      if (!combined.meeting_date && src.meeting_date) {
+        combined.meeting_date = src.meeting_date;
+        if (src.meeting_time) combined.meeting_time = src.meeting_time;
+      }
+
+      for (const req of ensureInitialOfferingReqList(src)) {
+        if (req.id && seenReqIds.has(req.id)) continue;
+        if (req.id) seenReqIds.add(req.id);
+        reqs.push(req);
+      }
+
+      const srcNote = String(src.notes || '').trim();
+      if (srcNote && !notesParts.includes(srcNote)) notesParts.push(srcNote);
+
+      for (const c of src.comments || []) {
+        if (!c) continue;
+        const key = `${c.created_at || ''}|${String(c.text || '').trim()}`;
+        if (!seenCommentKeys.has(key)) {
+          seenCommentKeys.add(key);
+          comments.push(c);
+        }
+      }
+
+      for (const d of src.documents || []) {
+        if (!d) continue;
+        const u = String(d.url || '').trim();
+        if (u && seenDocUrls.has(u)) continue;
+        if (u) seenDocUrls.add(u);
+        docs.push(d);
+      }
+
+      for (const ct of src.school_contacts || []) {
+        if (!ct) continue;
+        const pk = normalizePhoneKey(ct.phone_number || ct.phone);
+        if (pk && seenPhones.has(pk)) continue;
+        if (pk) seenPhones.add(pk);
+        contacts.push(ct);
+      }
+
+      if (src.updated_at && (!combined.updated_at || String(src.updated_at) > String(combined.updated_at))) {
+        combined.updated_at = src.updated_at;
+      }
+    }
+
+    combined.offering_requests = reqs;
+    combined.notes = notesParts.join('\n');
+    combined.comments = comments;
+    combined.documents = docs;
+    combined.school_contacts = contacts;
+
+    mergedById.set(combined.id, combined);
+    pendingServerMerges.push({
+      targetId: combined.id,
+      sourceIds: others.map((o) => o.id).filter(Boolean),
+    });
+  }
+
+  const consolidated = [];
+  for (const item of inquiries) {
+    if (!item) continue;
+    if (droppedIds.has(item.id)) continue;
+    consolidated.push(mergedById.get(item.id) || item);
+  }
+  return { consolidated, pendingServerMerges };
+};

@@ -156,6 +156,33 @@ def _ensure_initial_offering_requests(doc: Dict[str, Any]) -> List[Dict[str, Any
     return []
 
 
+def stage_group_key(status: Any) -> str:
+    """Normalize CRM stage key so lost variants share one logical stage."""
+    st = str(status or "new").strip().lower() or "new"
+    if st in ("lost", "lost_lead", "lost_customer"):
+        return "lost"
+    return st
+
+
+def _pick_richer_text(existing_val: Any, incoming_val: Any, allow_prefix_upgrade: bool = False) -> str:
+    """
+    Prefer existing non-empty text, but upgrade to incoming text when existing is blank
+    or incoming is a strictly more detailed version (e.g. 'Bangalore' -> 'KR Puram, Bengaluru, Karnataka').
+    """
+    ex = str(existing_val or "").strip()
+    inc = str(incoming_val or "").strip()
+    if not ex:
+        return inc
+    if not inc or ex.lower() == inc.lower():
+        return ex
+    if allow_prefix_upgrade:
+        ex_norm = normalize_school_name(ex)
+        inc_norm = normalize_school_name(inc)
+        if ex_norm and inc_norm and (ex_norm in inc_norm or _locations_compatible(ex, inc)) and len(inc) > len(ex):
+            return inc
+    return ex
+
+
 def _merge_school_contacts(existing_contacts: Any, incoming: Dict[str, Any]) -> List[Dict[str, Any]]:
     contacts = [dict(c) for c in (existing_contacts or []) if isinstance(c, dict)]
     seen_phones = {normalize_phone_key(c.get("phone_number") or c.get("phone")) for c in contacts if normalize_phone_key(c.get("phone_number") or c.get("phone"))}
@@ -196,7 +223,7 @@ def merge_offerings_into_doc(
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """
     Merge newly selected offerings onto an existing school inquiry (same-stage
-    deduplication or manual 'Add to Current Stage').
+    auto-combination with metadata updation).
     Returns `(set_fields, new_activity_entries)`.
     """
     merged_sel = merge_unique_strings(existing.get("selected_offerings") or [], incoming.get("selected_offerings") or [])
@@ -226,7 +253,7 @@ def merge_offerings_into_doc(
     )
 
     summary_text = ", ".join(summary_labels) if summary_labels else "Additional Inquiry"
-    log_msg = f"New offering selected (merged on stage '{existing.get('status', 'new')}'): {summary_text}"
+    log_msg = f"New offering selected (combined on stage '{existing.get('status', 'new')}'): {summary_text}"
     if incoming.get("notes"):
         log_msg = f"{log_msg} | Note: {str(incoming['notes']).strip()}"
 
@@ -256,8 +283,16 @@ def merge_offerings_into_doc(
         "school_contacts": _merge_school_contacts(existing.get("school_contacts"), incoming),
     }
 
+    richer_name = _pick_richer_text(existing.get("school_name"), incoming.get("school_name"), allow_prefix_upgrade=True)
+    if richer_name and richer_name != str(existing.get("school_name") or "").strip():
+        set_fields["school_name"] = richer_name
+
+    richer_loc = _pick_richer_text(existing.get("location"), incoming.get("location"), allow_prefix_upgrade=True)
+    if richer_loc and richer_loc != str(existing.get("location") or "").strip():
+        set_fields["location"] = richer_loc
+
     # Backfill blank metadata without overwriting existing values
-    for field in ("location", "board", "address", "student_count", "school_size", "fee_range"):
+    for field in ("board", "address", "student_count", "school_size", "fee_range", "email", "contact_name", "contact_role"):
         if not str(existing.get(field) or "").strip() and str(incoming.get(field) or "").strip():
             set_fields[field] = str(incoming[field]).strip()
     if not existing.get("meeting_date") and incoming.get("meeting_date"):
@@ -353,11 +388,27 @@ def merge_two_school_inquiries(
         "school_contacts": _merge_school_contacts(target.get("school_contacts"), source),
         "updated_at": now_iso,
     }
-    for field in ("location", "board", "address", "student_count", "school_size", "fee_range"):
+    richer_name = _pick_richer_text(target.get("school_name"), source.get("school_name"), allow_prefix_upgrade=True)
+    if richer_name and richer_name != str(target.get("school_name") or "").strip():
+        target_set["school_name"] = richer_name
+
+    richer_loc = _pick_richer_text(target.get("location"), source.get("location"), allow_prefix_upgrade=True)
+    if richer_loc and richer_loc != str(target.get("location") or "").strip():
+        target_set["location"] = richer_loc
+
+    for field in ("board", "address", "student_count", "school_size", "fee_range", "email", "contact_name", "contact_role"):
         if not str(target.get(field) or "").strip() and str(source.get(field) or "").strip():
             target_set[field] = str(source[field]).strip()
     if not target.get("quoted_price") and source.get("quoted_price"):
         target_set["quoted_price"] = source["quoted_price"]
+    if not target.get("meeting_date") and source.get("meeting_date"):
+        target_set["meeting_date"] = source["meeting_date"]
+        if source.get("meeting_time"):
+            target_set["meeting_time"] = source["meeting_time"]
+    if not target.get("followup_tasks") and source.get("followup_tasks"):
+        target_set["followup_tasks"] = source["followup_tasks"]
+    if not target.get("telecalling_contact_id") and source.get("telecalling_contact_id"):
+        target_set["telecalling_contact_id"] = source["telecalling_contact_id"]
 
     activity_entries = [{
         "type": "inquiries_merged",
@@ -385,3 +436,135 @@ def pick_primary_cross_stage_parent(matches: List[Dict[str, Any]]) -> Optional[D
             str(d.get("updated_at") or d.get("created_at") or ""),
         ),
     )
+
+
+def pick_consolidation_target(group: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Choose the primary record to keep when auto-combining same-stage duplicates."""
+    if not group:
+        return None
+
+    def _score(doc: Dict[str, Any]):
+        updated = doc.get("updated_at")
+        created = doc.get("created_at")
+        updated_s = updated.isoformat() if hasattr(updated, "isoformat") else str(updated or "")
+        created_s = created.isoformat() if hasattr(created, "isoformat") else str(created or "")
+        return (
+            1 if doc.get("onboarding_workflow") else 0,
+            1 if doc.get("onboarding_data") else 0,
+            1 if doc.get("conversion_amount") else 0,
+            len(doc.get("documents") or []),
+            1 if doc.get("meeting_date") else 0,
+            1 if doc.get("quoted_price") else 0,
+            1 if doc.get("telecalling_contact_id") else 0,
+            len(doc.get("offering_requests") or []),
+            updated_s or created_s,
+        )
+
+    return max(group, key=_score)
+
+
+def plan_same_stage_auto_consolidations(
+    docs: List[Dict[str, Any]],
+    now_iso: str,
+    actor_name: str = "Auto Sync",
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Scan inquiry docs and automatically combine same-school duplicates on the SAME stage.
+    Returns `(consolidated_docs, merge_plans)` where each entry in `merge_plans` contains:
+      - `target_id`
+      - `set_fields`
+      - `activity_entries`
+      - `archived_sources`: list of `(source_id, source_archive_dict)`
+      - `merged_doc`: the combined document dict
+    """
+    if not docs:
+        return [], []
+
+    n = len(docs)
+    visited = [False] * n
+    consolidated_by_id: Dict[str, Dict[str, Any]] = {}
+    archived_ids = set()
+    merge_plans: List[Dict[str, Any]] = []
+
+    for i in range(n):
+        if visited[i]:
+            continue
+        di = docs[i]
+        st_i = stage_group_key(di.get("status"))
+        if st_i == "archived" or di.get("merged_into"):
+            visited[i] = True
+            continue
+
+        # Connected component of same-school docs sharing the same stage
+        queue = [i]
+        visited[i] = True
+        comp_indices = []
+        while queue:
+            cur = queue.pop(0)
+            comp_indices.append(cur)
+            d_cur = docs[cur]
+            for j in range(n):
+                if visited[j]:
+                    continue
+                dj = docs[j]
+                if stage_group_key(dj.get("status")) != st_i:
+                    continue
+                if dj.get("merged_into"):
+                    visited[j] = True
+                    continue
+                if inquiries_belong_to_same_school(d_cur, dj):
+                    visited[j] = True
+                    queue.append(j)
+
+        if len(comp_indices) < 2:
+            continue
+
+        comp_docs = [dict(docs[idx]) for idx in comp_indices]
+        target = pick_consolidation_target(comp_docs)
+        if not target or not target.get("id"):
+            continue
+
+        # Merge remaining duplicates in chronological order so offering timeline reads cleanly
+        others = [d for d in comp_docs if d.get("id") != target.get("id")]
+        others.sort(
+            key=lambda d: d.get("created_at").isoformat()
+            if hasattr(d.get("created_at"), "isoformat")
+            else str(d.get("created_at") or "")
+        )
+
+        working_target = dict(target)
+        combined_set: Dict[str, Any] = {}
+        combined_activities: List[Dict[str, Any]] = []
+        archived_sources: List[Tuple[str, Dict[str, Any]]] = []
+
+        for src in others:
+            t_set, act_entries, src_archive = merge_two_school_inquiries(
+                working_target, src, now_iso, actor_name=actor_name
+            )
+            working_target.update(t_set)
+            combined_set.update(t_set)
+            combined_activities.extend(act_entries)
+            if src.get("id"):
+                archived_sources.append((src["id"], src_archive))
+                archived_ids.add(src["id"])
+
+        consolidated_by_id[working_target["id"]] = working_target
+        merge_plans.append({
+            "target_id": working_target["id"],
+            "set_fields": combined_set,
+            "activity_entries": combined_activities,
+            "archived_sources": archived_sources,
+            "merged_doc": working_target,
+        })
+
+    out_docs: List[Dict[str, Any]] = []
+    for d in docs:
+        did = d.get("id")
+        if did and did in archived_ids:
+            continue
+        if did and did in consolidated_by_id:
+            out_docs.append(consolidated_by_id[did])
+        else:
+            out_docs.append(d)
+
+    return out_docs, merge_plans
