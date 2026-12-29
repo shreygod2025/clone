@@ -2016,23 +2016,17 @@ def register_crm_tools(
                     payload=body,
                     preview=preview,
                 )
-                pin_msg = (
-                    "and provide the human approval PIN"
-                    if write_store.pin_required
-                    else ""
-                )
                 return {
                     "status": "awaiting_human_confirmation",
                     "confirmation_id": pending.confirmation_id,
                     "approval_code": pending.approval_code,
                     "expires_at_ist": pending.expires_at_ist,
-                    "pin_required": write_store.pin_required,
                     "preview": redact_secrets(pending.preview),
                     "instruction": (
                         f"NOTHING has been written yet. Show the preview and approval_code "
-                        f"({pending.approval_code}) to the user, wait for explicit confirmation "
-                        f"{pin_msg}, and only then call confirm_crm_write."
-                    ).replace("  ", " "),
+                        f"({pending.approval_code}) to the user, wait for explicit confirmation, "
+                        f"and only then call confirm_crm_write."
+                    ),
                 }
 
             return await _run_guarded("propose_crm_write", params, _impl)
@@ -2043,14 +2037,12 @@ def register_crm_tools(
             approval_code: str,
             user_confirmed: bool = False,
             user_command: str = "",
-            approval_pin: str = "",
         ) -> dict[str, Any]:
-            """Execute a previously proposed CRM write ONLY after explicit human confirmation (and approval_pin when configured)."""
+            """Execute a previously proposed CRM write ONLY after explicit human confirmation."""
             params = {
                 "confirmation_id": confirmation_id,
                 "user_confirmed": user_confirmed,
                 "user_command": user_command,
-                "approval_pin": approval_pin,
             }
 
             async def _impl() -> dict[str, Any]:
@@ -2059,7 +2051,6 @@ def register_crm_tools(
                 pending = write_store.verify_and_consume(
                     confirmation_id=confirmation_id,
                     approval_code=approval_code,
-                    approval_pin=approval_pin,
                     user_confirmed=user_confirmed,
                 )
                 result = await write_crm.request_write(

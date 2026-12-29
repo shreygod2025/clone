@@ -31,23 +31,17 @@ class PendingWrite:
 
 
 class WriteConfirmationStore:
-    """In-memory single-use confirmation store with TTL and PIN verification."""
+    """In-memory single-use confirmation store with TTL."""
 
     def __init__(
         self,
         *,
         ttl_seconds: int = 300,
-        approval_pin: str = "",
         max_pending: int = 200,
     ) -> None:
         self.ttl_seconds = max(30, int(ttl_seconds))
-        self.approval_pin = (approval_pin or "").strip()
         self.max_pending = max(10, int(max_pending))
         self._pending: dict[str, PendingWrite] = {}
-
-    @property
-    def pin_required(self) -> bool:
-        return bool(self.approval_pin)
 
     def _prune_expired(self, now: float) -> None:
         expired = [cid for cid, item in self._pending.items() if item.expires_at_mono <= now]
@@ -72,7 +66,6 @@ class WriteConfirmationStore:
             self._pending.pop(oldest_key, None)
 
         cid = str(uuid.uuid4())
-        # Short 6-char uppercase code for clear human verification
         code = secrets.token_hex(3).upper()
         from datetime import datetime, timedelta
 
@@ -99,18 +92,10 @@ class WriteConfirmationStore:
         *,
         confirmation_id: str,
         approval_code: str,
-        approval_pin: str = "",
         user_confirmed: bool = False,
     ) -> PendingWrite:
         if not user_confirmed:
             raise ToolError("Write aborted: user_confirmed must be True after explicit human confirmation.")
-
-        if self.pin_required:
-            supplied_pin = (approval_pin or "").strip()
-            if not supplied_pin or not hmac.compare_digest(
-                supplied_pin.encode("utf-8"), self.approval_pin.encode("utf-8")
-            ):
-                raise ToolError("Write rejected: invalid or missing approval_pin.")
 
         now = time.monotonic()
         self._prune_expired(now)
@@ -130,5 +115,4 @@ class WriteConfirmationStore:
                 raise ToolError("Write proposal invalidated after 3 wrong approval codes.")
             raise ToolError("Invalid approval_code.")
 
-        # Single-use consumption before executing backend write
         return self._pending.pop(cid)

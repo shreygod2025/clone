@@ -59,7 +59,6 @@ def create_app(
         if write_crm is not None:
             write_store = WriteConfirmationStore(
                 ttl_seconds=cfg.write_confirm_ttl_seconds,
-                approval_pin=cfg.write_approval_pin,
             )
 
     rate_limiter = SlidingWindowRateLimiter(max_calls=cfg.rate_limit_per_min)
@@ -125,7 +124,6 @@ def create_app(
                 "access_token_configured": bool(cfg.access_tokens),
                 "admin_auth_configured": bool(cfg.admin_read_token or (cfg.admin_bot_email and cfg.admin_bot_password)),
                 "writes_enabled": write_crm is not None,
-                "write_pin_required": bool(write_store and write_store.pin_required),
             }
         )
 

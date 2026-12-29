@@ -44,7 +44,6 @@ class MCPConfig:
     admin_write_bot_email: str = ""
     admin_write_bot_password: str = ""
     write_confirm_ttl_seconds: int = 300
-    write_approval_pin: str = ""
     allowed_hosts: list[str] = field(default_factory=list)
     allowed_origins: list[str] = field(default_factory=list)
 
@@ -102,7 +101,6 @@ class MCPConfig:
             admin_write_bot_email=_env_first("ADMIN_WRITE_BOT_EMAIL"),
             admin_write_bot_password=_env_first("ADMIN_WRITE_BOT_PASSWORD"),
             write_confirm_ttl_seconds=max(30, int(os.environ.get("MCP_WRITE_CONFIRM_TTL_SECONDS", "300"))),
-            write_approval_pin=os.environ.get("MCP_WRITE_APPROVAL_PIN", "").strip(),
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
         )

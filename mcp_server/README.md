@@ -8,7 +8,7 @@ Standalone Python MCP (Model Context Protocol v2) server providing read-only AI 
 - **Cross-CRM & Global Search:** `get_crm_summary`, `search_admin_data`
 - **Admin Finance, Ops, HR & Analytics:** `get_admin_reports`, `list_orders_and_payments`, `list_expenses_and_salaries`, `list_support_and_tasks`, `list_team_educators_and_kpis`, `list_programs_and_events`
 - **Full Admin Panel GET Catalog:** `list_admin_endpoints`, `read_admin_endpoint`
-- **Gated Human-Confirmed Writes (optional, `MCP_ALLOW_WRITES=true`):** `propose_crm_write`, `confirm_crm_write` (two-step preview + single-use approval code + optional `MCP_WRITE_APPROVAL_PIN` known only to the human)
+- **Gated Human-Confirmed Writes (optional, `MCP_ALLOW_WRITES=true`):** `propose_crm_write`, `confirm_crm_write` (two-step preview + single-use approval code)
 
 ## Environment Variables
 

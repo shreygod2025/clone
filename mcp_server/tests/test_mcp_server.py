@@ -38,7 +38,6 @@ def _build_config(
     read_token: str = TOKEN_B,
     allow_writes: bool = False,
     write_token: str = "",
-    write_approval_pin: str = "",
 ) -> MCPConfig:
     return MCPConfig(
         mcp_host="localhost:8001",
@@ -55,7 +54,6 @@ def _build_config(
         log_file=log_file,
         allow_writes=allow_writes,
         admin_write_token=write_token,
-        write_approval_pin=write_approval_pin,
         allowed_hosts=["localhost:8001", "127.0.0.1:*", "localhost:*"],
         allowed_origins=["http://localhost:8001", "http://127.0.0.1:*", "http://localhost:*"],
     )
@@ -834,9 +832,8 @@ async def test_rate_limit_enforced():
 
 
 @pytest.mark.asyncio
-async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path):
+async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
     TOKEN_W = "token-w-crm-writer-secret"
-    SECRET_PIN = "9944"
     log_path = tmp_path / "write_audit.log"
 
     read_state: dict[str, Any] = {"requests": [], "current_token": TOKEN_B}
@@ -861,7 +858,6 @@ async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path
         log_file=str(log_path),
         allow_writes=True,
         write_token=TOKEN_W,
-        write_approval_pin=SECRET_PIN,
     )
     app = create_app(cfg, crm_client=read_client, write_crm_client=write_client)
 
@@ -881,7 +877,6 @@ async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path
         assert not prop_res.is_error
         prop = json.loads(prop_res.content[0].text)
         assert prop["status"] == "awaiting_human_confirmation"
-        assert prop["pin_required"] is True
         assert prop["preview"]["target"]["name"] == "Sunrise Public School"
         assert len(write_state["requests"]) == 0  # Zero writes executed during propose!
 
@@ -891,32 +886,23 @@ async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path
         # Attempt 1: Missing user_confirmed=True -> rejected
         r1 = await session.call_tool(
             "confirm_crm_write",
-            {"confirmation_id": cid, "approval_code": code, "user_confirmed": False, "user_command": "Add note", "approval_pin": SECRET_PIN},
+            {"confirmation_id": cid, "approval_code": code, "user_confirmed": False, "user_command": "Add note"},
         )
         assert r1.is_error
         assert len(write_state["requests"]) == 0
 
-        # Attempt 2: Wrong PIN -> rejected
+        # Attempt 2: Wrong approval_code -> rejected
         r2 = await session.call_tool(
             "confirm_crm_write",
-            {"confirmation_id": cid, "approval_code": code, "user_confirmed": True, "user_command": "Add note", "approval_pin": "0000"},
+            {"confirmation_id": cid, "approval_code": "BADCOD", "user_confirmed": True, "user_command": "Add note"},
         )
         assert r2.is_error
-        assert "approval_pin" in r2.content[0].text
         assert len(write_state["requests"]) == 0
 
-        # Attempt 3: Wrong approval_code -> rejected
-        r3 = await session.call_tool(
-            "confirm_crm_write",
-            {"confirmation_id": cid, "approval_code": "BADCOD", "user_confirmed": True, "user_command": "Add note", "approval_pin": SECRET_PIN},
-        )
-        assert r3.is_error
-        assert len(write_state["requests"]) == 0
-
-        # Attempt 4: Valid confirmation + PIN -> executes exactly once
+        # Attempt 3: Valid confirmation -> executes exactly once
         ok_res = await session.call_tool(
             "confirm_crm_write",
-            {"confirmation_id": cid, "approval_code": code, "user_confirmed": True, "user_command": "Yes add the note", "approval_pin": SECRET_PIN},
+            {"confirmation_id": cid, "approval_code": code, "user_confirmed": True, "user_command": "Yes add the note"},
         )
         assert not ok_res.is_error
         ok_payload = json.loads(ok_res.content[0].text)
@@ -925,15 +911,15 @@ async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path
         assert write_state["requests"][0]["method"] == "POST"
         assert write_state["requests"][0]["path"] == "/api/schools/comment/sch-1"
 
-        # Attempt 5: Replay same confirmation_id -> rejected (single-use)
+        # Attempt 4: Replay same confirmation_id -> rejected (single-use)
         replay = await session.call_tool(
             "confirm_crm_write",
-            {"confirmation_id": cid, "approval_code": code, "user_confirmed": True, "user_command": "Again", "approval_pin": SECRET_PIN},
+            {"confirmation_id": cid, "approval_code": code, "user_confirmed": True, "user_command": "Again"},
         )
         assert replay.is_error
         assert len(write_state["requests"]) == 1
 
-        # Verify propose + confirm works for schedule_followup on B2B and create_task
+        # Verify propose + confirm works for schedule_followup on B2B and admin_api_write
         p_b2b = json.loads(
             (await session.call_tool(
                 "propose_crm_write",
@@ -942,12 +928,11 @@ async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path
         )
         c_b2b = await session.call_tool(
             "confirm_crm_write",
-            {"confirmation_id": p_b2b["confirmation_id"], "approval_code": p_b2b["approval_code"], "user_confirmed": True, "user_command": "Schedule it", "approval_pin": SECRET_PIN},
+            {"confirmation_id": p_b2b["confirmation_id"], "approval_code": p_b2b["approval_code"], "user_confirmed": True, "user_command": "Schedule it"},
         )
         assert not c_b2b.is_error
         assert write_state["requests"][1]["path"] == "/api/b2b-crm/leads/b2b-1/schedule-followup"
 
-        # admin_api_write: blocked on /team-users, allowed on /tasks after confirmation
         blocked_write = await session.call_tool(
             "propose_crm_write",
             {"action": "admin_api_write", "crm_type": "admin", "endpoint_path": "/team-users", "http_method": "POST", "body_json": {"email": "x@oll.co"}},
@@ -963,13 +948,12 @@ async def test_two_step_confirmed_writes_require_human_approval_and_pin(tmp_path
         )
         c_adm = await session.call_tool(
             "confirm_crm_write",
-            {"confirmation_id": p_adm["confirmation_id"], "approval_code": p_adm["approval_code"], "user_confirmed": True, "user_command": "Create task", "approval_pin": SECRET_PIN},
+            {"confirmation_id": p_adm["confirmation_id"], "approval_code": p_adm["approval_code"], "user_confirmed": True, "user_command": "Create task"},
         )
         assert not c_adm.is_error
         assert write_state["requests"][2]["path"] == "/api/tasks"
 
-    # Verify read client only ever issued GETs and audit log never leaked SECRET_PIN or TOKEN_W
+    # Verify read client only ever issued GETs and audit log never leaked TOKEN_W
     assert all(r["method"] == "GET" for r in read_state["requests"])
     log_text = log_path.read_text(encoding="utf-8")
-    assert SECRET_PIN not in log_text
     assert TOKEN_W not in log_text
