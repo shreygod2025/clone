@@ -530,6 +530,14 @@ def _mock_crm_handler(state: dict[str, Any]):
             body = json.loads(request.content.decode())
             return httpx.Response(200, json={"ok": True, "lead": {"id": "b2b-1", "next_followup_at": body["next_followup_at"]}})
 
+        if p == "/api/tasks" and request.method == "GET":
+            if request.url.params.get("filter", "my") == "my":
+                return httpx.Response(200, json=[])
+            return httpx.Response(
+                200,
+                json=[{"id": "task-yash-1", "title": "Fix LMS bug", "assigned_to_name": "Yash", "project_id": request.url.params.get("project_id", "")}],
+            )
+
         if p == "/api/tasks" and request.method == "POST":
             body = json.loads(request.content.decode())
             return httpx.Response(200, json={"id": "task-1", "title": body["title"]})
@@ -724,6 +732,13 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
                 sups = json.loads((await session.call_tool("list_support_and_tasks", {"category": "support_queries"})).content[0].text)
                 assert sups["items"][0]["id"] == "sup-1"
 
+                tasks_all = json.loads((await session.call_tool("list_support_and_tasks", {"category": "tasks", "project_id": "proj-lms"})).content[0].text)
+                assert tasks_all["items"][0]["id"] == "task-yash-1"
+                assert tasks_all["items"][0]["project_id"] == "proj-lms"
+
+                raw_tasks = json.loads((await session.call_tool("read_admin_endpoint", {"path": "/tasks", "query_params": {"project_id": "proj-lms"}})).content[0].text)
+                assert raw_tasks["items"][0]["id"] == "task-yash-1"
+
                 team = json.loads((await session.call_tool("list_team_educators_and_kpis", {"category": "team_users"})).content[0].text)
                 assert team["items"][0]["name"] == "Rohan"
                 assert "password_hash" not in team["items"][0]
@@ -752,7 +767,7 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
     # Verify audit log has 1 line per call and leaves out tokens & note text
     log_text = log_path.read_text(encoding="utf-8")
     lines = [ln for ln in log_text.splitlines() if ln.strip()]
-    assert len(lines) == 21
+    assert len(lines) == 23
     assert TOKEN_A not in log_text
     assert TOKEN_B not in log_text
     assert SECRET_NOTE_TEXT not in log_text

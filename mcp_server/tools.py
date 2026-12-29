@@ -215,6 +215,7 @@ _SUPPORT_TASK_ENDPOINTS: dict[str, tuple[str, str | None]] = {
     "support_tickets": ("/support/tickets", "tickets"),
     "school_queries": ("/support/school-queries", "queries"),
     "tasks": ("/tasks", "tasks"),
+    "tasks_feed": ("/tasks/feed", "tasks"),
     "tasks_today": ("/tasks/today", "tasks"),
     "projects": ("/projects", "projects"),
     "field_reports": ("/field-reports", "reports"),
@@ -309,8 +310,9 @@ _ADMIN_ENDPOINT_CATALOG: dict[str, list[dict[str, str]]] = {
     "support_tasks_team_reports": [
         {"path": "/support/queries", "description": "Support queries/tickets"},
         {"path": "/support/counts", "description": "Support open/resolved counts"},
-        {"path": "/tasks", "description": "Internal tasks"},
-        {"path": "/tasks/today", "description": "Tasks due today"},
+        {"path": "/tasks", "description": "Internal tasks (pass filter=all for all team tasks; supports project_id, assignee, status)"},
+        {"path": "/tasks/feed", "description": "Task feed with counts (pass filter=all; supports project_id, assignee)"},
+        {"path": "/tasks/today", "description": "Tasks due today for current user"},
         {"path": "/projects", "description": "Internal projects"},
         {"path": "/field-reports", "description": "Field visit reports"},
         {"path": "/team-users", "description": "Admin & team users"},
@@ -1779,13 +1781,22 @@ def register_crm_tools(
         category: str = "support_queries",
         status: str = "",
         search: str = "",
+        project_id: str = "",
+        assignee: str = "",
+        task_filter: Literal["all", "my", "by_me", "team"] = "all",
         page: int = 1,
         limit: int = 20,
     ) -> dict[str, Any]:
-        """Read Admin Panel support queries/tickets, tasks, projects, or field visit reports."""
+        """Read Admin Panel support queries/tickets, tasks (defaults to filter=all across all users), projects, or field visit reports."""
         api_params: dict[str, Any] = {}
         if status:
             api_params["status"] = status
+        if category in ("tasks", "tasks_feed"):
+            api_params["filter"] = task_filter or "all"
+            if project_id:
+                api_params["project_id"] = project_id
+            if assignee:
+                api_params["assignee"] = assignee
         return await _fetch_mapped_collection(
             tool_name="list_support_and_tasks",
             category=category,
@@ -1918,7 +1929,10 @@ def register_crm_tools(
 
         async def _impl() -> dict[str, Any]:
             clean_path = validate_admin_get_path(path)
-            payload = await crm.get_json(clean_path, params=query_params)
+            effective_params = dict(query_params or {})
+            if clean_path in ("/tasks", "/tasks/feed") and "filter" not in effective_params:
+                effective_params["filter"] = "all"
+            payload = await crm.get_json(clean_path, params=effective_params or None)
             return _format_admin_response(
                 payload,
                 search=search,
