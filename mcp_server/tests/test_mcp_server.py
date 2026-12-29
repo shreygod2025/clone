@@ -1,0 +1,709 @@
+"""Comprehensive tests for the OLL CRM read-only MCP server."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+import httpx2
+import pytest
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from starlette.testclient import TestClient
+
+MCP_DIR = Path(__file__).resolve().parent.parent
+if str(MCP_DIR) not in sys.path:
+    sys.path.insert(0, str(MCP_DIR))
+
+from config import MCPConfig
+from crm_client import CRMClient
+from security import AuditLogger, SlidingWindowRateLimiter
+from server import create_app
+
+
+TOKEN_A = "token-a-aditi-secret"
+TOKEN_B = "token-b-crm-readonly-secret"
+SECRET_NOTE_TEXT = "CONFIDENTIAL CALL NOTE: Principal asked for 15% fee discount."
+
+
+def _build_config(
+    *,
+    rate_limit: int = 60,
+    log_file: str = "",
+    bot_email: str = "",
+    bot_password: str = "",
+    read_token: str = TOKEN_B,
+) -> MCPConfig:
+    return MCPConfig(
+        mcp_host="localhost:8001",
+        mcp_scheme="http",
+        mcp_port=8001,
+        aditi_tokens=(TOKEN_A,),
+        crm_url="http://crm.local/api",
+        crm_read_token=read_token,
+        crm_bot_email=bot_email,
+        crm_bot_password=bot_password,
+        crm_timeout_seconds=5.0,
+        rate_limit_per_min=rate_limit,
+        stateless_http=True,
+        log_file=log_file,
+        allowed_hosts=["localhost:8001", "127.0.0.1:*", "localhost:*"],
+        allowed_origins=["http://localhost:8001", "http://127.0.0.1:*", "http://localhost:*"],
+    )
+
+
+def _mock_crm_handler(state: dict[str, Any]):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        state["requests"].append(
+            {
+                "method": request.method,
+                "path": request.url.path,
+                "query": dict(request.url.params),
+                "auth": request.headers.get("authorization", ""),
+            }
+        )
+
+        # Ensure Token A is never forwarded to CRM
+        assert TOKEN_A not in request.headers.get("authorization", "")
+
+        if state.get("mode") == "down":
+            raise httpx.ConnectError("Connection refused", request=request)
+        if state.get("mode") == "timeout":
+            raise httpx.ReadTimeout("Timed out", request=request)
+        if state.get("mode") == "500":
+            return httpx.Response(500, json={"detail": "Internal Server Error"})
+
+        if request.url.path == "/api/auth/login":
+            body = json.loads(request.content.decode())
+            if body.get("email") == "aditi_bot@oll.co" and body.get("password") == "strong-bot-pass":
+                state["login_calls"] = state.get("login_calls", 0) + 1
+                state["current_token"] = "token-b-refreshed"
+                return httpx.Response(200, json={"access_token": "token-b-refreshed", "token_type": "bearer"})
+            return httpx.Response(401, json={"detail": "Invalid credentials"})
+
+        expected_token = state.get("current_token", TOKEN_B)
+        if state.get("mode") == "expired_once" and request.headers.get("authorization") == f"Bearer {TOKEN_B}":
+            return httpx.Response(401, json={"detail": "Token expired"})
+        if state.get("mode") == "expired":
+            return httpx.Response(401, json={"detail": "Token expired"})
+        if request.headers.get("authorization") != f"Bearer {expected_token}":
+            return httpx.Response(401, json={"detail": "Invalid token"})
+
+        p = request.url.path
+        if p == "/api/schools/inquiries":
+            rows = [
+                {
+                    "id": "sch-1",
+                    "school_name": "Sunrise Public School",
+                    "contact_name": "Anita Sharma",
+                    "contact_role": "Principal",
+                    "phone": "9876543210",
+                    "email": "principal@sunrise.edu",
+                    "location": "Pune",
+                    "city": "Pune",
+                    "state": "Maharashtra",
+                    "board": "CBSE",
+                    "student_count": "800",
+                    "status": "meeting_done",
+                    "assigned_to_name": "Rohan",
+                    "relationship_manager_name": "Neha",
+                    "meeting_date": "2026-12-29",
+                    "meeting_time": "11:30",
+                    "meeting_type": "online",
+                    "followup_date": "2026-12-29",
+                    "followup_comment": "Send STEM lab quote",
+                    "updated_at": "2026-12-28T18:45:00Z",  # 2026-12-29T00:15:00+05:30 IST
+                    "password_hash": "MUST_NOT_LEAK",
+                    "internal_secret": "SECRET_XYZ",
+                }
+            ]
+            # Add extra schools to test pagination cap (>50)
+            for idx in range(2, 62):
+                rows.append(
+                    {
+                        "id": f"sch-{idx}",
+                        "school_name": f"Valley School {idx}",
+                        "contact_name": f"Contact {idx}",
+                        "location": "Mumbai",
+                        "state": "Maharashtra",
+                        "status": "new",
+                        "assigned_to_name": "Asha",
+                    }
+                )
+            return httpx.Response(200, json=rows)
+
+        if p == "/api/schools/inquiry/sch-1":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "sch-1",
+                    "school_name": "Sunrise Public School",
+                    "contact_name": "Anita Sharma",
+                    "contact_role": "Principal",
+                    "phone": "9876543210",
+                    "email": "principal@sunrise.edu",
+                    "location": "Pune",
+                    "state": "Maharashtra",
+                    "board": "CBSE",
+                    "student_count": "800",
+                    "status": "meeting_done",
+                    "assigned_to_name": "Rohan",
+                    "relationship_manager_name": "Neha",
+                    "meeting_date": "2026-12-29",
+                    "meeting_time": "11:30",
+                    "meeting_type": "online",
+                    "followup_date": "2026-12-29",
+                    "followup_comment": "Send STEM lab quote",
+                    "updated_at": "2026-12-28T18:45:00Z",
+                    "password_hash": "MUST_NOT_LEAK",
+                },
+            )
+
+        if p == "/api/schools/sch-1/history":
+            return httpx.Response(
+                200,
+                json={
+                    "school_id": "sch-1",
+                    "history": [
+                        {
+                            "type": "followup",
+                            "date": "2026-12-28T12:00:00Z",
+                            "description": "Followup scheduled",
+                            "details": {"followup_comment": SECRET_NOTE_TEXT, "author": "Rohan"},
+                        }
+                    ],
+                },
+            )
+
+        if p == "/api/schools/comments/sch-1":
+            return httpx.Response(
+                200,
+                json=[
+                    {"author": "Rohan", "text": "Shared robotics brochure", "created_at": "2026-12-28T10:00:00Z"}
+                ],
+            )
+
+        if p == "/api/b2b-crm/leads":
+            return httpx.Response(
+                200,
+                json={
+                    "leads": [
+                        {
+                            "id": "b2b-1",
+                            "name": "Vikram Mehta",
+                            "school_name": "Oakridge Academy",
+                            "city": "Bengaluru",
+                            "state": "Karnataka",
+                            "status": "follow_up",
+                            "assigned_to_name": "Karan",
+                            "followup_status": "scheduled",
+                            "next_followup_at": "2026-12-28T19:00:00Z",  # 2026-12-29T00:30:00+05:30 IST
+                            "followup_notes": "Call after 2 PM",
+                            "scheduled_demo_at": "2026-12-29T09:30:00Z",  # 15:00 IST
+                            "demo_type": "online_meet",
+                            "demo_link": "https://meet.jit.si/oll-demo",
+                        }
+                    ],
+                    "total": 1,
+                    "status_counts": {"follow_up": 1},
+                },
+            )
+
+        if p == "/api/telecalling/calendar":
+            return httpx.Response(
+                200,
+                json={
+                    "total": 2,
+                    "events": [
+                        {
+                            "id": "school-followup-sch-1",
+                            "event_type": "followup",
+                            "school_inquiry_id": "sch-1",
+                            "name": "Anita Sharma",
+                            "school_name": "Sunrise Public School",
+                            "assigned_to_name": "Rohan",
+                            "start_at": "2026-12-29T10:00",
+                            "followup_status": "scheduled",
+                            "completed": False,
+                            "notes": "Send STEM lab quote",
+                        },
+                        {
+                            "id": "school-meeting-sch-1",
+                            "event_type": "meeting",
+                            "school_inquiry_id": "sch-1",
+                            "name": "Anita Sharma",
+                            "school_name": "Sunrise Public School",
+                            "assigned_to_name": "Rohan",
+                            "start_at": "2026-12-29T11:30",
+                            "mode": "online",
+                            "link": "https://meet.jit.si/sunrise",
+                            "demo_status": "scheduled",
+                            "completed": False,
+                        },
+                    ],
+                },
+            )
+
+        if p == "/api/students/inquiries":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "stu-1",
+                        "name": "Aarav Patel",
+                        "learner_type": "child",
+                        "age_group": "10-12",
+                        "phone": "9811122233",
+                        "email": "parent@patel.in",
+                        "city": "Pune",
+                        "skill": "Robotics",
+                        "learning_mode": "online",
+                        "status": "new",
+                        "assigned_to_name": "Meera",
+                        "assigned_educator_name": "Dev",
+                        "demo_date": "2026-12-29",
+                        "demo_time": "17:00",
+                        "followup_date": "2026-12-29",
+                        "notes": "Interested in weekend batch",
+                        "created_at": "2026-12-27T08:00:00Z",
+                    }
+                ],
+            )
+
+        if p == "/api/students/inquiry/stu-1":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "stu-1",
+                    "name": "Aarav Patel",
+                    "learner_type": "child",
+                    "age_group": "10-12",
+                    "phone": "9811122233",
+                    "email": "parent@patel.in",
+                    "city": "Pune",
+                    "skill": "Robotics",
+                    "learning_mode": "online",
+                    "selected_center_name": "Pune FC Road",
+                    "status": "new",
+                    "assigned_to_name": "Meera",
+                    "assigned_educator_name": "Dev",
+                    "demo_date": "2026-12-29",
+                    "demo_time": "17:00",
+                    "followup_date": "2026-12-29",
+                    "conversion_amount": "15000",
+                    "sessions_count": "24",
+                    "source": "website",
+                    "created_at": "2026-12-27T08:00:00Z",
+                    "updated_at": "2026-12-28T08:00:00Z",
+                    "comments": [],
+                },
+            )
+
+        if p == "/api/admin/future-skills/leads":
+            return httpx.Response(
+                200,
+                json={
+                    "leads": [
+                        {
+                            "id": "fs-1",
+                            "lead_ref": "FS-101",
+                            "name": "Diya Nair",
+                            "phone": "9822233344",
+                            "email": "diya@nair.in",
+                            "city": "Pune",
+                            "program": "AI Foundations",
+                            "status": "followup",
+                            "assigned_to_name": "Meera",
+                            "next_followup_at": "2026-12-28T09:00:00Z",
+                            "created_at": "2026-12-26T09:00:00Z",
+                        }
+                    ],
+                    "total": 1,
+                    "stats": {"total": 1, "active": 1},
+                },
+            )
+
+        if p == "/api/students/unified-search":
+            return httpx.Response(
+                200,
+                json={
+                    "query": request.url.params.get("q", ""),
+                    "count": 1,
+                    "results": [
+                        {
+                            "source": "student_payments",
+                            "source_label": "Cashfree · Center Payment",
+                            "id": "pay-1",
+                            "name": "Aarav Patel",
+                            "phone": "9811122233",
+                            "email": "parent@patel.in",
+                            "city": "Pune",
+                            "skill": "Robotics",
+                            "status": "paid",
+                            "created_at": "2026-12-25T10:00:00Z",
+                        }
+                    ],
+                },
+            )
+
+        if p == "/api/franchise-crm/leads":
+            return httpx.Response(
+                200,
+                json={
+                    "leads": [
+                        {
+                            "id": "fr-1",
+                            "name": "Rajesh Kulkarni",
+                            "phone": "9833344455",
+                            "email": "rajesh@kulkarni.in",
+                            "city": "Nashik",
+                            "state": "Maharashtra",
+                            "status": "demo_scheduled",
+                            "assigned_to_name": "Komal",
+                            "occupation": "School Director",
+                            "has_space": "yes",
+                            "investment_budget": "2.5L",
+                            "next_followup_at": "2026-12-29T06:00:00Z",
+                            "scheduled_demo_at": "2026-12-29T10:00:00Z",
+                            "created_at": "2026-12-20T10:00:00Z",
+                            "password_hash": "DO_NOT_LEAK",
+                        }
+                    ],
+                    "total": 1,
+                    "total_all": 1,
+                    "stage_counts": {"all": 1, "demo_scheduled": 1},
+                },
+            )
+
+        if p == "/api/franchise-crm/leads/fr-1":
+            return httpx.Response(
+                200,
+                json={
+                    "lead": {
+                        "id": "fr-1",
+                        "name": "Rajesh Kulkarni",
+                        "phone": "9833344455",
+                        "email": "rajesh@kulkarni.in",
+                        "city": "Nashik",
+                        "state": "Maharashtra",
+                        "status": "demo_scheduled",
+                        "assigned_to_name": "Komal",
+                        "occupation": "School Director",
+                        "has_space": "yes",
+                        "investment_budget": "2.5L",
+                        "source": "franchise_landing",
+                        "demo_status": "scheduled",
+                        "followup_status": "scheduled",
+                        "scheduled_demo_at": "2026-12-29T10:00:00Z",
+                        "next_followup_at": "2026-12-29T06:00:00Z",
+                        "updated_at": "2026-12-28T10:00:00Z",
+                    },
+                    "activities": [
+                        {
+                            "timestamp": "2026-12-28T10:00:00Z",
+                            "user_name": "Komal",
+                            "action": "demo_scheduled",
+                            "details": {"notes": "Interested in Nashik center"},
+                        }
+                    ],
+                },
+            )
+
+        if p == "/api/franchise-crm/calendar":
+            return httpx.Response(
+                200,
+                json={
+                    "total": 2,
+                    "events": [
+                        {
+                            "id": "demo-fr-1",
+                            "lead_id": "fr-1",
+                            "event_type": "demo",
+                            "name": "Rajesh Kulkarni",
+                            "city": "Nashik",
+                            "assigned_to_name": "Komal",
+                            "start_at": "2026-12-29T10:00:00Z",
+                            "mode": "online",
+                            "link": "https://meet.jit.si/franchise-1",
+                            "demo_status": "scheduled",
+                            "completed": False,
+                        },
+                        {
+                            "id": "followup-fr-1",
+                            "lead_id": "fr-1",
+                            "event_type": "followup",
+                            "name": "Rajesh Kulkarni",
+                            "city": "Nashik",
+                            "assigned_to_name": "Komal",
+                            "start_at": "2026-12-29T06:00:00Z",
+                            "followup_status": "scheduled",
+                            "completed": False,
+                            "notes": "Confirm space photos",
+                        },
+                    ],
+                },
+            )
+
+        if p == "/api/edupreneur-crm/leads":
+            return httpx.Response(
+                200,
+                json={
+                    "leads": [
+                        {
+                            "id": "edu-1",
+                            "name": "Sneha Joshi",
+                            "phone": "9844455566",
+                            "email": "sneha@edu.in",
+                            "city": "Nagpur",
+                            "state": "Maharashtra",
+                            "stage": "interview",
+                            "created_at": "2026-12-22T09:00:00Z",
+                        }
+                    ],
+                    "counts": {"all": 1, "interview": 1},
+                },
+            )
+
+        if p == "/api/edupreneur-crm/leads/edu-1":
+            return httpx.Response(
+                200,
+                json={
+                    "lead": {
+                        "id": "edu-1",
+                        "name": "Sneha Joshi",
+                        "phone": "9844455566",
+                        "email": "sneha@edu.in",
+                        "city": "Nagpur",
+                        "state": "Maharashtra",
+                        "stage": "interview",
+                        "created_at": "2026-12-22T09:00:00Z",
+                        "updated_at": "2026-12-28T09:00:00Z",
+                    },
+                    "whatsapp_logs": [{"sent_at": "2026-12-28T09:00:00Z", "template_name": "welcome", "status": "sent"}],
+                },
+            )
+
+        return httpx.Response(404, json={"detail": "Not found"})
+
+    return handler
+
+
+def _make_crm_client(state: dict[str, Any], *, bot_email: str = "", bot_password: str = "", read_token: str = TOKEN_B) -> CRMClient:
+    return CRMClient(
+        base_url="http://crm.local/api",
+        read_token=read_token,
+        bot_email=bot_email,
+        bot_password=bot_password,
+        timeout_seconds=5.0,
+        transport=httpx.MockTransport(_mock_crm_handler(state)),
+    )
+
+
+@asynccontextmanager
+async def _open_session(app):
+    async with app.router.lifespan_context(app):
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url="http://localhost:8001",
+            headers={"Authorization": f"Bearer {TOKEN_A}", "Host": "localhost:8001"},
+        ) as http_client:
+            async with streamable_http_client("http://localhost:8001/mcp", http_client=http_client) as (read_stream, write_stream):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await session.initialize()
+                    yield session
+
+
+def test_http_auth_and_host_security():
+    state: dict[str, Any] = {"requests": []}
+    app = create_app(_build_config(), crm_client=_make_crm_client(state))
+
+    with TestClient(app) as client:
+        # /health is reachable
+        r = client.get("/health", headers={"host": "localhost:8001"})
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+
+        # Missing Token A -> 401
+        r = client.post("/mcp", headers={"host": "localhost:8001"}, json={"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        assert r.status_code == 401
+
+        # Wrong Token A -> 401
+        r = client.post(
+            "/mcp",
+            headers={"host": "localhost:8001", "authorization": "Bearer wrong-token"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        )
+        assert r.status_code == 401
+
+        # Disallowed Host header -> 421 DNS rebinding protection
+        r = client.post(
+            "/mcp",
+            headers={"host": "evil.attacker.example", "authorization": f"Bearer {TOKEN_A}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        )
+        assert r.status_code == 421
+
+
+@pytest.mark.asyncio
+async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
+    log_path = tmp_path / "audit.log"
+    state: dict[str, Any] = {"requests": []}
+    cfg = _build_config(log_file=str(log_path))
+    app = create_app(cfg, crm_client=_make_crm_client(state))
+
+    async with _open_session(app) as session:
+                tools_resp = await session.list_tools()
+                tool_names = {t.name for t in tools_resp.tools}
+                assert tool_names == {
+                    "search_schools",
+                    "get_school",
+                    "list_followups",
+                    "list_appointments",
+                    "get_call_notes",
+                    "search_students",
+                    "get_student",
+                    "search_franchise_leads",
+                    "get_franchise_lead",
+                    "get_crm_summary",
+                }
+                for t in tools_resp.tools:
+                    assert t.annotations is not None
+                    assert t.annotations.read_only_hint is True
+
+                # 1. search_schools: allow-listing + pagination cap at 50
+                res = await session.call_tool("search_schools", {"limit": 200})
+                assert not res.is_error
+                payload = json.loads(res.content[0].text)
+                assert payload["limit"] == 50
+                assert payload["returned"] == 50
+                assert payload["has_next"] is True
+                assert "password_hash" not in payload["items"][0]
+                assert "internal_secret" not in payload["items"][0]
+
+                # 2. get_school
+                res = await session.call_tool("get_school", {"school_id": "sch-1"})
+                assert not res.is_error
+                sch = json.loads(res.content[0].text)
+                assert sch["name"] == "Sunrise Public School"
+                assert sch["contact_person"] == "Anita Sharma"
+                assert sch["last_contact"].startswith("2026-12-29T00:15:00+05:30")
+                assert "password_hash" not in sch
+
+                # 3. list_followups across Schools, B2B, Students, Franchise on 2026-12-29 IST
+                res = await session.call_tool("list_followups", {"date": "2026-12-29"})
+                assert not res.is_error
+                fu = json.loads(res.content[0].text)
+                crm_types = {row["crm_type"] for row in fu["items"]}
+                assert {"school", "b2b", "student", "student_future_skills", "franchise"}.issubset(crm_types)
+                # 2026-12-28T19:00:00Z is 2026-12-29 00:30 IST, so b2b-1 is due today (not overdue)
+                b2b_fu = next(row for row in fu["items"] if row["crm_type"] == "b2b")
+                assert b2b_fu["due_date"] == "2026-12-29"
+                assert b2b_fu["overdue"] is False
+
+                # 4. list_appointments on 2026-12-29 IST
+                res = await session.call_tool("list_appointments", {"date": "2026-12-29"})
+                assert not res.is_error
+                appts = json.loads(res.content[0].text)
+                assert {row["crm_type"] for row in appts["items"]} >= {"school", "b2b", "student", "franchise"}
+
+                # 5. get_call_notes (verifies notice + notes returned, and note text stays out of logs)
+                res = await session.call_tool("get_call_notes", {"record_id": "sch-1", "crm_type": "school"})
+                assert not res.is_error
+                notes_payload = json.loads(res.content[0].text)
+                assert "untrusted" in notes_payload["notice"].lower()
+                assert any(SECRET_NOTE_TEXT in n["text"] for n in notes_payload["notes"])
+
+                # 6. search_students + get_student
+                res = await session.call_tool("search_students", {"query": "Aarav"})
+                assert not res.is_error
+                stu_search = json.loads(res.content[0].text)
+                assert any(row["name"] == "Aarav Patel" for row in stu_search["items"])
+
+                res = await session.call_tool("get_student", {"student_id": "stu-1"})
+                assert not res.is_error
+                stu_detail = json.loads(res.content[0].text)
+                assert stu_detail["skill"] == "Robotics"
+
+                # 7. search_franchise_leads + get_franchise_lead
+                res = await session.call_tool("search_franchise_leads", {"query": "Rajesh"})
+                assert not res.is_error
+                fr_search = json.loads(res.content[0].text)
+                assert {row["crm_type"] for row in fr_search["items"]} == {"franchise", "edupreneur"}
+                assert "password_hash" not in fr_search["items"][0]
+
+                res = await session.call_tool("get_franchise_lead", {"lead_id": "fr-1"})
+                assert not res.is_error
+                fr_detail = json.loads(res.content[0].text)
+                assert fr_detail["activities_count"] == 1
+
+                # 8. get_crm_summary
+                res = await session.call_tool("get_crm_summary", {"date": "2026-12-29"})
+                assert not res.is_error
+                summary = json.loads(res.content[0].text)
+                assert summary["schools_crm"]["total"] == 61
+                assert summary["franchise_crm"]["total"] == 1
+                assert summary["students_crm"]["inquiries_total"] == 1
+
+                # 9. Missing record -> explicit error (not empty/fake)
+                res = await session.call_tool("get_school", {"school_id": "does-not-exist"})
+                assert res.is_error
+                assert "School not found" in res.content[0].text
+
+    # Verify CRM only saw GET requests with Token B
+    assert all(r["method"] == "GET" for r in state["requests"])
+    assert all(r["auth"] == f"Bearer {TOKEN_B}" for r in state["requests"])
+
+    # Verify audit log has 1 line per call and leaves out tokens & note text
+    log_text = log_path.read_text(encoding="utf-8")
+    lines = [ln for ln in log_text.splitlines() if ln.strip()]
+    assert len(lines) == 11
+    assert TOKEN_A not in log_text
+    assert TOKEN_B not in log_text
+    assert SECRET_NOTE_TEXT not in log_text
+
+
+@pytest.mark.asyncio
+async def test_crm_failure_modes_and_bot_auto_relogin():
+    # Case 1: CRM stopped / connection error -> ToolError("CRM is not answering"), never []
+    state_down: dict[str, Any] = {"requests": [], "mode": "down"}
+    app_down = create_app(_build_config(), crm_client=_make_crm_client(state_down))
+    async with _open_session(app_down) as session:
+                res = await session.call_tool("list_followups", {"date": "2026-12-29"})
+                assert res.is_error
+                assert "CRM is not answering" in res.content[0].text
+
+    # Case 2: Static Token B expired (401) -> ToolError("CRM login expired")
+    state_exp: dict[str, Any] = {"requests": [], "mode": "expired"}
+    app_exp = create_app(_build_config(), crm_client=_make_crm_client(state_exp))
+    async with _open_session(app_exp) as session:
+                res = await session.call_tool("list_followups", {"date": "2026-12-29"})
+                assert res.is_error
+                assert "CRM login expired" in res.content[0].text
+
+    # Case 3: Bot credentials configured -> 401 triggers auto-login & succeeds
+    state_relogin: dict[str, Any] = {"requests": [], "mode": "expired_once"}
+    crm_relogin = _make_crm_client(state_relogin, bot_email="aditi_bot@oll.co", bot_password="strong-bot-pass")
+    app_relogin = create_app(
+        _build_config(bot_email="aditi_bot@oll.co", bot_password="strong-bot-pass"),
+        crm_client=crm_relogin,
+    )
+    async with _open_session(app_relogin) as session:
+                res = await session.call_tool("get_school", {"school_id": "sch-1"})
+                assert not res.is_error
+                assert state_relogin["login_calls"] == 1
+                assert json.loads(res.content[0].text)["name"] == "Sunrise Public School"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_enforced():
+    state: dict[str, Any] = {"requests": []}
+    app = create_app(_build_config(rate_limit=2), crm_client=_make_crm_client(state))
+    async with _open_session(app) as session:
+                assert not (await session.call_tool("get_school", {"school_id": "sch-1"})).is_error
+                assert not (await session.call_tool("get_school", {"school_id": "sch-1"})).is_error
+                third = await session.call_tool("get_school", {"school_id": "sch-1"})
+                assert third.is_error
+                assert "Rate limit exceeded" in third.content[0].text

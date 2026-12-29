@@ -47,5 +47,27 @@ services:
       - ./frontend:/app
       - /app/node_modules
 
+  mcp_server:
+    build:
+      context: ./mcp_server
+      dockerfile: Dockerfile
+    container_name: oll-mcp-server
+    restart: always
+    ports:
+      - "8001:8001"
+    environment:
+      - MCP_HOST=${MCP_HOST:-localhost:8001}
+      - MCP_SCHEME=${MCP_SCHEME:-http}
+      - MCP_PORT=8001
+      - MCP_ADITI_TOKEN=${MCP_ADITI_TOKEN:-}
+      - CRM_URL=http://backend:8000/api
+      - CRM_READ_TOKEN=${CRM_READ_TOKEN:-}
+      - CRM_BOT_EMAIL=${CRM_BOT_EMAIL:-aditi_bot@oll.co}
+      - CRM_BOT_PASSWORD=${CRM_BOT_PASSWORD:-}
+      - MCP_RATE_LIMIT_PER_MIN=${MCP_RATE_LIMIT_PER_MIN:-60}
+      - CRM_TIMEOUT_SECONDS=${CRM_TIMEOUT_SECONDS:-10}
+    depends_on:
+      - backend
+
 volumes:
   mongo_data:

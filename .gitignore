@@ -185,3 +185,6 @@ frontend/node_modules/.cache/default-development/25.pack
 .env.*
 *.env
 !frontend/.env.production
+!mcp_server/.env.example
+scripts/iit_certification_stats.py
+mcp_server/*.log
