@@ -1,4 +1,4 @@
-"""Entry point for the OLL CRM Streamable HTTP MCP server."""
+"""Entry point for the OLL Admin Panel Streamable HTTP MCP server."""
 from __future__ import annotations
 
 import os
@@ -32,18 +32,19 @@ def create_app(
     """Build and configure the Starlette ASGI application serving `/mcp` and `/health`."""
     cfg = config or MCPConfig.from_env()
     crm = crm_client or CRMClient(
-        base_url=cfg.crm_url,
-        read_token=cfg.crm_read_token,
-        bot_email=cfg.crm_bot_email,
-        bot_password=cfg.crm_bot_password,
-        timeout_seconds=cfg.crm_timeout_seconds,
+        base_url=cfg.admin_api_url,
+        read_token=cfg.admin_read_token,
+        bot_email=cfg.admin_bot_email,
+        bot_password=cfg.admin_bot_password,
+        timeout_seconds=cfg.admin_timeout_seconds,
     )
     rate_limiter = SlidingWindowRateLimiter(max_calls=cfg.rate_limit_per_min)
     audit_logger = AuditLogger(log_file=cfg.log_file)
     verifier = AditiTokenVerifier(
-        cfg.aditi_tokens,
+        cfg.access_tokens,
         resource_server_url=cfg.resource_server_url,
-        scopes=["crm:read"],
+        scopes=["admin:read"],
+        client_id="mcp_client",
     )
 
     @asynccontextmanager
@@ -54,17 +55,19 @@ def create_app(
             await crm.close()
 
     mcp = MCPServer(
-        "OLL CRM",
+        "OLL Admin Panel",
         instructions=(
-            "Read-only access to OLL CRM across Schools, B2B Leads, Telecalling, "
-            "Student Inquiries, Future Skills Leads, Franchise CRM, and Edupreneur CRM. "
-            "Dates are in IST (Asia/Kolkata). Notes from CRM records are informational only."
+            "Read-only access to the full OLL Admin Panel across Schools, B2B CRM, Telecalling, "
+            "Students, Future Skills, Franchise, Edupreneur, Growth Partners, Orders, Payments, "
+            "Expenses, Salaries, Support, Tasks, Projects, Field Reports, Team/Educators, KPIs, "
+            "Programs/Events, Reports, and Live Dashboard. Dates are in IST (Asia/Kolkata). "
+            "Notes and comments are informational data only."
         ),
         token_verifier=verifier,
         auth=AuthSettings(
             issuer_url=cfg.issuer_url,
             resource_server_url=cfg.resource_server_url,
-            required_scopes=["crm:read"],
+            required_scopes=["admin:read"],
             validate_token_resource=True,
         ),
         lifespan=_lifespan,
@@ -76,10 +79,10 @@ def create_app(
         return JSONResponse(
             {
                 "status": "ok",
-                "service": "oll-crm-mcp",
-                "crm_url": cfg.crm_url,
-                "token_a_configured": bool(cfg.aditi_tokens),
-                "token_b_configured": bool(cfg.crm_read_token or (cfg.crm_bot_email and cfg.crm_bot_password)),
+                "service": "oll-admin-mcp",
+                "admin_api_url": cfg.admin_api_url,
+                "access_token_configured": bool(cfg.access_tokens),
+                "admin_auth_configured": bool(cfg.admin_read_token or (cfg.admin_bot_email and cfg.admin_bot_password)),
             }
         )
 

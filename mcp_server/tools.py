@@ -1,4 +1,4 @@
-"""Read-only MCP tool definitions covering School, B2B, Student, and Franchise CRMs."""
+"""Read-only MCP tool definitions covering all OLL Admin Panel modules and CRMs."""
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +11,8 @@ from mcp.types import ToolAnnotations
 
 from crm_client import CRMClient, CRMError, CRMNotFoundError
 from security import (
+    ALLOWED_ADMIN_PATH_PREFIXES,
+    BLOCKED_ADMIN_PATH_PREFIXES,
     UNTRUSTED_NOTES_NOTICE,
     AuditLogger,
     SlidingWindowRateLimiter,
@@ -19,9 +21,11 @@ from security import (
     paginate_items,
     parse_date_yyyy_mm_dd,
     pick_fields,
+    redact_secrets,
     to_ist_date,
     to_ist_iso,
     to_ist_time,
+    validate_admin_get_path,
 )
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
@@ -148,6 +152,173 @@ _FRANCHISE_DETAIL_FIELDS = (
     "recent_activities",
 )
 
+_REPORT_ENDPOINTS: dict[str, str] = {
+    "overview": "/admin/reports/overview",
+    "sales_funnel": "/admin/reports/sales-funnel",
+    "lead_analytics": "/admin/reports/lead-analytics",
+    "educator_metrics": "/admin/reports/educator-metrics",
+    "support_metrics": "/admin/reports/support-metrics",
+    "user_stages": "/admin/reports/user-stages",
+    "b2c_insights": "/admin/reports/b2c-insights",
+    "b2b_insights": "/admin/reports/b2b-insights",
+    "cashflow": "/admin/reports/cashflow",
+    "support_insights": "/admin/reports/support-insights",
+    "b2c_consolidated": "/admin/reports/b2c-consolidated",
+    "centers_batches": "/admin/reports/centers-batches",
+    "revenue_split": "/admin/reports/revenue-split",
+    "expenses_summary": "/admin/reports/expenses-summary",
+    "departments": "/admin/reports/departments",
+    "live_dashboard": "/live-dashboard/snapshot",
+    "dashboard_stats": "/dashboard/stats",
+    "daily_report_status": "/admin/daily-report/status",
+    "data_center_stats": "/data-center/stats",
+}
+
+_ORDER_PAYMENT_ENDPOINTS: dict[str, tuple[str, str | None]] = {
+    "school_payments": ("/orders/school-payments", None),
+    "student_payments": ("/orders/student-payments", None),
+    "school_student_payments": ("/orders/school-student-payments", None),
+    "summer_camp_payments": ("/orders/summer-camp-payments", None),
+    "future_skills_payments": ("/orders/future-skills-payments", None),
+    "shop_orders": ("/admin/shop/orders", "orders"),
+    "shop_order_stats": ("/admin/shop/orders/stats", None),
+    "shop_purchase_orders": ("/admin/shop/purchase-orders", None),
+    "shop_products": ("/admin/shop/products", "products"),
+    "shop_coupons": ("/admin/shop/coupons", "coupons"),
+    "custom_invoices": ("/admin/custom-invoices", "invoices"),
+    "payment_status_report": ("/payments/status-report", None),
+}
+
+_EXPENSE_SALARY_ENDPOINTS: dict[str, tuple[str, str | None]] = {
+    "school_expenses": ("/school-expenses", "expenses"),
+    "school_expenses_summary": ("/school-expenses/summary", None),
+    "pnl_summary": ("/school-expenses/pnl-summary", None),
+    "educator_payments": ("/educator-payments", "payments"),
+    "educator_payments_summary": ("/educator-payments/summary", None),
+    "salaries": ("/salaries", "salaries"),
+    "salaries_summary": ("/salaries/summary", None),
+    "team_expenses": ("/expenses", "expenses"),
+}
+
+_SUPPORT_TASK_ENDPOINTS: dict[str, tuple[str, str | None]] = {
+    "support_queries": ("/support/queries", "queries"),
+    "support_counts": ("/support/counts", None),
+    "support_tickets": ("/support/tickets", "tickets"),
+    "school_queries": ("/support/school-queries", "queries"),
+    "tasks": ("/tasks", "tasks"),
+    "tasks_today": ("/tasks/today", "tasks"),
+    "projects": ("/projects", "projects"),
+    "field_reports": ("/field-reports", "reports"),
+}
+
+_TEAM_EDUCATOR_KPI_ENDPOINTS: dict[str, tuple[str, str | None]] = {
+    "team_users": ("/team-users", None),
+    "roles": ("/roles", None),
+    "center_users": ("/center-users", None),
+    "educator_applications": ("/educators/applications", None),
+    "educator_onboarding": ("/admin/educators/onboarding-progress", None),
+    "educator_interviews": ("/admin/educator-interviews", "sessions"),
+    "growth_partners": ("/growth-partners", None),
+    "gp_onboarding": ("/gp-onboarding", None),
+    "simple_partners": ("/simple-partners", None),
+    "kpis_catalog": ("/kpis/catalog", None),
+    "team_my_team": ("/team/my-team", None),
+}
+
+_PROGRAM_EVENT_ENDPOINTS: dict[str, tuple[str, str | None]] = {
+    "summer_camp_bookings": ("/summer-camp/bookings", "bookings"),
+    "summer_camp_stats": ("/summer-camp/stats", None),
+    "workshops_bookings": ("/workshops/admin/bookings", "bookings"),
+    "ai_foundations_bookings": ("/admin/ai-foundations/bookings", "bookings"),
+    "ai_foundations_batches": ("/admin/ai-foundations/batches", "batches"),
+    "future_skills_trials": ("/admin/future-skills/trials", "trials"),
+    "future_skills_subscriptions": ("/admin/future-skills/subscriptions", "subscriptions"),
+    "future_skills_centers": ("/admin/future-skills/centers", "centers"),
+    "future_skills_batches": ("/admin/future-skills/batches", "batches"),
+    "future_skills_renewals": ("/admin/future-skills/renewals", "renewals"),
+    "techfest_registrations": ("/admin/techfest/registrations", "registrations"),
+    "techfest_submissions": ("/admin/techfest/submissions", "submissions"),
+    "techfest_students": ("/admin/techfest/students", "students"),
+    "social_media_intern_crm": ("/social-media-intern/crm", "leads"),
+    "school_onboarding_tracker": ("/schools/onboarding-tracker", "schools"),
+}
+
+_ADMIN_ENDPOINT_CATALOG: dict[str, list[dict[str, str]]] = {
+    "schools_b2b_telecalling": [
+        {"path": "/schools/inquiries", "description": "List all school CRM inquiries"},
+        {"path": "/schools/inquiry/{id}", "description": "Get single school inquiry details"},
+        {"path": "/schools/{id}/history", "description": "School history, notes, meetings, and tickets"},
+        {"path": "/schools/onboarding-tracker", "description": "School onboarding pipeline tracker"},
+        {"path": "/schools/{id}/onboarding", "description": "Detailed onboarding workflow for a school"},
+        {"path": "/b2b-crm/leads", "description": "List B2B CRM leads (supports search, status, page, limit)"},
+        {"path": "/b2b-crm/tracksheet", "description": "B2B sales activity tracksheet"},
+        {"path": "/telecalling/contacts", "description": "Telecalling contacts list"},
+        {"path": "/telecalling/calendar", "description": "Telecalling + school meetings & followups calendar"},
+        {"path": "/telecalling/reports", "description": "Telecalling performance reports"},
+    ],
+    "students_programs": [
+        {"path": "/students/inquiries", "description": "Student CRM inquiries"},
+        {"path": "/students/unified-search", "description": "Unified search across 11 student/payment collections (?q=...)"},
+        {"path": "/admin/future-skills/leads", "description": "Future Skills leads"},
+        {"path": "/admin/future-skills/trials", "description": "Future Skills booked trials"},
+        {"path": "/admin/future-skills/subscriptions", "description": "Future Skills student subscriptions"},
+        {"path": "/admin/future-skills/centers", "description": "Future Skills centers"},
+        {"path": "/admin/future-skills/batches", "description": "Future Skills batches"},
+        {"path": "/admin/future-skills/renewals", "description": "Future Skills renewals"},
+        {"path": "/admin/future-skills/reports", "description": "Future Skills reports"},
+        {"path": "/summer-camp/bookings", "description": "Summer Camp bookings"},
+        {"path": "/workshops/admin/bookings", "description": "Workshop bookings"},
+        {"path": "/admin/ai-foundations/bookings", "description": "AI Foundations bookings"},
+        {"path": "/batches", "description": "Support/teaching batches"},
+        {"path": "/sessions", "description": "Class sessions"},
+    ],
+    "franchise_partners": [
+        {"path": "/franchise-crm/leads", "description": "Franchise CRM leads"},
+        {"path": "/franchise-crm/calendar", "description": "Franchise demos, calls, and followups"},
+        {"path": "/franchise-crm/reports", "description": "Franchise CRM KPIs & activity report"},
+        {"path": "/edupreneur-crm/leads", "description": "Edupreneur CRM leads"},
+        {"path": "/edupreneur-crm/analytics", "description": "Edupreneur funnel analytics"},
+        {"path": "/growth-partners", "description": "Growth partners list"},
+        {"path": "/gp-onboarding", "description": "Growth partner onboarding list"},
+        {"path": "/simple-partners", "description": "Simple partners list"},
+    ],
+    "finance_orders_expenses": [
+        {"path": "/orders/school-payments", "description": "School orders and payments"},
+        {"path": "/orders/student-payments", "description": "Student payments"},
+        {"path": "/orders/school-student-payments", "description": "School-student payments"},
+        {"path": "/admin/custom-invoices", "description": "Custom invoices"},
+        {"path": "/admin/shop/orders", "description": "OLL Shop orders"},
+        {"path": "/admin/shop/products", "description": "OLL Shop products"},
+        {"path": "/admin/shop/coupons", "description": "OLL Shop coupons"},
+        {"path": "/payments/status-report", "description": "Cashfree payment sync status report"},
+        {"path": "/school-expenses", "description": "School expenses"},
+        {"path": "/school-expenses/pnl-summary", "description": "School P&L summary"},
+        {"path": "/educator-payments", "description": "Educator payments"},
+        {"path": "/salaries", "description": "Team/educator salaries"},
+        {"path": "/expenses", "description": "Team expense claims"},
+    ],
+    "support_tasks_team_reports": [
+        {"path": "/support/queries", "description": "Support queries/tickets"},
+        {"path": "/support/counts", "description": "Support open/resolved counts"},
+        {"path": "/tasks", "description": "Internal tasks"},
+        {"path": "/tasks/today", "description": "Tasks due today"},
+        {"path": "/projects", "description": "Internal projects"},
+        {"path": "/field-reports", "description": "Field visit reports"},
+        {"path": "/team-users", "description": "Admin & team users"},
+        {"path": "/roles", "description": "RBAC roles and permissions"},
+        {"path": "/educators/applications", "description": "Educator applications"},
+        {"path": "/admin/educators/onboarding-progress", "description": "Educator onboarding progress"},
+        {"path": "/kpis/catalog", "description": "KPI catalog"},
+        {"path": "/users/{user_id}/performance", "description": "Team member KPI performance"},
+        {"path": "/admin/reports/overview", "description": "Admin overview report"},
+        {"path": "/live-dashboard/snapshot", "description": "Live operations dashboard snapshot"},
+        {"path": "/data-center/search", "description": "Central data center search (?q=...)"},
+        {"path": "/admin/techfest/registrations", "description": "Techfest registrations"},
+        {"path": "/admin/broadcasts", "description": "Broadcast campaigns"},
+        {"path": "/file-management/items", "description": "File management items"},
+    ],
+}
+
 
 def _norm_lower(value: Any) -> str:
     return str(value or "").strip().lower()
@@ -158,6 +329,61 @@ def _matches_text(needle: str, *haystacks: Any) -> bool:
         return True
     q = needle.strip().lower()
     return any(q in str(h or "").lower() for h in haystacks)
+
+
+def _row_matches_search(row: Any, search: str) -> bool:
+    if not search:
+        return True
+    q = search.strip().lower()
+    if isinstance(row, dict):
+        return any(_row_matches_search(v, q) for v in row.values())
+    if isinstance(row, list):
+        return any(_row_matches_search(v, q) for v in row)
+    return q in str(row or "").lower()
+
+
+def _extract_items_list(payload: Any, preferred_key: str | None = None) -> list[Any] | None:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        if preferred_key and isinstance(payload.get(preferred_key), list):
+            return payload[preferred_key]
+        for key in ("items", "leads", "results", "orders", "bookings", "queries", "tickets", "tasks", "projects", "reports", "expenses", "salaries", "invoices", "registrations", "submissions", "students", "trials", "subscriptions", "centers", "batches", "renewals", "schools", "users", "events"):
+            if isinstance(payload.get(key), list):
+                return payload[key]
+    return None
+
+
+def _format_admin_response(
+    payload: Any,
+    *,
+    preferred_key: str | None = None,
+    search: str = "",
+    page: int = 1,
+    limit: int = 20,
+    extra_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cleaned = redact_secrets(payload)
+    rows = _extract_items_list(cleaned, preferred_key=preferred_key)
+    if rows is not None:
+        if search:
+            rows = [r for r in rows if _row_matches_search(r, search)]
+        res = paginate_items(rows, page=page, limit=limit)
+        if isinstance(cleaned, dict):
+            summary_meta = {
+                k: v
+                for k, v in cleaned.items()
+                if not isinstance(v, list) and k not in ("page", "limit", "total")
+            }
+            if summary_meta:
+                res["meta"] = summary_meta
+        if extra_meta:
+            res.update(extra_meta)
+        return res
+    out = {"data": cleaned}
+    if extra_meta:
+        out.update(extra_meta)
+    return out
 
 
 def _normalize_school_row(doc: dict[str, Any]) -> dict[str, Any]:
@@ -325,7 +551,7 @@ def register_crm_tools(
     rate_limiter: SlidingWindowRateLimiter,
     audit_logger: AuditLogger,
 ) -> None:
-    """Register all read-only OLL CRM tools on the given MCPServer."""
+    """Register all read-only OLL Admin Panel & CRM tools on the given MCPServer."""
 
     async def _run_guarded(
         tool_name: str,
@@ -334,7 +560,7 @@ def register_crm_tools(
     ) -> dict[str, Any]:
         started = time.perf_counter()
         try:
-            rate_limiter.check("aditi")
+            rate_limiter.check("mcp_client")
             result = await fn()
             audit_logger.log_call(
                 tool=tool_name,
@@ -364,6 +590,34 @@ def register_crm_tools(
                 error=str(exc),
             )
             raise ToolError(str(exc)) from exc
+
+    async def _fetch_mapped_collection(
+        *,
+        tool_name: str,
+        category: str,
+        mapping: dict[str, tuple[str, str | None]],
+        api_params: dict[str, Any] | None = None,
+        search: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        if category not in mapping:
+            raise ToolError(f"Unknown category '{category}'. Valid options: {', '.join(sorted(mapping))}")
+        path, preferred_key = mapping[category]
+        params_for_log = {"category": category, "search": search, "page": page, "limit": limit}
+
+        async def _impl() -> dict[str, Any]:
+            payload = await crm.get_json(path, params=api_params)
+            return _format_admin_response(
+                payload,
+                preferred_key=preferred_key,
+                search=search,
+                page=page,
+                limit=limit,
+                extra_meta={"category": category, "endpoint": path},
+            )
+
+        return await _run_guarded(tool_name, params_for_log, _impl)
 
     @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
     async def search_schools(
@@ -852,12 +1106,7 @@ def register_crm_tools(
                 )
             for h in (hist_resp or {}).get("history", []):
                 details = h.get("details") or {}
-                text = (
-                    details.get("notes")
-                    or details.get("followup_comment")
-                    or h.get("description")
-                    or ""
-                )
+                text = details.get("notes") or details.get("followup_comment") or h.get("description") or ""
                 if text:
                     notes.append(
                         {
@@ -1444,3 +1693,227 @@ def register_crm_tools(
             }
 
         return await _run_guarded("get_crm_summary", {"date": target_date}, _impl)
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def get_admin_reports(
+        report_type: str = "overview",
+        date_from: str = "",
+        date_to: str = "",
+    ) -> dict[str, Any]:
+        """Fetch Admin Panel analytics, cashflow, funnel, revenue split, live dashboard, or department reports."""
+        rtype = (report_type or "overview").strip()
+        if rtype not in _REPORT_ENDPOINTS:
+            raise ToolError(f"Unknown report_type '{rtype}'. Valid options: {', '.join(sorted(_REPORT_ENDPOINTS))}")
+        path = _REPORT_ENDPOINTS[rtype]
+        api_params: dict[str, Any] = {}
+        if date_from:
+            api_params["date_from"] = parse_date_yyyy_mm_dd(date_from)
+        if date_to:
+            api_params["date_to"] = parse_date_yyyy_mm_dd(date_to)
+
+        async def _impl() -> dict[str, Any]:
+            payload = await crm.get_json(path, params=api_params or None)
+            return {"report_type": rtype, "endpoint": path, "data": redact_secrets(payload)}
+
+        return await _run_guarded("get_admin_reports", {"report_type": rtype, **api_params}, _impl)
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def list_orders_and_payments(
+        category: str = "school_payments",
+        search: str = "",
+        status: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Read Admin Panel orders, payments, shop orders/products/coupons, or custom invoices."""
+        api_params: dict[str, Any] = {}
+        if status:
+            api_params["status"] = status
+        if search:
+            api_params["search"] = search
+        return await _fetch_mapped_collection(
+            tool_name="list_orders_and_payments",
+            category=category,
+            mapping=_ORDER_PAYMENT_ENDPOINTS,
+            api_params=api_params or None,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def list_expenses_and_salaries(
+        category: str = "school_expenses",
+        school_id: str = "",
+        search: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Read Admin Panel school expenses, P&L summaries, educator payments, salaries, or team expenses."""
+        api_params: dict[str, Any] = {}
+        if school_id:
+            api_params["school_id"] = school_id
+        return await _fetch_mapped_collection(
+            tool_name="list_expenses_and_salaries",
+            category=category,
+            mapping=_EXPENSE_SALARY_ENDPOINTS,
+            api_params=api_params or None,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def list_support_and_tasks(
+        category: str = "support_queries",
+        status: str = "",
+        search: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Read Admin Panel support queries/tickets, tasks, projects, or field visit reports."""
+        api_params: dict[str, Any] = {}
+        if status:
+            api_params["status"] = status
+        return await _fetch_mapped_collection(
+            tool_name="list_support_and_tasks",
+            category=category,
+            mapping=_SUPPORT_TASK_ENDPOINTS,
+            api_params=api_params or None,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def list_team_educators_and_kpis(
+        category: str = "team_users",
+        search: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Read Admin Panel team users, roles, center users, educator applications/onboarding, growth partners, or KPIs."""
+        return await _fetch_mapped_collection(
+            tool_name="list_team_educators_and_kpis",
+            category=category,
+            mapping=_TEAM_EDUCATOR_KPI_ENDPOINTS,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def list_programs_and_events(
+        category: str = "future_skills_subscriptions",
+        search: str = "",
+        status: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Read Summer Camp, Workshops, AI Foundations, Future Skills, Techfest, Social Media Intern, or School Onboarding data."""
+        api_params: dict[str, Any] = {}
+        if status:
+            api_params["status"] = status
+        return await _fetch_mapped_collection(
+            tool_name="list_programs_and_events",
+            category=category,
+            mapping=_PROGRAM_EVENT_ENDPOINTS,
+            api_params=api_params or None,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def search_admin_data(
+        query: str,
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Global read-only search across Central Data Center, Student Unified Search, Schools, and Franchise CRM."""
+        q = (query or "").strip()
+        if len(q) < 2:
+            raise ToolError("query must be at least 2 characters.")
+
+        async def _impl() -> dict[str, Any]:
+            dc_res, stu_res, sch_res, fr_res = await asyncio.gather(
+                crm.get_json("/data-center/search", params={"q": q}),
+                crm.get_json("/students/unified-search", params={"q": q, "limit": 50}),
+                crm.get_json("/schools/inquiries"),
+                crm.get_json("/franchise-crm/leads", params={"search": q, "limit": 50}),
+            )
+
+            combined: list[dict[str, Any]] = []
+            dc_rows = dc_res.get("results", dc_res) if isinstance(dc_res, dict) else dc_res
+            if isinstance(dc_rows, list):
+                for row in dc_rows:
+                    combined.append({"domain": "data_center", **redact_secrets(row)})
+            for row in (stu_res or {}).get("results", []):
+                combined.append({"domain": "student_unified", **redact_secrets(row)})
+            if isinstance(sch_res, list):
+                for row in sch_res:
+                    if _matches_text(q, row.get("school_name"), row.get("contact_name"), row.get("phone"), row.get("email"), row.get("location")):
+                        combined.append({"domain": "school_crm", **_normalize_school_row(row)})
+            for row in (fr_res or {}).get("leads", []):
+                combined.append({"domain": "franchise_crm", **_normalize_franchise_lead(row)})
+
+            return paginate_items(combined, page=page, limit=limit)
+
+        return await _run_guarded("search_admin_data", {"query": q, "page": page, "limit": limit}, _impl)
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def list_admin_endpoints(domain: str = "all") -> dict[str, Any]:
+        """List available read-only Admin Panel GET endpoints and allowed prefixes for read_admin_endpoint."""
+        dom = (domain or "all").strip().lower()
+
+        async def _impl() -> dict[str, Any]:
+            if dom != "all":
+                if dom not in _ADMIN_ENDPOINT_CATALOG:
+                    raise ToolError(
+                        f"Unknown domain '{dom}'. Valid options: all, {', '.join(sorted(_ADMIN_ENDPOINT_CATALOG))}"
+                    )
+                endpoints = [{"domain": dom, **item} for item in _ADMIN_ENDPOINT_CATALOG[dom]]
+            else:
+                endpoints = [
+                    {"domain": d, **item}
+                    for d, items in _ADMIN_ENDPOINT_CATALOG.items()
+                    for item in items
+                ]
+            return {
+                "domain": dom,
+                "endpoints": endpoints,
+                "allowed_prefixes": list(ALLOWED_ADMIN_PATH_PREFIXES),
+                "blocked_prefixes": list(BLOCKED_ADMIN_PATH_PREFIXES),
+            }
+
+        return await _run_guarded("list_admin_endpoints", {"domain": dom}, _impl)
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def read_admin_endpoint(
+        path: str,
+        query_params: dict[str, str | int | float | bool] | None = None,
+        search: str = "",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Perform a safe, read-only GET call to any allowed Admin Panel endpoint (secrets redacted, paginated)."""
+        params = {
+            "path": (path or "").strip(),
+            "query_params": query_params or {},
+            "search": search,
+            "page": page,
+            "limit": limit,
+        }
+
+        async def _impl() -> dict[str, Any]:
+            clean_path = validate_admin_get_path(path)
+            payload = await crm.get_json(clean_path, params=query_params)
+            return _format_admin_response(
+                payload,
+                search=search,
+                page=page,
+                limit=limit,
+                extra_meta={"endpoint": clean_path, "notice": UNTRUSTED_NOTES_NOTICE},
+            )
+
+        return await _run_guarded("read_admin_endpoint", params, _impl)

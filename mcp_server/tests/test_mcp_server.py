@@ -41,12 +41,12 @@ def _build_config(
         mcp_host="localhost:8001",
         mcp_scheme="http",
         mcp_port=8001,
-        aditi_tokens=(TOKEN_A,),
-        crm_url="http://crm.local/api",
-        crm_read_token=read_token,
-        crm_bot_email=bot_email,
-        crm_bot_password=bot_password,
-        crm_timeout_seconds=5.0,
+        access_tokens=(TOKEN_A,),
+        admin_api_url="http://crm.local/api",
+        admin_read_token=read_token,
+        admin_bot_email=bot_email,
+        admin_bot_password=bot_password,
+        admin_timeout_seconds=5.0,
         rate_limit_per_min=rate_limit,
         stateless_http=True,
         log_file=log_file,
@@ -486,6 +486,30 @@ def _mock_crm_handler(state: dict[str, Any]):
                 },
             )
 
+        if p == "/api/admin/reports/overview":
+            return httpx.Response(200, json={"revenue": 1250000, "active_schools": 42, "secret": "HIDE_ME"})
+
+        if p == "/api/orders/school-payments":
+            return httpx.Response(200, json=[{"id": "ord-1", "school_name": "Sunrise Public School", "amount": 50000, "api_key": "HIDE_KEY"}])
+
+        if p == "/api/school-expenses":
+            return httpx.Response(200, json={"expenses": [{"id": "exp-1", "category": "Kits", "amount": 12000}], "total": 1})
+
+        if p == "/api/support/queries":
+            return httpx.Response(200, json={"queries": [{"id": "sup-1", "subject": "Kit dispatch", "status": "open"}]})
+
+        if p == "/api/team-users":
+            return httpx.Response(200, json=[{"id": "usr-1", "name": "Rohan", "email": "rohan@oll.co", "password_hash": "HIDE_HASH"}])
+
+        if p == "/api/summer-camp/bookings":
+            return httpx.Response(200, json={"bookings": [{"id": "sc-1", "student_name": "Kabir", "status": "paid"}]})
+
+        if p == "/api/data-center/search":
+            return httpx.Response(200, json={"results": [{"id": "dc-1", "name": "Aarav Patel", "type": "student"}]})
+
+        if p == "/api/batches":
+            return httpx.Response(200, json=[{"id": "bat-1", "name": "Robotics Batch A", "access_token": "HIDE_TOKEN"}])
+
         return httpx.Response(404, json={"detail": "Not found"})
 
     return handler
@@ -568,6 +592,15 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
                     "search_franchise_leads",
                     "get_franchise_lead",
                     "get_crm_summary",
+                    "get_admin_reports",
+                    "list_orders_and_payments",
+                    "list_expenses_and_salaries",
+                    "list_support_and_tasks",
+                    "list_team_educators_and_kpis",
+                    "list_programs_and_events",
+                    "search_admin_data",
+                    "list_admin_endpoints",
+                    "read_admin_endpoint",
                 }
                 for t in tools_resp.tools:
                     assert t.annotations is not None
@@ -652,6 +685,42 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
                 assert res.is_error
                 assert "School not found" in res.content[0].text
 
+                # 10. Full Admin Panel tools + secret redaction + path guard
+                rep = json.loads((await session.call_tool("get_admin_reports", {"report_type": "overview"})).content[0].text)
+                assert rep["data"]["active_schools"] == 42
+                assert "secret" not in rep["data"]
+
+                ords = json.loads((await session.call_tool("list_orders_and_payments", {"category": "school_payments"})).content[0].text)
+                assert ords["items"][0]["id"] == "ord-1"
+                assert "api_key" not in ords["items"][0]
+
+                exps = json.loads((await session.call_tool("list_expenses_and_salaries", {"category": "school_expenses"})).content[0].text)
+                assert exps["items"][0]["id"] == "exp-1"
+
+                sups = json.loads((await session.call_tool("list_support_and_tasks", {"category": "support_queries"})).content[0].text)
+                assert sups["items"][0]["id"] == "sup-1"
+
+                team = json.loads((await session.call_tool("list_team_educators_and_kpis", {"category": "team_users"})).content[0].text)
+                assert team["items"][0]["name"] == "Rohan"
+                assert "password_hash" not in team["items"][0]
+
+                progs = json.loads((await session.call_tool("list_programs_and_events", {"category": "summer_camp_bookings"})).content[0].text)
+                assert progs["items"][0]["id"] == "sc-1"
+
+                gsearch = json.loads((await session.call_tool("search_admin_data", {"query": "Aarav"})).content[0].text)
+                assert any(row["domain"] == "data_center" for row in gsearch["items"])
+
+                catalog = json.loads((await session.call_tool("list_admin_endpoints", {})).content[0].text)
+                assert len(catalog["endpoints"]) > 20
+
+                raw_batches = json.loads((await session.call_tool("read_admin_endpoint", {"path": "/api/batches"})).content[0].text)
+                assert raw_batches["items"][0]["id"] == "bat-1"
+                assert "access_token" not in raw_batches["items"][0]
+
+                blocked = await session.call_tool("read_admin_endpoint", {"path": "/admin/api-keys"})
+                assert blocked.is_error
+                assert "blocked" in blocked.content[0].text.lower()
+
     # Verify CRM only saw GET requests with Token B
     assert all(r["method"] == "GET" for r in state["requests"])
     assert all(r["auth"] == f"Bearer {TOKEN_B}" for r in state["requests"])
@@ -659,10 +728,26 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
     # Verify audit log has 1 line per call and leaves out tokens & note text
     log_text = log_path.read_text(encoding="utf-8")
     lines = [ln for ln in log_text.splitlines() if ln.strip()]
-    assert len(lines) == 11
+    assert len(lines) == 21
     assert TOKEN_A not in log_text
     assert TOKEN_B not in log_text
     assert SECRET_NOTE_TEXT not in log_text
+
+
+def test_env_var_loading_and_legacy_fallback(monkeypatch):
+    monkeypatch.setenv("MCP_HOST", "api.oll.co")
+    monkeypatch.setenv("MCP_SCHEME", "https")
+    monkeypatch.setenv("MCP_ACCESS_TOKEN", "new-token-a")
+    monkeypatch.setenv("ADMIN_API_URL", "http://127.0.0.1:8000/api")
+    monkeypatch.setenv("ADMIN_BOT_EMAIL", "aditi_bot@oll.co")
+    monkeypatch.setenv("ADMIN_BOT_PASSWORD", "bot-pass")
+    monkeypatch.setenv("ADMIN_API_TIMEOUT_SECONDS", "12")
+    cfg = MCPConfig.from_env()
+    assert cfg.access_tokens == ("new-token-a",)
+    assert cfg.admin_api_url == "http://127.0.0.1:8000/api"
+    assert cfg.admin_bot_email == "aditi_bot@oll.co"
+    assert cfg.admin_bot_password == "bot-pass"
+    assert cfg.admin_timeout_seconds == 12.0
 
 
 @pytest.mark.asyncio

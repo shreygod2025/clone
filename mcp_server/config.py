@@ -1,4 +1,4 @@
-"""Configuration loading for the OLL CRM MCP server."""
+"""Configuration loading for the OLL Admin Panel MCP server."""
 from __future__ import annotations
 
 import os
@@ -17,17 +17,25 @@ def _parse_csv(raw: str) -> list[str]:
     return [item.strip() for item in (raw or "").split(",") if item.strip()]
 
 
+def _env_first(*names: str, default: str = "") -> str:
+    for name in names:
+        val = os.environ.get(name)
+        if val is not None and val.strip() != "":
+            return val.strip()
+    return default
+
+
 @dataclass(frozen=True)
 class MCPConfig:
     mcp_host: str
     mcp_scheme: str
     mcp_port: int
-    aditi_tokens: tuple[str, ...]
-    crm_url: str
-    crm_read_token: str
-    crm_bot_email: str
-    crm_bot_password: str
-    crm_timeout_seconds: float
+    access_tokens: tuple[str, ...]
+    admin_api_url: str
+    admin_read_token: str
+    admin_bot_email: str
+    admin_bot_password: str
+    admin_timeout_seconds: float
     rate_limit_per_min: int
     stateless_http: bool
     log_file: str
@@ -45,11 +53,14 @@ class MCPConfig:
     @classmethod
     def from_env(cls) -> "MCPConfig":
         mcp_host = os.environ.get("MCP_HOST", "127.0.0.1:8001").strip()
-        mcp_scheme = os.environ.get("MCP_SCHEME", "https" if "." in mcp_host and not mcp_host.startswith("127.") and not mcp_host.startswith("localhost") else "http").strip().lower()
+        mcp_scheme = os.environ.get(
+            "MCP_SCHEME",
+            "https" if "." in mcp_host and not mcp_host.startswith("127.") and not mcp_host.startswith("localhost") else "http",
+        ).strip().lower()
         mcp_port = int(os.environ.get("MCP_PORT", "8001"))
 
-        raw_tokens = os.environ.get("MCP_ADITI_TOKEN", "")
-        aditi_tokens = tuple(_parse_csv(raw_tokens))
+        raw_tokens = _env_first("MCP_ACCESS_TOKEN", "MCP_ADITI_TOKEN")
+        access_tokens = tuple(_parse_csv(raw_tokens))
 
         raw_hosts = _parse_csv(os.environ.get("MCP_ALLOWED_HOSTS", ""))
         allowed_hosts = raw_hosts or list(dict.fromkeys([mcp_host, "127.0.0.1:*", "localhost:*"]))
@@ -59,20 +70,20 @@ class MCPConfig:
             dict.fromkeys([f"{mcp_scheme}://{mcp_host}", "http://127.0.0.1:*", "http://localhost:*"])
         )
 
-        crm_url = os.environ.get("CRM_URL", "http://localhost:8000/api").strip().rstrip("/")
-        if not crm_url.endswith("/api"):
-            crm_url = f"{crm_url}/api"
+        admin_api_url = _env_first("ADMIN_API_URL", "CRM_URL", default="http://127.0.0.1:8000/api").rstrip("/")
+        if not admin_api_url.endswith("/api"):
+            admin_api_url = f"{admin_api_url}/api"
 
         return cls(
             mcp_host=mcp_host,
             mcp_scheme=mcp_scheme,
             mcp_port=mcp_port,
-            aditi_tokens=aditi_tokens,
-            crm_url=crm_url,
-            crm_read_token=os.environ.get("CRM_READ_TOKEN", "").strip(),
-            crm_bot_email=os.environ.get("CRM_BOT_EMAIL", "").strip(),
-            crm_bot_password=os.environ.get("CRM_BOT_PASSWORD", "").strip(),
-            crm_timeout_seconds=float(os.environ.get("CRM_TIMEOUT_SECONDS", "10")),
+            access_tokens=access_tokens,
+            admin_api_url=admin_api_url,
+            admin_read_token=_env_first("ADMIN_READ_TOKEN", "CRM_READ_TOKEN"),
+            admin_bot_email=_env_first("ADMIN_BOT_EMAIL", "CRM_BOT_EMAIL"),
+            admin_bot_password=_env_first("ADMIN_BOT_PASSWORD", "CRM_BOT_PASSWORD"),
+            admin_timeout_seconds=float(_env_first("ADMIN_API_TIMEOUT_SECONDS", "CRM_TIMEOUT_SECONDS", default="10")),
             rate_limit_per_min=int(os.environ.get("MCP_RATE_LIMIT_PER_MIN", "60")),
             stateless_http=os.environ.get("MCP_STATELESS_HTTP", "false").strip().lower() == "true",
             log_file=os.environ.get("MCP_LOG_FILE", "").strip(),
