@@ -18,6 +18,7 @@ Endpoints
     PATCH /api/field-reports/{id}/school-visits/{visit_id}
     POST  /api/field-reports/{id}/school-visits/{visit_id}/meeting
     GET   /api/field-reports                → list (scoped by role)
+    GET   /api/field-reports/export         → download CSV export (scoped by role)
     GET   /api/field-reports/{id}           → single detail
 
 Scope
@@ -25,13 +26,16 @@ Scope
 Non-admin users see only their own reports. Admin or role-permission
 `field_reports_admin` sees the entire team's reports.
 """
+import csv
+import io
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional, List
 
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, EmailStr
 
 from .shared import db, get_current_user, has_field_visit_permission, has_full_admin_access, get_managed_user_ids
@@ -469,13 +473,28 @@ async def upsert_meeting(report_id: str, visit_id: str, payload: MeetingIn, user
     return {"ok": True, "meeting": meeting}
 
 
-@router.get("/field-reports")
-async def list_field_reports(
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+_LEGACY_PRODUCT_LABELS = {
+    "robotics_lab": "Robotics Lab Setup",
+    "individual_kit": "Individual Robotics Kit",
+    "stem_curriculum": "STEM Curriculum Integration",
+    "after_school": "After School Program",
+    "teacher_training": "Teacher Training",
+    "future_skills": "Future Skills (AI/Coding)",
+    "exhibition": "Robotics Exhibition",
+    "competition": "Robotics Competition",
+    "techfest_iit_bombay": "Techfest, IIT Bombay",
+}
+
+
+async def _build_field_reports_query(
+    user: dict,
     user_id: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    user: dict = Depends(get_current_user),
-):
+) -> dict:
+    """Validate access and build the Mongo query for listing/exporting field reports."""
     uid = user.get("id") or user.get("user_id")
     managed_ids = [] if _is_admin(user) else await get_managed_user_ids(uid)
     if not has_field_visit_permission(user) and not managed_ids:
@@ -498,8 +517,154 @@ async def list_field_reports(
         if start_date: dr["$gte"] = start_date
         if end_date:   dr["$lte"] = end_date
         query["created_at"] = dr
+    return query
+
+
+def _ist_day_key(iso_str: Optional[str]) -> str:
+    if not iso_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_IST).strftime("%Y-%m-%d")
+    except Exception:
+        return str(iso_str)[:10]
+
+
+def _fmt_ist_dt(iso_str: Optional[str]) -> str:
+    if not iso_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_IST).strftime("%d %b %Y, %I:%M %p")
+    except Exception:
+        return str(iso_str)
+
+
+def _fmt_yes_no(val: Optional[str]) -> str:
+    s = str(val or "").strip().lower()
+    if s == "yes":
+        return "Yes"
+    if s == "no":
+        return "No"
+    return ""
+
+
+@router.get("/field-reports")
+async def list_field_reports(
+    user_id: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    query = await _build_field_reports_query(user, user_id=user_id, start_date=start_date, end_date=end_date)
     rows = await db.field_reports.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
     return rows
+
+
+@router.get("/field-reports/export")
+async def export_field_reports_csv(
+    user_id: Optional[str] = None,
+    month: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Download field visit reports as a UTF-8 CSV file (scoped by role and optional filters)."""
+    query = await _build_field_reports_query(user, user_id=user_id, start_date=start_date, end_date=end_date)
+    rows = await db.field_reports.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
+
+    if month:
+        rows = [
+            r for r in rows
+            if _ist_day_key((r.get("check_in") or {}).get("at") or r.get("created_at")).startswith(month)
+        ]
+
+    headers = [
+        "Date", "Team Member", "Email", "Session Status", "Check-In Time",
+        "Check-In Location", "Check-Out Time", "Session Distance (km)", "Record Type",
+        "Visit Time", "School Name", "City", "Location / Address", "Board", "Students",
+        "Fees Range", "Got Entry", "Met With", "Lead Interested", "Under Discussion",
+        "Follow-up Mode", "Has Robotics", "Robotics Provider", "Products Interested",
+        "Sample Given", "Sample Product", "Book Samples Given", "Book Sample Name",
+        "Book Samples Qty", "Primary Contact Name", "Primary Contact Role",
+        "Primary Contact Phone", "Primary Contact Email", "All Contacts",
+        "Visit Notes", "Meeting Logged At", "Meeting Report", "Product Problems",
+        "Next Step", "Visit Latitude", "Visit Longitude", "Visit Photo URL", "CRM Inquiry ID",
+    ]
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(headers)
+
+    for r in rows:
+        ci = r.get("check_in") or {}
+        co = r.get("check_out")
+        date_str = _ist_day_key(ci.get("at") or r.get("created_at"))
+        user_name = r.get("user_name") or r.get("user_email") or "Unknown"
+        user_email = r.get("user_email") or ""
+        status = "Closed" if co else "Live"
+        ci_time = _fmt_ist_dt(ci.get("at") or r.get("created_at"))
+        ci_loc = ci.get("location_label") or ""
+        co_time = _fmt_ist_dt(co.get("at")) if co else "Live / Open"
+        dist_km = round(float(r.get("distance_km") or 0), 2)
+        visits = r.get("school_visits") or []
+
+        if not visits:
+            writer.writerow([
+                date_str, user_name, user_email, status, ci_time, ci_loc, co_time, dist_km,
+                "Check-In Only (No Visits)", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+                "", "", "", "", "", "", "", "", "", "", ci.get("notes") or "", "", "", "", "", "", "", "", "",
+            ])
+            continue
+
+        for v in visits:
+            contacts = v.get("contacts") or []
+            c0 = contacts[0] if contacts else {}
+            all_contacts = "; ".join(
+                " - ".join(filter(None, [
+                    " ".join(filter(None, [c.get("name"), f"({c.get('role')})" if c.get("role") else ""])),
+                    " / ".join(filter(None, [c.get("phone"), c.get("email")])),
+                ]))
+                for c in contacts
+            )
+            products = ", ".join(
+                _LEGACY_PRODUCT_LABELS.get(pid, pid) for pid in (v.get("products_interested") or []) if pid
+            )
+            meeting = v.get("meeting") or {}
+            writer.writerow([
+                date_str, user_name, user_email, status, ci_time, ci_loc, co_time, dist_km,
+                "School Visit", _fmt_ist_dt(v.get("at")), v.get("school_name") or "",
+                v.get("city") or "", v.get("location_label") or "", v.get("board") or "",
+                v.get("student_count") or "", v.get("fees_range") or "",
+                _fmt_yes_no(v.get("got_entry")), v.get("met_with") or "",
+                _fmt_yes_no(v.get("lead_interested")), _fmt_yes_no(v.get("lead_under_discussion")),
+                (v.get("followup_mode") or "").capitalize(), _fmt_yes_no(v.get("has_robotics")),
+                v.get("robotics_provider") or "", products, _fmt_yes_no(v.get("sample_given")),
+                v.get("sample_product") or "", _fmt_yes_no(v.get("book_samples_given")),
+                v.get("book_sample_name") or "", v.get("book_samples_qty") if v.get("book_samples_qty") is not None else "",
+                c0.get("name") or "", c0.get("role") or "", c0.get("phone") or "", c0.get("email") or "",
+                all_contacts, v.get("notes") or "",
+                _fmt_ist_dt(meeting.get("at")) if meeting else "",
+                meeting.get("report") or "", meeting.get("product_problems") or "",
+                meeting.get("next_step") or "",
+                v.get("latitude") if v.get("latitude") is not None else "",
+                v.get("longitude") if v.get("longitude") is not None else "",
+                v.get("photo_url") or "", v.get("school_inquiry_id") or "",
+            ])
+
+    month_part = re.sub(r"[^0-9A-Za-z_-]+", "-", month or _ist_day_key(datetime.now(timezone.utc).isoformat())[:7])
+    filename = f"field-visit-report_{month_part}.csv"
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue().encode("utf-8")]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/field-reports/previous-visits")

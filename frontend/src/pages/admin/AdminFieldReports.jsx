@@ -16,7 +16,7 @@ import { toast } from 'sonner';
 import {
   MapPin, Camera, LogOut, LogIn, Building2, Users, Plus, FileText, Calendar,
   Phone, Mail, Trash2, ChevronDown, ChevronRight, Loader2, User, Send, X,
-  Eye, PenSquare,
+  Eye, PenSquare, Download, FileSpreadsheet, FileDown,
 } from 'lucide-react';
 import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
@@ -24,6 +24,14 @@ import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import CitySearch from '../../components/CitySearch';
+import {
+  OLL_PRODUCTS,
+  LEGACY_PRODUCT_LABELS,
+  dayKey,
+  exportFieldReportsCSV,
+  exportFieldReportsExcel,
+  exportFieldReportsPDF,
+} from '../../utils/fieldReportExport';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -37,36 +45,6 @@ const SCHOOL_CONTACT_ROLES = [
   'Coordinator', 'Primary Coordinator', 'Secondary Coordinator',
   'Computer Teacher', 'Teacher', 'Head of Department', 'Accounts', 'Admin', 'Other',
 ];
-
-// OLL Products — canonical School CRM offerings list (+ fallback labels for legacy ids)
-const OLL_PRODUCTS = [
-  { id: 'Robotics Foundations - Individual Kit+Book', label: 'Robotics Foundations - Individual Kit+Book' },
-  { id: 'Robotics Foundations - Individual Kit with Teacher', label: 'Robotics Foundations - Individual Kit with Teacher' },
-  { id: 'Robotics Foundations - Package Lab + Book', label: 'Robotics Foundations - Package Lab + Book' },
-  { id: 'Robotics Foundations - Lab + Book with Teacher', label: 'Robotics Foundations - Lab + Book with Teacher' },
-  { id: 'Robotics Foundations - Only Lab Kit', label: 'Robotics Foundations - Only Lab Kit' },
-  { id: 'Future Skills - ICT Books', label: 'Future Skills - ICT Books' },
-  { id: 'Entrepreneurship & Financial Literacy Bootcamp', label: 'Entrepreneurship & Financial Literacy Bootcamp' },
-  { id: 'Atal', label: 'Atal (ATL)' },
-  { id: 'After school - School Managed Robo Club', label: 'After School - School Managed Robo Club' },
-  { id: 'After school - OLL Managed Robo Club', label: 'After School - OLL Managed Robo Club' },
-  { id: 'Advance Robotics', label: 'Advance Robotics' },
-  { id: 'Grade 9&10 ICSE', label: 'Grade 9&10 ICSE' },
-  { id: 'Computational Thinking & AI', label: 'Computational Thinking & AI' },
-  { id: 'Composite', label: 'Composite' },
-];
-
-const LEGACY_PRODUCT_LABELS = {
-  robotics_lab: 'Robotics Lab Setup',
-  individual_kit: 'Individual Robotics Kit',
-  stem_curriculum: 'STEM Curriculum Integration',
-  after_school: 'After School Program',
-  teacher_training: 'Teacher Training',
-  future_skills: 'Future Skills (AI/Coding)',
-  exhibition: 'Robotics Exhibition',
-  competition: 'Robotics Competition',
-  techfest_iit_bombay: 'Techfest, IIT Bombay',
-};
 
 const EMAIL_TEMPLATES = [
   {
@@ -98,16 +76,6 @@ const fmtDay = (iso) => {
   if (!iso) return '—';
   try { return new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }); }
   catch { return iso; }
-};
-const dayKey = (iso) => {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso);
-    if (!Number.isNaN(d.getTime())) {
-      return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    }
-  } catch { /* fallback */ }
-  return String(iso).slice(0, 10);
 };
 const monthKey = (iso) => {
   const dk = dayKey(iso);
@@ -1487,6 +1455,7 @@ export default function AdminFieldReports() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exportingFmt, setExportingFmt] = useState(null);
   const [showVisit, setShowVisit] = useState(false);
   const [meetingCtx, setMeetingCtx] = useState(null);
   const [viewVisit, setViewVisit] = useState(null);
@@ -1707,6 +1676,39 @@ export default function AdminFieldReports() {
   const currentSessionDay = current ? dayKey(current.check_in?.at || current.created_at) : '';
   const isStaleOpenSession = Boolean(current && currentSessionDay && currentSessionDay !== todayIstDay);
 
+  const selectedUserName = useMemo(() => {
+    if (userFilter === 'all') return 'all-team';
+    return teamUsers.find((u) => u.id === userFilter)?.name || 'team-member';
+  }, [userFilter, teamUsers]);
+
+  const handleExport = async (format, targetReports = filteredReports, targetName = selectedUserName) => {
+    if (!targetReports || targetReports.length === 0) {
+      toast.error('No field reports in this filter window to export');
+      return;
+    }
+    const key = `${format}-${targetName}`;
+    setExportingFmt(key);
+    try {
+      const opts = {
+        monthFilter,
+        userName: targetName === 'all-team' && format === 'pdf' ? 'All Team Members' : targetName,
+      };
+      let res;
+      if (format === 'csv') {
+        res = exportFieldReportsCSV(targetReports, opts);
+      } else if (format === 'xlsx') {
+        res = await exportFieldReportsExcel(targetReports, opts);
+      } else {
+        res = await exportFieldReportsPDF(targetReports, opts);
+      }
+      toast.success(`Downloaded ${res.filename} (${res.visits} visit${res.visits === 1 ? '' : 's'} across ${res.checkIns} session${res.checkIns === 1 ? '' : 's'})`);
+    } catch (err) {
+      toast.error(err?.message || 'Failed to export field reports');
+    } finally {
+      setExportingFmt(null);
+    }
+  };
+
   return (
     <AdminLayout>
       <div className="p-6 max-w-7xl mx-auto" data-testid="admin-field-reports">
@@ -1809,20 +1811,59 @@ export default function AdminFieldReports() {
         {/* ── Reports (day-wise) ── */}
         {(tab === 'reports' || tab === 'calendar') && (
           <div className="space-y-4" data-testid="field-reports-view">
-            {/* Filters */}
-            <div className="flex flex-wrap gap-3 items-center">
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Month</label>
-                <input type="month" value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)}
-                  className="h-9 px-2 border border-slate-200 rounded-lg text-sm" data-testid="filter-month" />
+            {/* Filters & Export */}
+            <div className="flex flex-wrap gap-3 items-end justify-between">
+              <div className="flex flex-wrap gap-3 items-center">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Month</label>
+                  <input type="month" value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)}
+                    className="h-9 px-2 border border-slate-200 rounded-lg text-sm" data-testid="filter-month" />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Team Member</label>
+                  <select value={userFilter} onChange={(e) => setUserFilter(e.target.value)}
+                    className="h-9 px-2 border border-slate-200 rounded-lg text-sm bg-white" data-testid="filter-user">
+                    <option value="all">All ({teamUsers.length})</option>
+                    {teamUsers.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Team Member</label>
-                <select value={userFilter} onChange={(e) => setUserFilter(e.target.value)}
-                  className="h-9 px-2 border border-slate-200 rounded-lg text-sm bg-white" data-testid="filter-user">
-                  <option value="all">All ({teamUsers.length})</option>
-                  {teamUsers.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-                </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading || filteredReports.length === 0 || Boolean(exportingFmt)}
+                  onClick={() => handleExport('csv')}
+                  title={filteredReports.length === 0 ? 'No reports in this window' : 'Download filtered field visit report as CSV'}
+                  data-testid="export-field-reports-csv"
+                  className="h-9 bg-white"
+                >
+                  {exportingFmt === `csv-${selectedUserName}` ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Download className="w-3.5 h-3.5 mr-1.5 text-slate-600" />}
+                  Export CSV
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading || filteredReports.length === 0 || Boolean(exportingFmt)}
+                  onClick={() => handleExport('xlsx')}
+                  title={filteredReports.length === 0 ? 'No reports in this window' : 'Download filtered field visit report as Excel (.xlsx)'}
+                  data-testid="export-field-reports-xlsx"
+                  className="h-9 bg-white border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                >
+                  {exportingFmt === `xlsx-${selectedUserName}` ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />}
+                  Export Excel
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={loading || filteredReports.length === 0 || Boolean(exportingFmt)}
+                  onClick={() => handleExport('pdf')}
+                  title={filteredReports.length === 0 ? 'No reports in this window' : 'Download filtered field visit report as PDF'}
+                  data-testid="export-field-reports-pdf"
+                  className="h-9 bg-[#1E3A5F] hover:bg-[#0F203E] text-white"
+                >
+                  {exportingFmt === `pdf-${selectedUserName}` ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5 mr-1.5" />}
+                  Export PDF
+                </Button>
               </div>
             </div>
 
@@ -1885,6 +1926,26 @@ export default function AdminFieldReports() {
                             <span className={`text-[11px] font-bold px-2 py-1 rounded-full ${p.badge}`}>{u.kpis.entries} entries</span>
                             <span className={`text-[11px] font-bold px-2 py-1 rounded-full ${p.badge}`}>{u.kpis.interested} interested</span>
                             <span className={`text-[11px] font-bold px-2 py-1 rounded-full ${p.badge}`}>{u.kpis.km} km</span>
+                            <button
+                              type="button"
+                              disabled={Boolean(exportingFmt)}
+                              onClick={() => handleExport('csv', u.reports, u.name)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                              title={`Download ${u.name}'s field visits as CSV`}
+                              data-testid={`export-user-csv-${u.uid}`}
+                            >
+                              <Download className="w-3 h-3" /> CSV
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(exportingFmt)}
+                              onClick={() => handleExport('xlsx', u.reports, u.name)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                              title={`Download ${u.name}'s field visits as Excel`}
+                              data-testid={`export-user-xlsx-${u.uid}`}
+                            >
+                              <FileSpreadsheet className="w-3 h-3" /> Excel
+                            </button>
                           </div>
                         </div>
                         {/* Day-wise rows for this user */}
