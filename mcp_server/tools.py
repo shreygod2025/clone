@@ -27,11 +27,20 @@ from security import (
     to_ist_time,
     validate_admin_get_path,
 )
+from write_actions import build_write_plan
+from write_guard import WriteConfirmationStore
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
     destructive_hint=False,
     idempotent_hint=True,
+    open_world_hint=False,
+)
+
+CONFIRMED_WRITE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
     open_world_hint=False,
 )
 
@@ -550,6 +559,8 @@ def register_crm_tools(
     crm: CRMClient,
     rate_limiter: SlidingWindowRateLimiter,
     audit_logger: AuditLogger,
+    write_crm: CRMClient | None = None,
+    write_store: WriteConfirmationStore | None = None,
 ) -> None:
     """Register all read-only OLL Admin Panel & CRM tools on the given MCPServer."""
 
@@ -1917,3 +1928,138 @@ def register_crm_tools(
             )
 
         return await _run_guarded("read_admin_endpoint", params, _impl)
+
+    if write_crm is not None and write_store is not None:
+
+        @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+        async def propose_crm_write(
+            action: Literal[
+                "add_note",
+                "schedule_followup",
+                "schedule_meeting",
+                "update_stage",
+                "complete_followup",
+                "log_call",
+                "raise_ticket",
+                "create_task",
+                "admin_api_write",
+            ],
+            crm_type: Literal["school", "b2b", "student", "franchise", "task", "admin"],
+            record_id: str = "",
+            text: str = "",
+            date_ist: str = "",
+            time_ist: str = "",
+            mode: Literal["online", "offline"] = "online",
+            link_or_address: str = "",
+            status: str = "",
+            lost_reason: str = "",
+            call_status: str = "",
+            subject: str = "",
+            priority: Literal["low", "medium", "high", "urgent"] = "medium",
+            assigned_to: str = "",
+            endpoint_path: str = "",
+            http_method: Literal["POST", "PATCH", "PUT"] = "POST",
+            body_json: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
+            """Stage a CRM or Admin Panel write proposal without executing it. Returns a preview and single-use confirmation_id/approval_code for the user to approve."""
+            params = {
+                "action": action,
+                "crm_type": crm_type,
+                "record_id": record_id,
+                "date_ist": date_ist,
+                "status": status,
+                "endpoint_path": endpoint_path,
+                "http_method": http_method if action == "admin_api_write" else "",
+            }
+
+            async def _impl() -> dict[str, Any]:
+                method, endpoint, body, preview = await build_write_plan(
+                    crm=crm,
+                    action=action,
+                    crm_type=crm_type,
+                    record_id=record_id,
+                    text=text,
+                    date_ist=date_ist,
+                    time_ist=time_ist,
+                    mode=mode,
+                    link_or_address=link_or_address,
+                    status=status,
+                    lost_reason=lost_reason,
+                    call_status=call_status,
+                    subject=subject,
+                    priority=priority,
+                    assigned_to=assigned_to,
+                    endpoint_path=endpoint_path,
+                    http_method=http_method,
+                    body_json=body_json,
+                )
+                pending = write_store.create(
+                    action=action,
+                    crm_type=crm_type,
+                    record_id=record_id,
+                    method=method,
+                    endpoint=endpoint,
+                    payload=body,
+                    preview=preview,
+                )
+                pin_msg = (
+                    "and provide the human approval PIN"
+                    if write_store.pin_required
+                    else ""
+                )
+                return {
+                    "status": "awaiting_human_confirmation",
+                    "confirmation_id": pending.confirmation_id,
+                    "approval_code": pending.approval_code,
+                    "expires_at_ist": pending.expires_at_ist,
+                    "pin_required": write_store.pin_required,
+                    "preview": redact_secrets(pending.preview),
+                    "instruction": (
+                        f"NOTHING has been written yet. Show the preview and approval_code "
+                        f"({pending.approval_code}) to the user, wait for explicit confirmation "
+                        f"{pin_msg}, and only then call confirm_crm_write."
+                    ).replace("  ", " "),
+                }
+
+            return await _run_guarded("propose_crm_write", params, _impl)
+
+        @mcp.tool(annotations=CONFIRMED_WRITE_ANNOTATIONS)
+        async def confirm_crm_write(
+            confirmation_id: str,
+            approval_code: str,
+            user_confirmed: bool = False,
+            user_command: str = "",
+            approval_pin: str = "",
+        ) -> dict[str, Any]:
+            """Execute a previously proposed CRM write ONLY after explicit human confirmation (and approval_pin when configured)."""
+            params = {
+                "confirmation_id": confirmation_id,
+                "user_confirmed": user_confirmed,
+                "user_command": user_command,
+                "approval_pin": approval_pin,
+            }
+
+            async def _impl() -> dict[str, Any]:
+                if not (user_command or "").strip():
+                    raise ToolError("user_command is required describing the human's confirmation.")
+                pending = write_store.verify_and_consume(
+                    confirmation_id=confirmation_id,
+                    approval_code=approval_code,
+                    approval_pin=approval_pin,
+                    user_confirmed=user_confirmed,
+                )
+                result = await write_crm.request_write(
+                    pending.method,
+                    pending.endpoint,
+                    json_body=pending.payload,
+                )
+                return {
+                    "status": "written",
+                    "action": pending.action,
+                    "crm_type": pending.crm_type,
+                    "record_id": pending.record_id,
+                    "endpoint": pending.endpoint,
+                    "result": redact_secrets(result),
+                }
+
+            return await _run_guarded("confirm_crm_write", params, _impl)

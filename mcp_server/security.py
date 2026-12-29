@@ -15,7 +15,7 @@ from config import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # Input keys whose values must never be written into audit logs
-_REDACTED_INPUT_KEYS = frozenset({"token", "password", "secret", "authorization", "api_key"})
+_REDACTED_INPUT_KEYS = frozenset({"token", "password", "secret", "authorization", "api_key", "approval_pin", "pin"})
 
 # Keys stripped recursively from any generic admin endpoint payload
 _SECRET_PAYLOAD_KEYS = frozenset(

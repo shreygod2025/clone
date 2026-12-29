@@ -1,10 +1,12 @@
-"""Read-only HTTP client for the OLL CRM FastAPI backend (Token B)."""
+"""HTTP client for the OLL CRM FastAPI backend (separate read and confirmed-write modes)."""
 from __future__ import annotations
 
 import asyncio
 from typing import Any
 
 import httpx
+
+_ALLOWED_WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
 
 
 class CRMError(Exception):
@@ -19,16 +21,20 @@ class CRMAuthError(CRMError):
     """Raised when Token B is missing, expired, or rejected (401/403)."""
 
 
+class CRMValidationError(CRMError):
+    """Raised when the CRM rejects a write payload (400/422)."""
+
+
 class CRMUnavailableError(CRMError):
     """Raised on network errors, timeouts, or 5xx responses from the CRM."""
 
 
 class CRMClient:
-    """Async GET-only client for the OLL CRM API.
+    """Async client for the OLL CRM API.
 
-    Token B stays inside this client and is never exposed to MCP callers.
-    Supports either a static `CRM_READ_TOKEN` or `CRM_BOT_EMAIL` + `CRM_BOT_PASSWORD`
-    with single-flight automatic re-login on 401.
+    By default `allow_writes=False` so read instances can only issue `GET` requests
+    (plus `/auth/login` for token renewal). Confirmed write instances set
+    `allow_writes=True` and use a separate write-enabled service account.
     """
 
     def __init__(
@@ -39,12 +45,14 @@ class CRMClient:
         bot_email: str = "",
         bot_password: str = "",
         timeout_seconds: float = 10.0,
+        allow_writes: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._token = read_token.strip()
         self._bot_email = bot_email.strip()
         self._bot_password = bot_password
+        self._allow_writes = allow_writes
         self._login_lock = asyncio.Lock()
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
@@ -75,6 +83,8 @@ class CRMClient:
 
             if resp.status_code in (401, 403):
                 raise CRMAuthError("CRM login expired")
+            if resp.status_code == 429:
+                raise CRMUnavailableError("CRM login temporarily rate-limited; retry shortly")
             if resp.status_code >= 500:
                 raise CRMUnavailableError("CRM is not answering")
             if resp.status_code >= 400:
@@ -92,20 +102,21 @@ class CRMClient:
             return self._token
         return await self._login_with_bot(force=False)
 
-    async def get_json(
+    async def _send_with_refresh(
         self,
+        method: str,
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
         not_found_message: str = "Record not found",
     ) -> Any:
-        """Perform a GET request against the CRM API and return parsed JSON."""
         token = await self._ensure_token()
         clean_params = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
         headers = {"Authorization": f"Bearer {token}"}
 
         try:
-            resp = await self._client.get(path, params=clean_params, headers=headers)
+            resp = await self._client.request(method, path, params=clean_params, json=json_body, headers=headers)
         except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
             raise CRMUnavailableError("CRM is not answering") from exc
 
@@ -113,7 +124,7 @@ class CRMClient:
             token = await self._login_with_bot(force=True)
             headers = {"Authorization": f"Bearer {token}"}
             try:
-                resp = await self._client.get(path, params=clean_params, headers=headers)
+                resp = await self._client.request(method, path, params=clean_params, json=json_body, headers=headers)
             except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
                 raise CRMUnavailableError("CRM is not answering") from exc
 
@@ -123,6 +134,13 @@ class CRMClient:
             raise CRMAuthError("CRM access denied")
         if resp.status_code == 404:
             raise CRMNotFoundError(not_found_message)
+        if resp.status_code in (400, 422):
+            detail = ""
+            try:
+                detail = str(resp.json().get("detail") or "")
+            except ValueError:
+                detail = ""
+            raise CRMValidationError(detail or "CRM rejected the request")
         if resp.status_code >= 500:
             raise CRMUnavailableError("CRM is not answering")
         if resp.status_code >= 400:
@@ -132,3 +150,29 @@ class CRMClient:
             return resp.json()
         except ValueError as exc:
             raise CRMUnavailableError("CRM is not answering") from exc
+
+    async def get_json(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        not_found_message: str = "Record not found",
+    ) -> Any:
+        """Perform a GET request against the CRM API and return parsed JSON."""
+        return await self._send_with_refresh("GET", path, params=params, not_found_message=not_found_message)
+
+    async def request_write(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any],
+        not_found_message: str = "Record not found",
+    ) -> Any:
+        """Execute an explicitly confirmed write (POST/PATCH/PUT only, never DELETE)."""
+        m = (method or "").strip().upper()
+        if not self._allow_writes:
+            raise CRMAuthError("Write access is disabled on this client")
+        if m not in _ALLOWED_WRITE_METHODS:
+            raise CRMValidationError(f"Unsupported write method '{m}'")
+        return await self._send_with_refresh(m, path, json_body=json_body, not_found_message=not_found_message)
