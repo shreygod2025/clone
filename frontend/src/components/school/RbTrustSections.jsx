@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { School, GraduationCap, MapPin, Play, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { School, GraduationCap, MapPin, Play, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { getKitVideoEmbedUrl } from '../../utils/kitCatalog';
 
 // Shared "About OLL" + "Real Schools, Real Results" sections (Robotics & AI Program, Pre-School).
 const OLL_LOGO_WHITE =
@@ -209,13 +210,65 @@ export const RbAboutOLL = () => (
   </>
 );
 
+const CLONE_COUNT = 3;
+const LOOP_SLIDES = [
+  ...SCHOOL_VIDEOS.slice(-CLONE_COUNT),
+  ...SCHOOL_VIDEOS,
+  ...SCHOOL_VIDEOS.slice(0, CLONE_COUNT),
+];
+
 export const RbRealSchools = () => {
-  const [schoolsIdx, setSchoolsIdx] = useState(0);
+  const total = SCHOOL_VIDEOS.length;
+  const [trackIdx, setTrackIdx] = useState(CLONE_COUNT);
+  const [isTransitioning, setIsTransitioning] = useState(true);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [activeVideo, setActiveVideo] = useState(null);
+  const touchStartX = useRef(null);
+
+  const activeRealIdx = ((trackIdx - CLONE_COUNT) % total + total) % total;
+  const isPaused = hovered || focused || Boolean(activeVideo);
+
+  const goDelta = useCallback((delta) => {
+    setIsTransitioning(true);
+    setTrackIdx((prev) => {
+      const next = prev + delta;
+      if (next < 0) return 0;
+      if (next > LOOP_SLIDES.length - 1) return LOOP_SLIDES.length - 1;
+      return next;
+    });
+  }, []);
+
+  const goRealIndex = useCallback((idx) => {
+    setIsTransitioning(true);
+    setTrackIdx(CLONE_COUNT + idx);
+  }, []);
+
   useEffect(() => {
-    const t = setTimeout(() => setSchoolsIdx((i) => (i + 1) % SCHOOL_VIDEOS.length), 5500);
-    return () => clearTimeout(t);
-  }, [schoolsIdx]);
-  const goSchools = (i) => setSchoolsIdx((i + SCHOOL_VIDEOS.length) % SCHOOL_VIDEOS.length);
+    if (isPaused) return undefined;
+    const t = setInterval(() => goDelta(1), 5000);
+    return () => clearInterval(t);
+  }, [isPaused, goDelta]);
+
+  useEffect(() => {
+    if (!activeVideo) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setActiveVideo(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeVideo]);
+
+  const handleTransitionEnd = () => {
+    if (trackIdx >= CLONE_COUNT + total) {
+      setIsTransitioning(false);
+      setTrackIdx((idx) => idx - total);
+    } else if (trackIdx < CLONE_COUNT) {
+      setIsTransitioning(false);
+      setTrackIdx((idx) => idx + total);
+    }
+  };
+
   return (
     <>
       <style>{RB_SHARED_CSS}</style>
@@ -232,39 +285,69 @@ export const RbRealSchools = () => {
             </p>
           </div>
 
-          {/* Autoplay YouTube video carousel with arrow navigation */}
-          <div className="rb-rs-carousel" data-testid="rb-real-schools-carousel">
+          {/* Seamless infinite school story carousel with arrow + swipe + hover/focus/video pause */}
+          <div
+            className="rb-rs-carousel"
+            data-testid="rb-real-schools-carousel"
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
+            onFocusCapture={() => setFocused(true)}
+            onBlurCapture={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
+            }}
+            onTouchStart={(e) => {
+              touchStartX.current = e.touches?.[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startX = touchStartX.current;
+              touchStartX.current = null;
+              const endX = e.changedTouches?.[0]?.clientX;
+              if (startX == null || endX == null) return;
+              const dx = endX - startX;
+              if (Math.abs(dx) > 40) {
+                goDelta(dx < 0 ? 1 : -1);
+              }
+            }}
+          >
             <div className="rb-rs-viewport">
               <div
                 className="rb-rs-track"
-                style={{ transform: `translateX(calc(-${schoolsIdx} * (100% / 3) - ${schoolsIdx * 1}rem))` }}
+                onTransitionEnd={handleTransitionEnd}
+                style={{
+                  transform: `translateX(calc(-${trackIdx} * (100% / var(--vis, 3))))`,
+                  transition: isTransitioning ? 'transform 0.52s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+                }}
               >
-                {SCHOOL_VIDEOS.map((v, i) => (
-                  <a
-                    key={`rs-${v.id}`}
-                    href={`https://youtu.be/${v.id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`rb-rs-card ${i === schoolsIdx ? 'is-active' : ''}`}
-                    data-testid={`rb-real-schools-video-${v.id}`}
-                  >
-                    <div className="rb-rs-thumb">
-                      <img src={`https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`} alt={v.name} loading="lazy" />
-                      <div className="rb-rs-play"><Play size={26} fill="#fff" strokeWidth={0} /></div>
+                {LOOP_SLIDES.map((v, i) => {
+                  const isActive = i === trackIdx;
+                  return (
+                    <div key={`rs-${v.id}-${i}`} className="rb-rs-slide">
+                      <button
+                        type="button"
+                        onClick={() => setActiveVideo(v)}
+                        className={`rb-rs-card ${isActive ? 'is-active' : ''}`}
+                        data-testid={i >= CLONE_COUNT && i < CLONE_COUNT + total ? `rb-real-schools-video-${v.id}` : undefined}
+                        aria-label={`Watch ${v.name} story`}
+                      >
+                        <div className="rb-rs-thumb">
+                          <img src={`https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`} alt={v.name} loading="lazy" />
+                          <div className="rb-rs-play"><Play size={26} fill="#fff" strokeWidth={0} /></div>
+                        </div>
+                        <div className="rb-rs-meta">
+                          <div className="rb-rs-name">{v.name}</div>
+                          <div className="rb-rs-hint">Watch the story →</div>
+                        </div>
+                      </button>
                     </div>
-                    <div className="rb-rs-meta">
-                      <div className="rb-rs-name">{v.name}</div>
-                      <div className="rb-rs-hint">Watch the story →</div>
-                    </div>
-                  </a>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
             {/* Arrow controls */}
             <button
               className="rb-rs-arrow rb-rs-arrow-prev"
-              onClick={() => goSchools(schoolsIdx - 1)}
+              onClick={() => goDelta(-1)}
               aria-label="Previous school video"
               data-testid="rb-real-schools-prev"
               type="button"
@@ -273,7 +356,7 @@ export const RbRealSchools = () => {
             </button>
             <button
               className="rb-rs-arrow rb-rs-arrow-next"
-              onClick={() => goSchools(schoolsIdx + 1)}
+              onClick={() => goDelta(1)}
               aria-label="Next school video"
               data-testid="rb-real-schools-next"
               type="button"
@@ -286,10 +369,10 @@ export const RbRealSchools = () => {
               {SCHOOL_VIDEOS.map((_, i) => (
                 <button
                   key={`rs-dot-${i}`}
-                  onClick={() => goSchools(i)}
+                  onClick={() => goRealIndex(i)}
                   aria-label={`Go to school ${i + 1}`}
                   data-testid={`rb-real-schools-dot-${i}`}
-                  className={`rb-rs-dot ${i === schoolsIdx ? 'is-active' : ''}`}
+                  className={`rb-rs-dot ${i === activeRealIdx ? 'is-active' : ''}`}
                   type="button"
                 />
               ))}
@@ -313,13 +396,60 @@ export const RbRealSchools = () => {
           </div>
         </div>
 
+        {/* School story video modal (pauses carousel while playing, stops on close) */}
+        {activeVideo && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activeVideo.name} story video`}
+            onClick={() => setActiveVideo(null)}
+            style={{
+              position: 'fixed', inset: 0, zIndex: 9999,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              padding: '1rem', background: 'rgba(10,31,68,0.82)', backdropFilter: 'blur(6px)',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%', maxWidth: 860, background: '#0A1F44',
+                borderRadius: 20, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.16)',
+                boxShadow: '0 32px 80px rgba(0,0,0,0.55)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 1.2rem', color: '#fff' }}>
+                <div style={{ fontWeight: 700, fontSize: '1rem' }}>{activeVideo.name}</div>
+                <button
+                  type="button"
+                  onClick={() => setActiveVideo(null)}
+                  aria-label="Close school story video"
+                  style={{ width: 34, height: 34, borderRadius: 999, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div style={{ position: 'relative', aspectRatio: '16 / 9', background: '#000' }}>
+                <iframe
+                  key={activeVideo.id}
+                  src={getKitVideoEmbedUrl(activeVideo.id, { autoplay: true })}
+                  title={`${activeVideo.name} video story`}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+                  allow="autoplay; fullscreen; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
         <style>{`
-          .rb-rs-carousel { position: relative; padding: 0 clamp(1rem, 4vw, 3.5rem); }
-          .rb-rs-viewport { overflow: hidden; border-radius: 1.25rem; }
-          .rb-rs-track { display: flex; gap: 1rem; transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
-          .rb-rs-card { flex: 0 0 calc((100% - 2rem) / 3); position: relative; border-radius: 1rem; overflow: hidden; text-decoration: none; background: #0A1F44; transition: transform 0.35s ease, box-shadow 0.35s ease; box-shadow: 0 12px 30px rgba(15,30,80,0.08); }
-          .rb-rs-card.is-active { transform: scale(1.02); box-shadow: 0 24px 50px rgba(220,38,38,0.22); }
-          .rb-rs-card:hover { transform: translateY(-4px) scale(1.02); box-shadow: 0 24px 50px rgba(220,38,38,0.28); }
+          .rb-rs-carousel { position: relative; padding: 0 clamp(1rem, 4vw, 3.5rem); --vis: 3; touch-action: pan-y; }
+          .rb-rs-viewport { overflow: hidden; border-radius: 1.25rem; margin: 0 -0.5rem; padding: 0.35rem 0; }
+          .rb-rs-track { display: flex; will-change: transform; }
+          .rb-rs-slide { flex: 0 0 calc(100% / var(--vis, 3)); padding: 0 0.5rem; box-sizing: border-box; }
+          .rb-rs-card { width: 100%; text-align: left; border: none; padding: 0; cursor: pointer; display: block; position: relative; border-radius: 1rem; overflow: hidden; background: #0A1F44; transition: transform 0.35s ease, box-shadow 0.35s ease; box-shadow: 0 12px 30px rgba(15,30,80,0.08); }
+          .rb-rs-card.is-active { transform: scale(1.015); box-shadow: 0 24px 50px rgba(220,38,38,0.22); }
+          .rb-rs-card:hover { transform: translateY(-4px) scale(1.015); box-shadow: 0 24px 50px rgba(220,38,38,0.28); }
           .rb-rs-thumb { position: relative; aspect-ratio: 16 / 10; overflow: hidden; }
           .rb-rs-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
           .rb-rs-thumb::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,31,68,0.05) 0%, rgba(10,31,68,0.8) 100%); }
@@ -335,8 +465,8 @@ export const RbRealSchools = () => {
           .rb-rs-dots { display: flex; justify-content: center; gap: 6px; margin-top: 1.5rem; flex-wrap: wrap; }
           .rb-rs-dot { width: 8px; height: 8px; border-radius: 999px; border: none; background: rgba(15,30,80,0.2); cursor: pointer; transition: all 0.25s ease; padding: 0; }
           .rb-rs-dot.is-active { width: 22px; background: #DC2626; }
-          @media (max-width: 900px) { .rb-rs-card { flex: 0 0 calc((100% - 1rem) / 2); } .rb-rs-track { transform: translateX(calc(-${schoolsIdx} * (50% + 0.5rem))) !important; } }
-          @media (max-width: 600px) { .rb-rs-carousel { padding: 0 2.75rem; } .rb-rs-card { flex: 0 0 100%; } .rb-rs-track { transform: translateX(calc(-${schoolsIdx} * (100% + 1rem))) !important; } .rb-rs-arrow { width: 38px; height: 38px; } }
+          @media (max-width: 900px) { .rb-rs-carousel { --vis: 2; } }
+          @media (max-width: 600px) { .rb-rs-carousel { --vis: 1; padding: 0 2.75rem; } .rb-rs-arrow { width: 38px; height: 38px; } }
         `}</style>
       </section>
     </>

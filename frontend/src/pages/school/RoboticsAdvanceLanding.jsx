@@ -3,12 +3,14 @@
  */
 
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { toast, Toaster } from 'sonner';
 import {
   ArrowRight, Download, ShieldCheck, Trophy, Cpu, Code2,
   CheckCircle2, Sparkles, Users, BookOpen, Award, Globe,
-  Maximize2, X, Zap, Cog, Layers, Radio
+  Maximize2, X, Zap, Cog, Layers, Radio, PlayCircle
 } from 'lucide-react';
+import { GRADE_KIT_CATALOG, getKitVideoEmbedUrl } from '../../utils/kitCatalog';
 
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
@@ -336,6 +338,16 @@ export default function RoboticsAdvanceLanding() {
   const [heroKitIdx, setHeroKitIdx] = useState(0);
   const [gateOpen, setGateOpen] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
+  const [unboxingKit, setUnboxingKit] = useState(null);
+
+  useEffect(() => {
+    if (!unboxingKit) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setUnboxingKit(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [unboxingKit]);
 
   useSchoolPageSeo({
     idPrefix: 'advance-robotics',
@@ -763,9 +775,30 @@ export default function RoboticsAdvanceLanding() {
               </div>
 
               <div className="mt-7 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                <button type="button" onClick={() => setGateOpen(true)} className="icse-btn primary" style={{ background: activeGrade.color, padding: '12px 22px' }}>
-                  <Download className="w-4 h-4" /> Download {activeGrade.grade} Syllabus PDF
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button type="button" onClick={() => setGateOpen(true)} className="icse-btn primary" style={{ background: activeGrade.color, padding: '12px 22px' }}>
+                    <Download className="w-4 h-4" /> Download {activeGrade.grade} Syllabus PDF
+                  </button>
+                  {GRADE_KIT_CATALOG[activeGrade.grade]?.videoId && (
+                    <button
+                      type="button"
+                      onClick={() => setUnboxingKit({ grade: activeGrade.grade, theme: activeGrade.theme, ...GRADE_KIT_CATALOG[activeGrade.grade] })}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-extrabold uppercase tracking-wider border border-slate-300 bg-white text-[#0A1F44] hover:border-[#DC2626] hover:text-[#DC2626] transition-colors cursor-pointer"
+                      data-testid="advance-kit-unboxing-btn"
+                    >
+                      <PlayCircle className="w-4 h-4" /> Unboxing Video
+                    </button>
+                  )}
+                  {GRADE_KIT_CATALOG[activeGrade.grade]?.shopPath && (
+                    <Link
+                      to={GRADE_KIT_CATALOG[activeGrade.grade].shopPath}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-extrabold uppercase tracking-wider bg-[#0A1F44] text-white hover:bg-[#DC2626] transition-colors"
+                      data-testid="advance-kit-buy-now"
+                    >
+                      Buy Now <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  )}
+                </div>
                 <a href="#book-demo-section" className="text-xs font-extrabold uppercase tracking-wider text-[#0A1F44] hover:text-[#DC2626]">
                   Request Physical Sample Kit →
                 </a>
@@ -974,6 +1007,59 @@ export default function RoboticsAdvanceLanding() {
                 <Download size={14} /> Download Curriculum PDF
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {unboxingKit && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${unboxingKit.grade} Robotics Kit Unboxing`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6"
+          onClick={() => setUnboxingKit(null)}
+          data-testid="advance-unboxing-modal"
+        >
+          <div
+            className="relative bg-[#0A1F44] rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-white/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 text-white">
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-widest text-rose-300">{unboxingKit.grade} · Kit Unboxing</div>
+                <div className="font-bold text-base sm:text-lg">{unboxingKit.theme}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnboxingKit(null)}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer border-none"
+                aria-label="Close Unboxing Video"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="relative aspect-video bg-black">
+              <iframe
+                key={unboxingKit.videoId}
+                src={getKitVideoEmbedUrl(unboxingKit.videoId, { autoplay: true })}
+                title={`${unboxingKit.grade} Robotics Kit Unboxing`}
+                className="absolute inset-0 w-full h-full border-0"
+                allow="autoplay; fullscreen; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+            {unboxingKit.shopPath && (
+              <div className="px-5 py-3.5 bg-white flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-slate-600">Order the official {unboxingKit.grade} kit from the OLL Shop</span>
+                <Link
+                  to={unboxingKit.shopPath}
+                  onClick={() => setUnboxingKit(null)}
+                  className="inline-flex items-center gap-1.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white px-5 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors"
+                >
+                  Buy Now <ArrowRight size={14} />
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -3,6 +3,60 @@ import { CheckCircle2, Quote } from 'lucide-react';
 import { RB_SHARED_CSS } from './RbTrustSections';
 import { RbSkillsCarousel } from './RbSkillsCarousel';
 
+export const STUDENT_PARENT_MEDIA = [
+  {
+    type: 'image',
+    src: 'https://customer-assets.emergentagent.com/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/h11kmu1i_20260504_122503.jpg',
+    label: 'Live Class',
+    caption: 'Students wiring and testing circuit modules',
+  },
+  {
+    type: 'video',
+    src: 'https://customer-assets.emergentagent.com/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/5h69is60_20260504_122331.mp4',
+    label: 'Hands-on Build',
+    caption: 'Kids assembling their robotics & AI lab kit',
+  },
+  {
+    type: 'image',
+    src: 'https://customer-assets.emergentagent.com/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/gwljm6r9_20260504_122607.jpg',
+    label: 'Build Station',
+    caption: 'Pair-builds inside the school robotics lab',
+  },
+  {
+    type: 'video',
+    src: 'https://customer-assets.emergentagent.com/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/9p89o2y6_20260504_154936.mp4',
+    label: 'Class Showcase',
+    caption: 'Students demonstrating what they built',
+  },
+];
+
+export function RbStudentMediaRow({ items = STUDENT_PARENT_MEDIA }) {
+  return (
+    <div className="rb-parent-media-grid" data-testid="rb-parent-media-row">
+      {items.map((item, idx) => (
+        <div key={idx} className="rb-parent-media-card">
+          <div className="rb-parent-media-frame">
+            {item.type === 'video' ? (
+              <video
+                src={item.src}
+                controls
+                muted
+                playsInline
+                preload="metadata"
+                aria-label={item.caption}
+              />
+            ) : (
+              <img src={item.src} alt={item.caption} loading="lazy" />
+            )}
+            <span className="rb-parent-media-pill">{item.label}</span>
+          </div>
+          <div className="rb-parent-media-cap">{item.caption}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const TECHFEST_LOGO =
   'https://customer-assets-v7afamib.emergentagent.net/job_fb8cd4bf-3b7a-429f-a2a5-3e03f993cb50/artifacts/cj9em2vn_image.png';
 
@@ -103,6 +157,76 @@ const SHOWCASE_CSS = `
 
   @media (max-width: 900px) {
     .rb-adm-wrap { grid-template-columns: 1fr !important; gap: 1.25rem; padding: 1.25rem; }
+  }
+
+  /* ── Real student photos & videos row above admissions chart ── */
+  .rb-parent-media-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.75rem;
+  }
+  @media (max-width: 960px) {
+    .rb-parent-media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 520px) {
+    .rb-parent-media-grid {
+      display: flex;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+      gap: 0.75rem;
+      padding-bottom: 4px;
+    }
+    .rb-parent-media-grid::-webkit-scrollbar { display: none; }
+    .rb-parent-media-card { flex: 0 0 78%; scroll-snap-align: start; }
+  }
+  .rb-parent-media-card {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 1.1rem;
+    overflow: hidden;
+    box-shadow: 0 10px 26px rgba(15,30,80,0.07);
+    transition: transform 0.25s ease, box-shadow 0.25s ease;
+  }
+  .rb-parent-media-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 18px 38px rgba(220,38,38,0.14);
+  }
+  .rb-parent-media-frame {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    background: #0A1F44;
+    overflow: hidden;
+  }
+  .rb-parent-media-frame img,
+  .rb-parent-media-frame video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .rb-parent-media-pill {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(10,31,68,0.82);
+    color: #FFFFFF;
+    font-family: 'Proxima Nova', 'Montserrat', sans-serif;
+    font-size: 0.64rem;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 4px 9px;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+  .rb-parent-media-cap {
+    padding: 0.65rem 0.85rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #334155;
+    line-height: 1.35;
   }
   @media (max-width: 640px) {
     .rb-sec-pad { padding: 3.25rem 1rem !important; }

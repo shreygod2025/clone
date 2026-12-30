@@ -2357,6 +2357,8 @@ _PUBLIC_MEDIA_R2_KEYS: Dict[str, str] = {
     "franchise/oll-franchise-brochure.pdf": "public-media/franchise/oll-franchise-brochure.pdf",
     "school/stem-preschool-hero.mp4": "public-media/school/stem-preschool-hero.mp4",
     "school/icse-code66-hero.mp4": "public-media/school/icse-code66-hero.mp4",
+    "school/all-grade-projects.mp4": "public-media/school/all-grade-projects.mp4",
+    "school/school-lab-sample.mp4": "public-media/school/school-lab-sample.mp4",
 }
 _PUBLIC_MEDIA_URL_CACHE: Dict[str, tuple[str, float]] = {}
 _PUBLIC_MEDIA_CACHE_TTL = 3600.0  # 1 hour cache for 12-hour presigned URLs

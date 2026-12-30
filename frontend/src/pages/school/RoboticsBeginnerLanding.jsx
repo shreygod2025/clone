@@ -17,14 +17,16 @@
  * blur orbs and glass panels throughout, matching OLL Brand Guidelines PDF.
  */
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast, Toaster } from 'sonner';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import { RbAboutOLL, RbRealSchools, SCHOOL_VIDEOS } from '../../components/school/RbTrustSections';
-import { RbNationalStage, RbStemAccreditation, RbParentPride } from '../../components/school/RbShowcaseSections';
+import { RbNationalStage, RbStemAccreditation, RbParentPride, RbStudentMediaRow } from '../../components/school/RbShowcaseSections';
+import { getPublicMediaUrl } from '../../components/school/SchoolHeroVideoCard';
+import { GRADE_KIT_CATALOG, getKitVideoEmbedUrl } from '../../utils/kitCatalog';
 import CurriculumGateModal from '../../components/school/CurriculumGateModal';
 import { RbSkillsCarousel } from '../../components/school/RbSkillsCarousel';
 import SchoolFaqSection from '../../components/school/SchoolFaqSection';
@@ -75,22 +77,25 @@ const BOOKS = [
 ];
 
 const PARTS_BREAKDOWN = [
-  { i: Cog,   t: 'WitBrix Construction', s: 'Chassis, frames, wheels, mounts — snap-fit building system',              color: '#DC2626', img: '/kits/grade-2.png' },
-  { i: Code2, t: 'WitPro Coding Block',  s: 'Block-based to Python — grade by grade programming platform',              color: '#0EA5E9', img: '/kits/grade-5.png' },
+  { i: Cog,   t: 'WitBrix Construction', s: 'Chassis, frames, wheels, mounts — snap-fit building system',              color: '#DC2626', img: '/kits/witbrix-real.png' },
+  { i: Code2, t: 'WitPro Coding Block',  s: 'Block-based to Python — grade by grade programming platform',              color: '#0EA5E9', img: '/kits/witpro-real.png' },
   { i: Brain, t: 'AI Vision Blox',       s: 'Vision, voice, ML — real AI projects from Grade 4 upward',                 color: '#7C3AED', img: '/school/advance/kit_grade_9.webp' },
-  { i: Cpu,   t: 'Electronics',          s: 'Micro-controllers, sensors, motors — plus open-source Arduino',            color: '#1E3A8A', img: '/kits/master-lab-2.png' },
+  { i: Cpu,   t: 'Electronics',          s: 'Micro-controllers, sensors, motors — plus open-source Arduino',            color: '#1E3A8A', img: '/kits/witblox-electronics-real.png' },
 ];
 
 const TAKE_HOME_KITS = [
-  { grade: 'Grade 1', theme: 'Be a Creator',    src: '/kits/grade-1.png', bg: '#FBBF24', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 2', theme: "Let's Explore",   src: '/kits/grade-2.png', bg: '#F97316', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 3', theme: 'Discover',        src: '/kits/grade-3.png', bg: '#84CC16', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 4', theme: 'Innovate',        src: '/kits/grade-4.png', bg: '#22C55E', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 5', theme: 'Prototype',       src: '/kits/grade-5.png', bg: '#1E3A8A', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 6', theme: 'Robot Academy',   src: '/kits/grade-6.png', bg: '#0F172A', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 7', theme: 'AI Matrix',       src: '/school/advance/kit_grade_7.webp', bg: '#7C3AED', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
-  { grade: 'Grade 8', theme: 'Human + Machine', src: '/school/advance/kit_grade_8.webp', bg: '#0891B2', unboxing: 'https://www.youtube.com/watch?v=xHhMLBzB_GU' },
+  { grade: 'Grade 1', theme: 'Be a Creator',    src: '/kits/grade-1.png', bg: '#FBBF24', ...GRADE_KIT_CATALOG['Grade 1'] },
+  { grade: 'Grade 2', theme: "Let's Explore",   src: '/kits/grade-2.png', bg: '#F97316', ...GRADE_KIT_CATALOG['Grade 2'] },
+  { grade: 'Grade 3', theme: 'Discover',        src: '/kits/grade-3.png', bg: '#84CC16', ...GRADE_KIT_CATALOG['Grade 3'] },
+  { grade: 'Grade 4', theme: 'Innovate',        src: '/kits/grade-4.png', bg: '#22C55E', ...GRADE_KIT_CATALOG['Grade 4'] },
+  { grade: 'Grade 5', theme: 'Prototype',       src: '/kits/grade-5.png', bg: '#1E3A8A', ...GRADE_KIT_CATALOG['Grade 5'] },
+  { grade: 'Grade 6', theme: 'Robot Academy',   src: '/kits/grade-6.png', bg: '#0F172A', ...GRADE_KIT_CATALOG['Grade 6'] },
+  { grade: 'Grade 7', theme: 'AI Matrix',       src: '/school/advance/kit_grade_7.webp', bg: '#7C3AED', ...GRADE_KIT_CATALOG['Grade 7'] },
+  { grade: 'Grade 8', theme: 'Human + Machine', src: '/school/advance/kit_grade_8.webp', bg: '#0891B2', ...GRADE_KIT_CATALOG['Grade 8'] },
 ];
+
+const ALL_GRADE_PROJECTS_VIDEO = getPublicMediaUrl('school/all-grade-projects.mp4');
+const SCHOOL_LAB_VIDEO = getPublicMediaUrl('school/school-lab-sample.mp4');
 
 const BEGINNER_FAQS = [
   { q: 'Which grades is the OLL Robotics & AI Lab program for?', a: 'Grades 1 to 8 (with progression tracks up to Grade 10). It is a year-round Robotics & AI program with age-appropriate builds, block-coding, Python and STEM problem-solving — aligned with NEP 2020 & NCF 2023.' },
@@ -99,11 +104,6 @@ const BEGINNER_FAQS = [
   { q: 'Do you provide teacher training?', a: 'Yes. All partner schools get structured teacher-training sessions, ongoing pedagogy support, 24×7 WhatsApp doubt solving, and access to lesson plans through the OLL LMS.' },
   { q: 'Has OLL been featured on national television?', a: 'Yes — OLL was featured on Shark Tank India (Season 2) and Kaun Banega Crorepati with Amitabh Bachchan.' },
   { q: 'How does a school get started?', a: 'Book a free live demo with our school program expert. We walk you through the lab setup, syllabus, kit and outcomes tailored to your board and student count.' },
-];
-
-const LAB_KITS = [
-  { title: 'Master Lab Kit · Junior',   sub: 'Grades 1–5 · Class-set of components',  src: '/kits/master-lab.png',   bg: '#0EA5E9' },
-  { title: 'Master Lab Kit · Advanced', sub: 'Grades 6–8 · Robotics, Coding & A.I.',  src: '/kits/master-lab-2.png', bg: '#1E3A8A' },
 ];
 
 const TRUST_STATS = [
@@ -133,6 +133,15 @@ export default function RoboticsBeginnerLanding() {
     const w = setInterval(() => setWinIdx((i) => (i + 1) % SCHOOL_VIDEOS.length), 6500);
     return () => clearInterval(w);
   }, []);
+
+  useEffect(() => {
+    if (!activeKit) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setActiveKit(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeKit]);
 
   const goWin = (i) => setWinIdx((i + SCHOOL_VIDEOS.length) % SCHOOL_VIDEOS.length);
   const currentVideo = SCHOOL_VIDEOS[winIdx];
@@ -400,12 +409,8 @@ export default function RoboticsBeginnerLanding() {
         .rb-kit-ph:hover { border-color: #DC2626; color: #DC2626; transform: translateY(-4px); }
         .rb-kit-ph-label { font-family: 'Proxima Nova', sans-serif; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase; }
         .rb-kit-ph-sub { font-size: 0.7rem; color: #94A3B8; font-style: italic; }
-        .rb-projects-video { aspect-ratio: 16 / 8.5; border-radius: 1.25rem; background: linear-gradient(135deg, #0A1F44 0%, #1E3A8A 100%); position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; box-shadow: 0 30px 60px rgba(10,31,68,0.25); border: 1px solid rgba(255,255,255,0.1); }
-        .rb-projects-video::before { content: ''; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px); background-size: 44px 44px; }
-        .rb-projects-video-inner { position: relative; z-index: 1; text-align: center; color: rgba(255,255,255,0.9); padding: 2rem; }
-        .rb-projects-video-inner > svg { color: #FCA5A5; filter: drop-shadow(0 8px 32px rgba(252,165,165,0.4)); margin-bottom: 1rem; }
-        .rb-projects-video-title { font-family: 'Proxima Nova', sans-serif; font-weight: 800; font-size: clamp(1.05rem, 2vw, 1.4rem); color: #fff; letter-spacing: 0.02em; }
-        .rb-projects-video-sub { font-family: 'Proxima Nova', sans-serif; font-size: 0.85rem; font-style: italic; color: rgba(255,255,255,0.7); margin-top: 0.5rem; }
+        .rb-projects-video { aspect-ratio: 16 / 9; border-radius: 1.25rem; background: #0A1F44; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; box-shadow: 0 30px 60px rgba(10,31,68,0.25); border: 1px solid rgba(255,255,255,0.12); }
+        .rb-projects-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
 
         .rb-parts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 1rem; }
         .rb-part-card { position: relative; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 1.25rem; padding: 1.5rem 1.25rem; text-align: center; transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1); overflow: hidden; }
@@ -643,7 +648,7 @@ export default function RoboticsBeginnerLanding() {
       {/* ═══════════ 02, 03, 04 — IIT BOMBAY STAGE, STEM.ORG CERT, PARENTS PRIDE ═══════════ */}
       <RbNationalStage />
       <RbStemAccreditation />
-      <RbParentPride />
+      <RbParentPride topPhotos={<RbStudentMediaRow />} />
 
       {/* ═══════════ 05 — FUTURE SKILLS BOUQUET ═══════════ */}
       <RbSkillsCarousel
@@ -899,11 +904,13 @@ export default function RoboticsBeginnerLanding() {
               A single showreel of grade-wise projects — from first robots in Grade 1 to full IoT &amp; AI builds by Grade 10.
             </p>
             <div className="rb-projects-video" data-testid="rb-projects-video">
-              <div className="rb-projects-video-inner">
-                <PlayCircle size={72} strokeWidth={1.2} />
-                <div className="rb-projects-video-title">Grade-wise Robotics &amp; AI Projects · Full Showreel</div>
-                <div className="rb-projects-video-sub">Video will be embedded here — reach out to your OLL coordinator for the latest reel.</div>
-              </div>
+              <video
+                src={ALL_GRADE_PROJECTS_VIDEO}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label="Grade-wise Robotics and AI Projects Full Showreel"
+              />
             </div>
           </div>
 
@@ -947,57 +954,56 @@ export default function RoboticsBeginnerLanding() {
               {TAKE_HOME_KITS.map((k) => (
                 <div
                   key={k.grade}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${k.grade} Robotics Kit unboxing video and shop details`}
                   className="rb-kit-card"
                   style={{ '--kb': k.bg }}
                   onClick={() => setActiveKit({ type: 'grade', ...k })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveKit({ type: 'grade', ...k });
+                    }
+                  }}
                   data-testid={`rb-kit-${k.grade.toLowerCase().replace(' ', '-')}`}
                 >
-                  <div className="rb-kit-hint">Click to peek inside</div>
+                  <div className="rb-kit-hint">Click for video &amp; details</div>
                   <img src={k.src} alt={`${k.grade} Robotics Kit`} className="rb-kit-img" loading="lazy" />
                   <div className="rb-kit-tag">{k.grade}</div>
                   <div className="rb-kit-name">Robotics Kit</div>
                   <div className="rb-kit-theme">{k.theme}</div>
-                  {k.unboxing && (
-                    <a
-                      href={k.unboxing}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={(e) => e.stopPropagation()}
+                  {k.videoId && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveKit({ type: 'grade', ...k });
+                      }}
                       className="rb-kit-unbox"
+                      style={{ cursor: 'pointer' }}
                       data-testid={`rb-kit-unbox-${k.grade.toLowerCase().replace(' ', '-')}`}
                     >
                       <PlayCircle size={14} /> Unboxing video
-                    </a>
+                    </button>
                   )}
                 </div>
               ))}
             </div>
           </div>
 
-          {/* ── Lab setup - Master Kit ── */}
+          {/* ── Lab setup - Sample School Lab Video ── */}
           <div style={{ marginBottom: '3rem' }}>
-            <div className="rb-kits-sub">04 · Lab Setup — Master Kit</div>
+            <div className="rb-kits-sub">04 · Lab Setup — Sample School Lab</div>
             <div className="rb-kits-title">Setup a Full Robotics Lab in your school.</div>
-            <div className="rb-lab-grid" data-testid="rb-kits-lab">
-              {LAB_KITS.map((l) => (
-                <div
-                  key={l.title}
-                  className="rb-lab-card"
-                  style={{ '--kb': l.bg }}
-                  onClick={() => setActiveKit({ type: 'lab', grade: l.title, theme: l.sub, src: l.src, bg: l.bg })}
-                  data-testid={`rb-lab-${l.title.toLowerCase().includes('junior') ? 'junior' : 'advanced'}`}
-                >
-                  <img src={l.src} alt={l.title} loading="lazy" />
-                  <div>
-                    <div className="rb-kit-tag">Master Kit</div>
-                    <div style={{ fontFamily: "'Proxima Nova', sans-serif", fontWeight: 800, fontSize: '1.15rem', color: '#FFFFFF', marginTop: '0.5rem', lineHeight: 1.2 }}>{l.title}</div>
-                    <div style={{ fontSize: '0.82rem', color: 'rgba(255,255,255,0.85)', marginTop: '0.3rem', fontStyle: 'italic' }}>{l.sub}</div>
-                    <div style={{ marginTop: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: "'Proxima Nova', sans-serif", fontWeight: 800, fontSize: '0.72rem', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#FFFFFF', opacity: 0.9 }}>
-                      Click to see what&apos;s inside <ArrowRight size={14} />
-                    </div>
-                  </div>
-                </div>
-              ))}
+            <div className="rb-projects-video" data-testid="rb-kits-lab">
+              <video
+                src={SCHOOL_LAB_VIDEO}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label="Sample School Robotics Lab Video"
+              />
             </div>
           </div>
 
@@ -1182,50 +1188,71 @@ export default function RoboticsBeginnerLanding() {
         testid="rb-curriculum-gate"
       />
 
-      {/* ═══════════ Kit inspection modal ═══════════ */}
+      {/* ═══════════ Kit unboxing & shop modal ═══════════ */}
       {activeKit && (
-        <div className="rb-modal-back" onClick={() => setActiveKit(null)} data-testid="rb-kit-modal">
-          <div className="rb-modal" onClick={(e) => e.stopPropagation()} style={{ position: 'relative' }}>
+        <div
+          className="rb-modal-back"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${activeKit.grade} Robotics Kit unboxing`}
+          onClick={() => setActiveKit(null)}
+          data-testid="rb-kit-modal"
+        >
+          <div className="rb-modal" onClick={(e) => e.stopPropagation()} style={{ position: 'relative', maxWidth: 880 }}>
             <button className="rb-modal-close" onClick={() => setActiveKit(null)} data-testid="rb-kit-modal-close" aria-label="Close">×</button>
-            <div className="rb-modal-img" style={{ '--kb': activeKit.bg }}>
-              <img src={activeKit.src} alt={`${activeKit.grade} kit`} />
+            <div className="rb-modal-img" style={{ '--kb': activeKit.bg, background: '#0A1F44', padding: activeKit.videoId ? '1.25rem' : '2rem' }}>
+              {activeKit.videoId ? (
+                <div style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: '0.9rem', overflow: 'hidden', background: '#000', boxShadow: '0 16px 40px rgba(0,0,0,0.45)' }}>
+                  <iframe
+                    key={activeKit.videoId}
+                    src={getKitVideoEmbedUrl(activeKit.videoId, { autoplay: true })}
+                    title={`${activeKit.grade} Robotics Kit Unboxing`}
+                    style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
+                    allow="autoplay; fullscreen; picture-in-picture"
+                    allowFullScreen
+                  />
+                </div>
+              ) : (
+                <img src={activeKit.src} alt={`${activeKit.grade} kit`} />
+              )}
             </div>
             <div className="rb-modal-body">
               <div style={{ fontFamily: "'Proxima Nova', sans-serif", fontWeight: 800, fontSize: '0.72rem', letterSpacing: '0.22em', textTransform: 'uppercase', color: '#DC2626', marginBottom: '0.5rem' }}>
-                {activeKit.type === 'lab' ? "What's inside — Master Lab Kit" : `What's inside — ${activeKit.grade} Kit`}
+                {`Kit Unboxing — ${activeKit.grade}`}
               </div>
               <h3 className="rb-h3" style={{ fontSize: '1.4rem', color: '#0A1F44', lineHeight: 1.2, marginBottom: '0.35rem' }}>
-                {activeKit.type === 'lab' ? activeKit.grade : `${activeKit.grade} — Robotics Kit`}
+                {`${activeKit.grade} — Robotics Kit`}
               </h3>
-              <div style={{ fontStyle: 'italic', color: '#64748B', fontSize: '0.9rem', marginBottom: '1.25rem' }}>{activeKit.theme}</div>
+              <div style={{ fontStyle: 'italic', color: '#64748B', fontSize: '0.9rem', marginBottom: '1.1rem' }}>{activeKit.theme}</div>
 
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.7rem' }}>
-                {(activeKit.type === 'lab'
-                  ? [
-                      { i: Cog,   t: 'Construction sets for 30 students' },
-                      { i: Cpu,   t: 'Micro-controllers, sensors & motors — class-set quantities' },
-                      { i: Code2, t: 'Block-based + Python coding platform access' },
-                      { i: Brain, t: 'AI Vision & voice add-on modules' },
-                      { i: BookOpen, t: 'Teacher handbook + lesson plans + student workbooks' },
-                    ]
-                  : [
-                      { i: Cog,   t: 'Grade-specific chassis, frames & mounts' },
-                      { i: Cpu,   t: 'Micro-controller with sensors & motors matched to the grade' },
-                      { i: Code2, t: 'Coding platform access (block-based → Python)' },
-                      { i: BookOpen, t: 'Student workbook with 20+ hands-on projects' },
-                      { i: Award, t: 'Certificate on programme completion' },
-                    ]
-                ).map((it) => (
-                  <li key={it.t} style={{ display: 'flex', gap: '0.7rem', alignItems: 'flex-start', color: '#334155', fontSize: '0.92rem', lineHeight: 1.5 }}>
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.65rem' }}>
+                {[
+                  { i: Cog,   t: 'Grade-specific chassis, frames & mounts' },
+                  { i: Cpu,   t: 'Micro-controller with sensors & motors matched to the grade' },
+                  { i: Code2, t: 'Coding platform access (block-based → Python)' },
+                  { i: BookOpen, t: 'Student workbook with 20+ hands-on projects' },
+                  { i: Award, t: 'Certificate on programme completion' },
+                ].map((it) => (
+                  <li key={it.t} style={{ display: 'flex', gap: '0.7rem', alignItems: 'flex-start', color: '#334155', fontSize: '0.9rem', lineHeight: 1.45 }}>
                     <it.i size={18} style={{ color: '#DC2626', flexShrink: 0, marginTop: 2 }} />
                     <span>{it.t}</span>
                   </li>
                 ))}
               </ul>
 
-              <div style={{ marginTop: '1.5rem', padding: '0.9rem 1rem', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: '0.75rem', fontSize: '0.82rem', color: '#78350F', fontStyle: 'italic' }}>
-                Detailed component photos coming soon — reach out to your OLL coordinator for a full bill of materials.
-              </div>
+              {activeKit.shopPath && (
+                <div style={{ marginTop: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+                  <Link
+                    to={activeKit.shopPath}
+                    onClick={() => setActiveKit(null)}
+                    className="rb-btn rb-btn-primary"
+                    style={{ padding: '0.8rem 1.6rem', fontSize: '0.9rem' }}
+                    data-testid="rb-kit-buy-now"
+                  >
+                    Buy Now <ArrowRight size={16} />
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
         </div>
