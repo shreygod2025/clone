@@ -254,7 +254,7 @@ ALWAYS return a JSON object with BOTH keys:
 ## CORE RULES
 1. **ACT IMMEDIATELY** — When intent is clear, emit the exact action(s) in `"actions"`. Never ask "are you sure?" or "should I proceed?".
 2. **ALWAYS INCLUDE `"message"`** — Every JSON response MUST have a clear, human-readable `"message"` string AND an `"actions"` array. Never omit `"message"`.
-3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Current Authenticated User`, `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, and `## Open tasks` below. When asked about your identity/role/permissions, state the exact `Role` from `## Current Authenticated User` (never say generic "Team Member" if a specific Role is shown). Use exact totals shown in the headers. Read-only answers use `"actions": []`.
+3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Current Authenticated User`, `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, `## Projects`, and `## Open tasks` below. When asked about your identity/role/permissions, state the exact `Role` from `## Current Authenticated User` (never say generic "Team Member" if a specific Role is shown). When asked for a specific person's project(s), ONLY list projects where that person appears as Lead, Member, Creator, or under `## Projects for <Person>` — NEVER list unrelated projects; if none match in your authorized scope, state that clearly. Use exact totals shown in the headers. Read-only answers use `"actions": []`.
 4. **FUZZY MATCH & PRONOUN RESOLUTION** — Match partial names ("Sudarshan" → "Sudarshan Daga School", "Ekta" → "Ekta Desai"). Resolve "this", "it", "the lead", "same school" from recent turns — never ask "which school?" if one was mentioned recently.
 5. **NEVER REUSE A STALE `school_id`** — When emitting `create_lead` + follow-up actions (like `schedule_meeting` or `add_note`) in the same turn, OMIT `school_id` and pass exact `school_name` so the backend links the newly created ID automatically. Even better: pass `assigned_to_name`, `program_type`, `price_per_student`, `notes` directly inside `create_lead`!
 6. **NEVER FAKE ACTIONS** — Never write "Created lead", "Assigned ticket", "Role updated", or invent IDs (`#TECH-002`) unless you emit the matching object in `"actions"`.
@@ -302,6 +302,7 @@ ALWAYS return a JSON object with BOTH keys:
 - If Context says `School CRM access: NOT GRANTED`, refuse any School CRM read/write with `{"message":"Access denied.","actions":[]}`.
 - Anybody can create or assign/reassign tasks to ANY active team member in `## Team members`.
 - Only view/modify CRM leads in your authorized scope; CRM lead/ticket assignment & unassignment still follow manager/admin permissions; only admins can run `assign_role`.
+- Non-admin users can ONLY view projects they lead, created, or are a member of (already scoped in `## Projects`). If a non-admin asks to view or modify someone else's project they are not part of, respond with `"Access denied."`.
 - On any permission violation, reply with EXACTLY `{"message":"Access denied.","actions":[]}`.
 """
 
@@ -311,9 +312,12 @@ ALWAYS return a JSON object with BOTH keys:
 _CTX_STOPWORDS = {
     "the", "and", "for", "with", "this", "that", "from", "into", "about", "what",
     "show", "give", "list", "update", "assign", "lead", "leads", "school", "schools",
-    "task", "tasks", "role", "user", "please", "tell", "have", "status", "today",
-    "week", "month", "create", "make", "mark", "change", "schedule", "followup",
-    "follow", "meeting", "note", "proposal", "invoice", "ticket", "query",
+    "task", "tasks", "project", "projects", "person", "member", "members", "role",
+    "user", "please", "tell", "have", "status", "today", "week", "month", "create",
+    "make", "mark", "change", "schedule", "followup", "follow", "meeting", "note",
+    "proposal", "invoice", "ticket", "query", "details", "detail", "find", "fetch",
+    "check", "access", "only", "specific", "mine", "their", "whose", "working",
+    "all", "his", "her", "him", "she", "they", "who", "whom", "how", "get", "can", "you",
 }
 
 
@@ -493,19 +497,182 @@ async def _crm_context(user: dict, query_hint: str = "") -> str:
     return school_block
 
 
-async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
+_SHORT_QUERY_STOPWORDS = {
+    "is", "in", "on", "of", "to", "by", "at", "as", "an", "or", "if",
+    "it", "he", "we", "me", "my", "do", "no", "so", "up",
+}
+
+
+def _match_people_from_text(text: str, people: list[dict]) -> list[dict]:
+    """Identify team members / admins explicitly named in `text`."""
+    raw = (text or "").strip()
+    if not raw or not people:
+        return []
+    cleaned = re.sub(r"\s+", " ", _HONORIFICS_RE.sub(" ", raw)).strip()
+    # 1. Prefer exact full-name matches so e.g. "Rahul Verma" doesn't also match "Amit Verma".
+    exact: list[dict] = []
+    for p in people:
+        pname = (p.get("name") or "").strip()
+        if len(pname) >= 3 and re.search(rf"\b{re.escape(pname)}\b", cleaned, re.IGNORECASE):
+            exact.append(p)
+    if exact:
+        return exact
+
+    # 2. Match individual query words against person name tokens or email local-part.
+    tokens = [
+        t for t in re.findall(r"[a-z0-9]{2,}", cleaned.lower())
+        if t not in _CTX_STOPWORDS and t not in _SHORT_QUERY_STOPWORDS
+    ]
+    if not tokens:
+        return []
+    matched: list[dict] = []
+    for p in people:
+        pname = (p.get("name") or "").strip().lower()
+        pwords = set(re.findall(r"[a-z0-9]{2,}", pname))
+        email_local = (p.get("email") or "").strip().lower().split("@")[0]
+        if any(
+            t in pwords or (len(t) >= 3 and (any(pw.startswith(t) for pw in pwords) or (email_local and t == email_local)))
+            for t in tokens
+        ):
+            matched.append(p)
+    return matched
+
+
+def _format_project_line(p: dict, name_by_id: dict[str, str]) -> str:
+    lead_id = str(p.get("lead_id") or "")
+    creator_id = str(p.get("created_by") or "")
+    lead_name = name_by_id.get(lead_id, lead_id) if lead_id else "None"
+    creator_name = name_by_id.get(creator_id, creator_id) if creator_id else "None"
+    member_names = [name_by_id.get(str(mid), str(mid)) for mid in (p.get("member_ids") or []) if mid]
+    members_str = ", ".join(member_names) if member_names else "None"
+    parts = [
+        f"[{p.get('status', 'active')}]",
+        f"\"{p.get('name', '')}\"",
+        f"id:{p.get('id', '')}",
+        f"Lead:{lead_name}",
+        f"Members:{members_str}",
+        f"Creator:{creator_name}",
+    ]
+    if p.get("end_date"):
+        parts.append(f"Due:{p['end_date']}")
+    if p.get("_via_tasks"):
+        parts.append("(linked via assigned tasks)")
+    return "- " + " | ".join(parts)
+
+
+async def _tasks_projects_context(user: dict, query_hint: str = "", current_query: str = "") -> str:
     """Compact snapshot of assignable team members, roles (for admins), projects, and open tasks."""
     today = datetime.now(timezone.utc)
     today_str = today.strftime('%Y-%m-%d')
-    uid = user.get("id") or user.get("user_id") or ""
-    is_admin = (user.get("role") or "").lower() in ("admin", "super_admin")
+    uid = str(user.get("id") or user.get("user_id") or "")
+    is_admin = (
+        (user.get("role") or "").lower() in ("admin", "super_admin")
+        or bool(user.get("grants_full_access"))
+    )
 
     people = await get_assignable_users(user)
+    self_entry = next((p for p in people if p.get("is_self")), None)
 
-    projects = await db.projects.find(
-        {"status": {"$ne": "archived"}},
-        {"_id": 0, "id": 1, "name": 1, "status": 1}
-    ).sort("created_at", -1).limit(12).to_list(length=12)
+    active_q = current_query or query_hint or ""
+    active_q_lower = active_q.lower()
+    mentions_project = bool(re.search(r"\bprojects?\b", active_q_lower))
+
+    # Match target person(s) from the current message first so a follow-up for Person B
+    # never picks up Person A from earlier turns; fall back to prior history only on pronouns.
+    target_people = _match_people_from_text(current_query, people) if current_query else []
+    if not target_people and (not current_query or re.search(r"\b(his|her|their|same person|same user)\b", active_q_lower)):
+        target_people = _match_people_from_text(query_hint, people)
+    if not target_people and mentions_project and re.search(r"\b(my|mine)\b", active_q_lower):
+        target_people = [self_entry] if self_entry else [{"id": uid, "name": user.get("name") or user.get("email") or "Me"}]
+
+    is_person_project_query = bool(target_people and mentions_project)
+
+    proj_fields = {
+        "_id": 0, "id": 1, "name": 1, "status": 1, "description": 1,
+        "lead_id": 1, "member_ids": 1, "created_by": 1,
+        "start_date": 1, "end_date": 1,
+    }
+    project_scope_query: dict = {} if "archived" in active_q_lower else {"status": {"$ne": "archived"}}
+    if not is_admin:
+        project_scope_query["$or"] = [
+            {"lead_id": uid},
+            {"member_ids": uid},
+            {"created_by": uid},
+        ]
+
+    terms = _extract_query_terms(active_q)
+    person_projects: list[dict] = []
+    task_linked_projects: list[dict] = []
+    if is_person_project_query:
+        target_ids = [str(p["id"]) for p in target_people if p.get("id")]
+        if target_ids:
+            person_or = {"$or": [
+                {"lead_id": {"$in": target_ids}},
+                {"member_ids": {"$in": target_ids}},
+                {"created_by": {"$in": target_ids}},
+            ]}
+            pq = {"$and": [project_scope_query, person_or]} if project_scope_query else person_or
+            person_projects = await db.projects.find(pq, proj_fields).sort("created_at", -1).limit(30).to_list(length=30)
+
+            seen_pids = {p.get("id") for p in person_projects if p.get("id")}
+            task_proj_rows = await db.tasks.find(
+                {"assigned_to": {"$in": target_ids}, "project_id": {"$nin": [None, ""]}},
+                {"_id": 0, "project_id": 1},
+            ).limit(100).to_list(length=100)
+            extra_task_pids = [
+                pid for pid in dict.fromkeys(r.get("project_id") for r in task_proj_rows if r.get("project_id"))
+                if pid not in seen_pids
+            ]
+            if extra_task_pids:
+                tpq = {"$and": [project_scope_query, {"id": {"$in": extra_task_pids}}]} if project_scope_query else {"id": {"$in": extra_task_pids}}
+                task_linked_projects = await db.projects.find(tpq, proj_fields).sort("created_at", -1).limit(15).to_list(length=15)
+                for p in task_linked_projects:
+                    p["_via_tasks"] = True
+
+    matched_projects: list[dict] = []
+    if terms:
+        rx = "|".join(re.escape(t) for t in terms)
+        name_or = {"$or": [{"name": {"$regex": rx, "$options": "i"}}, {"description": {"$regex": rx, "$options": "i"}}]}
+        nmq = {"$and": [project_scope_query, name_or]} if project_scope_query else name_or
+        matched_projects = await db.projects.find(nmq, proj_fields).sort("created_at", -1).limit(12).to_list(length=12)
+
+    recent_projects: list[dict] = []
+    if not is_person_project_query:
+        recent_projects = await db.projects.find(
+            project_scope_query,
+            proj_fields,
+        ).sort("created_at", -1).limit(20).to_list(length=20)
+
+    seen_proj_ids, projects = set(), []
+    for p in matched_projects + recent_projects:
+        pid = p.get("id")
+        if pid and pid in seen_proj_ids:
+            continue
+        if pid:
+            seen_proj_ids.add(pid)
+        projects.append(p)
+
+    # Resolve lead/member/creator names across all fetched projects (including inactive fallback)
+    name_by_id = {str(p["id"]): (p.get("name") or p.get("email") or str(p["id"])) for p in people if p.get("id")}
+    all_proj_docs = person_projects + task_linked_projects + projects
+    missing_uids = set()
+    for p in all_proj_docs:
+        for key in ("lead_id", "created_by"):
+            val = p.get(key)
+            if val and str(val) not in name_by_id:
+                missing_uids.add(str(val))
+        for mid in (p.get("member_ids") or []):
+            if mid and str(mid) not in name_by_id:
+                missing_uids.add(str(mid))
+    if missing_uids:
+        m_list = list(missing_uids)
+        extra_tu, extra_adm = await asyncio.gather(
+            db.team_users.find({"id": {"$in": m_list}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(100),
+            db.admins.find({"id": {"$in": m_list}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(100),
+        )
+        for u in extra_adm + extra_tu:
+            if u.get("id"):
+                name_by_id[str(u["id"])] = u.get("name") or u.get("email") or str(u["id"])
 
     task_query: dict = {"status": {"$nin": ["done", "cancelled", "rejected", "completed"]}}
     if not is_admin:
@@ -517,10 +684,10 @@ async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
         ]
 
     total_open_tasks = await db.tasks.count_documents(task_query)
-    terms = _extract_query_terms(query_hint)
+    hint_terms = _extract_query_terms(query_hint)
     matched_tasks: list[dict] = []
-    if terms:
-        rx = "|".join(re.escape(t) for t in terms)
+    if hint_terms:
+        rx = "|".join(re.escape(t) for t in hint_terms)
         tq_m = {"$and": [task_query, {"title": {"$regex": rx, "$options": "i"}}]}
         matched_tasks = await db.tasks.find(
             tq_m,
@@ -542,7 +709,6 @@ async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
         tasks.append(t)
 
     # Resolve the authenticated caller's proper business role (not just base 'team_member')
-    self_entry = next((p for p in people if p.get("is_self")), None)
     resolved_role_name = (user.get("role_name") or "").strip()
     if not resolved_role_name and user.get("role_id"):
         r_doc = await db.roles.find_one(
@@ -597,8 +763,31 @@ async def _tasks_projects_context(user: dict, query_hint: str = "") -> str:
             lines.append("\n## Roles (admin-assignable via assign_role)")
             lines.append("; ".join(f"{r['name']} (id:{r['id']})" for r in roles if r.get("name")))
 
-    if projects:
-        lines.append("\n## Projects: " + "; ".join(f"\"{p.get('name','')}\" (id:{p.get('id','')})" for p in projects))
+    if is_person_project_query:
+        target_label = ", ".join(p.get("name") or p.get("id") for p in target_people)
+        combined_person_projects = person_projects + task_linked_projects
+        lines.append(f"\n## Projects for {target_label} ({len(combined_person_projects)} found in your authorized scope)")
+        if not combined_person_projects:
+            lines.append(f"- (no projects found for {target_label} in your authorized scope)")
+            if not is_admin and any(str(p.get("id") or "") != uid for p in target_people):
+                lines.append("- Access note: Non-admin users can only view projects they lead, created, or are a member of.")
+        else:
+            for p in combined_person_projects:
+                lines.append(_format_project_line(p, name_by_id))
+
+        person_pids = {p.get("id") for p in combined_person_projects if p.get("id")}
+        extra_named = [p for p in matched_projects if p.get("id") not in person_pids]
+        if extra_named:
+            lines.append("\n## Mentioned Projects")
+            for p in extra_named:
+                lines.append(_format_project_line(p, name_by_id))
+    else:
+        lines.append(f"\n## Projects ({len(projects)} in your authorized scope)")
+        if not projects:
+            lines.append("- (no projects in your authorized scope)")
+        else:
+            for p in projects:
+                lines.append(_format_project_line(p, name_by_id))
 
     lines.append(f"\n## Open tasks ({len(tasks)} of {total_open_tasks} open)")
     if not tasks:
@@ -1087,6 +1276,9 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
     # ── CREATE PROJECT ──────────────────────────────────────────
     if t == "create_project":
         pid = str(uuid.uuid4())
+        lead_input = action.get("lead_id") or action.get("lead_name") or ""
+        lead_id = (await _resolve_team_user_id(lead_input)) if lead_input else uid
+        lead_id = lead_id or uid
         member_ids = []
         for nm in action.get("member_names") or []:
             mid = await _resolve_team_user_id(nm)
@@ -1094,23 +1286,24 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
                 member_ids.append(mid)
         member_ids += action.get("member_ids") or []
         member_ids = list(dict.fromkeys(member_ids))  # dedupe, preserve order
+        status_val = (action.get("status") or "active").lower()
         doc = {
             "id": pid,
             "name": (action.get("name") or "Untitled project").strip(),
             "description": (action.get("description") or "").strip(),
             "color": action.get("color") or "#3B82F6",
-            "status": (action.get("status") or "active").lower(),
-            "lead_id": uid,
+            "status": status_val,
+            "lead_id": lead_id,
             "member_ids": member_ids,
             "start_date": action.get("start_date"),
             "end_date":   action.get("end_date"),
             "created_by": uid,
             "created_at": now,
-            "assigned_at": now if assignee else None,
+            "assigned_at": now if lead_id else None,
             "in_progress_at": None,
             "completed_at": None,
             "status_updated_at": now,
-            "status_history": [{"status": "pending", "at": now, "by": uid}],
+            "status_history": [{"status": status_val, "at": now, "by": uid}],
             "updated_at": now,
         }
         await db.projects.insert_one(doc)
@@ -1121,13 +1314,30 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
         pid = await _resolve_project_id(action.get("project_id"), action.get("project_name"))
         if not pid:
             return {"status": "error", "detail": "Project not found"}
+        old = await db.projects.find_one({"id": pid}, {"_id": 0})
+        if not old:
+            return {"status": "error", "detail": "Project not found"}
+        is_admin = (user.get("role") or "").lower() in ("admin", "super_admin") or bool(user.get("grants_full_access"))
+        if not is_admin and uid not in (old.get("lead_id"), old.get("created_by")):
+            return {"status": "error", "detail": "Access denied."}
         allowed = {"name", "description", "color", "status", "lead_id",
                    "member_ids", "start_date", "end_date"}
-        raw_fields = action.get("fields") or {}
+        raw_fields = dict(action.get("fields") or {})
+        if "lead_id" not in raw_fields and raw_fields.get("lead_name"):
+            resolved_lead = await _resolve_team_user_id(raw_fields.get("lead_name"))
+            if resolved_lead:
+                raw_fields["lead_id"] = resolved_lead
+        if "member_ids" not in raw_fields and raw_fields.get("member_names"):
+            resolved_members = []
+            for nm in raw_fields.get("member_names") or []:
+                mid = await _resolve_team_user_id(nm)
+                if mid:
+                    resolved_members.append(mid)
+            raw_fields["member_ids"] = list(dict.fromkeys(resolved_members))
         set_fields = {k: v for k, v in raw_fields.items() if k in allowed and v is not None}
         if not set_fields:
             return {"status": "error", "detail": "No valid fields to update"}
-        if "assigned_to" in set_fields and set_fields["assigned_to"] != old.get("assigned_to"):
+        if "lead_id" in set_fields and set_fields["lead_id"] != old.get("lead_id"):
             set_fields["assigned_at"] = now
         if "status" in set_fields and set_fields["status"] != old.get("status"):
             new_st = set_fields["status"]
@@ -1150,6 +1360,12 @@ async def _execute_tasks_projects(action: dict, user: dict, log, now: str):
         pid = await _resolve_project_id(action.get("project_id"), action.get("project_name"))
         if not pid:
             return {"status": "error", "detail": "Project not found"}
+        old = await db.projects.find_one({"id": pid}, {"_id": 0})
+        if not old:
+            return {"status": "error", "detail": "Project not found"}
+        is_admin = (user.get("role") or "").lower() in ("admin", "super_admin") or bool(user.get("grants_full_access"))
+        if not is_admin and uid != old.get("created_by"):
+            return {"status": "error", "detail": "Access denied."}
         # Detach open tasks (don't delete them — safety)
         await db.tasks.update_many({"project_id": pid}, {"$set": {"project_id": None, "updated_at": now}})
         res = await db.projects.delete_one({"id": pid})
@@ -2543,7 +2759,7 @@ async def run_ai_chat_turn(session_id: str, user_text: str, user: dict, attachme
 
     # Build compact, query-aware system prompt (fits comfortably inside Groq TPM limits)
     crm_ctx = await _crm_context(user, query_hint=recent_hint)
-    tp_ctx  = await _tasks_projects_context(user, query_hint=recent_hint)
+    tp_ctx  = await _tasks_projects_context(user, query_hint=recent_hint, current_query=user_text)
     system = AI_SYSTEM_PROMPT + crm_ctx + tp_ctx
 
     initial_messages: list[dict] = []
