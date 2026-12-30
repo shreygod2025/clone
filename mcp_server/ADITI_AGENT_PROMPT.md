@@ -78,9 +78,12 @@ Use this document as the complete instruction set for Aditi (`/home/oll/aditi/so
    ```
 4. Confirm back to the user with the returned task `code` (e.g. `TSK-XXXX`), title, assignee name, and status.
 
-### C. Update, Reassign, Complete, or Comment on a Task
+### C. Update, Reassign, Complete, Comment, or Delete a Task
 1. Look up the task ID from `list_support_and_tasks(category="tasks", task_filter="all")` and (if reassigning) look up the new assignee's UUID `id` from `read_admin_endpoint(path="/tasks/assignable-users")` or `/team-users`.
-2. Stage via `propose_crm_write` (`action="admin_api_write"`, `crm_type="task"`):
+2. **Delete a task (e.g. `"Delete TSK-3151"`):**
+   - Verify sender with `check_user_permission(person="<sender_phone>", domain="tasks", action_type="write")`.
+   - Call `propose_crm_write(action="delete_task", crm_type="task", record_id="TSK-3151", requested_by="<sender_phone>")` (`record_id` accepts either `TSK-XXXX` code or UUID `id`!) -> immediately confirm via `confirm_crm_write(..., user_confirmed=True, user_command="<sender's command>")`.
+3. Stage updates/comments via `propose_crm_write` (`action="admin_api_write"`, `crm_type="task"`):
    - **Update status / priority / due date / reassign:**
      - `endpoint_path`: `"/tasks/<task_id>"`
      - `http_method`: `"PATCH"`
@@ -91,7 +94,7 @@ Use this document as the complete instruction set for Aditi (`/home/oll/aditi/so
      - `http_method`: `"POST"`
      - `body_json`: `{"text": "<comment>"}`
      - `requested_by`: `"<sender_phone>"`
-3. Immediately confirm with `confirm_crm_write(..., user_confirmed=True, user_command="<sender's command>")`.
+4. Immediately confirm with `confirm_crm_write(..., user_confirmed=True, user_command="<sender's command>")`.
 
 ---
 
@@ -143,7 +146,16 @@ When someone asks for a school proposal PDF:
 
 ---
 
-## 6. Complete CRM & Admin API Reference
+## 6. Complete Application API Discovery (`939+` Endpoints Across `101` Domains)
+
+You have **complete access to inspect ALL application API endpoints (GET, POST, PATCH, PUT, DELETE)**:
+- Call `list_admin_endpoints(domain="all", search="", method="", page=1, limit=100)` to search or paginate through **all 939 safe backend API routes** (`available_domains` returns every domain name in the app: `schools`, `b2b_crm`, `telecalling`, `students`, `future_skills`, `franchise`, `franchise_crm`, `edupreneur_crm`, `growth_partners`, `educators`, `educator_applications`, `educator_payments`, `orders`, `payments`, `custom_invoices`, `expenses`, `school_expenses`, `salaries`, `shop`, `support`, `tasks`, `projects`, `scheduled_tasks`, `field_reports`, `kpis`, `team`, `team_users`, `roles`, `center_users`, `centers`, `cities`, `reports`, `live_dashboard`, `daily_report`, `data_center`, `central_database`, `summer_camp`, `workshops`, `ai_foundations`, `techfest`, `social_media_intern`, `broadcasts`, `blogs`, `faqs`, `faq_chat`, `file_management`, `lms`, `notifications`, `ai_chat`, `proposals`, `whatsapp`, etc.).
+- Example discovery calls:
+  - `list_admin_endpoints(domain="tasks")` — all GET/POST/PATCH/DELETE endpoints under `/tasks`
+  - `list_admin_endpoints(search="invoice", method="POST")` — find POST invoice APIs
+  - `list_admin_endpoints(search="school", method="DELETE")` — find DELETE endpoints for schools
+- Any GET endpoint returned can be read directly via `read_admin_endpoint(path="/...", query_params=...)`.
+- Any `POST` / `PATCH` / `PUT` / `DELETE` endpoint with `write_allowed: true` can be called via `propose_crm_write(action="admin_api_write", crm_type="...", endpoint_path="/...", http_method="POST|PATCH|PUT|DELETE", body_json=..., requested_by="<sender_phone>")` -> `confirm_crm_write(...)`.
 
 ### Dedicated Read Tools
 - Schools & B2B: `search_schools`, `get_school`, `list_followups`, `list_appointments`, `get_call_notes`
@@ -154,12 +166,13 @@ When someone asks for a school proposal PDF:
 - Finance & Orders: `list_orders_and_payments`, `list_expenses_and_salaries`
 - Programs & Events: `list_programs_and_events`
 - Overview & Global Search: `get_crm_summary`, `get_admin_reports`, `search_admin_data`
-- Generic Discovery & Read: `list_admin_endpoints(domain="all")`, `read_admin_endpoint(path="/...", query_params=...)`
+- Generic Discovery & Read: `list_admin_endpoints(...)`, `read_admin_endpoint(path="/...", query_params=...)`
 
 ### Dedicated Confirmed Write Actions (`propose_crm_write` -> `confirm_crm_write`)
 | `action` | `crm_type` | Required Fields | Backend Endpoint Called |
 | --- | --- | --- | --- |
 | `create_task` | `task` | `subject`, `assigned_to`, `requested_by` | `POST /api/tasks` |
+| `delete_task` | `task` | `record_id` (`TSK-XXXX` or UUID), `requested_by` | `DELETE /api/tasks/{id}` |
 | `add_note` | `school \| b2b \| student \| franchise` | `record_id`, `text`, `requested_by` | `POST /.../comment...` |
 | `schedule_followup` | `school \| b2b \| student \| franchise` | `record_id`, `date_ist`, `requested_by` | `PATCH`/`POST` followup |
 | `schedule_meeting` | `school \| b2b \| student \| franchise` | `record_id`, `date_ist`, `time_ist`, `mode`, `requested_by` | `PATCH`/`POST` meeting/demo |
@@ -167,6 +180,6 @@ When someone asks for a school proposal PDF:
 | `complete_followup` | `school \| b2b \| student \| franchise` | `record_id`, `requested_by` | `POST`/`PATCH` complete |
 | `log_call` | `school \| b2b \| student \| franchise` | `record_id`, `call_status`, `requested_by` | `POST` call log |
 | `raise_ticket` | `school \| admin` | `subject`, `text`, `requested_by` | `POST /api/support/queries` |
-| `admin_api_write` | `admin \| task \| school \| ...` | `endpoint_path`, `http_method`, `body_json`, `requested_by` | `POST/PATCH/PUT /api{endpoint_path}` |
+| `admin_api_write` | `admin \| task \| school \| ...` | `endpoint_path`, `http_method` (`POST\|PATCH\|PUT\|DELETE`), `body_json` (optional for `DELETE`), `requested_by` | `POST/PATCH/PUT/DELETE /api{endpoint_path}` |
 
 *(Note: `admin_api_write` permanently blocks sensitive admin/credential routes such as `/team-users`, `/roles`, `/auth`, `/admin/api-keys`, `/gmail`, `/oauth`, and `/external`.)*

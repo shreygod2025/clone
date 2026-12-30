@@ -637,12 +637,15 @@ def _mock_crm_handler(state: dict[str, Any]):
                 return httpx.Response(200, json=[])
             return httpx.Response(
                 200,
-                json=[{"id": "task-yash-1", "title": "Fix LMS bug", "assigned_to_name": "Yash", "project_id": request.url.params.get("project_id", "")}],
+                json=[{"id": "task-yash-1", "code": "TSK-3151", "title": "Fix LMS bug", "assigned_to_name": "Yash", "project_id": request.url.params.get("project_id", "")}],
             )
 
         if p == "/api/tasks" and request.method == "POST":
             body = json.loads(request.content.decode())
             return httpx.Response(200, json={"id": "task-1", "title": body["title"]})
+
+        if p == "/api/tasks/task-yash-1" and request.method == "DELETE":
+            return httpx.Response(200, json={"ok": True})
 
         return httpx.Response(404, json={"detail": "Not found"})
 
@@ -1143,6 +1146,47 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
         assert task_prop["status"] == "awaiting_human_confirmation"
         assert task_prop["preview"]["changes"]["assigned_to"] == "usr-2"
         assert task_prop["preview"]["changes"]["assigned_to_name"] == "Shreyaan"
+
+        # delete_task resolves TSK-3151 code -> DELETE /api/tasks/task-yash-1
+        del_prop = json.loads(
+            (
+                await session.call_tool(
+                    "propose_crm_write",
+                    {"action": "delete_task", "crm_type": "task", "record_id": "TSK-3151", "requested_by": "Priya"},
+                )
+            ).content[0].text
+        )
+        assert del_prop["status"] == "awaiting_human_confirmation"
+        assert del_prop["preview"]["method"] == "DELETE"
+        assert del_prop["preview"]["endpoint"] == "/tasks/task-yash-1"
+        del_confirm = json.loads(
+            (
+                await session.call_tool(
+                    "confirm_crm_write",
+                    {"confirmation_id": del_prop["confirmation_id"], "approval_code": del_prop["approval_code"], "user_confirmed": True, "user_command": "Delete TSK-3151"},
+                )
+            ).content[0].text
+        )
+        assert del_confirm["status"] == "written"
+        assert any(r["method"] == "DELETE" and r["path"] == "/api/tasks/task-yash-1" for r in write_state["requests"])
+
+        # admin_api_write also supports DELETE without body_json, while blocked prefixes stay blocked
+        del_adm = json.loads(
+            (
+                await session.call_tool(
+                    "propose_crm_write",
+                    {"action": "admin_api_write", "crm_type": "task", "endpoint_path": "/tasks/task-yash-1", "http_method": "DELETE", "requested_by": "Priya"},
+                )
+            ).content[0].text
+        )
+        assert del_adm["status"] == "awaiting_human_confirmation"
+
+        # list_admin_endpoints serves the complete ~939-route catalog with domain & method filters
+        all_eps = json.loads((await session.call_tool("list_admin_endpoints", {"domain": "tasks", "method": "DELETE"})).content[0].text)
+        assert all_eps["total"] >= 1
+        assert any(e["path"] == "/tasks/{task_id}" and e["method"] == "DELETE" for e in all_eps["endpoints"])
+        full_summary = json.loads((await session.call_tool("list_admin_endpoints", {})).content[0].text)
+        assert full_summary["total"] > 500
 
         # 2. propose_crm_write with requested_by enforces RBAC before staging
         denied_prop = json.loads(

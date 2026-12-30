@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import time
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal
 
 from mcp.server import MCPServer
@@ -44,6 +46,13 @@ CONFIRMED_WRITE_ANNOTATIONS = ToolAnnotations(
     destructive_hint=False,
     idempotent_hint=False,
     open_world_hint=False,
+)
+
+_CATALOG_FILE = Path(__file__).resolve().parent / "full_api_catalog.json"
+_FULL_API_CATALOG: list[dict[str, Any]] = (
+    json.loads(_CATALOG_FILE.read_text(encoding="utf-8"))
+    if _CATALOG_FILE.exists()
+    else []
 )
 
 _SCHOOL_SEARCH_FIELDS = (
@@ -1972,11 +1981,62 @@ def register_crm_tools(
         return await _run_guarded("search_admin_data", {"query": q, "page": page, "limit": limit}, _impl)
 
     @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
-    async def list_admin_endpoints(domain: str = "all") -> dict[str, Any]:
-        """List available read-only Admin Panel GET endpoints and allowed prefixes for read_admin_endpoint."""
+    async def list_admin_endpoints(
+        domain: str = "all",
+        search: str = "",
+        method: str = "",
+        page: int = 1,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """List ALL safe OLL application API endpoints across all modules (GET/POST/PATCH/PUT/DELETE) with optional domain, method, and search filters."""
         dom = (domain or "all").strip().lower()
+        clean_search = (search or "").strip().lower()
+        clean_method = (method or "").strip().upper()
+        safe_page = max(1, int(page or 1))
+        safe_limit = max(1, min(200, int(limit or 100)))
 
         async def _impl() -> dict[str, Any]:
+            if _FULL_API_CATALOG:
+                rows = _FULL_API_CATALOG
+                available_domains = sorted({r["domain"] for r in rows})
+                if dom != "all":
+                    if dom in _ADMIN_ENDPOINT_CATALOG:
+                        rows = [{"domain": dom, "method": "GET", **item, "write_allowed": False, "summary": item.get("description", "")} for item in _ADMIN_ENDPOINT_CATALOG[dom]]
+                    else:
+                        matched = [r for r in rows if r["domain"] == dom or dom in r["domain"] or dom in r["path"].lower()]
+                        if not matched:
+                            raise ToolError(
+                                f"Unknown domain '{dom}'. Try domain='all' or search='...' "
+                                f"(sample domains: {', '.join(available_domains[:25])})."
+                            )
+                        rows = matched
+                if clean_method:
+                    rows = [r for r in rows if r.get("method", "").upper() == clean_method]
+                if clean_search:
+                    rows = [
+                        r for r in rows
+                        if clean_search in r.get("path", "").lower()
+                        or clean_search in r.get("summary", "").lower()
+                        or clean_search in r.get("domain", "").lower()
+                    ]
+                total = len(rows)
+                start = (safe_page - 1) * safe_limit
+                sliced = rows[start : start + safe_limit]
+                return {
+                    "domain": dom,
+                    "method": clean_method or "ALL",
+                    "search": clean_search,
+                    "total": total,
+                    "page": safe_page,
+                    "limit": safe_limit,
+                    "pages": max(1, (total + safe_limit - 1) // safe_limit),
+                    "available_domains": available_domains,
+                    "endpoints": sliced,
+                    "allowed_prefixes": list(ALLOWED_ADMIN_PATH_PREFIXES),
+                    "blocked_prefixes": list(BLOCKED_ADMIN_PATH_PREFIXES),
+                }
+
+            # Fallback if full_api_catalog.json is absent
             if dom != "all":
                 if dom not in _ADMIN_ENDPOINT_CATALOG:
                     raise ToolError(
@@ -1996,7 +2056,11 @@ def register_crm_tools(
                 "blocked_prefixes": list(BLOCKED_ADMIN_PATH_PREFIXES),
             }
 
-        return await _run_guarded("list_admin_endpoints", {"domain": dom}, _impl)
+        return await _run_guarded(
+            "list_admin_endpoints",
+            {"domain": dom, "search": clean_search, "method": clean_method, "page": safe_page, "limit": safe_limit},
+            _impl,
+        )
 
     @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
     async def read_admin_endpoint(
@@ -2111,6 +2175,7 @@ def register_crm_tools(
                 "log_call",
                 "raise_ticket",
                 "create_task",
+                "delete_task",
                 "admin_api_write",
             ],
             crm_type: Literal["school", "b2b", "student", "franchise", "task", "admin"],
@@ -2127,7 +2192,7 @@ def register_crm_tools(
             priority: Literal["low", "medium", "high", "urgent"] = "medium",
             assigned_to: str = "",
             endpoint_path: str = "",
-            http_method: Literal["POST", "PATCH", "PUT"] = "POST",
+            http_method: Literal["POST", "PATCH", "PUT", "DELETE"] = "POST",
             body_json: dict[str, Any] | None = None,
             requested_by: str = "",
         ) -> dict[str, Any]:

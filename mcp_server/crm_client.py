@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-_ALLOWED_WRITE_METHODS = frozenset({"POST", "PATCH", "PUT"})
+_ALLOWED_WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
 
 class CRMError(Exception):
@@ -205,10 +205,10 @@ class CRMClient:
         method: str,
         path: str,
         *,
-        json_body: dict[str, Any],
+        json_body: dict[str, Any] | None = None,
         not_found_message: str = "Record not found",
     ) -> Any:
-        """Execute an explicitly confirmed write (POST/PATCH/PUT only, never DELETE)."""
+        """Execute an explicitly confirmed write (POST/PATCH/PUT/DELETE)."""
         m = (method or "").strip().upper()
         if not self._allow_writes:
             raise CRMAuthError("Write access is disabled on this client")

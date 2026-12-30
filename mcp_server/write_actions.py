@@ -17,6 +17,7 @@ SUPPORTED_WRITE_ACTIONS = (
     "log_call",
     "raise_ticket",
     "create_task",
+    "delete_task",
     "admin_api_write",
 )
 
@@ -125,19 +126,51 @@ async def build_write_plan(
         if any(clean_path == p or clean_path.startswith(f"{p}/") for p in _BLOCKED_ADMIN_WRITE_PREFIXES):
             raise ToolError(f"Write access to '{clean_path}' is blocked for security.")
         method_up = (http_method or "POST").strip().upper()
-        if method_up not in ("POST", "PATCH", "PUT"):
-            raise ToolError("http_method for admin_api_write must be POST, PATCH, or PUT.")
-        if not isinstance(body_json, dict):
-            raise ToolError("body_json (JSON object) is required for admin_api_write.")
-        body = dict(body_json)
+        if method_up not in ("POST", "PATCH", "PUT", "DELETE"):
+            raise ToolError("http_method for admin_api_write must be POST, PATCH, PUT, or DELETE.")
+        if method_up != "DELETE" and not isinstance(body_json, dict):
+            raise ToolError("body_json (JSON object) is required for POST/PATCH/PUT in admin_api_write.")
+        body = dict(body_json) if isinstance(body_json, dict) else None
         preview = {
             "action": act,
-            "crm_type": "admin",
+            "crm_type": ctype or "admin",
             "method": method_up,
             "endpoint": clean_path,
-            "changes": redact_secrets(body),
+            "changes": redact_secrets(body) if body is not None else {},
         }
         return method_up, clean_path, body, preview
+
+    if act == "delete_task":
+        raw_id = _require_non_empty(record_id, "record_id")
+        target_task: dict[str, Any] | None = None
+        if raw_id.upper().startswith("TSK-"):
+            all_tasks = await crm.get_json("/tasks", params={"filter": "all"})
+            rows = all_tasks if isinstance(all_tasks, list) else (all_tasks or {}).get("tasks", [])
+            want_code = raw_id.strip().upper()
+            for t in rows:
+                if isinstance(t, dict) and str(t.get("code") or "").strip().upper() == want_code:
+                    target_task = t
+                    break
+        else:
+            target_task = await crm.get_json(f"/tasks/{raw_id}", not_found_message="Task not found")
+        if not target_task or not target_task.get("id"):
+            raise ToolError(f"Task '{raw_id}' not found.")
+        tid = str(target_task["id"]).strip()
+        endpoint = f"/tasks/{tid}"
+        preview = {
+            "action": act,
+            "crm_type": "task",
+            "method": "DELETE",
+            "endpoint": endpoint,
+            "target": {
+                "id": tid,
+                "code": target_task.get("code") or "",
+                "title": target_task.get("title") or "",
+                "assigned_to_name": target_task.get("assigned_to_name") or "",
+                "status": target_task.get("status") or "",
+            },
+        }
+        return "DELETE", endpoint, None, preview
 
     if act == "create_task":
         from rbac import _match_team_user

@@ -22,7 +22,7 @@ class PendingWrite:
     record_id: str
     method: str
     endpoint: str
-    payload: dict[str, Any]
+    payload: dict[str, Any] | None
     preview: dict[str, Any]
     created_at_mono: float
     expires_at_mono: float
@@ -56,7 +56,7 @@ class WriteConfirmationStore:
         record_id: str,
         method: str,
         endpoint: str,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | None,
         preview: dict[str, Any],
     ) -> PendingWrite:
         now = time.monotonic()

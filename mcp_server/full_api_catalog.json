@@ -1,0 +1,6575 @@
+[
+  {
+    "domain": "about",
+    "method": "GET",
+    "path": "/about",
+    "write_allowed": false,
+    "summary": "get_about_content"
+  },
+  {
+    "domain": "about",
+    "method": "PATCH",
+    "path": "/about",
+    "write_allowed": true,
+    "summary": "update_about_content"
+  },
+  {
+    "domain": "accounts_reminders",
+    "method": "GET",
+    "path": "/admin/accounts-reminders/log",
+    "write_allowed": false,
+    "summary": "Recent reminder send log. Filter by school_id when provided."
+  },
+  {
+    "domain": "accounts_reminders",
+    "method": "POST",
+    "path": "/admin/accounts-reminders/run-now",
+    "write_allowed": true,
+    "summary": "Admin manual trigger \u2014 runs the daily reminder pass immediately."
+  },
+  {
+    "domain": "accounts_reminders",
+    "method": "GET",
+    "path": "/admin/accounts-reminders/templates",
+    "write_allowed": false,
+    "summary": "List all configured (audience, trigger) \u2192 (subject, body) templates."
+  },
+  {
+    "domain": "ai_chat",
+    "method": "GET",
+    "path": "/ai-chat/history/{session_id}",
+    "write_allowed": false,
+    "summary": "get_history"
+  },
+  {
+    "domain": "ai_chat",
+    "method": "POST",
+    "path": "/ai-chat/message",
+    "write_allowed": true,
+    "summary": "chat_message"
+  },
+  {
+    "domain": "ai_chat",
+    "method": "DELETE",
+    "path": "/ai-chat/session/{session_id}",
+    "write_allowed": true,
+    "summary": "delete_session"
+  },
+  {
+    "domain": "ai_chat",
+    "method": "GET",
+    "path": "/ai-chat/sessions",
+    "write_allowed": false,
+    "summary": "list_sessions"
+  },
+  {
+    "domain": "ai_chat",
+    "method": "GET",
+    "path": "/ai-chat/whatsapp",
+    "write_allowed": false,
+    "summary": "Meta / WhatsApp Cloud API webhook verification challenge"
+  },
+  {
+    "domain": "ai_chat",
+    "method": "POST",
+    "path": "/ai-chat/whatsapp",
+    "write_allowed": true,
+    "summary": "Public endpoint that AiSensy (or any WhatsApp provider) calls."
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "GET",
+    "path": "/admin/ai-foundations/batches",
+    "write_allowed": false,
+    "summary": "list_batches_admin"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "POST",
+    "path": "/admin/ai-foundations/batches",
+    "write_allowed": true,
+    "summary": "create_batch"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "DELETE",
+    "path": "/admin/ai-foundations/batches/{batch_id}",
+    "write_allowed": true,
+    "summary": "delete_batch"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "PATCH",
+    "path": "/admin/ai-foundations/batches/{batch_id}",
+    "write_allowed": true,
+    "summary": "update_batch"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "GET",
+    "path": "/admin/ai-foundations/bookings",
+    "write_allowed": false,
+    "summary": "admin_list_bookings"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "PATCH",
+    "path": "/admin/ai-foundations/bookings/{booking_id}",
+    "write_allowed": true,
+    "summary": "admin_update_booking"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "GET",
+    "path": "/ai-foundations/batches",
+    "write_allowed": false,
+    "summary": "Public \u2014 list available batches for the booking form."
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "POST",
+    "path": "/ai-foundations/initiate-payment",
+    "write_allowed": true,
+    "summary": "Open a Cashfree order and return a hosted payment link."
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "POST",
+    "path": "/ai-foundations/register",
+    "write_allowed": true,
+    "summary": "Create an AI Foundations booking lead. Always defaults to Cashfree direct."
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "GET",
+    "path": "/ai-foundations/verify/{booking_id}",
+    "write_allowed": false,
+    "summary": "verify_payment"
+  },
+  {
+    "domain": "ai_foundations",
+    "method": "POST",
+    "path": "/ai-foundations/webhook",
+    "write_allowed": true,
+    "summary": "cashfree_webhook"
+  },
+  {
+    "domain": "api_v2",
+    "method": "DELETE",
+    "path": "/api-v2/admin/future-skills/batches/{bid}",
+    "write_allowed": true,
+    "summary": "Unused alias retained only to satisfy the deployment linter (which"
+  },
+  {
+    "domain": "auth",
+    "method": "GET",
+    "path": "/auth/me",
+    "write_allowed": false,
+    "summary": "get_me"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "GET",
+    "path": "/b2b-crm/assignees",
+    "write_allowed": false,
+    "summary": "list_b2b_assignees"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/import-excel",
+    "write_allowed": true,
+    "summary": "import_b2b_excel"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/import-excel/",
+    "write_allowed": true,
+    "summary": "import_b2b_excel"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "GET",
+    "path": "/b2b-crm/leads",
+    "write_allowed": false,
+    "summary": "list_b2b_leads"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads",
+    "write_allowed": true,
+    "summary": "create_b2b_lead"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/bulk-assign",
+    "write_allowed": true,
+    "summary": "bulk_assign_b2b_leads"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "DELETE",
+    "path": "/b2b-crm/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "delete_b2b_lead"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "GET",
+    "path": "/b2b-crm/leads/{lead_id}",
+    "write_allowed": false,
+    "summary": "get_b2b_lead"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "PUT",
+    "path": "/b2b-crm/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "update_b2b_lead"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/assign",
+    "write_allowed": true,
+    "summary": "assign_b2b_lead"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/comments",
+    "write_allowed": true,
+    "summary": "add_b2b_comment"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/complete-followup",
+    "write_allowed": true,
+    "summary": "complete_b2b_followup"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/log-call",
+    "write_allowed": true,
+    "summary": "log_b2b_call"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/log-demo",
+    "write_allowed": true,
+    "summary": "log_b2b_demo"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/schedule-call",
+    "write_allowed": true,
+    "summary": "schedule_b2b_call"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/schedule-demo",
+    "write_allowed": true,
+    "summary": "schedule_b2b_demo"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/schedule-followup",
+    "write_allowed": true,
+    "summary": "schedule_b2b_followup"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "PATCH",
+    "path": "/b2b-crm/leads/{lead_id}/status",
+    "write_allowed": true,
+    "summary": "update_b2b_status"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "POST",
+    "path": "/b2b-crm/leads/{lead_id}/ticket",
+    "write_allowed": true,
+    "summary": "Raise a support/internal ticket for a B2B lead."
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "GET",
+    "path": "/b2b-crm/sample-template.xlsx",
+    "write_allowed": false,
+    "summary": "download_b2b_sample_template"
+  },
+  {
+    "domain": "b2b_crm",
+    "method": "GET",
+    "path": "/b2b-crm/tracksheet",
+    "write_allowed": false,
+    "summary": "get_b2b_tracksheet"
+  },
+  {
+    "domain": "batches",
+    "method": "GET",
+    "path": "/batches",
+    "write_allowed": false,
+    "summary": "Get all batches"
+  },
+  {
+    "domain": "batches",
+    "method": "POST",
+    "path": "/batches",
+    "write_allowed": true,
+    "summary": "Create a new batch for student sessions"
+  },
+  {
+    "domain": "batches",
+    "method": "GET",
+    "path": "/batches/{batch_id}",
+    "write_allowed": false,
+    "summary": "Get batch by ID"
+  },
+  {
+    "domain": "batches",
+    "method": "PUT",
+    "path": "/batches/{batch_id}",
+    "write_allowed": true,
+    "summary": "Update batch"
+  },
+  {
+    "domain": "batches",
+    "method": "POST",
+    "path": "/batches/{batch_id}/add-student",
+    "write_allowed": true,
+    "summary": "Add a student to a batch and generate sessions"
+  },
+  {
+    "domain": "blogs",
+    "method": "GET",
+    "path": "/blogs",
+    "write_allowed": false,
+    "summary": "get_blogs"
+  },
+  {
+    "domain": "blogs",
+    "method": "POST",
+    "path": "/blogs",
+    "write_allowed": true,
+    "summary": "create_blog"
+  },
+  {
+    "domain": "blogs",
+    "method": "DELETE",
+    "path": "/blogs/{blog_id}",
+    "write_allowed": true,
+    "summary": "delete_blog"
+  },
+  {
+    "domain": "blogs",
+    "method": "PATCH",
+    "path": "/blogs/{blog_id}",
+    "write_allowed": true,
+    "summary": "update_blog"
+  },
+  {
+    "domain": "blogs",
+    "method": "GET",
+    "path": "/blogs/{slug}",
+    "write_allowed": false,
+    "summary": "get_blog"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "GET",
+    "path": "/admin/broadcasts",
+    "write_allowed": false,
+    "summary": "list_campaigns"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "POST",
+    "path": "/admin/broadcasts",
+    "write_allowed": true,
+    "summary": "create_campaign"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "GET",
+    "path": "/admin/broadcasts/audience/preview",
+    "write_allowed": false,
+    "summary": "Legacy flat-query endpoint \u2014 still used by the older composer."
+  },
+  {
+    "domain": "broadcasts",
+    "method": "POST",
+    "path": "/admin/broadcasts/audience/preview",
+    "write_allowed": true,
+    "summary": "audience_preview_post"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "POST",
+    "path": "/admin/broadcasts/audience/recipients",
+    "write_allowed": true,
+    "summary": "Return the FULL list of recipients (paginated) so the admin can verify"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "POST",
+    "path": "/admin/broadcasts/audience/verify",
+    "write_allowed": true,
+    "summary": "Run the in-house bounce verifier against a built audience."
+  },
+  {
+    "domain": "broadcasts",
+    "method": "GET",
+    "path": "/admin/broadcasts/schools-list",
+    "write_allowed": false,
+    "summary": "Lightweight schools list for the audience-picker multi-select."
+  },
+  {
+    "domain": "broadcasts",
+    "method": "POST",
+    "path": "/admin/broadcasts/send-sample",
+    "write_allowed": true,
+    "summary": "Send a single test email of the current draft to any email \u2014 used by the"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "GET",
+    "path": "/admin/broadcasts/senders",
+    "write_allowed": false,
+    "summary": "Verified sender addresses available for broadcasts. Add/remove via"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "DELETE",
+    "path": "/admin/broadcasts/{campaign_id}",
+    "write_allowed": true,
+    "summary": "delete_campaign"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "GET",
+    "path": "/admin/broadcasts/{campaign_id}",
+    "write_allowed": false,
+    "summary": "get_campaign"
+  },
+  {
+    "domain": "broadcasts",
+    "method": "POST",
+    "path": "/admin/broadcasts/{campaign_id}/send",
+    "write_allowed": true,
+    "summary": "send_campaign"
+  },
+  {
+    "domain": "case_studies",
+    "method": "GET",
+    "path": "/case-studies",
+    "write_allowed": false,
+    "summary": "get_case_studies"
+  },
+  {
+    "domain": "case_studies",
+    "method": "POST",
+    "path": "/case-studies",
+    "write_allowed": true,
+    "summary": "create_case_study"
+  },
+  {
+    "domain": "case_studies",
+    "method": "DELETE",
+    "path": "/case-studies/{study_id}",
+    "write_allowed": true,
+    "summary": "delete_case_study"
+  },
+  {
+    "domain": "case_studies",
+    "method": "PATCH",
+    "path": "/case-studies/{study_id}",
+    "write_allowed": true,
+    "summary": "update_case_study"
+  },
+  {
+    "domain": "center",
+    "method": "GET",
+    "path": "/center/demos",
+    "write_allowed": false,
+    "summary": "Get all student inquiries for the logged-in center user's center - full CRM view"
+  },
+  {
+    "domain": "center",
+    "method": "POST",
+    "path": "/center/demos",
+    "write_allowed": true,
+    "summary": "Quick add a demo for the logged-in center user's center"
+  },
+  {
+    "domain": "center",
+    "method": "PATCH",
+    "path": "/center/demos/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Update a student inquiry from center dashboard"
+  },
+  {
+    "domain": "center",
+    "method": "POST",
+    "path": "/center/demos/{inquiry_id}/comment",
+    "write_allowed": true,
+    "summary": "Add a comment to a student inquiry from center dashboard"
+  },
+  {
+    "domain": "center_users",
+    "method": "GET",
+    "path": "/center-users",
+    "write_allowed": false,
+    "summary": "list_center_users"
+  },
+  {
+    "domain": "center_users",
+    "method": "POST",
+    "path": "/center-users",
+    "write_allowed": false,
+    "summary": "create_center_user"
+  },
+  {
+    "domain": "center_users",
+    "method": "DELETE",
+    "path": "/center-users/{user_id}",
+    "write_allowed": false,
+    "summary": "delete_center_user"
+  },
+  {
+    "domain": "centers",
+    "method": "GET",
+    "path": "/centers",
+    "write_allowed": false,
+    "summary": "get_centers"
+  },
+  {
+    "domain": "centers",
+    "method": "POST",
+    "path": "/centers",
+    "write_allowed": true,
+    "summary": "create_center"
+  },
+  {
+    "domain": "centers",
+    "method": "GET",
+    "path": "/centers/by-city/{city}",
+    "write_allowed": false,
+    "summary": "get_centers_by_city"
+  },
+  {
+    "domain": "centers",
+    "method": "DELETE",
+    "path": "/centers/{center_id}",
+    "write_allowed": true,
+    "summary": "delete_center"
+  },
+  {
+    "domain": "centers",
+    "method": "PATCH",
+    "path": "/centers/{center_id}",
+    "write_allowed": true,
+    "summary": "update_center"
+  },
+  {
+    "domain": "central_database",
+    "method": "GET",
+    "path": "/central-database/by-city",
+    "write_allowed": false,
+    "summary": "Return every human across the platform grouped by city."
+  },
+  {
+    "domain": "cities",
+    "method": "GET",
+    "path": "/cities",
+    "write_allowed": false,
+    "summary": "get_cities"
+  },
+  {
+    "domain": "cities",
+    "method": "POST",
+    "path": "/cities",
+    "write_allowed": true,
+    "summary": "create_city"
+  },
+  {
+    "domain": "cities",
+    "method": "POST",
+    "path": "/cities/reorder",
+    "write_allowed": true,
+    "summary": "reorder_cities"
+  },
+  {
+    "domain": "cities",
+    "method": "POST",
+    "path": "/cities/seed-india",
+    "write_allowed": true,
+    "summary": "Seed the DB with all India cities and states. Skips cities already present (by name)."
+  },
+  {
+    "domain": "cities",
+    "method": "DELETE",
+    "path": "/cities/{city_id}",
+    "write_allowed": true,
+    "summary": "delete_city"
+  },
+  {
+    "domain": "cities",
+    "method": "PATCH",
+    "path": "/cities/{city_id}",
+    "write_allowed": true,
+    "summary": "update_city"
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "GET",
+    "path": "/admin/custom-invoices",
+    "write_allowed": false,
+    "summary": "List recent custom invoices (without the inline PDF base64)."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "POST",
+    "path": "/admin/custom-invoices",
+    "write_allowed": true,
+    "summary": "Persist a new custom invoice."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "GET",
+    "path": "/admin/custom-invoices/by-number/{invoice_no:path}",
+    "write_allowed": false,
+    "summary": "Lookup invoice by path invoice number."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "GET",
+    "path": "/admin/custom-invoices/lookup",
+    "write_allowed": false,
+    "summary": "Lookup an invoice by number or query string for editing."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "GET",
+    "path": "/admin/custom-invoices/next-number",
+    "write_allowed": false,
+    "summary": "Peek the next sequential custom invoice number without consuming the counter."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "DELETE",
+    "path": "/admin/custom-invoices/{invoice_id}",
+    "write_allowed": true,
+    "summary": "delete_custom_invoice"
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "PUT",
+    "path": "/admin/custom-invoices/{invoice_id}",
+    "write_allowed": true,
+    "summary": "Update an existing custom invoice and replace stored PDF base64."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "GET",
+    "path": "/admin/custom-invoices/{invoice_id}/history",
+    "write_allowed": false,
+    "summary": "Return the complete audit trail and change history for a specific custom invoice."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "GET",
+    "path": "/admin/custom-invoices/{invoice_id}/pdf",
+    "write_allowed": false,
+    "summary": "Stream back the saved PDF for re-download."
+  },
+  {
+    "domain": "custom_invoices",
+    "method": "PATCH",
+    "path": "/admin/custom-invoices/{invoice_id}/status",
+    "write_allowed": true,
+    "summary": "Update just the `payment_status` + `paid_amount` for a custom invoice."
+  },
+  {
+    "domain": "custom_invoices_audit_logs",
+    "method": "GET",
+    "path": "/admin/custom-invoices-audit-logs",
+    "write_allowed": false,
+    "summary": "Return recent audit logs across all custom invoices."
+  },
+  {
+    "domain": "daily_report",
+    "method": "POST",
+    "path": "/admin/daily-report/send-now",
+    "write_allowed": true,
+    "summary": "Manually trigger today's daily report email."
+  },
+  {
+    "domain": "daily_report",
+    "method": "GET",
+    "path": "/admin/daily-report/status",
+    "write_allowed": false,
+    "summary": "Returns config + recent delivery history so admins can self-diagnose"
+  },
+  {
+    "domain": "dashboard",
+    "method": "GET",
+    "path": "/dashboard/stats",
+    "write_allowed": false,
+    "summary": "get_dashboard_stats"
+  },
+  {
+    "domain": "data_center",
+    "method": "GET",
+    "path": "/data-center/autocomplete",
+    "write_allowed": false,
+    "summary": "Autocomplete search for forms - search by name, phone, or email."
+  },
+  {
+    "domain": "data_center",
+    "method": "GET",
+    "path": "/data-center/search",
+    "write_allowed": false,
+    "summary": "Search across all data types including team and growth partners"
+  },
+  {
+    "domain": "data_center",
+    "method": "GET",
+    "path": "/data-center/stats",
+    "write_allowed": false,
+    "summary": "Get statistics for data center including team and growth partners"
+  },
+  {
+    "domain": "data_center",
+    "method": "DELETE",
+    "path": "/data-center/{data_type}/{record_id}",
+    "write_allowed": true,
+    "summary": "Delete a record from the data center"
+  },
+  {
+    "domain": "data_center",
+    "method": "PUT",
+    "path": "/data-center/{data_type}/{record_id}",
+    "write_allowed": true,
+    "summary": "Update a record in the data center"
+  },
+  {
+    "domain": "demo_slots",
+    "method": "GET",
+    "path": "/demo-slots",
+    "write_allowed": false,
+    "summary": "get_available_demo_slots"
+  },
+  {
+    "domain": "discover",
+    "method": "POST",
+    "path": "/discover/create-booking",
+    "write_allowed": true,
+    "summary": "create_booking"
+  },
+  {
+    "domain": "discover",
+    "method": "POST",
+    "path": "/discover/initiate-payment",
+    "write_allowed": true,
+    "summary": "initiate_payment"
+  },
+  {
+    "domain": "discover",
+    "method": "GET",
+    "path": "/discover/verify/{order_id}",
+    "write_allowed": false,
+    "summary": "verify_payment"
+  },
+  {
+    "domain": "discover",
+    "method": "POST",
+    "path": "/discover/webhook",
+    "write_allowed": true,
+    "summary": "Cashfree payment webhook for /discover bookings."
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/available-educators",
+    "write_allowed": false,
+    "summary": "Get list of other onboarded educators for passing demos"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/complete-demo/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Mark a demo as completed by educator"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/demo-history",
+    "write_allowed": false,
+    "summary": "Get completed/past demos for the educator"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/incomplete-demo/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Mark a demo as incomplete (student didn't join)"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/login",
+    "write_allowed": true,
+    "summary": "Login for educators (both onboarded and applicants) using phone + OTP"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/my-application",
+    "write_allowed": false,
+    "summary": "Get educator's own application details (alias for /educators/my-application)"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/my-demos",
+    "write_allowed": false,
+    "summary": "Get demos assigned to the logged-in educator"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/my-sessions",
+    "write_allowed": false,
+    "summary": "Get all sessions assigned to the logged-in educator"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/notify-not-joined/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Educator notifies that student hasn't joined the demo yet"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/onboarding/content",
+    "write_allowed": false,
+    "summary": "Get all onboarding content (videos, quiz questions)"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/onboarding/{educator_id}",
+    "write_allowed": false,
+    "summary": "Get onboarding progress for an educator."
+  },
+  {
+    "domain": "educator",
+    "method": "PATCH",
+    "path": "/educator/onboarding/{educator_id}",
+    "write_allowed": true,
+    "summary": "Update onboarding progress."
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/onboarding/{educator_id}/assessment",
+    "write_allowed": false,
+    "summary": "Get assessment questions (without correct answers)"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/onboarding/{educator_id}/complete-step",
+    "write_allowed": true,
+    "summary": "Mark a step as completed and move to next."
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/onboarding/{educator_id}/download-certificate",
+    "write_allowed": false,
+    "summary": "Generate and download Certificate PDF"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/onboarding/{educator_id}/download-id-card",
+    "write_allowed": false,
+    "summary": "Generate and download ID Card PDF"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/onboarding/{educator_id}/generate-certificate",
+    "write_allowed": true,
+    "summary": "Mark certificate and ID card as generated"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/onboarding/{educator_id}/quiz",
+    "write_allowed": false,
+    "summary": "Get quiz questions (without correct answers)"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/onboarding/{educator_id}/submit-assessment",
+    "write_allowed": true,
+    "summary": "Submit curriculum assessment answers"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/onboarding/{educator_id}/submit-quiz",
+    "write_allowed": true,
+    "summary": "Submit training quiz answers and calculate score"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/pass-demo/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Pass a demo to another educator"
+  },
+  {
+    "domain": "educator",
+    "method": "GET",
+    "path": "/educator/profile",
+    "write_allowed": false,
+    "summary": "Get educator's complete profile including onboarding data."
+  },
+  {
+    "domain": "educator",
+    "method": "PATCH",
+    "path": "/educator/profile",
+    "write_allowed": true,
+    "summary": "Update educator's profile - allows updating personal info, bio, address, etc."
+  },
+  {
+    "domain": "educator",
+    "method": "PATCH",
+    "path": "/educator/profile/bank-details",
+    "write_allowed": true,
+    "summary": "Update educator's bank details - requires verification"
+  },
+  {
+    "domain": "educator",
+    "method": "PATCH",
+    "path": "/educator/profile/documents",
+    "write_allowed": true,
+    "summary": "Update educator's documents (Aadhar, PAN, etc.)"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/profile/documents/upload",
+    "write_allowed": true,
+    "summary": "Upload / replace one of the four educator identity documents."
+  },
+  {
+    "domain": "educator",
+    "method": "DELETE",
+    "path": "/educator/profile/documents/{doc_type}",
+    "write_allowed": true,
+    "summary": "Delete an educator's uploaded document."
+  },
+  {
+    "domain": "educator",
+    "method": "PATCH",
+    "path": "/educator/reschedule-demo",
+    "write_allowed": true,
+    "summary": "Allow educator to reschedule their own demo"
+  },
+  {
+    "domain": "educator",
+    "method": "POST",
+    "path": "/educator/submit-query",
+    "write_allowed": true,
+    "summary": "Submit a structured query from educator"
+  },
+  {
+    "domain": "educator",
+    "method": "PATCH",
+    "path": "/educator/toggle-availability",
+    "write_allowed": true,
+    "summary": "Toggle educator availability for new demo assignments"
+  },
+  {
+    "domain": "educator_applications",
+    "method": "DELETE",
+    "path": "/educator-applications/{application_id}",
+    "write_allowed": true,
+    "summary": "Delete an educator application"
+  },
+  {
+    "domain": "educator_config",
+    "method": "GET",
+    "path": "/educator-config",
+    "write_allowed": false,
+    "summary": "Get dynamic configuration for educator application form"
+  },
+  {
+    "domain": "educator_config",
+    "method": "PUT",
+    "path": "/educator-config",
+    "write_allowed": true,
+    "summary": "Update educator form configuration"
+  },
+  {
+    "domain": "educator_interview",
+    "method": "POST",
+    "path": "/educator-interview/start",
+    "write_allowed": true,
+    "summary": "Public \u2014 candidate clicks Start right after submitting application."
+  },
+  {
+    "domain": "educator_interview",
+    "method": "GET",
+    "path": "/educator-interview/{session_id}",
+    "write_allowed": false,
+    "summary": "get_interview"
+  },
+  {
+    "domain": "educator_interview",
+    "method": "POST",
+    "path": "/educator-interview/{session_id}/anti-cheat",
+    "write_allowed": true,
+    "summary": "Frontend reports that the candidate switched tabs / lost focus."
+  },
+  {
+    "domain": "educator_interview",
+    "method": "POST",
+    "path": "/educator-interview/{session_id}/respond",
+    "write_allowed": true,
+    "summary": "Candidate submits an audio answer for the current question."
+  },
+  {
+    "domain": "educator_interviews",
+    "method": "GET",
+    "path": "/admin/educator-interviews",
+    "write_allowed": false,
+    "summary": "list_interviews"
+  },
+  {
+    "domain": "educator_interviews",
+    "method": "GET",
+    "path": "/admin/educator-interviews/{session_id}",
+    "write_allowed": false,
+    "summary": "admin_get_interview"
+  },
+  {
+    "domain": "educator_payments",
+    "method": "GET",
+    "path": "/educator-payments",
+    "write_allowed": false,
+    "summary": "Flat list of every teacher_cost expense record with school + educator context."
+  },
+  {
+    "domain": "educator_payments",
+    "method": "GET",
+    "path": "/educator-payments/summary",
+    "write_allowed": false,
+    "summary": "Group teacher_cost records by educator with per-school breakdown so the"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/admin/educators/direct-onboard",
+    "write_allowed": true,
+    "summary": "Admin adds educator directly to onboarding (skips selection process)"
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/admin/educators/onboarding-progress",
+    "write_allowed": false,
+    "summary": "Get onboarding progress for all educators that have an onboarding record"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/admin/educators/purge-requested",
+    "write_allowed": true,
+    "summary": "One-time removal of specific educators requested by admin (dry run unless confirm=true)."
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/admin/educators/{app_id}/teacher-training",
+    "write_allowed": true,
+    "summary": "Create candidate as `new_user` (role='teacher') in LMS MongoDB (`LMS_DATABASE_URL` / `LMS_DB_NAME`)"
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/admin/educators/{educator_id}/report",
+    "write_allowed": false,
+    "summary": "get_educator_report"
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/admin/educators/{educator_id}/report.csv",
+    "write_allowed": false,
+    "summary": "CSV export of the educator's monthly report."
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/admin/educators/{educator_id}/report.pdf",
+    "write_allowed": false,
+    "summary": "PDF export of the educator's monthly report \u2014 branded layout."
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/admin/educators/{educator_id}/report/email",
+    "write_allowed": true,
+    "summary": "Email the monthly report to the educator (HTML summary + CSV note)."
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/admin/educators/{educator_id}/verify-documents",
+    "write_allowed": true,
+    "summary": "Admin verifies educator onboarding documents"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/add-active",
+    "write_allowed": true,
+    "summary": "Add an educator directly as active (skip application process)"
+  },
+  {
+    "domain": "educators",
+    "method": "PATCH",
+    "path": "/educators/application/{app_id}",
+    "write_allowed": true,
+    "summary": "update_educator_application"
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/educators/applications",
+    "write_allowed": false,
+    "summary": "get_educator_applications"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/apply",
+    "write_allowed": true,
+    "summary": "create_educator_application"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/apply-verified",
+    "write_allowed": true,
+    "summary": "Create educator application with OTP verification. Re-application updates existing record."
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/apply/upload-resume",
+    "write_allowed": true,
+    "summary": "upload_applicant_resume"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/bulk-import",
+    "write_allowed": true,
+    "summary": "Bulk import educators from CSV file."
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/complete-demo/{app_id}",
+    "write_allowed": true,
+    "summary": "Mark educator demo as completed with detailed rating"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/deduplicate",
+    "write_allowed": true,
+    "summary": "Scan all educator applications and merge duplicates that share the same phone number."
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/educators/hr-demo-booked-slots",
+    "write_allowed": false,
+    "summary": "get_hr_demo_booked_slots"
+  },
+  {
+    "domain": "educators",
+    "method": "GET",
+    "path": "/educators/my-application",
+    "write_allowed": false,
+    "summary": "Get educator's own application details"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/{app_id}/send-email/{email_type}",
+    "write_allowed": true,
+    "summary": "Manually send a specific email to educator"
+  },
+  {
+    "domain": "educators",
+    "method": "POST",
+    "path": "/educators/{app_id}/send-reminder",
+    "write_allowed": true,
+    "summary": "Send demo reminder email to educator"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/analytics",
+    "write_allowed": false,
+    "summary": "OLL Admin Management Dashboard (all 9 blueprint KPIs + per-Edupreneur breakdown + Monthly Leaderboard)."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/attendance/import",
+    "write_allowed": true,
+    "summary": "Import webinar attendance CSV/XLSX (`phone`/`email`, `status` or `attended`, `duration_mins`)."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/automations/run",
+    "write_allowed": true,
+    "summary": "trigger_edupreneur_automations_now"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/leads",
+    "write_allowed": false,
+    "summary": "list_edupreneur_leads"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads",
+    "write_allowed": true,
+    "summary": "create_edupreneur_lead_admin"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/leads/{lead_id}",
+    "write_allowed": false,
+    "summary": "get_edupreneur_lead_detail"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "PATCH",
+    "path": "/edupreneur-crm/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "update_edupreneur_lead"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/activate",
+    "write_allowed": true,
+    "summary": "Strict Activation Gate (Automation 5 & 6):"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/attendance",
+    "write_allowed": true,
+    "summary": "update_seminar_attendance"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/lms/provision",
+    "write_allowed": true,
+    "summary": "provision_lms_account"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/lms/sync",
+    "write_allowed": true,
+    "summary": "Track all LMS fields: lms_account_created, login_credentials_sent, training_started, modules_completed, assessment_score, sales_training_com"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/record-payment",
+    "write_allowed": true,
+    "summary": "Record or verify a Webinar (\u20b949) or Onboarding (\u20b95,000) payment manually by Admin."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/select",
+    "write_allowed": true,
+    "summary": "Automation 4: Only selected candidates receive the \u20b95,000 onboarding payment request & WhatsApp link."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/leads/{lead_id}/send-whatsapp",
+    "write_allowed": true,
+    "summary": "trigger_manual_whatsapp"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/partner/academy/progress",
+    "write_allowed": true,
+    "summary": "Self-paced Edupreneur Academy module completion tracking for logged-in partner/converted candidate."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/partner/dashboard",
+    "write_allowed": false,
+    "summary": "Restricted Partner Portal payload: Future Skills products/brochures, own schools & metrics, academy & support."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/partner/schools",
+    "write_allowed": true,
+    "summary": "Partner creates their own Future Skills school lead (strictly scoped to Future Skills & owned by partner)."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "PATCH",
+    "path": "/edupreneur-crm/partner/schools/{school_id}",
+    "write_allowed": true,
+    "summary": "Partner updates strictly their OWN Future Skills school lead; triggers milestone recognition."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/payments/verify/{order_id}",
+    "write_allowed": true,
+    "summary": "Verify a Cashfree order status and apply seminar/onboarding state transition."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/payments/webhook",
+    "write_allowed": true,
+    "summary": "HMAC-verified Cashfree webhook for \u20b949 Webinar and \u20b95,000 Onboarding payments."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/public/apply",
+    "write_allowed": true,
+    "summary": "Landing page application submission -> deduplicates by mobile, assigns owner, triggers Welcome WhatsApp."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/public/assessment/{token}",
+    "write_allowed": true,
+    "summary": "Public post-webinar assessment submission by candidate."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/public/config",
+    "write_allowed": false,
+    "summary": "Public data for the Edupreneur landing page (fees, commercial rates, webinar schedule & info)."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/public/create-payment-session/{kind}/{token}",
+    "write_allowed": true,
+    "summary": "Create a Cashfree Drop-in session for \u20b949 Webinar or \u20b95,000 Onboarding payment."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/public/opt-out",
+    "write_allowed": true,
+    "summary": "Respect WhatsApp opt-out requests."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/public/payment-info/{kind}/{token}",
+    "write_allowed": false,
+    "summary": "get_public_payment_info"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/settings",
+    "write_allowed": false,
+    "summary": "get_edupreneur_settings"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "PUT",
+    "path": "/edupreneur-crm/settings",
+    "write_allowed": true,
+    "summary": "update_edupreneur_settings"
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "GET",
+    "path": "/edupreneur-crm/webhooks/meta-leads",
+    "write_allowed": false,
+    "summary": "Meta Lead Ads webhook verification challenge (hub.challenge)."
+  },
+  {
+    "domain": "edupreneur_crm",
+    "method": "POST",
+    "path": "/edupreneur-crm/webhooks/meta-leads",
+    "write_allowed": true,
+    "summary": "Automation 1: Capture Meta Lead Ads (Instagram / Facebook) via Graph payload or direct webhook JSON."
+  },
+  {
+    "domain": "email",
+    "method": "POST",
+    "path": "/email/test-all-templates",
+    "write_allowed": true,
+    "summary": "Send all email templates to specified email for testing"
+  },
+  {
+    "domain": "email",
+    "method": "POST",
+    "path": "/email/test-school-templates",
+    "write_allowed": true,
+    "summary": "Send all school-related email templates to specified email for testing"
+  },
+  {
+    "domain": "email_templates",
+    "method": "GET",
+    "path": "/email-templates",
+    "write_allowed": false,
+    "summary": "list_templates"
+  },
+  {
+    "domain": "email_templates",
+    "method": "POST",
+    "path": "/email-templates",
+    "write_allowed": true,
+    "summary": "create_template"
+  },
+  {
+    "domain": "email_templates",
+    "method": "DELETE",
+    "path": "/email-templates/{template_id}",
+    "write_allowed": true,
+    "summary": "delete_template"
+  },
+  {
+    "domain": "email_templates",
+    "method": "PUT",
+    "path": "/email-templates/{template_id}",
+    "write_allowed": true,
+    "summary": "update_template"
+  },
+  {
+    "domain": "emails",
+    "method": "POST",
+    "path": "/emails/send",
+    "write_allowed": true,
+    "summary": "Best-effort send via Resend. Records an outbox row regardless."
+  },
+  {
+    "domain": "expenses",
+    "method": "GET",
+    "path": "/expenses",
+    "write_allowed": false,
+    "summary": "Get all expenses with optional filters"
+  },
+  {
+    "domain": "expenses",
+    "method": "POST",
+    "path": "/expenses",
+    "write_allowed": true,
+    "summary": "Create a new expense entry"
+  },
+  {
+    "domain": "expenses",
+    "method": "GET",
+    "path": "/expenses/categories",
+    "write_allowed": false,
+    "summary": "Get list of expense categories"
+  },
+  {
+    "domain": "expenses",
+    "method": "POST",
+    "path": "/expenses/cleanup-duplicates",
+    "write_allowed": true,
+    "summary": "Remove duplicate expenses - keeps only the first expense per school/PO/category combination"
+  },
+  {
+    "domain": "expenses",
+    "method": "POST",
+    "path": "/expenses/clear-auto-synced",
+    "write_allowed": true,
+    "summary": "Clear all auto-synced expenses to allow fresh sync. Manual expenses are preserved."
+  },
+  {
+    "domain": "expenses",
+    "method": "DELETE",
+    "path": "/expenses/{expense_id}",
+    "write_allowed": true,
+    "summary": "Delete an expense"
+  },
+  {
+    "domain": "expenses",
+    "method": "GET",
+    "path": "/expenses/{expense_id}",
+    "write_allowed": false,
+    "summary": "Get a single expense"
+  },
+  {
+    "domain": "expenses",
+    "method": "PATCH",
+    "path": "/expenses/{expense_id}",
+    "write_allowed": true,
+    "summary": "Update an expense"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "GET",
+    "path": "/admin/faq-chat/analytics",
+    "write_allowed": false,
+    "summary": "AI Resolutions dashboard. `sort` \u2208 {count_desc, count_asc, latest, oldest,"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "DELETE",
+    "path": "/admin/faq-chat/canonical-answer",
+    "write_allowed": true,
+    "summary": "Remove a trained override so Claude goes back to generating its own"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "POST",
+    "path": "/admin/faq-chat/canonical-answer",
+    "write_allowed": true,
+    "summary": "Save a trusted answer for a specific normalised question."
+  },
+  {
+    "domain": "faq_chat",
+    "method": "POST",
+    "path": "/faq-chat",
+    "write_allowed": true,
+    "summary": "faq_chat"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "POST",
+    "path": "/faq-chat/feedback",
+    "write_allowed": true,
+    "summary": "Mark the latest answer thumbs-up/down. Used by the admin to track quality."
+  },
+  {
+    "domain": "faq_chat",
+    "method": "GET",
+    "path": "/faq-chat/health",
+    "write_allowed": false,
+    "summary": "faq_chat_health"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "GET",
+    "path": "/faq-chat/product-lookup",
+    "write_allowed": false,
+    "summary": "Resolves a product slug to {name, image, price, mrp, category, url}"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "POST",
+    "path": "/faq-chat/raise-ticket",
+    "write_allowed": true,
+    "summary": "When the user says 'the bot didn't help', write a support_queries row."
+  },
+  {
+    "domain": "faq_chat",
+    "method": "POST",
+    "path": "/faq-chat/reset",
+    "write_allowed": true,
+    "summary": "faq_chat_reset"
+  },
+  {
+    "domain": "faq_chat",
+    "method": "GET",
+    "path": "/faq-chat/suggestions",
+    "write_allowed": false,
+    "summary": "faq_chat_suggestions"
+  },
+  {
+    "domain": "faq_settings",
+    "method": "GET",
+    "path": "/admin/faq-settings",
+    "write_allowed": false,
+    "summary": "get_faq_settings"
+  },
+  {
+    "domain": "faq_settings",
+    "method": "PUT",
+    "path": "/admin/faq-settings",
+    "write_allowed": true,
+    "summary": "update_faq_settings"
+  },
+  {
+    "domain": "faqs",
+    "method": "GET",
+    "path": "/faqs",
+    "write_allowed": false,
+    "summary": "get_faqs"
+  },
+  {
+    "domain": "faqs",
+    "method": "POST",
+    "path": "/faqs",
+    "write_allowed": true,
+    "summary": "create_faq"
+  },
+  {
+    "domain": "faqs",
+    "method": "DELETE",
+    "path": "/faqs/{faq_id}",
+    "write_allowed": true,
+    "summary": "delete_faq"
+  },
+  {
+    "domain": "faqs",
+    "method": "PATCH",
+    "path": "/faqs/{faq_id}",
+    "write_allowed": true,
+    "summary": "update_faq"
+  },
+  {
+    "domain": "field_reports",
+    "method": "GET",
+    "path": "/field-reports",
+    "write_allowed": false,
+    "summary": "list_field_reports"
+  },
+  {
+    "domain": "field_reports",
+    "method": "POST",
+    "path": "/field-reports/checkin",
+    "write_allowed": true,
+    "summary": "Open a new field-day session."
+  },
+  {
+    "domain": "field_reports",
+    "method": "GET",
+    "path": "/field-reports/export",
+    "write_allowed": false,
+    "summary": "Download field visit reports as a UTF-8 CSV file (scoped by role and optional filters)."
+  },
+  {
+    "domain": "field_reports",
+    "method": "GET",
+    "path": "/field-reports/previous-visits",
+    "write_allowed": false,
+    "summary": "Return deduplicated latest-per-school prior visits done by the current user for auto-fill."
+  },
+  {
+    "domain": "field_reports",
+    "method": "DELETE",
+    "path": "/field-reports/{report_id}",
+    "write_allowed": true,
+    "summary": "Delete an entire field-day session (check-in + all school visits)."
+  },
+  {
+    "domain": "field_reports",
+    "method": "GET",
+    "path": "/field-reports/{report_id}",
+    "write_allowed": false,
+    "summary": "get_field_report"
+  },
+  {
+    "domain": "field_reports",
+    "method": "PATCH",
+    "path": "/field-reports/{report_id}/checkout",
+    "write_allowed": true,
+    "summary": "check_out"
+  },
+  {
+    "domain": "field_reports",
+    "method": "POST",
+    "path": "/field-reports/{report_id}/school-visits",
+    "write_allowed": true,
+    "summary": "add_school_visit"
+  },
+  {
+    "domain": "field_reports",
+    "method": "DELETE",
+    "path": "/field-reports/{report_id}/school-visits/{visit_id}",
+    "write_allowed": true,
+    "summary": "Remove a single school visit from a field report."
+  },
+  {
+    "domain": "field_reports",
+    "method": "PATCH",
+    "path": "/field-reports/{report_id}/school-visits/{visit_id}",
+    "write_allowed": true,
+    "summary": "edit_visit"
+  },
+  {
+    "domain": "field_reports",
+    "method": "POST",
+    "path": "/field-reports/{report_id}/school-visits/{visit_id}/meeting",
+    "write_allowed": true,
+    "summary": "upsert_meeting"
+  },
+  {
+    "domain": "file_management",
+    "method": "POST",
+    "path": "/file-management/files/create",
+    "write_allowed": true,
+    "summary": "Create a new text/document file directly in the Drive and persist flat to Cloudflare R2."
+  },
+  {
+    "domain": "file_management",
+    "method": "POST",
+    "path": "/file-management/files/upload",
+    "write_allowed": true,
+    "summary": "Upload a file (or a file within a nested folder via `relative_path`) to Cloudflare R2 and MongoDB."
+  },
+  {
+    "domain": "file_management",
+    "method": "POST",
+    "path": "/file-management/folders",
+    "write_allowed": true,
+    "summary": "create_folder"
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/hub/brochure/{brochure_id}",
+    "write_allowed": false,
+    "summary": "Redirect/stream for EC2 offering brochures (Admins + permitted users/roles, no R2 duplication)."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/hub/custom-invoice/{invoice_id}",
+    "write_allowed": false,
+    "summary": "Inline PDF stream for Custom Invoices (Admins + permitted users/roles)."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/items",
+    "write_allowed": false,
+    "summary": "List folders and files accessible to the current user."
+  },
+  {
+    "domain": "file_management",
+    "method": "DELETE",
+    "path": "/file-management/items/{item_id}",
+    "write_allowed": true,
+    "summary": "Delete a file or folder (recursively deleting children and R2 objects). Logs a `write` event."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/items/{item_id}",
+    "write_allowed": false,
+    "summary": "Read a file or folder's details (and text content if editable). Logs a `read` event."
+  },
+  {
+    "domain": "file_management",
+    "method": "PUT",
+    "path": "/file-management/items/{item_id}",
+    "write_allowed": true,
+    "summary": "Rename a file/folder or edit a text file's content (re-uploaded to R2). Logs a `write` event."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/items/{item_id}/download",
+    "write_allowed": false,
+    "summary": "Download or inline-preview file contents from Cloudflare R2 (or local fallback). Logs a `read` event."
+  },
+  {
+    "domain": "file_management",
+    "method": "PUT",
+    "path": "/file-management/items/{item_id}/permissions",
+    "write_allowed": true,
+    "summary": "Grant, update, or revoke user/role read/write access on a file, folder, or Central Hub folder."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/items/{item_id}/preview-doc",
+    "write_allowed": false,
+    "summary": "Return structured inline preview JSON for Word (.docx) and Excel/CSV (.xlsx/.csv) files."
+  },
+  {
+    "domain": "file_management",
+    "method": "POST",
+    "path": "/file-management/links",
+    "write_allowed": true,
+    "summary": "Add an external / Google Drive link item without uploading a file. Logs a `write` event."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/logs",
+    "write_allowed": false,
+    "summary": "Fetch MongoDB read/write audit logs for File Management."
+  },
+  {
+    "domain": "file_management",
+    "method": "GET",
+    "path": "/file-management/status",
+    "write_allowed": false,
+    "summary": "get_file_management_status"
+  },
+  {
+    "domain": "file_management",
+    "method": "POST",
+    "path": "/file-management/storage/cleanup",
+    "write_allowed": true,
+    "summary": "Admin-only cleanup: aborts incomplete multipart uploads and deletes orphaned (or all) R2 objects."
+  },
+  {
+    "domain": "files",
+    "method": "GET",
+    "path": "/files/proxy",
+    "write_allowed": false,
+    "summary": "Stream a file from its stored URL through the backend with proper Content-Type."
+  },
+  {
+    "domain": "files",
+    "method": "GET",
+    "path": "/files/{filename}",
+    "write_allowed": false,
+    "summary": "Serve uploaded files - redirects to Cloudinary URL if available"
+  },
+  {
+    "domain": "franchise",
+    "method": "POST",
+    "path": "/franchise/brochure-lead",
+    "write_allowed": true,
+    "summary": "create_brochure_lead"
+  },
+  {
+    "domain": "franchise",
+    "method": "POST",
+    "path": "/franchise/enquiry",
+    "write_allowed": true,
+    "summary": "create_franchise_enquiry"
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm",
+    "write_allowed": false,
+    "summary": "List franchise CRM leads with status, assignee, city, offering, and date range filters."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm",
+    "write_allowed": true,
+    "summary": "Add a new franchise lead manually."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/",
+    "write_allowed": false,
+    "summary": "List franchise CRM leads with status, assignee, city, offering, and date range filters."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/",
+    "write_allowed": true,
+    "summary": "Add a new franchise lead manually."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/assignees",
+    "write_allowed": false,
+    "summary": "Returns list of eligible team users for lead assignment:"
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/calendar",
+    "write_allowed": false,
+    "summary": "Return scheduled demos, follow-ups, and calls as calendar events."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/import-excel",
+    "write_allowed": true,
+    "summary": "import_franchise_excel"
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/import-excel/",
+    "write_allowed": true,
+    "summary": "import_franchise_excel"
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/leads",
+    "write_allowed": false,
+    "summary": "List franchise CRM leads with status, assignee, city, offering, and date range filters."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads",
+    "write_allowed": true,
+    "summary": "Add a new franchise lead manually."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/leads/",
+    "write_allowed": false,
+    "summary": "List franchise CRM leads with status, assignee, city, offering, and date range filters."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/",
+    "write_allowed": true,
+    "summary": "Add a new franchise lead manually."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/bulk-assign",
+    "write_allowed": true,
+    "summary": "Manager/Admin bulk-assigns multiple leads to a salesperson or telecaller."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "DELETE",
+    "path": "/franchise-crm/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "Admin and GP Managers can delete a franchise lead."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/leads/{lead_id}",
+    "write_allowed": false,
+    "summary": "Retrieve full details of a franchise lead along with its activity history."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "PUT",
+    "path": "/franchise-crm/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "Update general lead details."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/assign",
+    "write_allowed": true,
+    "summary": "Manager/Admin assigns a franchise lead to a salesperson or telecaller."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/comments",
+    "write_allowed": true,
+    "summary": "Add a note or comment to a lead."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/complete-followup",
+    "write_allowed": true,
+    "summary": "Mark a pending follow-up as completed."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/log-call",
+    "write_allowed": true,
+    "summary": "Log the outcome of a phone call."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/log-demo",
+    "write_allowed": true,
+    "summary": "Log the outcome and feedback of a franchise demo."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/schedule-call",
+    "write_allowed": true,
+    "summary": "Schedule a phone call with the franchise lead."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/schedule-demo",
+    "write_allowed": true,
+    "summary": "Schedule a franchise presentation / demo."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/schedule-followup",
+    "write_allowed": true,
+    "summary": "Schedule next follow-up with the lead."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "PATCH",
+    "path": "/franchise-crm/leads/{lead_id}/status",
+    "write_allowed": true,
+    "summary": "Update overall lead status (e.g. converted, lost, contacted)."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "POST",
+    "path": "/franchise-crm/leads/{lead_id}/ticket",
+    "write_allowed": true,
+    "summary": "Raise a support/internal ticket for a lead."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/reports",
+    "write_allowed": false,
+    "summary": "Admin & GP Manager Franchise Reports (and legacy /tracksheet alias)."
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/sample-template.xlsx",
+    "write_allowed": false,
+    "summary": "download_franchise_sample_template"
+  },
+  {
+    "domain": "franchise_crm",
+    "method": "GET",
+    "path": "/franchise-crm/tracksheet",
+    "write_allowed": false,
+    "summary": "Admin & GP Manager Franchise Reports (and legacy /tracksheet alias)."
+  },
+  {
+    "domain": "friendship_day",
+    "method": "GET",
+    "path": "/admin/friendship-day/registrations",
+    "write_allowed": false,
+    "summary": "list_registrations"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "GET",
+    "path": "/admin/friendship-day/registrations.csv",
+    "write_allowed": false,
+    "summary": "export_registrations_csv"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "PATCH",
+    "path": "/admin/friendship-day/registrations/{reg_id}",
+    "write_allowed": true,
+    "summary": "update_registration"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "GET",
+    "path": "/admin/friendship-day/summary",
+    "write_allowed": false,
+    "summary": "summary"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "GET",
+    "path": "/friendship-day/catalog",
+    "write_allowed": false,
+    "summary": "Public: return available workshops + centers for the landing page dropdowns."
+  },
+  {
+    "domain": "friendship_day",
+    "method": "POST",
+    "path": "/friendship-day/initiate-payment",
+    "write_allowed": true,
+    "summary": "initiate_payment"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "POST",
+    "path": "/friendship-day/register",
+    "write_allowed": true,
+    "summary": "register"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "GET",
+    "path": "/friendship-day/verify/{order_id}",
+    "write_allowed": false,
+    "summary": "verify_payment"
+  },
+  {
+    "domain": "friendship_day",
+    "method": "POST",
+    "path": "/friendship-day/webhook",
+    "write_allowed": true,
+    "summary": "webhook"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/assignees",
+    "write_allowed": false,
+    "summary": "admin_fs_assignees"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/batch-requests",
+    "write_allowed": false,
+    "summary": "admin_list_batch_requests"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/batch-requests/{req_id}",
+    "write_allowed": true,
+    "summary": "admin_update_batch_request"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/batches",
+    "write_allowed": false,
+    "summary": "admin_list_batches"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/batches",
+    "write_allowed": true,
+    "summary": "admin_create_batch"
+  },
+  {
+    "domain": "future_skills",
+    "method": "DELETE",
+    "path": "/admin/future-skills/batches/{bid}",
+    "write_allowed": true,
+    "summary": "admin_delete_batch"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/batches/{bid}",
+    "write_allowed": true,
+    "summary": "admin_update_batch"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/bulk-revenue",
+    "write_allowed": true,
+    "summary": "admin_bulk_revenue_create"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/bulk-revenue/batch",
+    "write_allowed": true,
+    "summary": "Save multiple manual revenue entries from the bulk normal form in one request."
+  },
+  {
+    "domain": "future_skills",
+    "method": "DELETE",
+    "path": "/admin/future-skills/bulk-revenue/entry/{rev_id}",
+    "write_allowed": true,
+    "summary": "admin_bulk_revenue_delete"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/bulk-revenue/import",
+    "write_allowed": true,
+    "summary": "Bulk import Future Skills revenue rows from Excel (.xlsx/.xls) or CSV."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/bulk-revenue/sample",
+    "write_allowed": false,
+    "summary": "Download an Excel (.xlsx) template matching the Future Skills Revenue import format."
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/bulk-revenue/{rev_id}",
+    "write_allowed": true,
+    "summary": "admin_bulk_revenue_update"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/centers",
+    "write_allowed": false,
+    "summary": "Centres available for Future Skills \u2014 reads from the shared /centers"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/centers/{cid}/login",
+    "write_allowed": true,
+    "summary": "Attach / rotate / clear the Future Skills owner login on an existing centre."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/centre-economics",
+    "write_allowed": false,
+    "summary": "List centre-economics entries (from `school_expenses` where"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/centre-economics",
+    "write_allowed": true,
+    "summary": "Create a centre-economics entry AND mirror it as a row in the main"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/centre-economics/categories",
+    "write_allowed": false,
+    "summary": "admin_centre_economics_categories"
+  },
+  {
+    "domain": "future_skills",
+    "method": "DELETE",
+    "path": "/admin/future-skills/centre-economics/entry/{entry_id}",
+    "write_allowed": true,
+    "summary": "admin_centre_economics_delete"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/centre-economics/{entry_id}",
+    "write_allowed": true,
+    "summary": "admin_centre_economics_update"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/customers",
+    "write_allowed": true,
+    "summary": "admin_create_customer"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/customers/import",
+    "write_allowed": true,
+    "summary": "Bulk import active customers."
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/customers/{sub_id}/followup",
+    "write_allowed": true,
+    "summary": "admin_customer_followup"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/customers/{sub_id}/mark-lost",
+    "write_allowed": true,
+    "summary": "admin_customer_mark_lost"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/customers/{sub_id}/renew",
+    "write_allowed": true,
+    "summary": "admin_customer_renew"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/duplicates",
+    "write_allowed": false,
+    "summary": "admin_list_duplicates"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/duplicates/cleanup",
+    "write_allowed": true,
+    "summary": "admin_cleanup_duplicates"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/lead-sources",
+    "write_allowed": false,
+    "summary": "Return the merged list of built-in + admin-added lead sources."
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/lead-sources",
+    "write_allowed": true,
+    "summary": "Add a new lead source so it becomes selectable in dropdowns."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/leads",
+    "write_allowed": false,
+    "summary": "admin_list_leads"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads",
+    "write_allowed": true,
+    "summary": "admin_create_lead"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads/bulk-delete",
+    "write_allowed": true,
+    "summary": "Bulk-delete leads by id list (admin-only). Returns the deleted count."
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads/import",
+    "write_allowed": true,
+    "summary": "admin_import_leads"
+  },
+  {
+    "domain": "future_skills",
+    "method": "DELETE",
+    "path": "/admin/future-skills/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "admin_delete_lead"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "admin_update_lead"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads/{lead_id}/book-trial",
+    "write_allowed": true,
+    "summary": "admin_lead_book_trial"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads/{lead_id}/convert-to-trial",
+    "write_allowed": true,
+    "summary": "admin_lead_to_trial"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads/{lead_id}/followup",
+    "write_allowed": true,
+    "summary": "admin_lead_followup"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/leads/{lead_id}/mark-lost",
+    "write_allowed": true,
+    "summary": "admin_lead_mark_lost"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/lost",
+    "write_allowed": false,
+    "summary": "admin_list_lost"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/payment-link",
+    "write_allowed": true,
+    "summary": "Generate a Cashfree payment link for a specific child (via a Free"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/reconcile-payments",
+    "write_allowed": true,
+    "summary": "Rescue endpoint \u2014 walks every subscription that is NOT yet `active` but has"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/renewals",
+    "write_allowed": false,
+    "summary": "admin_list_renewals"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/reports",
+    "write_allowed": false,
+    "summary": "Roll-up analytics for the Future Skills program."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/source-links",
+    "write_allowed": false,
+    "summary": "Return all source links with rolled-up metrics."
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/source-links",
+    "write_allowed": true,
+    "summary": "admin_create_source_link"
+  },
+  {
+    "domain": "future_skills",
+    "method": "DELETE",
+    "path": "/admin/future-skills/source-links/{link_id}",
+    "write_allowed": true,
+    "summary": "admin_delete_source_link"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/staff-options",
+    "write_allowed": false,
+    "summary": "Combined list of active team members & onboarded educators for class pay & team expenses."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/stats",
+    "write_allowed": false,
+    "summary": "admin_future_skills_stats"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/subscriptions",
+    "write_allowed": false,
+    "summary": "admin_list_subs"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/subscriptions/{sub_id}",
+    "write_allowed": true,
+    "summary": "admin_update_sub"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/admin/future-skills/trials",
+    "write_allowed": false,
+    "summary": "admin_list_trials"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials",
+    "write_allowed": true,
+    "summary": "admin_create_trial"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/trials/{trial_id}",
+    "write_allowed": true,
+    "summary": "admin_update_trial"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials/{trial_id}/absent",
+    "write_allowed": true,
+    "summary": "admin_trial_absent"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials/{trial_id}/attend",
+    "write_allowed": true,
+    "summary": "admin_trial_attend"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials/{trial_id}/convert-to-customer",
+    "write_allowed": true,
+    "summary": "admin_trial_convert"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials/{trial_id}/followup",
+    "write_allowed": true,
+    "summary": "admin_trial_followup"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials/{trial_id}/mark-lost",
+    "write_allowed": true,
+    "summary": "admin_trial_mark_lost"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/trials/{trial_id}/reschedule",
+    "write_allowed": true,
+    "summary": "admin_trial_reschedule"
+  },
+  {
+    "domain": "future_skills",
+    "method": "DELETE",
+    "path": "/admin/future-skills/{entity_type}/{entity_id}",
+    "write_allowed": true,
+    "summary": "admin_delete_entity"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/admin/future-skills/{entity_type}/{entity_id}/notes",
+    "write_allowed": true,
+    "summary": "Add a note to a Lead, Trial or Customer. All notes are kept as a"
+  },
+  {
+    "domain": "future_skills",
+    "method": "PATCH",
+    "path": "/admin/future-skills/{entity}/{entity_id}/assign",
+    "write_allowed": true,
+    "summary": "admin_fs_assign"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/future-skills/batch-request",
+    "write_allowed": true,
+    "summary": "Public: parent asks for a different time or centre. Stored for admin"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/future-skills/batches",
+    "write_allowed": false,
+    "summary": "public_list_batches"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/future-skills/booking-intent",
+    "write_allowed": true,
+    "summary": "Log the parent's phone at step 1 of the trial funnel so the scheduler"
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/future-skills/centers",
+    "write_allowed": false,
+    "summary": "Live centres available for booking \u2014 sourced from the shared /centers"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/future-skills/initiate-payment",
+    "write_allowed": true,
+    "summary": "Open a Cashfree order for a Future Skills subscription."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/future-skills/pay/{token}",
+    "write_allowed": false,
+    "summary": "Public lookup for a white-labeled payment link. Returns the payment"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/future-skills/register-trial",
+    "write_allowed": true,
+    "summary": "Book a free trial class \u2014 minimal payload (phone + center + batch)."
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/future-skills/subscribe",
+    "write_allowed": true,
+    "summary": "Create a Future Skills subscription record (pre-payment)."
+  },
+  {
+    "domain": "future_skills",
+    "method": "GET",
+    "path": "/future-skills/verify/{subscription_id}",
+    "write_allowed": false,
+    "summary": "verify_payment"
+  },
+  {
+    "domain": "future_skills",
+    "method": "POST",
+    "path": "/future-skills/webhook",
+    "write_allowed": true,
+    "summary": "cashfree_webhook"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "GET",
+    "path": "/gp-onboard/{token}",
+    "write_allowed": false,
+    "summary": "Public endpoint to get full GP onboarding data for filling form"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "POST",
+    "path": "/gp-onboard/{token}/bank-details",
+    "write_allowed": true,
+    "summary": "Public endpoint for GP to submit bank details"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "POST",
+    "path": "/gp-onboard/{token}/confirm-kit",
+    "write_allowed": true,
+    "summary": "Public endpoint for GP to confirm kit received"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "POST",
+    "path": "/gp-onboard/{token}/contract",
+    "write_allowed": true,
+    "summary": "Public endpoint for GP to submit signed contract"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "POST",
+    "path": "/gp-onboard/{token}/payment",
+    "write_allowed": true,
+    "summary": "Public endpoint for GP to submit payment proof"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "POST",
+    "path": "/gp-onboard/{token}/personal-info",
+    "write_allowed": true,
+    "summary": "Public endpoint for GP to submit personal information"
+  },
+  {
+    "domain": "gp_onboard",
+    "method": "POST",
+    "path": "/gp-onboard/{token}/training/{step}",
+    "write_allowed": true,
+    "summary": "Public endpoint for GP to submit training step progress"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "GET",
+    "path": "/gp-onboarding",
+    "write_allowed": false,
+    "summary": "Get all GP onboarding records"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/direct-add-active",
+    "write_allowed": true,
+    "summary": "Directly create an Active Growth Partner, skipping all lead/onboarding stages."
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/init/{partner_id}",
+    "write_allowed": true,
+    "summary": "Initialize onboarding for a converted growth partner"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "GET",
+    "path": "/gp-onboarding/track/{token}",
+    "write_allowed": false,
+    "summary": "Public endpoint to track GP onboarding progress by token"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "GET",
+    "path": "/gp-onboarding/{onboarding_id}",
+    "write_allowed": false,
+    "summary": "Get a specific GP onboarding record"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/activate",
+    "write_allowed": true,
+    "summary": "Activate GP - creates a new team user with GP Manager role"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/complete-onboarding",
+    "write_allowed": true,
+    "summary": "Admin endpoint to complete GP onboarding and create credentials"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/complete-step",
+    "write_allowed": true,
+    "summary": "Mark a GP onboarding step as complete."
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/discontinue",
+    "write_allowed": true,
+    "summary": "Discontinue a Growth Partner"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/kit-delivery",
+    "write_allowed": true,
+    "summary": "Update kit delivery status - admin action"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/review-assessment",
+    "write_allowed": true,
+    "summary": "Admin endpoint to review GP training assessment"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/ship-kit",
+    "write_allowed": true,
+    "summary": "Admin endpoint to mark kit as shipped"
+  },
+  {
+    "domain": "gp_onboarding",
+    "method": "POST",
+    "path": "/gp-onboarding/{onboarding_id}/verify-payment",
+    "write_allowed": true,
+    "summary": "Verify GP payment - admin action"
+  },
+  {
+    "domain": "growth_partner_applications",
+    "method": "DELETE",
+    "path": "/growth-partner-applications/{application_id}",
+    "write_allowed": true,
+    "summary": "Delete a growth partner application"
+  },
+  {
+    "domain": "growth_partners",
+    "method": "GET",
+    "path": "/growth-partners",
+    "write_allowed": false,
+    "summary": "get_growth_partners"
+  },
+  {
+    "domain": "growth_partners",
+    "method": "POST",
+    "path": "/growth-partners",
+    "write_allowed": true,
+    "summary": "create_growth_partner"
+  },
+  {
+    "domain": "growth_partners",
+    "method": "PATCH",
+    "path": "/growth-partners/{partner_id}",
+    "write_allowed": true,
+    "summary": "update_growth_partner"
+  },
+  {
+    "domain": "growth_partners",
+    "method": "GET",
+    "path": "/growth-partners/{team_user_id}/kpis",
+    "write_allowed": false,
+    "summary": "Compute a growth partner's performance rollup based on the schools"
+  },
+  {
+    "domain": "hr",
+    "method": "GET",
+    "path": "/hr/meetings",
+    "write_allowed": false,
+    "summary": "List manually logged employee meetings & attendance."
+  },
+  {
+    "domain": "hr",
+    "method": "POST",
+    "path": "/hr/meetings",
+    "write_allowed": true,
+    "summary": "Log manual meeting attendance (interim 2\u20133 week tracker before native meeting sync)."
+  },
+  {
+    "domain": "hr",
+    "method": "DELETE",
+    "path": "/hr/meetings/{meeting_id}",
+    "write_allowed": true,
+    "summary": "delete_hr_meeting"
+  },
+  {
+    "domain": "inquiry",
+    "method": "POST",
+    "path": "/inquiry/lead",
+    "write_allowed": true,
+    "summary": "create_inquiry_lead"
+  },
+  {
+    "domain": "inquiry",
+    "method": "GET",
+    "path": "/inquiry/leads",
+    "write_allowed": false,
+    "summary": "get_inquiry_leads"
+  },
+  {
+    "domain": "inquiry",
+    "method": "PATCH",
+    "path": "/inquiry/leads/{lead_id}",
+    "write_allowed": true,
+    "summary": "update_inquiry_lead"
+  },
+  {
+    "domain": "inquiry",
+    "method": "GET",
+    "path": "/inquiry/queries",
+    "write_allowed": false,
+    "summary": "get_inquiry_queries"
+  },
+  {
+    "domain": "inquiry",
+    "method": "DELETE",
+    "path": "/inquiry/queries/{query_id}",
+    "write_allowed": true,
+    "summary": "Delete an inquiry query"
+  },
+  {
+    "domain": "inquiry",
+    "method": "PATCH",
+    "path": "/inquiry/queries/{query_id}",
+    "write_allowed": true,
+    "summary": "update_inquiry_query"
+  },
+  {
+    "domain": "inquiry",
+    "method": "POST",
+    "path": "/inquiry/queries/{query_id}/assign",
+    "write_allowed": true,
+    "summary": "Assign an inquiry query to a user with optional deadline"
+  },
+  {
+    "domain": "inquiry",
+    "method": "POST",
+    "path": "/inquiry/queries/{query_id}/viewers",
+    "write_allowed": true,
+    "summary": "Add or remove viewers from an inquiry query"
+  },
+  {
+    "domain": "inquiry",
+    "method": "POST",
+    "path": "/inquiry/query",
+    "write_allowed": true,
+    "summary": "create_inquiry_query"
+  },
+  {
+    "domain": "jobs",
+    "method": "POST",
+    "path": "/jobs/check-overdue-tickets",
+    "write_allowed": true,
+    "summary": "Background job to check for tickets overdue by 48 hours and send notifications."
+  },
+  {
+    "domain": "jobs",
+    "method": "GET",
+    "path": "/jobs/check-user-phones",
+    "write_allowed": false,
+    "summary": "Check which users have phone numbers configured for notifications."
+  },
+  {
+    "domain": "jobs",
+    "method": "POST",
+    "path": "/jobs/send-educator-applicant-demo-reminder/{app_id}",
+    "write_allowed": true,
+    "summary": "send_single_applicant_demo_reminder"
+  },
+  {
+    "domain": "jobs",
+    "method": "POST",
+    "path": "/jobs/send-educator-applicant-demo-reminders",
+    "write_allowed": true,
+    "summary": "Send WhatsApp demo reminders for today's HR demos."
+  },
+  {
+    "domain": "jobs",
+    "method": "POST",
+    "path": "/jobs/send-meeting-reminders",
+    "write_allowed": true,
+    "summary": "Background job to send school meeting reminders."
+  },
+  {
+    "domain": "jobs",
+    "method": "POST",
+    "path": "/jobs/sync-po-data",
+    "write_allowed": true,
+    "summary": "Background job to sync PO data from ProcureWay for all active/converted schools."
+  },
+  {
+    "domain": "jobs",
+    "method": "POST",
+    "path": "/jobs/test-notification",
+    "write_allowed": true,
+    "summary": "Test endpoint to send a notification to a specific user."
+  },
+  {
+    "domain": "kpis",
+    "method": "GET",
+    "path": "/kpis/catalog",
+    "write_allowed": false,
+    "summary": "Return all KPIs available for role assignment, grouped by category."
+  },
+  {
+    "domain": "link_preview",
+    "method": "GET",
+    "path": "/admin/link-preview",
+    "write_allowed": false,
+    "summary": "Inspect a URL the way a social crawler would. Returns:"
+  },
+  {
+    "domain": "live_dashboard",
+    "method": "GET",
+    "path": "/live-dashboard/snapshot",
+    "write_allowed": false,
+    "summary": "One-shot payload for the office TV / public live dashboard."
+  },
+  {
+    "domain": "lms",
+    "method": "GET",
+    "path": "/lms/all-schools",
+    "write_allowed": false,
+    "summary": "List every school we can discover from the LMS."
+  },
+  {
+    "domain": "lms",
+    "method": "GET",
+    "path": "/lms/feedback-sync-status",
+    "write_allowed": false,
+    "summary": "lms_feedback_sync_status"
+  },
+  {
+    "domain": "lms",
+    "method": "POST",
+    "path": "/lms/import-schools",
+    "write_allowed": true,
+    "summary": "Manual trigger \u2014 same logic as the 6PM IST daily cron. Admin only."
+  },
+  {
+    "domain": "lms",
+    "method": "GET",
+    "path": "/lms/schools-with-users",
+    "write_allowed": false,
+    "summary": "Return every CRM school that's linked to an LMS school. Feeds the"
+  },
+  {
+    "domain": "lms",
+    "method": "GET",
+    "path": "/lms/schools/{lms_school_id}/verify",
+    "write_allowed": false,
+    "summary": "Probe the LMS to confirm a school with this UUID exists."
+  },
+  {
+    "domain": "lms",
+    "method": "GET",
+    "path": "/lms/schools/{school_id}/users",
+    "write_allowed": false,
+    "summary": "Proxy to the LMS `/external/schools/{lms_id}/users` endpoint, which"
+  },
+  {
+    "domain": "lms",
+    "method": "POST",
+    "path": "/lms/sync-feedback",
+    "write_allowed": true,
+    "summary": "Manual trigger \u2014 same logic as the daily 6 PM IST cron. Admin only."
+  },
+  {
+    "domain": "lms",
+    "method": "GET",
+    "path": "/lms/sync-status",
+    "write_allowed": false,
+    "summary": "Latest sync metadata for the CRM header (\"Last synced \u2026\" pill)."
+  },
+  {
+    "domain": "me",
+    "method": "GET",
+    "path": "/me/performance",
+    "write_allowed": false,
+    "summary": "Return the current user's performance for a scoped time range."
+  },
+  {
+    "domain": "me",
+    "method": "GET",
+    "path": "/me/performance/timeseries",
+    "write_allowed": false,
+    "summary": "Time-series performance for the current user across weeks/months/quarters."
+  },
+  {
+    "domain": "me",
+    "method": "GET",
+    "path": "/me/salaries/timeseries",
+    "write_allowed": false,
+    "summary": "Shortcut for a user to view their own salary timeseries."
+  },
+  {
+    "domain": "notifications",
+    "method": "GET",
+    "path": "/notifications",
+    "write_allowed": false,
+    "summary": "list_notifications"
+  },
+  {
+    "domain": "notifications",
+    "method": "POST",
+    "path": "/notifications/read-all",
+    "write_allowed": true,
+    "summary": "mark_all_read"
+  },
+  {
+    "domain": "notifications",
+    "method": "POST",
+    "path": "/notifications/send-reminders",
+    "write_allowed": true,
+    "summary": "Endpoint to send scheduled demo reminders."
+  },
+  {
+    "domain": "notifications",
+    "method": "GET",
+    "path": "/notifications/unread-count",
+    "write_allowed": false,
+    "summary": "unread_count"
+  },
+  {
+    "domain": "notifications",
+    "method": "PATCH",
+    "path": "/notifications/{notification_id}/read",
+    "write_allowed": true,
+    "summary": "mark_read"
+  },
+  {
+    "domain": "notify_not_joined",
+    "method": "POST",
+    "path": "/admin/notify-not-joined/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Admin notifies student or educator that they haven't joined"
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/future-skills-payments",
+    "write_allowed": false,
+    "summary": "Payment rows for the Orders \u2192 Student Payments \u2192 Future Skills sub-tab."
+  },
+  {
+    "domain": "orders",
+    "method": "POST",
+    "path": "/orders/save-invoice-pdf",
+    "write_allowed": true,
+    "summary": "Save a client-generated invoice PDF (base64) to the invoices collection."
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/school-details/{school_id}",
+    "write_allowed": false,
+    "summary": "Get school details for the Orders page - no role-based filtering since user can see payments"
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/school-payments",
+    "write_allowed": false,
+    "summary": "Get all school payments from converted/active schools with payment tranches"
+  },
+  {
+    "domain": "orders",
+    "method": "DELETE",
+    "path": "/orders/school-payments/{payment_id}",
+    "write_allowed": true,
+    "summary": "Delete a school payment record (tranche payment)"
+  },
+  {
+    "domain": "orders",
+    "method": "PATCH",
+    "path": "/orders/school-payments/{payment_id}/comment",
+    "write_allowed": true,
+    "summary": "Add or update the admin comment for a school payment tranche."
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/school-student-payments",
+    "write_allowed": false,
+    "summary": "Get aggregated school student payments (online) for Orders page - school-wise summary"
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/school-student-payments/{school_id}/export",
+    "write_allowed": false,
+    "summary": "Export all payments for a specific school as JSON (for Excel export on frontend)"
+  },
+  {
+    "domain": "orders",
+    "method": "POST",
+    "path": "/orders/send-invoice-email",
+    "write_allowed": true,
+    "summary": "Generate (or retrieve saved) invoice PDF and email to school's accounts + principal."
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/student-payments",
+    "write_allowed": false,
+    "summary": "Get all student payments (from converted students with payment details)"
+  },
+  {
+    "domain": "orders",
+    "method": "DELETE",
+    "path": "/orders/student-payments/{payment_id}",
+    "write_allowed": true,
+    "summary": "Delete a student payment record"
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/summer-camp-payments",
+    "write_allowed": false,
+    "summary": "Payment rows for the Orders \u2192 Student Payments \u2192 Summer Camp sub-tab."
+  },
+  {
+    "domain": "orders",
+    "method": "PATCH",
+    "path": "/orders/{payment_id}",
+    "write_allowed": true,
+    "summary": "Update a payment status, add invoice/receipt"
+  },
+  {
+    "domain": "orders",
+    "method": "GET",
+    "path": "/orders/{payment_id}/invoice-status",
+    "write_allowed": false,
+    "summary": "Check if invoice has been generated and sent for a payment."
+  },
+  {
+    "domain": "partner_schools",
+    "method": "GET",
+    "path": "/partner-schools",
+    "write_allowed": false,
+    "summary": "Get list of partner schools for display"
+  },
+  {
+    "domain": "payments",
+    "method": "GET",
+    "path": "/payments/by-phone/{phone}",
+    "write_allowed": false,
+    "summary": "Get payment info for a student by phone (requires phone-scoped portal token)"
+  },
+  {
+    "domain": "payments",
+    "method": "POST",
+    "path": "/payments/create-order",
+    "write_allowed": true,
+    "summary": "Create a Cashfree payment order for student batch payment"
+  },
+  {
+    "domain": "payments",
+    "method": "POST",
+    "path": "/payments/create-session/{student_id}",
+    "write_allowed": true,
+    "summary": "Create a Cashfree payment session on-demand when student clicks Pay Fees."
+  },
+  {
+    "domain": "payments",
+    "method": "GET",
+    "path": "/payments/order/{order_id}",
+    "write_allowed": false,
+    "summary": "Get payment order status"
+  },
+  {
+    "domain": "payments",
+    "method": "GET",
+    "path": "/payments/scheduler-status",
+    "write_allowed": false,
+    "summary": "Get the payment sync scheduler status"
+  },
+  {
+    "domain": "payments",
+    "method": "GET",
+    "path": "/payments/status-report",
+    "write_allowed": false,
+    "summary": "Get a report of all payments and their statuses for diagnostics"
+  },
+  {
+    "domain": "payments",
+    "method": "GET",
+    "path": "/payments/student/{student_id}",
+    "write_allowed": false,
+    "summary": "Get payment info for a student (public endpoint for student payment page)"
+  },
+  {
+    "domain": "payments",
+    "method": "POST",
+    "path": "/payments/sync-all",
+    "write_allowed": true,
+    "summary": "sync_all_pending_payments"
+  },
+  {
+    "domain": "payments",
+    "method": "POST",
+    "path": "/payments/sync-single/{order_id}",
+    "write_allowed": true,
+    "summary": "Manually sync a single payment status from Cashfree"
+  },
+  {
+    "domain": "payments",
+    "method": "POST",
+    "path": "/payments/trigger-sync",
+    "write_allowed": true,
+    "summary": "Manually trigger a payment sync (runs immediately)"
+  },
+  {
+    "domain": "payments",
+    "method": "GET",
+    "path": "/payments/verify/{order_id}",
+    "write_allowed": false,
+    "summary": "Verify payment status from Cashfree (can be called after return)"
+  },
+  {
+    "domain": "payments",
+    "method": "POST",
+    "path": "/payments/webhook",
+    "write_allowed": true,
+    "summary": "Handle Cashfree payment webhooks"
+  },
+  {
+    "domain": "projects",
+    "method": "GET",
+    "path": "/projects",
+    "write_allowed": false,
+    "summary": "list_projects"
+  },
+  {
+    "domain": "projects",
+    "method": "POST",
+    "path": "/projects",
+    "write_allowed": true,
+    "summary": "create_project"
+  },
+  {
+    "domain": "projects",
+    "method": "DELETE",
+    "path": "/projects/earnings/{earning_id}",
+    "write_allowed": true,
+    "summary": "delete_earning"
+  },
+  {
+    "domain": "projects",
+    "method": "PUT",
+    "path": "/projects/earnings/{earning_id}",
+    "write_allowed": true,
+    "summary": "update_earning"
+  },
+  {
+    "domain": "projects",
+    "method": "DELETE",
+    "path": "/projects/kb/{entry_id}",
+    "write_allowed": true,
+    "summary": "delete_kb_entry"
+  },
+  {
+    "domain": "projects",
+    "method": "PATCH",
+    "path": "/projects/kb/{entry_id}",
+    "write_allowed": true,
+    "summary": "update_kb_entry"
+  },
+  {
+    "domain": "projects",
+    "method": "DELETE",
+    "path": "/projects/milestones/{milestone_id}",
+    "write_allowed": true,
+    "summary": "delete_milestone"
+  },
+  {
+    "domain": "projects",
+    "method": "PATCH",
+    "path": "/projects/milestones/{milestone_id}",
+    "write_allowed": true,
+    "summary": "update_milestone"
+  },
+  {
+    "domain": "projects",
+    "method": "DELETE",
+    "path": "/projects/{project_id}",
+    "write_allowed": true,
+    "summary": "delete_project"
+  },
+  {
+    "domain": "projects",
+    "method": "GET",
+    "path": "/projects/{project_id}",
+    "write_allowed": false,
+    "summary": "get_project"
+  },
+  {
+    "domain": "projects",
+    "method": "PATCH",
+    "path": "/projects/{project_id}",
+    "write_allowed": true,
+    "summary": "update_project"
+  },
+  {
+    "domain": "projects",
+    "method": "GET",
+    "path": "/projects/{project_id}/earnings",
+    "write_allowed": false,
+    "summary": "list_earnings"
+  },
+  {
+    "domain": "projects",
+    "method": "POST",
+    "path": "/projects/{project_id}/earnings",
+    "write_allowed": true,
+    "summary": "create_earning"
+  },
+  {
+    "domain": "projects",
+    "method": "GET",
+    "path": "/projects/{project_id}/kb",
+    "write_allowed": false,
+    "summary": "list_kb"
+  },
+  {
+    "domain": "projects",
+    "method": "POST",
+    "path": "/projects/{project_id}/kb",
+    "write_allowed": true,
+    "summary": "create_kb_entry"
+  },
+  {
+    "domain": "projects",
+    "method": "GET",
+    "path": "/projects/{project_id}/milestones",
+    "write_allowed": false,
+    "summary": "list_milestones"
+  },
+  {
+    "domain": "projects",
+    "method": "POST",
+    "path": "/projects/{project_id}/milestones",
+    "write_allowed": true,
+    "summary": "create_milestone"
+  },
+  {
+    "domain": "proposals",
+    "method": "GET",
+    "path": "/proposals/{school_id}/share-url",
+    "write_allowed": false,
+    "summary": "Return a signed, public download URL for the proposal PDF."
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/autocomplete",
+    "write_allowed": false,
+    "summary": "Public autocomplete for /add page - search by name, phone, or email"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/brochure-proposals/{file_id}/{filename}",
+    "write_allowed": false,
+    "summary": "Public, HMAC-signed download endpoint for personalized proposal PDFs stored on AWS."
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/future-skills/source-links/{slug}",
+    "write_allowed": false,
+    "summary": "Public: look up a source link (used by landing page to display context)"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/lms-report/{token}",
+    "write_allowed": false,
+    "summary": "PUBLIC (no auth) \u2014 Anyone with a valid share token can view this"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/lms-report/{token}/download",
+    "write_allowed": false,
+    "summary": "PUBLIC (no auth) \u2014 Download PDF/CSV for a shared LMS report."
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/media/{asset_key:path}",
+    "write_allowed": false,
+    "summary": "302-redirect public videos/brochures directly to Cloudflare R2 presigned URLs."
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/proposals/{school_id}.pdf",
+    "write_allowed": false,
+    "summary": "public_download_proposal"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/reports/{token}/data",
+    "write_allowed": false,
+    "summary": "Get public report data (with sensitive info masked)"
+  },
+  {
+    "domain": "public",
+    "method": "POST",
+    "path": "/public/reports/{token}/verify",
+    "write_allowed": true,
+    "summary": "Verify password for public report access"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/success-stories",
+    "write_allowed": false,
+    "summary": "list_public_success_stories"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/success-stories/by-slug/{slug}",
+    "write_allowed": false,
+    "summary": "Public detail endpoint used by /success-stories/<slug> pages."
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/success-stories/stats/summary",
+    "write_allowed": false,
+    "summary": "public_success_story_stats"
+  },
+  {
+    "domain": "public",
+    "method": "GET",
+    "path": "/public/success-stories/{story_id}",
+    "write_allowed": false,
+    "summary": "get_public_success_story"
+  },
+  {
+    "domain": "receipts",
+    "method": "POST",
+    "path": "/receipts/school-student/send-otp",
+    "write_allowed": true,
+    "summary": "Send a 4-digit OTP via AiSensy WhatsApp to the supplied phone."
+  },
+  {
+    "domain": "receipts",
+    "method": "POST",
+    "path": "/receipts/school-student/verify-otp",
+    "write_allowed": true,
+    "summary": "Verify the OTP and return a 30-min download token + list of paid receipts."
+  },
+  {
+    "domain": "receipts",
+    "method": "GET",
+    "path": "/receipts/school-student/{payment_id}/view",
+    "write_allowed": false,
+    "summary": "Return the receipt as a styled HTML page. The browser can save it as"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/b2b-insights",
+    "write_allowed": false,
+    "summary": "Get B2B (School) insights - offerings, cities, boards, active schools"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/b2c-consolidated",
+    "write_allowed": false,
+    "summary": "Unified B2C metric across Student CRM, Future Skills and Summer Camp."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/b2c-insights",
+    "write_allowed": false,
+    "summary": "Get B2C (Student) insights - courses, age groups, cities, modes, preferred times"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/cashflow",
+    "write_allowed": false,
+    "summary": "Cashflow snapshot: receivables (owed to OLL) and payables (owed by OLL)."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/centers-batches",
+    "write_allowed": false,
+    "summary": "Snapshot of Future Skills centres + batches + how full each batch is."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/departments",
+    "write_allowed": false,
+    "summary": "Comprehensive overall department-wise report across all OLL departments & team roles."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/educator-metrics",
+    "write_allowed": false,
+    "summary": "Get educator/teacher quality metrics"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/expenses-summary",
+    "write_allowed": false,
+    "summary": "Combined expense summary \u2014 main expenses ledger + Future Skills centre"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/lead-analytics",
+    "write_allowed": false,
+    "summary": "Get lead analytics - source, age group, course interest breakdown"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/overview",
+    "write_allowed": false,
+    "summary": "Get overall metrics for the dashboard"
+  },
+  {
+    "domain": "reports",
+    "method": "DELETE",
+    "path": "/admin/reports/public-link",
+    "write_allowed": true,
+    "summary": "Delete the public report link"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/public-link",
+    "write_allowed": false,
+    "summary": "Get current public report link info (without password)"
+  },
+  {
+    "domain": "reports",
+    "method": "POST",
+    "path": "/admin/reports/public-link",
+    "write_allowed": true,
+    "summary": "Create or update the public report link with password"
+  },
+  {
+    "domain": "reports",
+    "method": "PATCH",
+    "path": "/admin/reports/public-link/password",
+    "write_allowed": true,
+    "summary": "Update the password for public report link"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/revenue-split",
+    "write_allowed": false,
+    "summary": "Split revenue three ways: Summer Camp \u00b7 Home Classes (Student CRM, online mode)"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/sales-funnel",
+    "write_allowed": false,
+    "summary": "Get sales funnel metrics with conversion rates"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/social-media/instagram",
+    "write_allowed": false,
+    "summary": "Admin endpoint: returns Instagram profile stats. Cached 6h in Mongo."
+  },
+  {
+    "domain": "reports",
+    "method": "POST",
+    "path": "/admin/reports/social-media/instagram/snapshot",
+    "write_allowed": true,
+    "summary": "Admin can force a snapshot right now (useful when a new profile is"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/social-media/instagram/trend",
+    "write_allowed": false,
+    "summary": "Return time-bucketed follower + engagement metrics for charting."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/social-media/youtube",
+    "write_allowed": false,
+    "summary": "Public channel stats + latest videos via YouTube Data API v3. Cached 6h."
+  },
+  {
+    "domain": "reports",
+    "method": "POST",
+    "path": "/admin/reports/social-media/youtube/snapshot",
+    "write_allowed": true,
+    "summary": "trigger_youtube_snapshot"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/social-media/youtube/trend",
+    "write_allowed": false,
+    "summary": "get_youtube_trend"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/support-insights",
+    "write_allowed": false,
+    "summary": "Get Support insights - resolution time, query types, team member performance."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/support-metrics",
+    "write_allowed": false,
+    "summary": "Get support query metrics"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/support-subcategory-tickets",
+    "write_allowed": false,
+    "summary": "Return full ticket details for a specific sub-category within the date range."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/support-timeline",
+    "write_allowed": false,
+    "summary": "Time-series of support queries: count by status + avg resolution per bucket."
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/team-member/{user_id}",
+    "write_allowed": false,
+    "summary": "Get performance report for a specific team member"
+  },
+  {
+    "domain": "reports",
+    "method": "GET",
+    "path": "/admin/reports/user-stages",
+    "write_allowed": false,
+    "summary": "Get all user types and their stages"
+  },
+  {
+    "domain": "requirements",
+    "method": "GET",
+    "path": "/requirements",
+    "write_allowed": false,
+    "summary": "get_open_requirements"
+  },
+  {
+    "domain": "requirements",
+    "method": "POST",
+    "path": "/requirements",
+    "write_allowed": true,
+    "summary": "create_requirement"
+  },
+  {
+    "domain": "requirements",
+    "method": "DELETE",
+    "path": "/requirements/{req_id}",
+    "write_allowed": true,
+    "summary": "delete_requirement"
+  },
+  {
+    "domain": "requirements",
+    "method": "GET",
+    "path": "/requirements/{req_id}",
+    "write_allowed": false,
+    "summary": "Public: get a single requirement by ID"
+  },
+  {
+    "domain": "requirements",
+    "method": "PATCH",
+    "path": "/requirements/{req_id}",
+    "write_allowed": true,
+    "summary": "update_requirement"
+  },
+  {
+    "domain": "requirements",
+    "method": "POST",
+    "path": "/requirements/{req_id}/resend-broadcast",
+    "write_allowed": true,
+    "summary": "Manually re-broadcast the requirement email to ALL existing educators."
+  },
+  {
+    "domain": "requirements",
+    "method": "POST",
+    "path": "/requirements/{req_id}/test-email",
+    "write_allowed": true,
+    "summary": "Send a sample requirement-notification email to specific addresses (admin preview)."
+  },
+  {
+    "domain": "roles",
+    "method": "GET",
+    "path": "/roles",
+    "write_allowed": false,
+    "summary": "Get all roles"
+  },
+  {
+    "domain": "roles",
+    "method": "POST",
+    "path": "/roles",
+    "write_allowed": false,
+    "summary": "Create a new role"
+  },
+  {
+    "domain": "roles",
+    "method": "DELETE",
+    "path": "/roles/{role_id}",
+    "write_allowed": false,
+    "summary": "Delete a role (non-system roles only)"
+  },
+  {
+    "domain": "roles",
+    "method": "PATCH",
+    "path": "/roles/{role_id}",
+    "write_allowed": false,
+    "summary": "Update a role (including system roles - only permissions can be updated for system roles)"
+  },
+  {
+    "domain": "salaries",
+    "method": "GET",
+    "path": "/salaries",
+    "write_allowed": false,
+    "summary": "list_salaries"
+  },
+  {
+    "domain": "salaries",
+    "method": "POST",
+    "path": "/salaries",
+    "write_allowed": true,
+    "summary": "create_salary"
+  },
+  {
+    "domain": "salaries",
+    "method": "POST",
+    "path": "/salaries/import",
+    "write_allowed": true,
+    "summary": "Bulk import salary records from Excel (.xlsx) or CSV."
+  },
+  {
+    "domain": "salaries",
+    "method": "GET",
+    "path": "/salaries/summary",
+    "write_allowed": false,
+    "summary": "Return aggregate totals for the current view."
+  },
+  {
+    "domain": "salaries",
+    "method": "DELETE",
+    "path": "/salaries/{record_id}",
+    "write_allowed": true,
+    "summary": "delete_salary"
+  },
+  {
+    "domain": "salaries",
+    "method": "PATCH",
+    "path": "/salaries/{record_id}",
+    "write_allowed": true,
+    "summary": "update_salary"
+  },
+  {
+    "domain": "scheduled_tasks",
+    "method": "GET",
+    "path": "/scheduled-tasks",
+    "write_allowed": false,
+    "summary": "list_schedules"
+  },
+  {
+    "domain": "scheduled_tasks",
+    "method": "POST",
+    "path": "/scheduled-tasks",
+    "write_allowed": true,
+    "summary": "create_schedule"
+  },
+  {
+    "domain": "scheduled_tasks",
+    "method": "DELETE",
+    "path": "/scheduled-tasks/{schedule_id}",
+    "write_allowed": true,
+    "summary": "delete_schedule"
+  },
+  {
+    "domain": "scheduled_tasks",
+    "method": "PATCH",
+    "path": "/scheduled-tasks/{schedule_id}",
+    "write_allowed": true,
+    "summary": "update_schedule"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses",
+    "write_allowed": false,
+    "summary": "Get school expenses with optional filters & server-side pagination."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "POST",
+    "path": "/school-expenses",
+    "write_allowed": true,
+    "summary": "Create a new expense entry."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "POST",
+    "path": "/school-expenses/bulk-delete",
+    "write_allowed": true,
+    "summary": "Delete multiple expense entries by IDs"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "POST",
+    "path": "/school-expenses/bulk-import",
+    "write_allowed": true,
+    "summary": "Bulk import expenses directly from an uploaded Excel (.xlsx/.xlsm) or CSV file."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/categories",
+    "write_allowed": false,
+    "summary": "Get all available expense categories"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/checkin-teacher-costs",
+    "write_allowed": false,
+    "summary": "Preview endpoint \u2014 returns the per-school teacher-cost breakdown that"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/educator-salary-sync-status",
+    "write_allowed": false,
+    "summary": "sync_status"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "POST",
+    "path": "/school-expenses/import-educator-salaries",
+    "write_allowed": true,
+    "summary": "import_educator_salaries"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/import-template",
+    "write_allowed": false,
+    "summary": "Download a formatted Excel (.xlsx) template for bulk importing expenses."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/pnl-summary",
+    "write_allowed": false,
+    "summary": "School-wise P&L Master Sheet."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/project/{project_id}",
+    "write_allowed": false,
+    "summary": "List all expenses linked to a project + summary totals (amount, gst, total)."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/school/{school_id}",
+    "write_allowed": false,
+    "summary": "Get all expenses for a specific school"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "GET",
+    "path": "/school-expenses/summary",
+    "write_allowed": false,
+    "summary": "Get expense summary by school and category (computed server-side in MongoDB)."
+  },
+  {
+    "domain": "school_expenses",
+    "method": "DELETE",
+    "path": "/school-expenses/{expense_id}",
+    "write_allowed": true,
+    "summary": "Delete an expense entry"
+  },
+  {
+    "domain": "school_expenses",
+    "method": "PATCH",
+    "path": "/school-expenses/{expense_id}",
+    "write_allowed": true,
+    "summary": "Update an expense entry."
+  },
+  {
+    "domain": "school_offerings",
+    "method": "GET",
+    "path": "/school-offerings",
+    "write_allowed": false,
+    "summary": "Get all school offerings for selection"
+  },
+  {
+    "domain": "school_payment",
+    "method": "POST",
+    "path": "/school-payment/create-session",
+    "write_allowed": true,
+    "summary": "Create Cashfree payment session for school student (public)"
+  },
+  {
+    "domain": "school_payment",
+    "method": "POST",
+    "path": "/school-payment/refund/{payment_id}",
+    "write_allowed": true,
+    "summary": "Admin: Initiate a Cashfree refund for a PAID school student payment"
+  },
+  {
+    "domain": "school_payment",
+    "method": "POST",
+    "path": "/school-payment/send-receipt/{order_id}",
+    "write_allowed": true,
+    "summary": "Admin: Manually send (or re-send) the payment receipt email for a school student payment."
+  },
+  {
+    "domain": "school_payment",
+    "method": "PATCH",
+    "path": "/school-payment/status/{payment_id}",
+    "write_allowed": true,
+    "summary": "Admin: Change payment status (e.g., mark as REFUNDED)"
+  },
+  {
+    "domain": "school_payment",
+    "method": "PATCH",
+    "path": "/school-payment/student/{payment_id}",
+    "write_allowed": true,
+    "summary": "Admin: Edit a student's name, grade, division"
+  },
+  {
+    "domain": "school_payment",
+    "method": "GET",
+    "path": "/school-payment/tracker-public/{school_id}",
+    "write_allowed": false,
+    "summary": "Get school payment tracker summary with student list (public - for tracking page)"
+  },
+  {
+    "domain": "school_payment",
+    "method": "GET",
+    "path": "/school-payment/tracker/{school_id}",
+    "write_allowed": false,
+    "summary": "Get all student payments for a school (admin)"
+  },
+  {
+    "domain": "school_payment",
+    "method": "GET",
+    "path": "/school-payment/verify/{order_id}",
+    "write_allowed": false,
+    "summary": "Verify school student payment status"
+  },
+  {
+    "domain": "school_payment",
+    "method": "POST",
+    "path": "/school-payment/webhook",
+    "write_allowed": true,
+    "summary": "Handle Cashfree webhook for school student payments."
+  },
+  {
+    "domain": "school_payment",
+    "method": "GET",
+    "path": "/school-payment/{school_id}",
+    "write_allowed": false,
+    "summary": "Get school info for student payment page (public)"
+  },
+  {
+    "domain": "school_student",
+    "method": "GET",
+    "path": "/school-student/profile/{phone}",
+    "write_allowed": false,
+    "summary": "Get school student profile and payment history"
+  },
+  {
+    "domain": "school_student",
+    "method": "PATCH",
+    "path": "/school-student/profile/{phone}",
+    "write_allowed": true,
+    "summary": "Update school student profile details"
+  },
+  {
+    "domain": "school_student",
+    "method": "GET",
+    "path": "/school-student/receipt/{payment_id}",
+    "write_allowed": false,
+    "summary": "Get a specific payment receipt"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/brochure-offerings",
+    "write_allowed": false,
+    "summary": "List all offering brochure templates available on the server."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/bulk-import",
+    "write_allowed": true,
+    "summary": "Bulk import schools from CSV/Excel data - creates new or updates existing"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/bulk-import/template",
+    "write_allowed": false,
+    "summary": "Return CSV template for bulk school import"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/checkin/educators",
+    "write_allowed": false,
+    "summary": "Fetch educators list from the checkin API."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/contacts/bulk-email",
+    "write_allowed": true,
+    "summary": "Send a bulk email to selected contacts. Admin-only to prevent misuse from"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/inquiries",
+    "write_allowed": false,
+    "summary": "get_school_inquiries"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/inquiry",
+    "write_allowed": true,
+    "summary": "create_school_inquiry"
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/inquiry/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Delete a school inquiry/lead"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/inquiry/{inquiry_id}",
+    "write_allowed": false,
+    "summary": "Get a single school inquiry by ID."
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/inquiry/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "update_school_inquiry"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/inquiry/{inquiry_id}/add-offering",
+    "write_allowed": true,
+    "summary": "Directly add newly selected offering(s) onto an existing school inquiry"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/inquiry/{inquiry_id}/ai-insights",
+    "write_allowed": false,
+    "summary": "get_school_ai_insights"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/inquiry/{inquiry_id}/ai-insights",
+    "write_allowed": true,
+    "summary": "generate_school_ai_insights"
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/inquiry/{inquiry_id}/contacts/{contact_index}",
+    "write_allowed": true,
+    "summary": "Delete a contact from a school inquiry"
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/inquiry/{inquiry_id}/offering-requests/{req_id}",
+    "write_allowed": true,
+    "summary": "Delete an offering request batch and prune offerings no longer referenced."
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/inquiry/{inquiry_id}/offering-requests/{req_id}",
+    "write_allowed": true,
+    "summary": "Update status/notes/price of a specific offering request on a school card."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/inquiry/{target_id}/merge",
+    "write_allowed": true,
+    "summary": "Merge a duplicate inquiry (`source_id`) into `target_id`, combining offerings & history."
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/names",
+    "write_allowed": false,
+    "summary": "Lightweight endpoint returning only id + school_name for dropdowns, scoped to permitted records"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/onboard",
+    "write_allowed": true,
+    "summary": "Onboard a converted school with contract details"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/onboarding",
+    "write_allowed": true,
+    "summary": "Create school onboarding record"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/onboarding-tracker",
+    "write_allowed": false,
+    "summary": "Tabular view of every school currently in the Customers (converted) or"
+  },
+  {
+    "domain": "schools",
+    "method": "PUT",
+    "path": "/schools/onboarding/{onboarding_id}",
+    "write_allowed": true,
+    "summary": "Update school onboarding details and sync to school_inquiries.onboarding_data"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/onboarding/{school_id}",
+    "write_allowed": false,
+    "summary": "Get school onboarding details"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/relationship-managers",
+    "write_allowed": false,
+    "summary": "Get all users with Relationship Manager role"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/schedule-followup-email",
+    "write_allowed": true,
+    "summary": "Schedule an AI-generated followup email for a school"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/send-personalized-email",
+    "write_allowed": true,
+    "summary": "Send personalized email to school with offerings details"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/vendor-battlecards",
+    "write_allowed": false,
+    "summary": "list_vendor_battlecards"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/vendor-battlecards",
+    "write_allowed": true,
+    "summary": "add_vendor_battlecard"
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/vendor-battlecards/{card_id}",
+    "write_allowed": true,
+    "summary": "delete_vendor_battlecard"
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/{school_id}/accounts-reminders",
+    "write_allowed": true,
+    "summary": "Toggle automated accounts (invoice/payment) reminder emails for a school."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/add-document",
+    "write_allowed": true,
+    "summary": "Atomically append a document to school's documents array (deduplicated by URL)."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/assign-rm",
+    "write_allowed": true,
+    "summary": "Assign a relationship manager to a converted school"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/brochures/resolve",
+    "write_allowed": false,
+    "summary": "Resolve the brochure IDs matching a school lead's selected offerings and pre-build email preview."
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/brochures/{brochure_id}/preview",
+    "write_allowed": false,
+    "summary": "Stream a live personalized brochure PDF with the school name & date edited inside."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/brochures/{brochure_id}/preview",
+    "write_allowed": true,
+    "summary": "Render and stream an offering PDF with edited school name & date inside."
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/checkin-sessions",
+    "write_allowed": false,
+    "summary": "List sessions for this school from the checkin API."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/checkin-sessions/generate",
+    "write_allowed": true,
+    "summary": "Manually trigger session generation for this school's timetable."
+  },
+  {
+    "domain": "schools",
+    "method": "PUT",
+    "path": "/schools/{school_id}/checkin-sessions/{session_id}",
+    "write_allowed": true,
+    "summary": "Update a session (e.g. change status, mark completed)."
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/{school_id}/documents",
+    "write_allowed": true,
+    "summary": "Atomically remove one document entry from a school's `documents` array and persist immediately."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/extra-students",
+    "write_allowed": true,
+    "summary": "Add mid-contract \"extra students\" to a school and auto-generate a"
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/{school_id}/followup-task/{task_id}",
+    "write_allowed": true,
+    "summary": "Update a followup task: change date or mark as sent/completed/skipped"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/history",
+    "write_allowed": false,
+    "summary": "Get complete history of a school including status changes, meetings, notes, tickets, onboarding"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/init-onboarding",
+    "write_allowed": true,
+    "summary": "Initialize onboarding workflow for a converted or renewed school - MOU is already done"
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/{school_id}/invoice-name-override",
+    "write_allowed": true,
+    "summary": "Set or clear per-school invoice overrides applied to every future invoice"
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/{school_id}/link-lms",
+    "write_allowed": true,
+    "summary": "Remove the LMS link from a CRM school. Also clears the manual flag."
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/{school_id}/link-lms",
+    "write_allowed": true,
+    "summary": "Manually link a CRM school to a specific LMS school. If the given"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/lms-report",
+    "write_allowed": false,
+    "summary": "Authenticated per-school LMS report (admin / team). See"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/lms-report/download",
+    "write_allowed": false,
+    "summary": "Download a school's LMS report (monthly, 6-month, or full history) as PDF or CSV."
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/{school_id}/lms-report/share",
+    "write_allowed": true,
+    "summary": "Revoke the share token so the public link stops working. Admin only."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/lms-report/share",
+    "write_allowed": true,
+    "summary": "Create (or return the existing) share token for this school's LMS"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/lms-students",
+    "write_allowed": true,
+    "summary": "Upload student credentials for LMS setup"
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/{school_id}/manage-tranches",
+    "write_allowed": true,
+    "summary": "Full CRUD on a school's payment tranches from /admin/orders."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/move-to-active",
+    "write_allowed": true,
+    "summary": "Manually promote a school in the Customers (converted) or Renewals"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/onboarding",
+    "write_allowed": false,
+    "summary": "Get onboarding workflow for a school"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/onboarding-po-info",
+    "write_allowed": false,
+    "summary": "Get PO delivery info for onboarding kit_delivery step"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/onboarding-query",
+    "write_allowed": true,
+    "summary": "Add a query/issue during onboarding"
+  },
+  {
+    "domain": "schools",
+    "method": "PATCH",
+    "path": "/schools/{school_id}/onboarding-step/{step_key}",
+    "write_allowed": true,
+    "summary": "Update a specific onboarding step"
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/po-data",
+    "write_allowed": false,
+    "summary": "Get PO data for a school from ProcureWay - excludes delivered POs"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/po-preview",
+    "write_allowed": true,
+    "summary": "Preview the auto-computed individual PO products & Vendor Panel catalog without submitting"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/raise-po",
+    "write_allowed": true,
+    "summary": "Build PO products from onboarding data and submit to vendor panel"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/raise-ticket",
+    "write_allowed": true,
+    "summary": "Raise a support ticket on behalf of a school - saves to support_queries for unified Support Center"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/regenerate-workflow",
+    "write_allowed": true,
+    "summary": "Regenerate onboarding workflow steps based on current onboarding_data."
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/reports",
+    "write_allowed": false,
+    "summary": "Enriched per-school session report merging CheckIn sessions with attendance."
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/scheduled-emails",
+    "write_allowed": false,
+    "summary": "Get all scheduled emails for a school"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-brochure-email",
+    "write_allowed": true,
+    "summary": "Send personalized offering proposal PDF(s) to a School CRM lead via Resend."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-crm-email",
+    "write_allowed": true,
+    "summary": "Send a CRM email to the school contact."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-meeting-followup",
+    "write_allowed": true,
+    "summary": "send_meeting_followup"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-mou-email",
+    "write_allowed": true,
+    "summary": "Send MOU PDF as email attachment to school contacts"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-onboarding-step-email",
+    "write_allowed": true,
+    "summary": "send_onboarding_step_email"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-payment-email",
+    "write_allowed": true,
+    "summary": "type: invoice | reminder | overdue"
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/send-sample",
+    "write_allowed": true,
+    "summary": "Send a book sample dispatch request for a school to the Vendor Panel."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/sync-po-expenses",
+    "write_allowed": true,
+    "summary": "PO expense sync disabled - expenses are managed manually in the Admin Expenses panel."
+  },
+  {
+    "domain": "schools",
+    "method": "GET",
+    "path": "/schools/{school_id}/timetable",
+    "write_allowed": false,
+    "summary": "Fetch all saved timetables from the checkin API for this school."
+  },
+  {
+    "domain": "schools",
+    "method": "POST",
+    "path": "/schools/{school_id}/timetable",
+    "write_allowed": true,
+    "summary": "Create or update a timetable in the checkin API and persist its id on the school record."
+  },
+  {
+    "domain": "schools",
+    "method": "DELETE",
+    "path": "/schools/{school_id}/timetable/{timetable_id}",
+    "write_allowed": true,
+    "summary": "Remove a timetable from the school. Soft-removes from the school record;"
+  },
+  {
+    "domain": "sessions",
+    "method": "GET",
+    "path": "/sessions",
+    "write_allowed": false,
+    "summary": "Get sessions with filters"
+  },
+  {
+    "domain": "sessions",
+    "method": "PUT",
+    "path": "/sessions/{session_id}",
+    "write_allowed": true,
+    "summary": "Update a session status"
+  },
+  {
+    "domain": "share",
+    "method": "GET",
+    "path": "/share",
+    "write_allowed": false,
+    "summary": "List all configured share slugs (admin convenience)."
+  },
+  {
+    "domain": "share",
+    "method": "GET",
+    "path": "/share/{slug}",
+    "write_allowed": false,
+    "summary": "Crawler-ready share page. Real humans get bounced to the actual route"
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/admin/shop/coupons",
+    "write_allowed": false,
+    "summary": "list_coupons"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/admin/shop/coupons",
+    "write_allowed": true,
+    "summary": "create_coupon"
+  },
+  {
+    "domain": "shop",
+    "method": "DELETE",
+    "path": "/admin/shop/coupons/{coupon_id}",
+    "write_allowed": true,
+    "summary": "delete_coupon"
+  },
+  {
+    "domain": "shop",
+    "method": "PATCH",
+    "path": "/admin/shop/coupons/{coupon_id}",
+    "write_allowed": true,
+    "summary": "update_coupon"
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/admin/shop/orders",
+    "write_allowed": false,
+    "summary": "admin_list_orders"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/admin/shop/orders/offline",
+    "write_allowed": true,
+    "summary": "Create a single offline Robotics Shop order paid via GPay or Cash."
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/admin/shop/orders/offline-import",
+    "write_allowed": true,
+    "summary": "Bulk import offline Robotics Shop orders (GPay / Cash) from Excel (.xlsx) or CSV."
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/admin/shop/orders/offline-template",
+    "write_allowed": false,
+    "summary": "Download an Excel template for importing offline GPay / Cash shop orders."
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/admin/shop/orders/stats",
+    "write_allowed": false,
+    "summary": "Totals across ALL shop orders (not just the loaded page). Status is"
+  },
+  {
+    "domain": "shop",
+    "method": "PATCH",
+    "path": "/admin/shop/orders/{order_id}",
+    "write_allowed": true,
+    "summary": "Admin: update the customer-facing fulfillment status of a shop order"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/admin/shop/orders/{order_id}/refund",
+    "write_allowed": true,
+    "summary": "Admin: initiate a Cashfree refund for a PAID shop order. Mirrors the"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/admin/shop/orders/{order_id}/verify",
+    "write_allowed": true,
+    "summary": "Admin: re-check a shop order's payment status against Cashfree and"
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/admin/shop/products",
+    "write_allowed": false,
+    "summary": "admin_list_products"
+  },
+  {
+    "domain": "shop",
+    "method": "PUT",
+    "path": "/admin/shop/products/{vendor_product_id}",
+    "write_allowed": true,
+    "summary": "admin_update_product_override"
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/admin/shop/purchase-orders",
+    "write_allowed": false,
+    "summary": "admin_list_pos"
+  },
+  {
+    "domain": "shop",
+    "method": "PATCH",
+    "path": "/admin/shop/purchase-orders/{po_id}",
+    "write_allowed": true,
+    "summary": "admin_update_po"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/admin/shop/sync",
+    "write_allowed": true,
+    "summary": "Force-refresh the vendor catalog cache so brand-new products show up"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/shop/coupons/validate",
+    "write_allowed": true,
+    "summary": "validate_coupon"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/shop/initiate-payment",
+    "write_allowed": true,
+    "summary": "Create a Cashfree order for a pending shop order."
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/shop/my-orders",
+    "write_allowed": false,
+    "summary": "Return paid shop orders for an authenticated customer so /my-bookings"
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/shop/order/{order_id}",
+    "write_allowed": false,
+    "summary": "get_shop_order"
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/shop/orders",
+    "write_allowed": true,
+    "summary": "Create a pending shop order; returns order_id used for payment init."
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/shop/products",
+    "write_allowed": false,
+    "summary": "Public: list products visible in the shop."
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/shop/products/{slug}",
+    "write_allowed": false,
+    "summary": "Public: fetch a single product by SEO slug."
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/shop/refund-request",
+    "write_allowed": true,
+    "summary": "A logged-in customer flags a paid order for refund review."
+  },
+  {
+    "domain": "shop",
+    "method": "GET",
+    "path": "/shop/verify/{order_id}",
+    "write_allowed": false,
+    "summary": "Polled by the success page after Cashfree redirect."
+  },
+  {
+    "domain": "shop",
+    "method": "POST",
+    "path": "/shop/webhook",
+    "write_allowed": true,
+    "summary": "Cashfree webhook \u2014 marks order paid and submits vendor POs."
+  },
+  {
+    "domain": "simple_partners",
+    "method": "GET",
+    "path": "/simple-partners",
+    "write_allowed": false,
+    "summary": "list_partners"
+  },
+  {
+    "domain": "simple_partners",
+    "method": "POST",
+    "path": "/simple-partners",
+    "write_allowed": true,
+    "summary": "create_partner"
+  },
+  {
+    "domain": "simple_partners",
+    "method": "DELETE",
+    "path": "/simple-partners/{partner_id}",
+    "write_allowed": true,
+    "summary": "delete_partner"
+  },
+  {
+    "domain": "simple_partners",
+    "method": "GET",
+    "path": "/simple-partners/{partner_id}",
+    "write_allowed": false,
+    "summary": "get_partner"
+  },
+  {
+    "domain": "simple_partners",
+    "method": "PATCH",
+    "path": "/simple-partners/{partner_id}",
+    "write_allowed": true,
+    "summary": "update_partner"
+  },
+  {
+    "domain": "simple_partners",
+    "method": "GET",
+    "path": "/simple-partners/{partner_id}/kpis",
+    "write_allowed": false,
+    "summary": "Return each assigned school and the total revenue rolled up across them."
+  },
+  {
+    "domain": "simple_partners",
+    "method": "POST",
+    "path": "/simple-partners/{partner_id}/schools",
+    "write_allowed": true,
+    "summary": "Replace the assigned schools for this partner. Body: {\"school_ids\": [...]}"
+  },
+  {
+    "domain": "site_banner",
+    "method": "PUT",
+    "path": "/admin/site-banner",
+    "write_allowed": true,
+    "summary": "Restricted endpoint to enable, schedule, or clear the live maintenance warning banner."
+  },
+  {
+    "domain": "site_banner",
+    "method": "GET",
+    "path": "/site-banner",
+    "write_allowed": false,
+    "summary": "Public endpoint polled by the frontend to show/hide the maintenance warning banner live."
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "POST",
+    "path": "/social-media-intern/capture-lead",
+    "write_allowed": true,
+    "summary": "Step 1 \u2014 capture phone number only."
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "GET",
+    "path": "/social-media-intern/crm",
+    "write_allowed": false,
+    "summary": "get_crm"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "POST",
+    "path": "/social-media-intern/initiate-payment",
+    "write_allowed": true,
+    "summary": "initiate_payment"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "GET",
+    "path": "/social-media-intern/lead/{lead_id}",
+    "write_allowed": false,
+    "summary": "Public endpoint used by success page to show booking details."
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "POST",
+    "path": "/social-media-intern/register",
+    "write_allowed": true,
+    "summary": "Step 2 \u2014 save full form details, promote lead to 'lead' status."
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "GET",
+    "path": "/social-media-intern/verify/{lead_id}",
+    "write_allowed": false,
+    "summary": "verify_payment"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "POST",
+    "path": "/social-media-intern/webhook",
+    "write_allowed": true,
+    "summary": "webhook"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "DELETE",
+    "path": "/social-media-intern/{lead_id}",
+    "write_allowed": true,
+    "summary": "delete_lead"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "POST",
+    "path": "/social-media-intern/{lead_id}/comment",
+    "write_allowed": true,
+    "summary": "add_comment"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "PATCH",
+    "path": "/social-media-intern/{lead_id}/crm-status",
+    "write_allowed": true,
+    "summary": "update_crm_status"
+  },
+  {
+    "domain": "social_media_intern",
+    "method": "PATCH",
+    "path": "/social-media-intern/{lead_id}/followup-status",
+    "write_allowed": true,
+    "summary": "update_followup"
+  },
+  {
+    "domain": "students",
+    "method": "POST",
+    "path": "/admin/students/backfill-orders",
+    "write_allowed": true,
+    "summary": "One-shot: create missing `orders` rows for every already-converted student"
+  },
+  {
+    "domain": "students",
+    "method": "GET",
+    "path": "/students/inquiries",
+    "write_allowed": false,
+    "summary": "get_student_inquiries"
+  },
+  {
+    "domain": "students",
+    "method": "POST",
+    "path": "/students/inquiry",
+    "write_allowed": true,
+    "summary": "create_student_inquiry"
+  },
+  {
+    "domain": "students",
+    "method": "DELETE",
+    "path": "/students/inquiry/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "Hard-delete a student inquiry + its mirrored order (if any)."
+  },
+  {
+    "domain": "students",
+    "method": "GET",
+    "path": "/students/inquiry/{inquiry_id}",
+    "write_allowed": false,
+    "summary": "get_student_inquiry"
+  },
+  {
+    "domain": "students",
+    "method": "PATCH",
+    "path": "/students/inquiry/{inquiry_id}",
+    "write_allowed": true,
+    "summary": "update_student_inquiry"
+  },
+  {
+    "domain": "students",
+    "method": "GET",
+    "path": "/students/unified-search",
+    "write_allowed": false,
+    "summary": "Search across all student/customer-bearing collections."
+  },
+  {
+    "domain": "success_stories",
+    "method": "GET",
+    "path": "/success-stories",
+    "write_allowed": false,
+    "summary": "Any authenticated team member can browse the internal gallery."
+  },
+  {
+    "domain": "success_stories",
+    "method": "POST",
+    "path": "/success-stories",
+    "write_allowed": true,
+    "summary": "create_success_story"
+  },
+  {
+    "domain": "success_stories",
+    "method": "GET",
+    "path": "/success-stories/stats",
+    "write_allowed": false,
+    "summary": "success_story_stats"
+  },
+  {
+    "domain": "success_stories",
+    "method": "DELETE",
+    "path": "/success-stories/{story_id}",
+    "write_allowed": true,
+    "summary": "delete_success_story"
+  },
+  {
+    "domain": "success_stories",
+    "method": "GET",
+    "path": "/success-stories/{story_id}",
+    "write_allowed": false,
+    "summary": "get_success_story"
+  },
+  {
+    "domain": "success_stories",
+    "method": "PATCH",
+    "path": "/success-stories/{story_id}",
+    "write_allowed": true,
+    "summary": "update_success_story"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/add-lead",
+    "write_allowed": true,
+    "summary": "Admin endpoint to add a single Summer Camp lead with optional WA + email notifications."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/admin/backfill-data",
+    "write_allowed": true,
+    "summary": "One-shot tool \u2014 repair existing bookings that have:"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/availability",
+    "write_allowed": false,
+    "summary": "Public: return spots_left per batch week for a given age_group + center combo."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/backfill-refs",
+    "write_allowed": true,
+    "summary": "Admin utility: reassign clean 4-digit sequential booking_ref to ALL records in chronological"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/bookings",
+    "write_allowed": false,
+    "summary": "Admin: list all summer camp bookings."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "DELETE",
+    "path": "/summer-camp/bookings/{booking_id}",
+    "write_allowed": true,
+    "summary": "Admin: delete a booking."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "PATCH",
+    "path": "/summer-camp/bookings/{booking_id}",
+    "write_allowed": true,
+    "summary": "Admin: edit booking details."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "PATCH",
+    "path": "/summer-camp/bookings/{booking_id}/assign",
+    "write_allowed": true,
+    "summary": "Admin: assign a Summer Camp booking to a team user (or unassign)."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/bookings/{booking_id}/comment",
+    "write_allowed": true,
+    "summary": "Admin: add a comment or call log entry to a booking."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "PATCH",
+    "path": "/summer-camp/bookings/{booking_id}/followup-status",
+    "write_allowed": true,
+    "summary": "Admin: update the CRM follow-up status for a booking."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "PATCH",
+    "path": "/summer-camp/bookings/{booking_id}/status",
+    "write_allowed": true,
+    "summary": "Admin: update CRM status (phone_captured | lead | hot_lead | converted | payment_offline | lost_lead)."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/broadcast",
+    "write_allowed": true,
+    "summary": "Admin: send a WhatsApp template to a batch of Summer Camp leads."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/broadcast/history",
+    "write_allowed": false,
+    "summary": "Return the most recent Summer Camp broadcast runs."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/broadcast/templates",
+    "write_allowed": false,
+    "summary": "Return the list of WhatsApp templates that admins can send as a bulk broadcast."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/brochure",
+    "write_allowed": false,
+    "summary": "Publicly accessible Summer Camp PDF brochure \u2014 used as WhatsApp attachment."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/bulk-import",
+    "write_allowed": true,
+    "summary": "Bulk import Summer Camp leads from XLSX."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/bulk-import-sample",
+    "write_allowed": false,
+    "summary": "Return a sample XLSX file that shows the expected import format."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/capture-lead",
+    "write_allowed": true,
+    "summary": "Save a partial lead at the phone number step \u2014 before full details are entered."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/cleanup-duplicates",
+    "write_allowed": true,
+    "summary": "Admin: one-time cleanup \u2014 remove stale phone_captured rows where the"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "PATCH",
+    "path": "/summer-camp/complete-lead/{booking_id}",
+    "write_allowed": true,
+    "summary": "Update a phone-captured lead with full registration details."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/dashboard",
+    "write_allowed": false,
+    "summary": "Admin dashboard: week \u00d7 age group \u00d7 center breakdown, 10 spots per group."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/initiate-payment",
+    "write_allowed": true,
+    "summary": "Create a Cashfree payment order for a summer camp booking."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/register",
+    "write_allowed": true,
+    "summary": "Register a summer camp booking \u2014 creates a lead record."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/stats",
+    "write_allowed": false,
+    "summary": "Admin stats for summer camp."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/track-view/{slug}",
+    "write_allowed": true,
+    "summary": "Called by the landing page when loaded via a tracking link."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/tracking-links",
+    "write_allowed": false,
+    "summary": "list_tracking_links"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/tracking-links",
+    "write_allowed": true,
+    "summary": "create_tracking_link"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "DELETE",
+    "path": "/summer-camp/tracking-links/{link_id}",
+    "write_allowed": true,
+    "summary": "delete_tracking_link"
+  },
+  {
+    "domain": "summer_camp",
+    "method": "GET",
+    "path": "/summer-camp/verify/{booking_id}",
+    "write_allowed": false,
+    "summary": "Check payment status for a booking. Called by success page after Cashfree redirect."
+  },
+  {
+    "domain": "summer_camp",
+    "method": "POST",
+    "path": "/summer-camp/webhook",
+    "write_allowed": true,
+    "summary": "Cashfree webhook for summer camp payments."
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/assignees",
+    "write_allowed": false,
+    "summary": "Unified assignee list for the Support module: team users + admins +"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/backfill-ticket-numbers",
+    "write_allowed": true,
+    "summary": "Assign sequential ticket_number to all tickets missing one across all collections."
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/counts",
+    "write_allowed": false,
+    "summary": "Return exact live Support Center tab counts across all 4 ticket sources,"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/notification-settings",
+    "write_allowed": false,
+    "summary": "Get admin notification phone numbers for WhatsApp alerts"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/notification-settings",
+    "write_allowed": true,
+    "summary": "Save admin notification phone numbers for WhatsApp alerts"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/queries",
+    "write_allowed": false,
+    "summary": "Get support queries - filters by assigned_to, viewers, creator, or team_user_id for non-admin/non-support users"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/queries/create",
+    "write_allowed": true,
+    "summary": "Create a new support query from admin."
+  },
+  {
+    "domain": "support",
+    "method": "DELETE",
+    "path": "/support/queries/{query_id}",
+    "write_allowed": true,
+    "summary": "Delete a support query"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/queries/{query_id}",
+    "write_allowed": false,
+    "summary": "Get a single support query with all its data including replies (works across all ticket collections)."
+  },
+  {
+    "domain": "support",
+    "method": "PATCH",
+    "path": "/support/queries/{query_id}",
+    "write_allowed": true,
+    "summary": "Update a support query status (works across support_queries, inquiry_queries, and legacy support_tickets)."
+  },
+  {
+    "domain": "support",
+    "method": "PUT",
+    "path": "/support/queries/{query_id}",
+    "write_allowed": true,
+    "summary": "Edit/update a support query (works across support_queries, inquiry_queries, and legacy tickets)."
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/queries/{query_id}/assign",
+    "write_allowed": true,
+    "summary": "Assign a support query to a user with optional deadline and send notifications"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/queries/{query_id}/history",
+    "write_allowed": false,
+    "summary": "Get activity history for a support query (works across all ticket sources)."
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/queries/{query_id}/notes",
+    "write_allowed": true,
+    "summary": "Add a note to a support query"
+  },
+  {
+    "domain": "support",
+    "method": "DELETE",
+    "path": "/support/queries/{query_id}/notes/{note_id}",
+    "write_allowed": true,
+    "summary": "Delete a note from a support query"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/queries/{query_id}/raise-po",
+    "write_allowed": true,
+    "summary": "Raise a PO to the vendor panel for a kit-related support query."
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/queries/{query_id}/replies",
+    "write_allowed": true,
+    "summary": "Add a reply to a support query (chat-style)"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/queries/{query_id}/viewers",
+    "write_allowed": false,
+    "summary": "Get list of viewers for a support query with their details"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/queries/{query_id}/viewers",
+    "write_allowed": true,
+    "summary": "Add or remove viewers from a support query"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/query",
+    "write_allowed": true,
+    "summary": "create_support_query"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/reset-overdue-flags",
+    "write_allowed": true,
+    "summary": "Reset overdue_notified for all open tickets so they get re-sent on next scheduler run"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/school-queries",
+    "write_allowed": false,
+    "summary": "get_school_support_queries"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/ticket",
+    "write_allowed": true,
+    "summary": "create_support_ticket"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/tickets",
+    "write_allowed": false,
+    "summary": "Return ONLY legacy support_tickets (excluding docs already served by /support/queries and /inquiry/queries)."
+  },
+  {
+    "domain": "support",
+    "method": "PATCH",
+    "path": "/support/tickets/{ticket_id}",
+    "write_allowed": true,
+    "summary": "Update a support ticket"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/tracking-tickets",
+    "write_allowed": false,
+    "summary": "Get support tickets created from tracking pages"
+  },
+  {
+    "domain": "support",
+    "method": "DELETE",
+    "path": "/support/tracking-tickets/{ticket_id}",
+    "write_allowed": true,
+    "summary": "Delete a tracking page support ticket"
+  },
+  {
+    "domain": "support",
+    "method": "PATCH",
+    "path": "/support/tracking-tickets/{ticket_id}",
+    "write_allowed": true,
+    "summary": "Update a tracking page support ticket"
+  },
+  {
+    "domain": "support",
+    "method": "POST",
+    "path": "/support/tracking-tickets/{ticket_id}/assign",
+    "write_allowed": true,
+    "summary": "Assign a tracking page support ticket to a user"
+  },
+  {
+    "domain": "support",
+    "method": "GET",
+    "path": "/support/vendor-products",
+    "write_allowed": false,
+    "summary": "Fetch vendor product catalog for the Raise-PO dropdown in Support Center."
+  },
+  {
+    "domain": "sync_po_costs",
+    "method": "POST",
+    "path": "/admin/sync-po-costs",
+    "write_allowed": true,
+    "summary": "Admin-triggered version of /jobs/sync-po-data."
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/admin/tasks/run-reminders-now",
+    "write_allowed": true,
+    "summary": "Fires the chosen reminder pass synchronously so an admin can test"
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/admin/tasks/send-reminders-overdue",
+    "write_allowed": true,
+    "summary": "Fire a one-off reminder for every open task that is OVERDUE (due date"
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/admin/tasks/{task_id}/send-reminder",
+    "write_allowed": true,
+    "summary": "Fire a single reminder email to the task's assignee right now,"
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks",
+    "write_allowed": false,
+    "summary": "list_tasks"
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/tasks",
+    "write_allowed": true,
+    "summary": "create_task"
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks/assignable-users",
+    "write_allowed": false,
+    "summary": "Return list of all active users that anyone can assign tasks to."
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/tasks/bulk",
+    "write_allowed": true,
+    "summary": "Create many tasks in one call with batched user/project validation & enrichment."
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks/feed",
+    "write_allowed": false,
+    "summary": "Fast task feed returning all open tasks + recent completed tasks + server-computed status counts."
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks/today",
+    "write_allowed": false,
+    "summary": "Return the current user's tasks organised for the dashboard."
+  },
+  {
+    "domain": "tasks",
+    "method": "DELETE",
+    "path": "/tasks/{task_id}",
+    "write_allowed": true,
+    "summary": "Delete a task."
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks/{task_id}",
+    "write_allowed": false,
+    "summary": "get_task"
+  },
+  {
+    "domain": "tasks",
+    "method": "PATCH",
+    "path": "/tasks/{task_id}",
+    "write_allowed": true,
+    "summary": "update_task"
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/tasks/{task_id}/approve",
+    "write_allowed": true,
+    "summary": "Assigner or admin approves \u2014 status -> completed with completed_at stamp."
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks/{task_id}/comments",
+    "write_allowed": false,
+    "summary": "list_comments"
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/tasks/{task_id}/comments",
+    "write_allowed": true,
+    "summary": "add_comment"
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/tasks/{task_id}/reject",
+    "write_allowed": true,
+    "summary": "Assigner or admin rejects \u2014 status -> rejected with reason."
+  },
+  {
+    "domain": "tasks",
+    "method": "POST",
+    "path": "/tasks/{task_id}/submit",
+    "write_allowed": true,
+    "summary": "Assignee submits a task for approval by the assigner. status -> pending_approval."
+  },
+  {
+    "domain": "tasks",
+    "method": "GET",
+    "path": "/tasks/{task_id}/subtasks",
+    "write_allowed": false,
+    "summary": "List all direct sub-tasks of a parent task."
+  },
+  {
+    "domain": "team",
+    "method": "GET",
+    "path": "/team/member-report/{user_id}",
+    "write_allowed": false,
+    "summary": "team_member_report"
+  },
+  {
+    "domain": "team",
+    "method": "GET",
+    "path": "/team/my-team",
+    "write_allowed": false,
+    "summary": "Return the team the current user manages."
+  },
+  {
+    "domain": "team_applications",
+    "method": "GET",
+    "path": "/team-applications",
+    "write_allowed": false,
+    "summary": "get_team_applications"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications",
+    "write_allowed": true,
+    "summary": "create_team_application"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/bulk-upload",
+    "write_allowed": true,
+    "summary": "Bulk upload team applications from CSV file"
+  },
+  {
+    "domain": "team_applications",
+    "method": "PATCH",
+    "path": "/team-applications/{app_id}",
+    "write_allowed": true,
+    "summary": "Update a team application status or add notes"
+  },
+  {
+    "domain": "team_applications",
+    "method": "DELETE",
+    "path": "/team-applications/{application_id}",
+    "write_allowed": true,
+    "summary": "Delete a team application"
+  },
+  {
+    "domain": "team_applications",
+    "method": "PATCH",
+    "path": "/team-applications/{application_id}",
+    "write_allowed": true,
+    "summary": "update_team_application"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/create-account",
+    "write_allowed": true,
+    "summary": "Create OLL admin account for team member"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/deactivate-account",
+    "write_allowed": true,
+    "summary": "Deactivate team user account when member exits"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/generate-offer-letter",
+    "write_allowed": true,
+    "summary": "Generate offer letter PDF (placeholder - returns success)"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/notify-dept-head",
+    "write_allowed": true,
+    "summary": "Notify department head about candidate interview"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/probation-assessment",
+    "write_allowed": true,
+    "summary": "Record a monthly probation assessment (1-5 or 0-100 score) for quality-of-hiring KPI."
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/send-hr-interview-email",
+    "write_allowed": true,
+    "summary": "Send HR interview notification email"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/send-welcome-email",
+    "write_allowed": true,
+    "summary": "Send welcome email to new team member with Team Member Handbook"
+  },
+  {
+    "domain": "team_applications",
+    "method": "POST",
+    "path": "/team-applications/{application_id}/whatsapp-group-notification",
+    "write_allowed": true,
+    "summary": "Send WhatsApp notification about group addition"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "GET",
+    "path": "/team-onboarding",
+    "write_allowed": false,
+    "summary": "Get all team onboarding records"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "POST",
+    "path": "/team-onboarding/init/{application_id}",
+    "write_allowed": true,
+    "summary": "Initialize onboarding for a hired team member"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "GET",
+    "path": "/team-onboarding/track/{token}",
+    "write_allowed": false,
+    "summary": "Public endpoint to track onboarding progress by token"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "GET",
+    "path": "/team-onboarding/{onboarding_id}",
+    "write_allowed": false,
+    "summary": "Get a specific team onboarding record"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "PATCH",
+    "path": "/team-onboarding/{onboarding_id}",
+    "write_allowed": true,
+    "summary": "Update team onboarding details"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "POST",
+    "path": "/team-onboarding/{onboarding_id}/activate",
+    "write_allowed": true,
+    "summary": "Activate team member - creates a new team user with assigned role"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "POST",
+    "path": "/team-onboarding/{onboarding_id}/complete-step",
+    "write_allowed": true,
+    "summary": "Mark an onboarding step as complete"
+  },
+  {
+    "domain": "team_onboarding",
+    "method": "POST",
+    "path": "/team-onboarding/{onboarding_id}/discontinue",
+    "write_allowed": true,
+    "summary": "Discontinue a team member with exit formalities"
+  },
+  {
+    "domain": "team_requirements",
+    "method": "GET",
+    "path": "/team-requirements",
+    "write_allowed": false,
+    "summary": "Get team requirements/open positions. By default returns only active ones."
+  },
+  {
+    "domain": "team_requirements",
+    "method": "POST",
+    "path": "/team-requirements",
+    "write_allowed": true,
+    "summary": "Create a new team requirement (admin only). Deadline is mandatory."
+  },
+  {
+    "domain": "team_requirements",
+    "method": "DELETE",
+    "path": "/team-requirements/{req_id}",
+    "write_allowed": true,
+    "summary": "Delete a team requirement"
+  },
+  {
+    "domain": "team_requirements",
+    "method": "PATCH",
+    "path": "/team-requirements/{req_id}",
+    "write_allowed": true,
+    "summary": "Update a team requirement"
+  },
+  {
+    "domain": "team_users",
+    "method": "GET",
+    "path": "/team-users",
+    "write_allowed": false,
+    "summary": "get_team_users"
+  },
+  {
+    "domain": "team_users",
+    "method": "POST",
+    "path": "/team-users",
+    "write_allowed": false,
+    "summary": "create_team_user"
+  },
+  {
+    "domain": "team_users",
+    "method": "GET",
+    "path": "/team-users/by-username/{username}",
+    "write_allowed": false,
+    "summary": "get_team_user_by_username"
+  },
+  {
+    "domain": "team_users",
+    "method": "GET",
+    "path": "/team-users/past/list",
+    "write_allowed": false,
+    "summary": "Deactivated team users, most recently off-boarded first, with the"
+  },
+  {
+    "domain": "team_users",
+    "method": "DELETE",
+    "path": "/team-users/{user_id}",
+    "write_allowed": false,
+    "summary": "delete_team_user"
+  },
+  {
+    "domain": "team_users",
+    "method": "GET",
+    "path": "/team-users/{user_id}",
+    "write_allowed": false,
+    "summary": "get_team_user"
+  },
+  {
+    "domain": "team_users",
+    "method": "PATCH",
+    "path": "/team-users/{user_id}",
+    "write_allowed": false,
+    "summary": "update_team_user"
+  },
+  {
+    "domain": "team_users",
+    "method": "POST",
+    "path": "/team-users/{user_id}/exit",
+    "write_allowed": false,
+    "summary": "Record employee leaving/termination with exit checklist and immediately revoke ALL portal access."
+  },
+  {
+    "domain": "team_users",
+    "method": "POST",
+    "path": "/team-users/{user_id}/transfer-deactivate",
+    "write_allowed": false,
+    "summary": "Reassign a team user's live schools + open support queries to a"
+  },
+  {
+    "domain": "team_users",
+    "method": "POST",
+    "path": "/team-users/{user_id}/undo-transfer",
+    "write_allowed": false,
+    "summary": "Reverse a previous transfer if still within the undo window."
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/bulk-email/campaigns",
+    "write_allowed": false,
+    "summary": "list_campaigns"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/bulk-email/campaigns/{campaign_id}",
+    "write_allowed": false,
+    "summary": "get_campaign"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/bulk-email/default-template",
+    "write_allowed": false,
+    "summary": "get_default_template"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/bulk-email/preview",
+    "write_allowed": true,
+    "summary": "preview_audience"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/bulk-email/send",
+    "write_allowed": true,
+    "summary": "send_campaign"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/bulk-email/send-sample",
+    "write_allowed": true,
+    "summary": "send_sample"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/certifications",
+    "write_allowed": false,
+    "summary": "list_participant_certifications"
+  },
+  {
+    "domain": "techfest",
+    "method": "DELETE",
+    "path": "/admin/techfest/certifications/roster",
+    "write_allowed": true,
+    "summary": "clear_certification_roster"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/certifications/roster",
+    "write_allowed": false,
+    "summary": "list_certification_roster"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/certifications/roster/bulk",
+    "write_allowed": true,
+    "summary": "bulk_upsert_certification_roster"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/certifications/roster/import",
+    "write_allowed": true,
+    "summary": "import_certification_roster_file"
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/admin/techfest/certifications/settings",
+    "write_allowed": true,
+    "summary": "update_certification_settings"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/combined-view",
+    "write_allowed": false,
+    "summary": "One row per **unique school** aggregating school reg, educator regs,"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/emails/send-samples",
+    "write_allowed": true,
+    "summary": "Send the two Techfest email samples (school outreach + post-registration"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/mail-jobs/{job_id}",
+    "write_allowed": false,
+    "summary": "get_mail_job"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/referrers",
+    "write_allowed": false,
+    "summary": "list_referrers"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/referrers",
+    "write_allowed": true,
+    "summary": "create_referrer"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/referrers/me",
+    "write_allowed": false,
+    "summary": "Return (auto-creating if needed) the caller's own referrer link, plus counts."
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/referrers/sync-team",
+    "write_allowed": true,
+    "summary": "Admin: ensure every active team_user has a Techfest referrer row."
+  },
+  {
+    "domain": "techfest",
+    "method": "DELETE",
+    "path": "/admin/techfest/referrers/{ref_id}",
+    "write_allowed": true,
+    "summary": "delete_referrer"
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/admin/techfest/referrers/{ref_id}",
+    "write_allowed": true,
+    "summary": "update_referrer"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/registrations",
+    "write_allowed": false,
+    "summary": "list_techfest_registrations"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/registrations/bulk-update",
+    "write_allowed": true,
+    "summary": "Bulk patch zone / coordinator / status on techfest_registrations by"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/registrations/export",
+    "write_allowed": false,
+    "summary": "export_techfest_csv"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/registrations/import",
+    "write_allowed": true,
+    "summary": "import_techfest_csv"
+  },
+  {
+    "domain": "techfest",
+    "method": "DELETE",
+    "path": "/admin/techfest/registrations/{reg_id}",
+    "write_allowed": true,
+    "summary": "soft_delete_techfest_registration"
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/admin/techfest/registrations/{reg_id}",
+    "write_allowed": true,
+    "summary": "update_techfest_registration"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/students",
+    "write_allowed": false,
+    "summary": "Return the flat student registrations table (from the CSV import) with"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/students/bulk-update",
+    "write_allowed": true,
+    "summary": "Apply the same patch (e.g. assign zone, coordinator, team) to many"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/students/export",
+    "write_allowed": false,
+    "summary": "CSV export of techfest_student_registrations (the Students tab)."
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/students/import",
+    "write_allowed": true,
+    "summary": "Bulk import students from the OLL Robotics Championship CSV export."
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/students/teams",
+    "write_allowed": false,
+    "summary": "Distinct team_id \u2192 team_name + member count. Used by the"
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/admin/techfest/students/{student_id}",
+    "write_allowed": true,
+    "summary": "Admin edit a single student row. student_id is the Mongo _id string."
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/admin/techfest/submissions",
+    "write_allowed": false,
+    "summary": "list_techfest_submissions"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/submissions",
+    "write_allowed": true,
+    "summary": "OLL team can add a submission on a student's behalf even while public submissions are closed."
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/submissions/bulk-review",
+    "write_allowed": true,
+    "summary": "bulk_review_submissions"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/submissions/send-emails",
+    "write_allowed": true,
+    "summary": "send_submission_emails"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/admin/techfest/submissions/send-selection-mails",
+    "write_allowed": true,
+    "summary": "send_selection_mails"
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/admin/techfest/submissions/{submission_id}",
+    "write_allowed": true,
+    "summary": "OLL team edit \u2014 no deadline/approval lock, review status is left untouched."
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/admin/techfest/submissions/{submission_id}/review",
+    "write_allowed": true,
+    "summary": "review_techfest_submission"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/certifications/initiate",
+    "write_allowed": true,
+    "summary": "initiate_participant_certification"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/certifications/log-failure",
+    "write_allowed": true,
+    "summary": "log_certification_failure"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/techfest/certifications/meta",
+    "write_allowed": false,
+    "summary": "get_certification_meta"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/certifications/{record_id}/generate",
+    "write_allowed": true,
+    "summary": "generate_participant_certification"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/certifications/{record_id}/revise",
+    "write_allowed": true,
+    "summary": "revise_participant_certification"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/certifications/{record_id}/status",
+    "write_allowed": true,
+    "summary": "update_participant_certification_status"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/open-certifications/initiate",
+    "write_allowed": true,
+    "summary": "initiate_open_certification"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/open-certifications/{record_id}/generate",
+    "write_allowed": true,
+    "summary": "generate_open_certification"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/open-certifications/{record_id}/revise",
+    "write_allowed": true,
+    "summary": "revise_open_certification"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/permission-letter",
+    "write_allowed": true,
+    "summary": "download_permission_letter"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/techfest/referrer/{slug}",
+    "write_allowed": false,
+    "summary": "public_get_referrer"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/register",
+    "write_allowed": true,
+    "summary": "register_techfest"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/techfest/registrations/{reg_id}",
+    "write_allowed": false,
+    "summary": "Public read-by-id \u2014 used by the \"add students later\" email link."
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/registrations/{reg_id}/participants",
+    "write_allowed": true,
+    "summary": "Public update: replaces the students list and (optionally) the team"
+  },
+  {
+    "domain": "techfest",
+    "method": "GET",
+    "path": "/techfest/submission-portal/my",
+    "write_allowed": false,
+    "summary": "submission_portal_my"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/submission-portal/request-otp",
+    "write_allowed": true,
+    "summary": "submission_portal_request_otp"
+  },
+  {
+    "domain": "techfest",
+    "method": "PATCH",
+    "path": "/techfest/submission-portal/submission/{submission_id}",
+    "write_allowed": true,
+    "summary": "submission_portal_update"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/submission-portal/team-login",
+    "write_allowed": true,
+    "summary": "submission_portal_team_login"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/submission-portal/verify-otp",
+    "write_allowed": true,
+    "summary": "submission_portal_verify_otp"
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/submissions",
+    "write_allowed": true,
+    "summary": "Public submission endpoint \u2014 closed for new entries."
+  },
+  {
+    "domain": "techfest",
+    "method": "POST",
+    "path": "/techfest/upload",
+    "write_allowed": true,
+    "summary": "techfest_upload"
+  },
+  {
+    "domain": "telecalling",
+    "method": "GET",
+    "path": "/telecalling/batches",
+    "write_allowed": false,
+    "summary": "List every import batch \u2014 the UI renders one tab per batch."
+  },
+  {
+    "domain": "telecalling",
+    "method": "DELETE",
+    "path": "/telecalling/batches/{batch_id}",
+    "write_allowed": true,
+    "summary": "Deletes the batch AND every contact that came in through it."
+  },
+  {
+    "domain": "telecalling",
+    "method": "PATCH",
+    "path": "/telecalling/batches/{batch_id}",
+    "write_allowed": true,
+    "summary": "rename_batch"
+  },
+  {
+    "domain": "telecalling",
+    "method": "GET",
+    "path": "/telecalling/calendar",
+    "write_allowed": false,
+    "summary": "Return scheduled telecalling meetings and follow-ups as calendar events."
+  },
+  {
+    "domain": "telecalling",
+    "method": "GET",
+    "path": "/telecalling/callers",
+    "write_allowed": false,
+    "summary": "Return summary of callers with their assigned contact counts for quick sheet tabs."
+  },
+  {
+    "domain": "telecalling",
+    "method": "GET",
+    "path": "/telecalling/contacts",
+    "write_allowed": false,
+    "summary": "list_contacts"
+  },
+  {
+    "domain": "telecalling",
+    "method": "POST",
+    "path": "/telecalling/contacts",
+    "write_allowed": true,
+    "summary": "Create a single B2B calling contact / client row directly (no spreadsheet upload needed)."
+  },
+  {
+    "domain": "telecalling",
+    "method": "POST",
+    "path": "/telecalling/contacts/bulk-assign",
+    "write_allowed": true,
+    "summary": "bulk_assign_contacts"
+  },
+  {
+    "domain": "telecalling",
+    "method": "POST",
+    "path": "/telecalling/contacts/bulk-delete",
+    "write_allowed": true,
+    "summary": "bulk_delete_contacts"
+  },
+  {
+    "domain": "telecalling",
+    "method": "DELETE",
+    "path": "/telecalling/contacts/{contact_id}",
+    "write_allowed": true,
+    "summary": "delete_contact"
+  },
+  {
+    "domain": "telecalling",
+    "method": "PATCH",
+    "path": "/telecalling/contacts/{contact_id}",
+    "write_allowed": true,
+    "summary": "update_contact"
+  },
+  {
+    "domain": "telecalling",
+    "method": "POST",
+    "path": "/telecalling/import",
+    "write_allowed": true,
+    "summary": "import_contacts"
+  },
+  {
+    "domain": "telecalling",
+    "method": "POST",
+    "path": "/telecalling/reassign",
+    "write_allowed": true,
+    "summary": "reassign"
+  },
+  {
+    "domain": "telecalling",
+    "method": "GET",
+    "path": "/telecalling/reports",
+    "write_allowed": false,
+    "summary": "Comprehensive reporting for B2B telecalling & sales calls:"
+  },
+  {
+    "domain": "telecalling",
+    "method": "GET",
+    "path": "/telecalling/sample-template.xlsx",
+    "write_allowed": false,
+    "summary": "download_sample_template"
+  },
+  {
+    "domain": "upload",
+    "method": "POST",
+    "path": "/upload",
+    "write_allowed": true,
+    "summary": "Upload a file to Cloudinary cloud storage with retry logic."
+  },
+  {
+    "domain": "upload",
+    "method": "POST",
+    "path": "/upload/image",
+    "write_allowed": true,
+    "summary": "Thin wrapper over `/upload` that pins `type=images` so blog uploads"
+  },
+  {
+    "domain": "uploads",
+    "method": "GET",
+    "path": "/uploads/{filename}",
+    "write_allowed": false,
+    "summary": "Backward compatibility endpoint - redirects to new /api/files/ endpoint"
+  },
+  {
+    "domain": "user",
+    "method": "GET",
+    "path": "/user/bookings/{phone}",
+    "write_allowed": false,
+    "summary": "get_user_bookings"
+  },
+  {
+    "domain": "user",
+    "method": "POST",
+    "path": "/user/cancel-booking",
+    "write_allowed": true,
+    "summary": "Cancel a booking with reason"
+  },
+  {
+    "domain": "user",
+    "method": "GET",
+    "path": "/user/my-sessions/{phone}",
+    "write_allowed": false,
+    "summary": "Get sessions for a student by phone number (requires phone-scoped portal token)"
+  },
+  {
+    "domain": "user",
+    "method": "POST",
+    "path": "/user/reschedule",
+    "write_allowed": true,
+    "summary": "reschedule_booking"
+  },
+  {
+    "domain": "users",
+    "method": "GET",
+    "path": "/users",
+    "write_allowed": false,
+    "summary": "List users from the new `users` collection (falling back/merging any non-duplicate"
+  },
+  {
+    "domain": "users",
+    "method": "POST",
+    "path": "/users",
+    "write_allowed": false,
+    "summary": "Create a new active user in the `users` collection so they appear in the org chart."
+  },
+  {
+    "domain": "users",
+    "method": "GET",
+    "path": "/users/{target_user_id}/salaries/timeseries",
+    "write_allowed": false,
+    "summary": "Return monthly salary/incentive breakdown for one team member."
+  },
+  {
+    "domain": "users",
+    "method": "GET",
+    "path": "/users/{user_id}/performance",
+    "write_allowed": false,
+    "summary": "Return the user's performance metrics for the selected month/year."
+  },
+  {
+    "domain": "users",
+    "method": "GET",
+    "path": "/users/{user_id}/performance/timeseries",
+    "write_allowed": false,
+    "summary": "Time-series performance for a specific user (admin/manager only)."
+  },
+  {
+    "domain": "whatsapp",
+    "method": "GET",
+    "path": "/whatsapp/twilio/health",
+    "write_allowed": false,
+    "summary": "Quick check that the webhook is wired & env vars are present."
+  },
+  {
+    "domain": "whatsapp",
+    "method": "POST",
+    "path": "/whatsapp/twilio/webhook",
+    "write_allowed": true,
+    "summary": "twilio_whatsapp_webhook"
+  },
+  {
+    "domain": "workshops",
+    "method": "GET",
+    "path": "/workshops",
+    "write_allowed": false,
+    "summary": "Returns active 1-day workshops to render on the home page."
+  },
+  {
+    "domain": "workshops",
+    "method": "GET",
+    "path": "/workshops/admin/bookings",
+    "write_allowed": false,
+    "summary": "Admin: list all workshop bookings."
+  },
+  {
+    "domain": "workshops",
+    "method": "GET",
+    "path": "/workshops/admin/bookings.csv",
+    "write_allowed": false,
+    "summary": "Export all (filtered) workshop bookings as CSV."
+  },
+  {
+    "domain": "workshops",
+    "method": "DELETE",
+    "path": "/workshops/admin/bookings/{booking_id}",
+    "write_allowed": true,
+    "summary": "admin_delete_workshop_booking"
+  },
+  {
+    "domain": "workshops",
+    "method": "PATCH",
+    "path": "/workshops/admin/bookings/{booking_id}",
+    "write_allowed": true,
+    "summary": "admin_update_workshop_booking"
+  },
+  {
+    "domain": "workshops",
+    "method": "POST",
+    "path": "/workshops/initiate-payment",
+    "write_allowed": true,
+    "summary": "initiate_payment"
+  },
+  {
+    "domain": "workshops",
+    "method": "POST",
+    "path": "/workshops/register",
+    "write_allowed": true,
+    "summary": "register_workshop"
+  },
+  {
+    "domain": "workshops",
+    "method": "GET",
+    "path": "/workshops/verify/{booking_id}",
+    "write_allowed": false,
+    "summary": "verify_payment"
+  },
+  {
+    "domain": "workshops",
+    "method": "POST",
+    "path": "/workshops/webhook",
+    "write_allowed": true,
+    "summary": "workshop_webhook"
+  },
+  {
+    "domain": "workshops",
+    "method": "GET",
+    "path": "/workshops/{slug}",
+    "write_allowed": false,
+    "summary": "Returns workshop config + live effective price (discount if active)."
+  }
+]
