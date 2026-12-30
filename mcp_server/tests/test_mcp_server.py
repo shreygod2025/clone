@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import base64
 import json
 import sys
 from pathlib import Path
@@ -79,6 +80,13 @@ def _mock_crm_handler(state: dict[str, Any]):
             raise httpx.ReadTimeout("Timed out", request=request)
         if state.get("mode") == "500":
             return httpx.Response(500, json={"detail": "Internal Server Error"})
+
+        if request.url.path == "/api/files/proxy":
+            return httpx.Response(
+                200,
+                content=b"%PDF-1.4\n%Mock Proxied Attachment PDF\n%%EOF\n",
+                headers={"content-type": "application/pdf"},
+            )
 
         if request.url.path == "/api/public/proposals/sch-1.pdf":
             if request.url.params.get("sig") == "sig-sch-1-valid":
@@ -637,15 +645,46 @@ def _mock_crm_handler(state: dict[str, Any]):
                 return httpx.Response(200, json=[])
             return httpx.Response(
                 200,
-                json=[{"id": "task-yash-1", "code": "TSK-3151", "title": "Fix LMS bug", "assigned_to_name": "Yash", "project_id": request.url.params.get("project_id", "")}],
+                json=[
+                    {
+                        "id": "task-yash-1",
+                        "code": "TSK-3151",
+                        "title": "Fix LMS bug",
+                        "assigned_to_name": "Yash",
+                        "project_id": request.url.params.get("project_id", ""),
+                        "attachments": [
+                            {
+                                "name": "OLL CFO Ai details.pdf",
+                                "url": "https://res.cloudinary.com/demo/raw/upload/v1/oll_attachments/cfo.pdf",
+                                "kind": "file",
+                            }
+                        ],
+                    }
+                ],
             )
 
         if p == "/api/tasks" and request.method == "POST":
             body = json.loads(request.content.decode())
-            return httpx.Response(200, json={"id": "task-1", "title": body["title"]})
+            state["last_created_task_body"] = body
+            return httpx.Response(200, json={"id": "task-1", "title": body["title"], "requested_by": body.get("requested_by")})
+
+        if p == "/api/tasks/task-yash-1" and request.method == "PATCH":
+            body = json.loads(request.content.decode())
+            state["last_patched_task_body"] = body
+            return httpx.Response(200, json={"id": "task-yash-1", "attachments": body.get("attachments", [])})
 
         if p == "/api/tasks/task-yash-1" and request.method == "DELETE":
             return httpx.Response(200, json={"ok": True})
+
+        if p == "/api/upload" and request.method == "POST":
+            return httpx.Response(
+                200,
+                json={"url": "https://res.cloudinary.com/demo/raw/upload/v1/oll_attachments/uploaded_test.pdf", "filename": "uploaded_test.pdf"},
+            )
+
+        if p == "/api/expenses" and request.method == "GET":
+            state["last_expenses_query"] = dict(request.url.params)
+            return httpx.Response(200, json={"expenses": [{"id": "exp-t-1", "amount": 500, "category": "travel"}], "total": 500, "count": 1})
 
         return httpx.Response(404, json={"detail": "Not found"})
 
@@ -740,6 +779,7 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
                     "read_admin_endpoint",
                     "check_user_permission",
                     "get_proposal_pdf",
+                    "fetch_panel_file",
                 }
                 for t in tools_resp.tools:
                     assert t.annotations is not None
@@ -1146,6 +1186,48 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
         assert task_prop["status"] == "awaiting_human_confirmation"
         assert task_prop["preview"]["changes"]["assigned_to"] == "usr-2"
         assert task_prop["preview"]["changes"]["assigned_to_name"] == "Shreyaan"
+        assert task_prop["preview"]["changes"]["requested_by"] == "usr-3"
+
+        # upload_file_to_task uploads base64 file via /api/upload and appends to task attachments
+        b64_pdf = base64.b64encode(b"%PDF-1.4\n%Test Attachment\n%%EOF\n").decode("ascii")
+        up_res = json.loads(
+            (
+                await session.call_tool(
+                    "upload_file_to_task",
+                    {
+                        "task_id_or_code": "TSK-3151",
+                        "filename": "test_brief.pdf",
+                        "file_base64": b64_pdf,
+                        "requested_by": "Priya",
+                    },
+                )
+            ).content[0].text
+        )
+        assert up_res["status"] == "attached"
+        assert up_res["task_code"] == "TSK-3151"
+        assert up_res["attachments_count"] == 2
+        assert up_res["attachment"]["name"] == "test_brief.pdf"
+
+        # fetch_panel_file retrieves TSK-3151 attachment safely via /api/files/proxy
+        fetched = json.loads(
+            (
+                await session.call_tool(
+                    "fetch_panel_file",
+                    {"url_or_task_id": "TSK-3151", "requested_by": "Priya", "include_base64": True},
+                )
+            ).content[0].text
+        )
+        assert fetched["status"] == "ok"
+        assert fetched["filename"] == "OLL CFO Ai details.pdf"
+        assert "/api/files/proxy" in fetched["public_proxy_url"]
+        assert fetched["file_base64"].startswith("JVBERi0")
+
+        # read_admin_endpoint on /expenses forwards limit param cleanly
+        exp_res = json.loads(
+            (await session.call_tool("read_admin_endpoint", {"path": "/expenses", "limit": 1})).content[0].text
+        )
+        assert exp_res["items"][0]["id"] == "exp-t-1"
+        assert read_state["last_expenses_query"].get("limit") == "1"
 
         # delete_task resolves TSK-3151 code -> DELETE /api/tasks/task-yash-1
         del_prop = json.loads(

@@ -11,7 +11,7 @@ import httpx
 import resend
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
+from fastapi import APIRouter, HTTPException, Depends, Query, UploadFile, File
 
 from pydantic import BaseModel, Field, ConfigDict
 
@@ -1123,15 +1123,26 @@ async def create_expense(data: ExpenseCreate, user: dict = Depends(get_current_u
     
     return {**doc, "_id": None}
 
+def _safe_expense_amount(value) -> float:
+    if value is None or value == "":
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 @router.get("/expenses")
 async def get_expenses(
     category: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     status: Optional[str] = None,
+    limit: int = Query(1000, ge=1, le=2000),
+    skip: int = Query(0, ge=0),
     user: dict = Depends(get_current_user)
 ):
-    """Get all expenses with optional filters"""
+    """Get all expenses with optional filters and safe amount coercion."""
     query = {}
     if category:
         query["category"] = category
@@ -1143,16 +1154,20 @@ async def get_expenses(
         query["date"] = {"$gte": start_date}
     elif end_date:
         query["date"] = {"$lte": end_date}
-    
-    expenses = await db.expenses.find(query, {"_id": 0}).sort("date", -1).to_list(1000)
-    
-    # Calculate totals
-    total = sum(e.get('amount', 0) for e in expenses)
-    by_category = {}
+
+    cursor = db.expenses.find(query, {"_id": 0}).sort("date", -1)
+    if skip:
+        cursor = cursor.skip(skip)
+    expenses = await cursor.to_list(limit)
+
+    total = 0.0
+    by_category: dict = {}
     for e in expenses:
-        cat = e.get('category', 'other')
-        by_category[cat] = by_category.get(cat, 0) + e.get('amount', 0)
-    
+        amt = _safe_expense_amount(e.get("amount"))
+        total += amt
+        cat = e.get("category") or "other"
+        by_category[cat] = by_category.get(cat, 0.0) + amt
+
     return {
         "expenses": expenses,
         "total": total,

@@ -651,6 +651,25 @@ async def _fetch_signed_proposal_pdf(
     return out
 
 
+async def _resolve_task_record(crm: CRMClient, task_id_or_code: str) -> dict[str, Any]:
+    """Resolve a task by UUID id or TSK-XXXX code."""
+    raw = (task_id_or_code or "").strip()
+    if not raw:
+        raise ToolError("task_id_or_code is required.")
+    if raw.upper().startswith("TSK-"):
+        all_tasks = await crm.get_json("/tasks", params={"filter": "all"})
+        rows = all_tasks if isinstance(all_tasks, list) else (all_tasks or {}).get("tasks", [])
+        want_code = raw.upper()
+        for t in rows:
+            if isinstance(t, dict) and str(t.get("code") or "").strip().upper() == want_code:
+                return t
+        raise ToolError(f"Task '{raw}' not found.")
+    task = await crm.get_json(f"/tasks/{raw}", not_found_message="Task not found")
+    if not isinstance(task, dict) or not task.get("id"):
+        raise ToolError(f"Task '{raw}' not found.")
+    return task
+
+
 def register_crm_tools(
     mcp: MCPServer,
     *,
@@ -2084,6 +2103,8 @@ def register_crm_tools(
             effective_params = dict(query_params or {})
             if clean_path in ("/tasks", "/tasks/feed") and "filter" not in effective_params:
                 effective_params["filter"] = "all"
+            if clean_path == "/expenses" and "limit" not in effective_params and not search:
+                effective_params["limit"] = max(1, min(200, int(limit or 20)))
             payload = await crm.get_json(clean_path, params=effective_params or None)
             return _format_admin_response(
                 payload,
@@ -2161,6 +2182,93 @@ def register_crm_tools(
             )
 
         return await _run_guarded("get_proposal_pdf", params, _impl)
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def fetch_panel_file(
+        url_or_task_id: str,
+        requested_by: str = "",
+        attachment_index: int = 0,
+        include_base64: bool = False,
+    ) -> dict[str, Any]:
+        """Download/verify a Cloudinary or panel attachment via backend /api/files/proxy (bypasses Cloudinary 401 ACL)."""
+        params = {
+            "url_or_task_id": (url_or_task_id or "").strip(),
+            "requested_by": (requested_by or "").strip(),
+            "attachment_index": attachment_index,
+            "include_base64": include_base64,
+        }
+
+        async def _impl() -> dict[str, Any]:
+            from urllib.parse import quote
+
+            req_by = params["requested_by"]
+            if not req_by:
+                raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+            target_raw = params["url_or_task_id"]
+            if not target_raw:
+                raise ToolError("url_or_task_id (Cloudinary URL, /api/files/... URL, or TSK-XXXX/task id) is required.")
+
+            is_url = target_raw.startswith(("http://", "https://", "/"))
+            rbac = await verify_person_access(crm, req_by, domain="tasks" if not is_url else "schools", action_type="read")
+            if not rbac.get("allowed"):
+                # Allow any active user to read general panel files if tasks check passes
+                rbac_task = await verify_person_access(crm, req_by, domain="tasks", action_type="read")
+                if not rbac_task.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
+
+            target_url = target_raw
+            file_name = ""
+            if not is_url:
+                task_doc = await _resolve_task_record(crm, target_raw)
+                atts = [a for a in (task_doc.get("attachments") or []) if isinstance(a, dict) and a.get("url")]
+                if not atts:
+                    raise ToolError(f"Task '{target_raw}' has no file attachments.")
+                idx = max(0, int(attachment_index or 0))
+                if idx >= len(atts):
+                    raise ToolError(f"attachment_index {idx} out of range (task has {len(atts)} attachment(s)).")
+                target_url = str(atts[idx]["url"]).strip()
+                file_name = str(atts[idx].get("name") or "").strip()
+
+            proxy_params: dict[str, Any] = {"url": target_url, "download": 1}
+            if file_name:
+                proxy_params["name"] = file_name
+            file_bytes, resp_headers = await crm.get_bytes(
+                "/files/proxy",
+                params=proxy_params,
+                send_auth=False,
+                not_found_message="File not found",
+            )
+            if not file_bytes:
+                raise ToolError("Downloaded file is empty.")
+
+            origin = (public_origin or "").rstrip("/")
+            qs = f"url={quote(target_url, safe='')}&download=1" + (f"&name={quote(file_name, safe='')}" if file_name else "")
+            rel_proxy = f"/api/files/proxy?{qs}"
+            public_proxy_url = f"{origin}{rel_proxy}" if origin else rel_proxy
+
+            out: dict[str, Any] = {
+                "status": "ok",
+                "source_url": target_url,
+                "filename": file_name or target_url.rsplit("/", 1)[-1].split("?")[0] or "download",
+                "content_type": resp_headers.get("content-type", "application/octet-stream"),
+                "size_bytes": len(file_bytes),
+                "public_proxy_url": public_proxy_url,
+                "relative_proxy_url": rel_proxy,
+            }
+            if include_base64:
+                if len(file_bytes) <= 2_000_000:
+                    out["file_base64"] = base64.b64encode(file_bytes).decode("ascii")
+                else:
+                    out["file_base64_omitted"] = "File exceeds 2 MB inline cap; download directly from public_proxy_url."
+            return out
+
+        return await _run_guarded("fetch_panel_file", params, _impl)
 
     if write_crm is not None and write_store is not None:
 
@@ -2246,6 +2354,7 @@ def register_crm_tools(
                     endpoint_path=endpoint_path,
                     http_method=http_method,
                     body_json=body_json,
+                    requested_by_user_id=str((rbac.get("user") or {}).get("id") or ""),
                 )
                 pending = write_store.create(
                     action=action,
@@ -2439,3 +2548,91 @@ def register_crm_tools(
                 }
 
             return await _run_guarded("ask_admin_ai_chat", params, _impl)
+
+        @mcp.tool(annotations=CONFIRMED_WRITE_ANNOTATIONS)
+        async def upload_file_to_task(
+            task_id_or_code: str,
+            filename: str,
+            file_base64: str,
+            requested_by: str = "",
+            content_type: str = "application/pdf",
+        ) -> dict[str, Any]:
+            """Upload a base64-encoded file (PDF/image/doc) to /api/upload and attach it to a task (by UUID or TSK-XXXX)."""
+            params = {
+                "task_id_or_code": (task_id_or_code or "").strip(),
+                "filename": (filename or "").strip(),
+                "requested_by": (requested_by or "").strip(),
+                "content_type": (content_type or "application/pdf").strip(),
+            }
+
+            async def _impl() -> dict[str, Any]:
+                import binascii
+                from urllib.parse import quote
+
+                req_by = params["requested_by"]
+                if not req_by:
+                    raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+                clean_name = params["filename"]
+                if not clean_name:
+                    raise ToolError("filename is required (for example, 'proposal.pdf').")
+
+                b64_raw = (file_base64 or "").strip()
+                if b64_raw.startswith("data:") and "," in b64_raw:
+                    b64_raw = b64_raw.split(",", 1)[1].strip()
+                if not b64_raw:
+                    raise ToolError("file_base64 is required.")
+                try:
+                    raw_bytes = base64.b64decode(b64_raw, validate=True)
+                except (binascii.Error, ValueError) as exc:
+                    raise ToolError("file_base64 is not valid base64 data.") from exc
+                if not raw_bytes:
+                    raise ToolError("Decoded file is empty.")
+                if len(raw_bytes) > 10 * 1024 * 1024:
+                    raise ToolError("File exceeds 10 MB upload limit.")
+
+                rbac = await verify_person_access(crm, req_by, domain="tasks", action_type="write")
+                if not rbac.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
+
+                task_doc = await _resolve_task_record(crm, params["task_id_or_code"])
+                tid = str(task_doc["id"]).strip()
+                existing_atts = [dict(a) for a in (task_doc.get("attachments") or []) if isinstance(a, dict)]
+
+                uploaded = await write_crm.upload_file(
+                    "/upload",
+                    filename=clean_name,
+                    file_bytes=raw_bytes,
+                    content_type=params["content_type"] or "application/pdf",
+                    form_fields={"type": "attachments"},
+                )
+                uploaded_url = str((uploaded or {}).get("url") or "").strip()
+                if not uploaded_url:
+                    raise ToolError("Backend /upload did not return a file URL.")
+
+                new_att = {"name": clean_name, "url": uploaded_url, "kind": "file"}
+                updated_atts = [*existing_atts, new_att]
+                await write_crm.request_write(
+                    "PATCH",
+                    f"/tasks/{tid}",
+                    json_body={"attachments": updated_atts},
+                )
+
+                origin = (public_origin or "").rstrip("/")
+                rel_proxy = f"/api/files/proxy?url={quote(uploaded_url, safe='')}&download=1&name={quote(clean_name, safe='')}"
+                return {
+                    "status": "attached",
+                    "task_id": tid,
+                    "task_code": task_doc.get("code") or "",
+                    "attachment": new_att,
+                    "public_proxy_url": f"{origin}{rel_proxy}" if origin else rel_proxy,
+                    "attachments_count": len(updated_atts),
+                    "size_bytes": len(raw_bytes),
+                }
+
+            return await _run_guarded("upload_file_to_task", params, _impl)

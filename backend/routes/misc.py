@@ -2200,31 +2200,28 @@ async def proxy_uploaded_file(
 
         if "cloudinary.com" in fetch_url:
             try:
+                from urllib.parse import unquote
                 cl = _get_cloudinary()
                 m = _re_local.search(
                     r'/(image|raw|video)/upload/(?:v\d+/)?(.+?)(\?|$)', fetch_url
                 )
                 if m:
                     resource_type = m.group(1)
-                    public_id_raw = m.group(2)
+                    public_id_raw = unquote(m.group(2))
                     public_id = _re_local.sub(r'^[a-z_]+:[^/]+/', '', public_id_raw)
-                    # PRIVATE DOWNLOAD URL (highest priority)
-                    # The OLL Cloudinary account has "Restricted media types"
-                    # enabled for `raw` resources, so the public delivery URL
-                    # (even with sign_url=True) returns 401. The Admin API's
-                    # private_download_url helper bakes the api_key + a HMAC
-                    # signature into a download URL that works regardless of
-                    # delivery restrictions — this is the ONLY reliable path
-                    # for fetching MOU PDFs and similar restricted assets.
-                    try:
-                        priv_url = cl.utils.private_download_url(
-                            public_id, format="",  # public_id already carries the extension
-                            resource_type=resource_type, type="upload",
-                        )
-                        if priv_url and priv_url not in candidate_urls:
-                            candidate_urls.insert(0, priv_url)  # try FIRST
-                    except Exception as e:
-                        logging.warning(f"[FileProxy] private_download_url failed: {e}")
+                    alt_type = "image" if resource_type == "raw" else "raw"
+                    if file_doc and file_doc.get("cloudinary_public_id"):
+                        public_id = file_doc["cloudinary_public_id"]
+                    for rtype in (resource_type, alt_type):
+                        try:
+                            priv_url = cl.utils.private_download_url(
+                                public_id, format="",  # public_id already carries the extension
+                                resource_type=rtype, type="upload",
+                            )
+                            if priv_url and priv_url not in candidate_urls:
+                                candidate_urls.insert(0 if rtype == resource_type else 1, priv_url)
+                        except Exception as e:
+                            logging.warning(f"[FileProxy] private_download_url ({rtype}) failed: {e}")
                     # Add the signed URL as a secondary candidate (works for
                     # account-level signed-delivery enforcement)
                     signed_url, _ = cl.utils.cloudinary_url(
@@ -2233,10 +2230,8 @@ async def proxy_uploaded_file(
                     )
                     if signed_url and signed_url not in candidate_urls:
                         candidate_urls.append(signed_url)
-                    # Also try the OTHER resource type — many older PDFs were
-                    # accidentally stored under "image" instead of "raw" or
-                    # vice-versa.
-                    alt_type = "image" if resource_type == "raw" else "raw"
+                    # Also try the OTHER resource type direct URL — many older PDFs were
+                    # accidentally stored under "image" instead of "raw" or vice-versa.
                     alt_url = fetch_url.replace(
                         f"/{resource_type}/upload/", f"/{alt_type}/upload/"
                     )

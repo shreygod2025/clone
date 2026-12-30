@@ -114,7 +114,8 @@ async def build_write_plan(
     endpoint_path: str = "",
     http_method: str = "",
     body_json: dict[str, Any] | None = None,
-) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    requested_by_user_id: str = "",
+) -> tuple[str, str, dict[str, Any] | None, dict[str, Any]]:
     """Validate inputs, fetch existing record preview, and build (method, endpoint, body, preview)."""
     act = (action or "").strip()
     ctype = (crm_type or "").strip().lower()
@@ -196,6 +197,8 @@ async def build_write_plan(
             body["project_id"] = record_id.strip()
         if due:
             body["due_date"] = due
+        if (requested_by_user_id or "").strip():
+            body["requested_by"] = requested_by_user_id.strip()
         preview = {
             "action": act,
             "crm_type": "task",

@@ -200,6 +200,58 @@ class CRMClient:
 
         return resp.content, {k.lower(): v for k, v in resp.headers.items()}
 
+    async def upload_file(
+        self,
+        path: str,
+        *,
+        filename: str,
+        file_bytes: bytes,
+        content_type: str = "application/octet-stream",
+        form_fields: dict[str, str] | None = None,
+    ) -> Any:
+        """Upload a binary file via multipart/form-data on the write-enabled client."""
+        if not self._allow_writes:
+            raise CRMAuthError("Write access is disabled on this client")
+        token = await self._ensure_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        files = {"file": (filename, file_bytes, content_type or "application/octet-stream")}
+        data = {k: v for k, v in (form_fields or {}).items() if v is not None}
+
+        try:
+            resp = await self._client.post(path, files=files, data=data, headers=headers)
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
+            raise CRMUnavailableError("CRM is not answering") from exc
+
+        if resp.status_code == 401 and self.can_auto_login:
+            token = await self._login_with_bot(force=True)
+            headers = {"Authorization": f"Bearer {token}"}
+            files = {"file": (filename, file_bytes, content_type or "application/octet-stream")}
+            try:
+                resp = await self._client.post(path, files=files, data=data, headers=headers)
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
+                raise CRMUnavailableError("CRM is not answering") from exc
+
+        if resp.status_code == 401:
+            raise CRMAuthError("CRM login expired")
+        if resp.status_code == 403:
+            raise CRMAuthError("CRM access denied")
+        if resp.status_code == 404:
+            raise CRMNotFoundError("Upload endpoint not found")
+        if resp.status_code in (400, 413, 422):
+            detail = ""
+            try:
+                detail = str(resp.json().get("detail") or "")
+            except ValueError:
+                detail = ""
+            raise CRMValidationError(detail or "CRM rejected the upload")
+        if resp.status_code >= 400:
+            raise CRMUnavailableError("CRM is not answering")
+
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise CRMUnavailableError("CRM is not answering") from exc
+
     async def request_write(
         self,
         method: str,

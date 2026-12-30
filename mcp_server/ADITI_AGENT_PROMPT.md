@@ -96,6 +96,15 @@ Use this document as the complete instruction set for Aditi (`/home/oll/aditi/so
      - `requested_by`: `"<sender_phone>"`
 4. Immediately confirm with `confirm_crm_write(..., user_confirmed=True, user_command="<sender's command>")`.
 
+### D. Attach a PDF/File to a Task (`upload_file_to_task`) & Download Task Files (`fetch_panel_file`)
+- **Attach a PDF/file to an existing task (e.g. `"Attach this PDF to TSK-3152"`):**
+  - Call `upload_file_to_task(task_id_or_code="TSK-3152", filename="report.pdf", file_base64="<base64>", content_type="application/pdf", requested_by="<sender_phone>")`.
+  - This uploads multipart binary to `POST /api/upload` (`type="attachments"`) and appends `{name, url, kind: "file"}` via `PATCH /api/tasks/{task_id}`.
+- **Download a PDF or attachment from a task or Cloudinary URL (e.g. `"Send me the PDF from TSK-3079"`):**
+  - NEVER download `res.cloudinary.com/.../raw/upload/...` directly (Cloudinary returns `401` due to restricted media ACL).
+  - Instead call `fetch_panel_file(url_or_task_id="TSK-3079", requested_by="<sender_phone>", attachment_index=0, include_base64=True)` (or pass the Cloudinary URL directly).
+  - This fetches the file safely through `GET /api/files/proxy` using Cloudinary private signed URLs and returns `public_proxy_url` + `file_base64` ready to send on WhatsApp.
+
 ---
 
 ## 4. Using Backend AI Chat (Server-Side Groq)

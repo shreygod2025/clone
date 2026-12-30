@@ -94,6 +94,7 @@ class TaskCreate(BaseModel):
     tags: List[str] = []
     gdrive_link: Optional[str] = None
     attachments: List[dict] = []  # [{name, url, kind: 'file'|'link'}]
+    requested_by: Optional[str] = None  # optional requester id/email honored only when caller is admin
 
 
 class TaskUpdate(BaseModel):
@@ -428,6 +429,24 @@ async def create_task(data: TaskCreate, user: dict = Depends(get_current_user)):
 
     now_iso = datetime.now(timezone.utc).isoformat()
     actor_id = _current_user_id(user)
+    actor_name = (user.get("name") or user.get("email") or "").strip()
+    if data.requested_by and (
+        user.get("role") in ("admin", "super_admin") or user.get("grants_full_access") is True
+    ):
+        req_key = str(data.requested_by).strip()
+        req_doc = await db.team_users.find_one(
+            {"$or": [{"id": req_key}, {"email": {"$regex": f"^{re.escape(req_key)}$", "$options": "i"}}]},
+            {"_id": 0, "id": 1, "name": 1, "email": 1},
+        )
+        if not req_doc:
+            req_doc = await db.admins.find_one(
+                {"$or": [{"id": req_key}, {"email": {"$regex": f"^{re.escape(req_key)}$", "$options": "i"}}]},
+                {"_id": 0, "id": 1, "name": 1, "email": 1},
+            )
+        if req_doc and req_doc.get("id"):
+            actor_id = req_doc["id"]
+            actor_name = (req_doc.get("name") or req_doc.get("email") or actor_name).strip()
+
     task = {
         "id": str(uuid.uuid4()),
         "code": await _next_task_code(),
@@ -460,12 +479,12 @@ async def create_task(data: TaskCreate, user: dict = Depends(get_current_user)):
         user_id=data.assigned_to,
         type_="task_assigned",
         title=f"New task: {task['title']}",
-        message=f"Assigned by {user.get('name') or user.get('email','')}",
+        message=f"Assigned by {actor_name}",
         task_id=task["id"],
-        actor_id=_current_user_id(user),
+        actor_id=actor_id,
     )
     # WhatsApp notify assignee (task_assigned template)
-    await _notify_task_whatsapp(task, "task_assigned", _current_user_id(user))
+    await _notify_task_whatsapp(task, "task_assigned", actor_id)
     return await _enrich_task(task)
 
 
