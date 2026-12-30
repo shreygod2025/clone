@@ -2049,6 +2049,8 @@ def register_crm_tools(
         async def _impl() -> dict[str, Any]:
             if not params["person"]:
                 raise ToolError("person (name, email, phone, or user id) is required.")
+            if not params["domain"] and not params["required_permission"]:
+                raise ToolError("Access denied: domain or required_permission is required.")
             return await verify_person_access(
                 crm,
                 params["person"],
@@ -2062,15 +2064,30 @@ def register_crm_tools(
     @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
     async def get_proposal_pdf(
         school_id_or_name: str,
+        requested_by: str = "",
         include_pdf_base64: bool = False,
     ) -> dict[str, Any]:
-        """Fetch and verify the signed public Proposal PDF download URL (and optional base64 PDF bytes) for a school."""
+        """Fetch and verify the signed public Proposal PDF download URL for a school (requires requested_by RBAC check)."""
         params = {
             "school_id_or_name": (school_id_or_name or "").strip(),
+            "requested_by": (requested_by or "").strip(),
             "include_pdf_base64": include_pdf_base64,
         }
 
         async def _impl() -> dict[str, Any]:
+            req_by = params["requested_by"]
+            if not req_by:
+                raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+            rbac = await verify_person_access(crm, req_by, domain="proposals", action_type="read")
+            if not rbac.get("allowed"):
+                return {
+                    "status": "access_denied",
+                    "allowed": False,
+                    "detail": "Access denied.",
+                    "reason": rbac.get("reason") or "Permission check failed.",
+                    "user": rbac.get("user"),
+                }
+
             school = await _resolve_school_record(crm, school_id_or_name)
             return await _fetch_signed_proposal_pdf(
                 crm,
@@ -2128,21 +2145,22 @@ def register_crm_tools(
 
             async def _impl() -> dict[str, Any]:
                 req_by = (requested_by or "").strip()
-                if req_by:
-                    perm_domain = (
-                        endpoint_path.strip("/").split("/")[0]
-                        if action == "admin_api_write" and (endpoint_path or "").strip()
-                        else crm_type
-                    )
-                    rbac = await verify_person_access(crm, req_by, domain=perm_domain, action_type="write")
-                    if not rbac.get("allowed"):
-                        return {
-                            "status": "access_denied",
-                            "allowed": False,
-                            "detail": "Access denied.",
-                            "reason": rbac.get("reason") or "Permission check failed.",
-                            "user": rbac.get("user"),
-                        }
+                if not req_by:
+                    raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+                perm_domain = (
+                    endpoint_path.strip("/").split("/")[0]
+                    if action == "admin_api_write" and (endpoint_path or "").strip()
+                    else crm_type
+                )
+                rbac = await verify_person_access(crm, req_by, domain=perm_domain, action_type="write")
+                if not rbac.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
 
                 method, endpoint, body, preview = await build_write_plan(
                     crm=crm,
@@ -2243,16 +2261,17 @@ def register_crm_tools(
 
             async def _impl() -> dict[str, Any]:
                 req_by = (requested_by or "").strip()
-                if req_by:
-                    rbac = await verify_person_access(crm, req_by, domain="proposals", action_type="write")
-                    if not rbac.get("allowed"):
-                        return {
-                            "status": "access_denied",
-                            "allowed": False,
-                            "detail": "Access denied.",
-                            "reason": rbac.get("reason") or "Permission check failed.",
-                            "user": rbac.get("user"),
-                        }
+                if not req_by:
+                    raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+                rbac = await verify_person_access(crm, req_by, domain="proposals", action_type="write")
+                if not rbac.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
 
                 school = await _resolve_school_record(crm, school_id_or_name)
                 sid = str(school.get("id") or "").strip()
@@ -2307,21 +2326,25 @@ def register_crm_tools(
                     raise ToolError("message is required.")
 
                 req_by = (requested_by or "").strip()
-                if req_by:
-                    rbac = await verify_person_access(
-                        crm,
-                        req_by,
-                        domain=(domain or "").strip() or "ai_chat",
-                        action_type="read" if mode == "read_only" else "write",
-                    )
-                    if not rbac.get("allowed"):
-                        return {
-                            "status": "access_denied",
-                            "allowed": False,
-                            "detail": "Access denied.",
-                            "reason": rbac.get("reason") or "Permission check failed.",
-                            "user": rbac.get("user"),
-                        }
+                clean_domain = (domain or "").strip()
+                if not req_by:
+                    raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+                if not clean_domain:
+                    raise ToolError("Access denied: domain (e.g. 'schools', 'students', 'tasks', 'support') is required.")
+                rbac = await verify_person_access(
+                    crm,
+                    req_by,
+                    domain=clean_domain,
+                    action_type="read" if mode == "read_only" else "write",
+                )
+                if not rbac.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
 
                 if mode == "execute" and not user_confirmed:
                     raise ToolError(

@@ -185,13 +185,21 @@ async def verify_person_access(
     read_only = bool(user_doc.get("read_only") or user_doc.get("is_read_only") or role_name_val == "read-only admin")
     active = _is_active_user(user_doc)
 
-    # Determine required permission options
+    # Require an explicit domain or permission target so empty checks never grant blanket access.
     req_perms: tuple[str, ...] = ()
     if (required_permission or "").strip():
         req_perms = (required_permission.strip(),)
     elif (domain or "").strip():
         dom_key = domain.strip().lower()
         req_perms = DOMAIN_PERMISSION_MAP.get(dom_key, (dom_key,))
+    else:
+        return {
+            "allowed": False,
+            "decision": "Access denied.",
+            "reason": "domain or required_permission is required; empty area is denied.",
+            "domain": domain,
+            "action_type": action_type,
+        }
 
     user_summary = redact_secrets(
         {

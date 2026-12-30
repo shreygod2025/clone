@@ -978,7 +978,7 @@ async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
         # Step 1: Propose adding a note to sch-1 (does NOT write yet)
         prop_res = await session.call_tool(
             "propose_crm_write",
-            {"action": "add_note", "crm_type": "school", "record_id": "sch-1", "text": "Confirmed call with principal"},
+            {"action": "add_note", "crm_type": "school", "record_id": "sch-1", "text": "Confirmed call with principal", "requested_by": "rohan@oll.co"},
         )
         assert not prop_res.is_error
         prop = json.loads(prop_res.content[0].text)
@@ -1029,7 +1029,7 @@ async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
         p_b2b = json.loads(
             (await session.call_tool(
                 "propose_crm_write",
-                {"action": "schedule_followup", "crm_type": "b2b", "record_id": "b2b-1", "date_ist": "2026-12-30", "time_ist": "15:00", "text": "Send deck"},
+                {"action": "schedule_followup", "crm_type": "b2b", "record_id": "b2b-1", "date_ist": "2026-12-30", "time_ist": "15:00", "text": "Send deck", "requested_by": "rohan@oll.co"},
             )).content[0].text
         )
         c_b2b = await session.call_tool(
@@ -1041,7 +1041,7 @@ async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
 
         blocked_write = await session.call_tool(
             "propose_crm_write",
-            {"action": "admin_api_write", "crm_type": "admin", "endpoint_path": "/team-users", "http_method": "POST", "body_json": {"email": "x@oll.co"}},
+            {"action": "admin_api_write", "crm_type": "admin", "endpoint_path": "/team-users", "http_method": "POST", "body_json": {"email": "x@oll.co"}, "requested_by": "rohan@oll.co"},
         )
         assert blocked_write.is_error
         assert "blocked" in blocked_write.content[0].text.lower()
@@ -1049,7 +1049,7 @@ async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
         p_adm = json.loads(
             (await session.call_tool(
                 "propose_crm_write",
-                {"action": "admin_api_write", "crm_type": "admin", "endpoint_path": "/tasks", "http_method": "POST", "body_json": {"title": "Call Sunrise", "assigned_to": "usr-1"}},
+                {"action": "admin_api_write", "crm_type": "admin", "endpoint_path": "/tasks", "http_method": "POST", "body_json": {"title": "Call Sunrise", "assigned_to": "usr-1"}, "requested_by": "rohan@oll.co"},
             )).content[0].text
         )
         c_adm = await session.call_tool(
@@ -1147,16 +1147,44 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
         )
         assert allowed_prop["status"] == "awaiting_human_confirmation"
 
-        # 3. Read-only get_proposal_pdf fetches signed URL & verifies PDF bytes
+        # 2b. Empty area or empty requested_by cannot bypass RBAC anywhere
+        empty_area = await session.call_tool("check_user_permission", {"person": "rohan@oll.co"})
+        assert empty_area.is_error
+
+        phone_ok = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "+91 98111 99988", "domain": "schools", "action_type": "write"})).content[0].text
+        )
+        assert phone_ok["allowed"] is True
+        assert phone_ok["user"]["email"] == "shreyaan@oll.co"
+
+        missing_req_write = await session.call_tool(
+            "propose_crm_write",
+            {"action": "add_note", "crm_type": "school", "record_id": "sch-1", "text": "No sender"},
+        )
+        assert missing_req_write.is_error
+
+        # 3. Read-only get_proposal_pdf requires requested_by & RBAC, then fetches signed URL & verifies PDF bytes
+        missing_req_pdf = await session.call_tool("get_proposal_pdf", {"school_id_or_name": "Sunrise Public School"})
+        assert missing_req_pdf.is_error
+
+        denied_pdf = json.loads(
+            (await session.call_tool("get_proposal_pdf", {"school_id_or_name": "Sunrise Public School", "requested_by": "Priya"})).content[0].text
+        )
+        assert denied_pdf["status"] == "access_denied"
+        assert denied_pdf["detail"] == "Access denied."
+
         pdf_read = json.loads(
-            (await session.call_tool("get_proposal_pdf", {"school_id_or_name": "Sunrise Public School", "include_pdf_base64": True})).content[0].text
+            (await session.call_tool("get_proposal_pdf", {"school_id_or_name": "Sunrise Public School", "requested_by": "Shreyaan", "include_pdf_base64": True})).content[0].text
         )
         assert pdf_read["school_id"] == "sch-1"
         assert pdf_read["pdf_verified"] is True
         assert pdf_read["public_pdf_url"] == "http://crm.local/api/public/proposals/sch-1.pdf?sig=sig-sch-1-valid"
         assert pdf_read["pdf_base64"].startswith("JVBERi0")
 
-        # 4. generate_school_proposal denies unauthorized person & uses backend Groq API + returns PDF when allowed
+        # 4. generate_school_proposal requires requested_by, denies unauthorized person, and uses backend Groq API + returns PDF when allowed
+        missing_req_prop = await session.call_tool("generate_school_proposal", {"school_id_or_name": "Sunrise Public School"})
+        assert missing_req_prop.is_error
+
         prop_denied = json.loads(
             (
                 await session.call_tool(
@@ -1175,7 +1203,7 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
                     {
                         "school_id_or_name": "Sunrise Public School",
                         "prompt_or_details": "Grades 1 to 8 at 500 per student",
-                        "requested_by": "Shreyaan",
+                        "requested_by": "+91 98111 99988",
                         "include_pdf_base64": True,
                     },
                 )
@@ -1187,7 +1215,13 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
         assert prop_ok["public_pdf_url"] == "http://crm.local/api/public/proposals/sch-1.pdf?sig=sig-sch-1-valid"
         assert any(r["path"] == "/api/ai-chat/message" and r["method"] == "POST" for r in write_state["requests"])
 
-        # 5. ask_admin_ai_chat: read_only mode works, execute mode requires user_confirmed=True
+        # 5. ask_admin_ai_chat enforces requested_by + domain, supports read_only mode, and requires user_confirmed=True for execute
+        missing_req_ai = await session.call_tool("ask_admin_ai_chat", {"message": "Hi", "domain": "schools"})
+        assert missing_req_ai.is_error
+
+        missing_dom_ai = await session.call_tool("ask_admin_ai_chat", {"message": "Hi", "requested_by": "Shreyaan"})
+        assert missing_dom_ai.is_error
+
         ai_ro = json.loads(
             (
                 await session.call_tool(
