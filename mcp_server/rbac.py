@@ -10,16 +10,21 @@ from security import redact_secrets
 
 _INACTIVE_STATUSES = frozenset({"inactive", "disabled", "deactivated", "archived", "terminated", "past"})
 
+# Tasks & Projects ("My Space") have no Role checkbox in AdminUsers.jsx;
+# any active, non-read-only team user can access and create tasks.
+UNIVERSAL_TEAM_DOMAINS = frozenset({"task", "tasks", "project", "projects"})
+
 # Maps CRM / MCP domains and actions to backend permission keys (any match grants access).
 DOMAIN_PERMISSION_MAP: dict[str, tuple[str, ...]] = {
     "school": ("schools",),
     "schools": ("schools",),
     "proposal": ("schools",),
     "proposals": ("schools",),
-    "b2b": ("schools",),
+    "b2b": ("b2b_crm", "schools"),
+    "b2b_crm": ("b2b_crm", "schools"),
     "student": ("students",),
     "students": ("students",),
-    "future_skills": ("students",),
+    "future_skills": ("future_skills", "students"),
     "franchise": ("franchise_crm", "schools"),
     "franchise_crm": ("franchise_crm", "schools"),
     "edupreneur": ("edupreneur_crm", "growth_partners"),
@@ -30,16 +35,25 @@ DOMAIN_PERMISSION_MAP: dict[str, tuple[str, ...]] = {
     "support": ("support",),
     "ticket": ("support",),
     "tickets": ("support",),
-    "task": ("tasks", "projects"),
-    "tasks": ("tasks", "projects"),
-    "project": ("tasks", "projects"),
-    "projects": ("tasks", "projects"),
+    "field": ("field_reports", "field_reports_admin"),
+    "field_report": ("field_reports", "field_reports_admin"),
+    "field_reports": ("field_reports", "field_reports_admin"),
+    "field_visits": ("field_reports", "field_reports_admin"),
     "expense": ("expenses",),
     "expenses": ("expenses",),
     "order": ("orders", "payments", "expenses", "accounts"),
     "orders": ("orders", "payments", "expenses", "accounts"),
     "payment": ("orders", "payments", "expenses", "accounts"),
     "payments": ("orders", "payments", "expenses", "accounts"),
+    "dashboard": ("dashboard",),
+    "reports": ("reports",),
+    "data_center": ("data_center",),
+    "central_database": ("central_database",),
+    "competitions": ("competitions",),
+    "techfest": ("competitions",),
+    "blogs": ("blogs",),
+    "requirements": ("requirements",),
+    "team_applications": ("team_applications",),
     "user": ("users",),
     "users": ("users",),
     "team": ("users",),
@@ -187,11 +201,15 @@ async def verify_person_access(
 
     # Require an explicit domain or permission target so empty checks never grant blanket access.
     req_perms: tuple[str, ...] = ()
+    is_universal_team_domain = False
     if (required_permission or "").strip():
         req_perms = (required_permission.strip(),)
     elif (domain or "").strip():
         dom_key = domain.strip().lower()
-        req_perms = DOMAIN_PERMISSION_MAP.get(dom_key, (dom_key,))
+        if dom_key in UNIVERSAL_TEAM_DOMAINS:
+            is_universal_team_domain = True
+        else:
+            req_perms = DOMAIN_PERMISSION_MAP.get(dom_key, (dom_key,))
     else:
         return {
             "allowed": False,

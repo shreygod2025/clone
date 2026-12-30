@@ -140,16 +140,27 @@ async def build_write_plan(
         return method_up, clean_path, body, preview
 
     if act == "create_task":
+        from rbac import _match_team_user
+
         title = _require_non_empty(subject or text, "subject")
-        assignee = _require_non_empty(assigned_to, "assigned_to")
+        assignee_query = _require_non_empty(assigned_to, "assigned_to")
+        users_raw = await crm.get_json("/team-users")
+        users_list = users_raw if isinstance(users_raw, list) else (users_raw or {}).get("users", [])
+        matched_user, match_err = _match_team_user(assignee_query, users_list)
+        if not matched_user or not matched_user.get("id"):
+            raise ToolError(match_err or f"Assignee '{assignee_query}' not found in /team-users.")
+        assignee_id = str(matched_user["id"]).strip()
+        assignee_name = str(matched_user.get("name") or matched_user.get("email") or assignee_id).strip()
         due = parse_date_yyyy_mm_dd(date_ist) if date_ist else None
         body: dict[str, Any] = {
             "title": title,
             "description": (text or "").strip(),
-            "assigned_to": assignee,
+            "assigned_to": assignee_id,
             "priority": (priority or "medium").strip().lower(),
             "status": "pending",
         }
+        if (record_id or "").strip():
+            body["project_id"] = record_id.strip()
         if due:
             body["due_date"] = due
         preview = {
@@ -157,7 +168,7 @@ async def build_write_plan(
             "crm_type": "task",
             "method": "POST",
             "endpoint": "/tasks",
-            "changes": body,
+            "changes": {**body, "assigned_to_name": assignee_name},
         }
         return "POST", "/tasks", body, preview
 

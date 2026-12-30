@@ -1113,6 +1113,37 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
         assert ro_denied["allowed"] is False
         assert ro_denied["decision"] == "Access denied."
 
+        # Tasks & Projects are open to any active non-read-only team user (even without full admin / schools perm)
+        task_ok = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "Priya", "domain": "tasks", "action_type": "write"})).content[0].text
+        )
+        assert task_ok["allowed"] is True
+
+        task_ro_denied = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "Viewer Bot", "domain": "tasks", "action_type": "write"})).content[0].text
+        )
+        assert task_ro_denied["allowed"] is False
+        assert task_ro_denied["decision"] == "Access denied."
+
+        # Creating a task resolves assignee display name -> team_user id for POST /tasks
+        task_prop = json.loads(
+            (
+                await session.call_tool(
+                    "propose_crm_write",
+                    {
+                        "action": "create_task",
+                        "crm_type": "task",
+                        "subject": "Complete all the proposal",
+                        "assigned_to": "Shreyaan",
+                        "requested_by": "Priya",
+                    },
+                )
+            ).content[0].text
+        )
+        assert task_prop["status"] == "awaiting_human_confirmation"
+        assert task_prop["preview"]["changes"]["assigned_to"] == "usr-2"
+        assert task_prop["preview"]["changes"]["assigned_to_name"] == "Shreyaan"
+
         # 2. propose_crm_write with requested_by enforces RBAC before staging
         denied_prop = json.loads(
             (
