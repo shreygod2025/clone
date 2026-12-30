@@ -409,10 +409,12 @@ export default function SchoolAIInsightsModal({
 
           {!loading && insights && (
             <>
-              {insights.notice && (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                  <span>{insights.notice}</span>
+              {(insights.notice || insights?.data_quality?.missing_fields?.length > 0) && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-yellow-50 border border-yellow-300 text-xs text-yellow-900">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
+                  <span>
+                    {insights.notice || 'Add city and official website to this school for more accurate insights.'}
+                  </span>
                 </div>
               )}
 
@@ -757,8 +759,13 @@ export default function SchoolAIInsightsModal({
 
         {/* Footer */}
         <div className="px-6 py-3 border-t bg-white flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs text-slate-500">
-            Cached in database — zero API tokens used on repeat opens.
+          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>Cached in database — zero API tokens used on repeat opens.</span>
+            {insights?.data_quality && (
+              <span className="text-[11px] text-slate-400">
+                · search_provider: {insights.data_quality.search_provider || 'fallback'} · pages_crawled: {insights.data_quality.pages_crawled ?? 0}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

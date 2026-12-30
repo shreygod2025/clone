@@ -18,10 +18,11 @@ import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import unquote, urldefrag, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -202,6 +203,9 @@ def _get_gemini_api_key() -> str:
     return _read_env_key("GEMINI_API_KEY")
 
 
+_DETECTED_SEARCH_PROVIDER_CACHE: Dict[str, str] = {}
+
+
 def _get_serper_api_key() -> str:
     for name in (
         "SERPER_API_KEY", "SEARCHAPI_API_KEY", "SERP_API_KEY", "SUPER_API_KEY",
@@ -211,6 +215,26 @@ def _get_serper_api_key() -> str:
         if val:
             return val
     return ""
+
+
+def _detect_search_provider(key: str) -> str:
+    """Detect whether the configured web-search key belongs to SearchAPI.io or Serper."""
+    k = (key or "").strip()
+    if not k:
+        return "fallback"
+    cached = _DETECTED_SEARCH_PROVIDER_CACHE.get(k[-12:])
+    if cached:
+        return cached
+    if _read_env_key("SEARCHAPI_API_KEY") or _read_env_key("searchapi_api_key"):
+        return "searchapi"
+    if len(k) == 24 and k.isalnum():
+        return "searchapi"
+    if _read_env_key("SERPER_API_KEY") or _read_env_key("serper_api_key"):
+        return "serper"
+    if len(k) == 40 and re.fullmatch(r"[0-9a-fA-F]{40}", k):
+        return "serper"
+    # Default to searchapi when key came from SUPER_API_KEY / unknown format
+    return "searchapi"
 
 
 async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
@@ -227,12 +251,13 @@ async def _ensure_default_battlecards() -> List[Dict[str, Any]]:
     return cards
 
 
-INSIGHTS_PIPELINE_VERSION = 12
+INSIGHTS_PIPELINE_VERSION = 13
 
 _SPAM_RESULT_HOSTS = (
     "google.com", "google.co.", "google.com.", "bing.com", "yahoo.com", "duckduckgo.com",
     "microsoft.com", "apple.com", "ftd.com", "1800flowers.com", "hy-vee.com", "boesen.com",
     "kingsofleon.com", "satta-king", "sattaking", "sattapedia",
+    "rocketreach.", "justdial.", "edutribe.", "researchgate.",
 )
 
 _DIRECTORY_INFO_HOSTS = (
@@ -315,6 +340,148 @@ def _domain_candidates_from_inquiry(inquiry: dict) -> List[str]:
             seen.add(key)
             out.append(u)
     return out
+
+
+def _strip_www(host: str) -> str:
+    return re.sub(r"^www\.", "", (host or "").strip().lower())
+
+
+def _domain_from_url(raw: str) -> str:
+    cu = _sanitize_official_website(raw or "")
+    if not cu:
+        return ""
+    return _strip_www(urlparse(cu).netloc)
+
+
+def _official_domain_from_inquiry(inquiry: dict) -> str:
+    """Return the school's non-free email domain or explicit website host (e.g. 'universal.edu.in')."""
+    if not isinstance(inquiry, dict):
+        return ""
+    emails: List[str] = []
+    if inquiry.get("email"):
+        emails.append(str(inquiry["email"]))
+    for c in (inquiry.get("school_contacts") or []):
+        if isinstance(c, dict) and c.get("email"):
+            emails.append(str(c["email"]))
+    for em in emails:
+        m = re.search(r"@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$", em.strip().lower())
+        if m:
+            dom = _strip_www(m.group(1))
+            if dom and dom not in _FREE_EMAIL_DOMAINS and not dom.endswith(".oll"):
+                return dom
+    for k in ("website", "school_website"):
+        dom = _domain_from_url(inquiry.get(k) or "")
+        if dom:
+            return dom
+    return ""
+
+
+def _host_matches_domain(url_or_host: str, domain: str) -> bool:
+    if not url_or_host or not domain:
+        return False
+    raw = url_or_host.strip().lower()
+    host = _strip_www(urlparse(raw).netloc if "://" in raw else raw.split("/")[0])
+    dom = _strip_www(domain)
+    return bool(host and dom and (host == dom or host.endswith("." + dom)))
+
+
+_CITY_ALIAS_TO_CANONICAL: Dict[str, str] = {
+    "mumbai": "Mumbai", "bombay": "Mumbai", "navi mumbai": "Navi Mumbai",
+    "delhi": "Delhi", "new delhi": "Delhi",
+    "bengaluru": "Bengaluru", "bangalore": "Bengaluru",
+    "pune": "Pune", "hyderabad": "Hyderabad", "chennai": "Chennai", "madras": "Chennai",
+    "kolkata": "Kolkata", "calcutta": "Kolkata", "ahmedabad": "Ahmedabad",
+    "surat": "Surat", "jaipur": "Jaipur", "lucknow": "Lucknow", "kanpur": "Kanpur",
+    "nagpur": "Nagpur", "indore": "Indore", "thane": "Thane", "bhopal": "Bhopal",
+    "visakhapatnam": "Visakhapatnam", "vizag": "Visakhapatnam", "patna": "Patna",
+    "vadodara": "Vadodara", "baroda": "Vadodara", "ghaziabad": "Ghaziabad",
+    "ludhiana": "Ludhiana", "agra": "Agra", "nashik": "Nashik",
+    "faridabad": "Faridabad", "meerut": "Meerut", "rajkot": "Rajkot",
+    "kalyan": "Kalyan", "vasai": "Vasai", "varanasi": "Varanasi",
+    "srinagar": "Srinagar", "aurangabad": "Aurangabad", "dhanbad": "Dhanbad",
+    "amritsar": "Amritsar", "allahabad": "Prayagraj", "prayagraj": "Prayagraj",
+    "ranchi": "Ranchi", "howrah": "Howrah", "coimbatore": "Coimbatore",
+    "jabalpur": "Jabalpur", "gwalior": "Gwalior", "vijayawada": "Vijayawada",
+    "jodhpur": "Jodhpur", "madurai": "Madurai", "raipur": "Raipur",
+    "kota": "Kota", "chandigarh": "Chandigarh", "guwahati": "Guwahati",
+    "solapur": "Solapur", "hubballi": "Hubballi", "hubli": "Hubballi",
+    "mysuru": "Mysuru", "mysore": "Mysuru", "tiruchirappalli": "Tiruchirappalli",
+    "bareilly": "Bareilly", "aligarh": "Aligarh", "moradabad": "Moradabad",
+    "jalandhar": "Jalandhar", "bhubaneswar": "Bhubaneswar", "salem": "Salem",
+    "warangal": "Warangal", "guntur": "Guntur", "noida": "Noida",
+    "greater noida": "Greater Noida", "gurugram": "Gurugram", "gurgaon": "Gurugram",
+    "dehradun": "Dehradun", "kochi": "Kochi", "cochin": "Kochi",
+    "thiruvananthapuram": "Thiruvananthapuram", "trivandrum": "Thiruvananthapuram",
+    "udaipur": "Udaipur", "mangaluru": "Mangaluru", "mangalore": "Mangaluru",
+    "hisar": "Hisar",
+}
+_INDIAN_CITY_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(_CITY_ALIAS_TO_CANONICAL.keys(), key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def _canonical_city(raw_city: str) -> str:
+    c = re.sub(r"\s+", " ", (raw_city or "").strip())
+    if not c:
+        return ""
+    return _CITY_ALIAS_TO_CANONICAL.get(c.lower(), c)
+
+
+def _extract_cities_from_text(text: str) -> List[str]:
+    if not text:
+        return []
+    found: List[str] = []
+    for m in _INDIAN_CITY_RE.finditer(text):
+        canon = _CITY_ALIAS_TO_CANONICAL.get(m.group(1).lower())
+        if canon and canon not in found:
+            found.append(canon)
+    return found
+
+
+def _mentions_different_city(text: str, known_city: str) -> bool:
+    """Return True if text names Indian city/cities and none match known_city."""
+    if not text or not known_city:
+        return False
+    known_low = known_city.strip().lower()
+    if known_low in text.lower():
+        return False
+    known_cities = set(_extract_cities_from_text(known_city))
+    if not known_cities:
+        # known_city might be a suburb/smaller town; don't drop snippets blindly
+        return False
+    text_cities = set(_extract_cities_from_text(text))
+    if not text_cities:
+        return False
+    return not bool(text_cities & known_cities)
+
+
+def _infer_city_from_snippets(
+    snippets: List[str],
+    official_domain: str = "",
+) -> str:
+    """Infer the most likely Indian city from official-site/KG snippets first, then all snippets."""
+    if not snippets:
+        return ""
+    high_trust: List[str] = []
+    other: List[str] = []
+    for s in snippets:
+        low = s.lower()
+        is_panel = s.startswith("[School Summary Panel]") or s.startswith("[Search Summary]")
+        is_official = bool(official_domain and official_domain.lower() in low)
+        if is_panel or is_official:
+            high_trust.append(s)
+        else:
+            other.append(s)
+
+    for bucket in (high_trust, other):
+        counts: Counter = Counter()
+        for s in bucket:
+            for city_name in _extract_cities_from_text(s):
+                counts[city_name] += 1
+        if counts:
+            return counts.most_common(1)[0][0]
+    return ""
 
 
 _WIKI_UA = "Mozilla/5.0 (compatible; OLLPlatform/1.0; +https://oll.co)"
@@ -410,7 +577,12 @@ def _is_spam_host(url: str) -> bool:
     return any(sp in host for sp in _SPAM_RESULT_HOSTS)
 
 
-async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str) -> tuple[List[str], List[Dict[str, str]], List[str], Dict[str, str]]:
+async def _fetch_bing_rss(
+    client: httpx.AsyncClient,
+    school_name: str,
+    city: str,
+    official_domain: str = "",
+) -> tuple[List[str], List[Dict[str, str]], List[str], Dict[str, Any]]:
     """Query live web search (if configured) or public web fallback for leadership, directories, and website."""
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
@@ -423,8 +595,13 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         f"{base_name} board students website contact".strip(),
     ]
     serper_key = _get_serper_api_key()
-    searchapi_explicit = bool(_read_env_key("SEARCHAPI_API_KEY"))
-    search_meta: Dict[str, str] = {"backend": "fallback", "notice": ""}
+    search_meta: Dict[str, Any] = {
+        "backend": "fallback",
+        "provider": "fallback",
+        "notice": "",
+        "calls": 0,
+        "http_4xx": [],
+    }
     if serper_key:
         base_clean = re.sub(r"[,|]+", " ", base_name).strip()
         school_core = re.sub(r"\s+", " ", school_name.split(",")[0]).strip() or base_clean
@@ -432,13 +609,23 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
         city_token = f"{city_clean} " if (city_clean and city_clean.lower() not in school_core.lower()) else ""
         q1_school = f'"{school_core}"' if len(school_core.split()) <= 6 else school_core
         q1_city = f"{city_clean} " if (city_clean and len(school_core.split()) <= 2 and city_clean.lower() not in school_core.lower()) else ""
-        serp_queries = [
-            f"{base_clean}".strip(),
-            f"{q1_school} {q1_city}(principal OR director OR trustee OR chairman OR site:linkedin.com)".strip(),
-            f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR topschools)".strip(),
-            f"{q1_school} {city_token}(students OR \"student strength\" OR trust OR society OR coordinator OR computer OR robotics)".strip(),
-        ]
+        if official_domain:
+            serp_queries = [
+                f"site:{official_domain}",
+                f"{q1_school} {official_domain}".strip(),
+                f"{q1_school} {q1_city}(principal OR director OR trustee OR chairman OR site:linkedin.com)".strip(),
+                f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR topschools)".strip(),
+            ]
+        else:
+            serp_queries = [
+                f"{base_clean}".strip(),
+                f"{q1_school} {q1_city}(principal OR director OR trustee OR chairman OR site:linkedin.com)".strip(),
+                f"{q1_school} {city_token}(schools.org.in OR edustoke OR uniapply OR udise OR saras OR topschools)".strip(),
+                f"{q1_school} {city_token}(students OR \"student strength\" OR trust OR society OR coordinator OR computer OR robotics)".strip(),
+            ]
+        serp_queries = serp_queries[:4]
         serp_err = ""
+        snippet_records: List[Dict[str, Any]] = []
 
         def _extract_display_url(raw_dl: str) -> str:
             dl = (raw_dl or "").strip()
@@ -455,7 +642,8 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
             if ab.get("snippet") or ab.get("answer"):
                 ab_txt = f"{ab.get('title') or ''} {ab.get('answer') or ab.get('snippet') or ''}"
                 if not school_tokens or any(t in ab_txt.lower() for t in school_tokens):
-                    snippets.append(f"[Search Summary] {ab_txt}"[:400])
+                    txt = f"[Search Summary] {ab_txt}"[:400]
+                    snippet_records.append({"text": txt, "url": "", "is_official": True, "is_kg": True, "blob": ab_txt})
             kg = data.get("knowledgeGraph") or data.get("knowledge_graph") or {}
             if kg.get("title"):
                 kg_title_low = str(kg.get("title") or "").lower()
@@ -468,9 +656,11 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                     if isinstance(attrs, dict):
                         kg_bits.extend(f"{ak}: {av}" for ak, av in list(attrs.items())[:8] if av)
                     if kg_bits:
-                        snippets.append("[School Summary Panel] " + " | ".join(str(x) for x in kg_bits))
+                        txt = "[School Summary Panel] " + " | ".join(str(x) for x in kg_bits)
+                        snippet_records.append({"text": txt, "url": kg.get("website") or "", "is_official": True, "is_kg": True, "blob": txt})
                     if kg.get("website") and _is_crawlable_school_or_registry(kg["website"]):
-                        scored_urls.append((12, kg["website"]))
+                        kg_score = 22 if _host_matches_domain(kg["website"], official_domain) else 12
+                        scored_urls.append((kg_score, kg["website"]))
             items = data.get("organic") or data.get("organic_results") or []
             for item in items[:8]:
                 title = (item.get("title") or "").strip()
@@ -481,85 +671,166 @@ async def _fetch_bing_rss(client: httpx.AsyncClient, school_name: str, city: str
                 if link and not is_google_wrapper and _is_spam_host(link):
                     continue
                 cite_url = _extract_display_url(disp_link) if is_google_wrapper else link
+                if cite_url and _is_spam_host(cite_url):
+                    continue
                 item_blob = f"{title} {desc} {link} {disp_link}".lower()
-                if school_tokens and not any(t in item_blob for t in school_tokens):
+                target_url = cite_url or link
+                is_official = bool(official_domain and _host_matches_domain(target_url, official_domain))
+                is_dir = any(d in (urlparse(target_url).netloc or "").lower() for d in _DIRECTORY_INFO_HOSTS)
+
+                if school_tokens and not is_official and not any(t in item_blob for t in school_tokens):
                     continue  # drop neighboring/unrelated schools cleanly
+
+                # Anchor relevance when official_domain exists and city is empty
+                if official_domain and not city_words:
+                    has_all_tokens = bool(school_tokens) and all(t in item_blob for t in school_tokens)
+                    if not is_official and not is_dir and not has_all_tokens:
+                        continue
+
+                # Drop results naming a different Indian city when city is known
+                if city and not is_official and _mentions_different_city(f"{title} {desc}", city):
+                    continue
+
+                url_note = f" ({(cite_url or disp_link)[:120]})" if (cite_url or disp_link) else ""
                 if title or desc:
-                    url_note = f" ({(cite_url or disp_link)[:120]})" if (cite_url or disp_link) else ""
-                    snippets.append(f"[Web: {title[:100]}{url_note}] {desc[:360]}")
+                    txt = f"[Web: {title[:100]}{url_note}] {desc[:360]}"
+                    snippet_records.append({
+                        "text": txt,
+                        "url": cite_url or link,
+                        "is_official": is_official,
+                        "is_kg": False,
+                        "blob": f"{title} {desc}",
+                    })
                 if cite_url and cite_url.startswith("http") and not _is_spam_host(cite_url) and cite_url not in seen_links:
                     seen_links.add(cite_url)
                     sources.append({"title": title[:80] or cite_url, "url": cite_url})
                     # Preserve full displayed URL/breadcrumbs (often contains 11-digit UDISE code) in snippet metadata
                     ud_m = re.search(r"(?<!\d)(\d{11})(?!\d)", disp_link or "")
                     if ud_m and not re.search(r"(?<!\d)\d{11}(?!\d)", url_note):
-                        snippets.append(f"[Directory Record: {title[:80]}] UDISE / School Code: {ud_m.group(1)} ({disp_link[:120]})")
+                        ud_txt = f"[Directory Record: {title[:80]}] UDISE / School Code: {ud_m.group(1)} ({disp_link[:120]})"
+                        snippet_records.append({
+                            "text": ud_txt,
+                            "url": cite_url,
+                            "is_official": is_official,
+                            "is_kg": False,
+                            "blob": f"{title} {desc}",
+                        })
                     if not is_google_wrapper and _is_crawlable_school_or_registry(link):
                         title_url_low = f"{title} {link}".lower()
                         tok_in_title_or_url = sum(1 for t in school_tokens if t in title_url_low)
                         domain_hit = 1 if any(t in link.lower() for t in school_tokens) else 0
-                        is_dir = any(d in urlparse(link).netloc.lower() for d in _DIRECTORY_INFO_HOSTS)
                         city_hit = 1 if (not city_words or any(c in item_blob for c in city_words)) else 0
-                        if domain_hit or (is_dir and tok_in_title_or_url >= 1) or (not is_dir and school_tokens and tok_in_title_or_url == len(school_tokens)):
+                        if is_official:
+                            scored_urls.append((10 + tok_in_title_or_url * 2 + domain_hit * 5 + city_hit * 3, link))
+                        elif domain_hit or (is_dir and tok_in_title_or_url >= 1) or (not is_dir and school_tokens and tok_in_title_or_url == len(school_tokens)):
                             scored_urls.append((tok_in_title_or_url * 2 + domain_hit * 5 + city_hit * 3, link))
 
-        try:
-            async with httpx.AsyncClient(timeout=25.0) as sclient:
-                need_searchapi = searchapi_explicit
-                if not searchapi_explicit:
-                    serp_resps = await asyncio.gather(
-                        *[
-                            sclient.post(
-                                "https://google.serper.dev/search",
-                                headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
-                                json={"q": q, "gl": "in", "num": 8},
-                            )
-                            for q in serp_queries
-                        ],
-                        return_exceptions=True,
-                    )
-                    for resp in serp_resps:
-                        if isinstance(resp, Exception):
-                            serp_err = "Live web search request timed out."
-                            logger.warning(f"[school-insights] serper error: {resp}")
-                            continue
-                        if resp.status_code in (401, 403):
-                            need_searchapi = True
-                            serp_err = f"Live web search returned HTTP {resp.status_code}."
-                            continue
-                        if resp.status_code != 200:
-                            serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and quota."
-                            logger.warning(f"[school-insights] serper HTTP {resp.status_code}: {resp.text[:160]}")
-                            continue
-                        _ingest_google_json(resp.json())
+        async def _call_provider(sclient: httpx.AsyncClient, prov: str) -> tuple[bool, bool]:
+            """Execute queries against prov ('searchapi'|'serper'). Returns (auth_failed, got_200)."""
+            nonlocal serp_err
+            auth_failed = False
+            got_200 = False
+            if prov == "serper":
+                resps = await asyncio.gather(
+                    *[
+                        sclient.post(
+                            "https://google.serper.dev/search",
+                            headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                            json={"q": q, "gl": "in", "num": 8},
+                        )
+                        for q in serp_queries
+                    ],
+                    return_exceptions=True,
+                )
+            else:
+                resps = await asyncio.gather(
+                    *[
+                        sclient.get(
+                            "https://www.searchapi.io/api/v1/search",
+                            headers={"Authorization": f"Bearer {serper_key}"},
+                            params={"engine": "google", "q": q, "gl": "in", "hl": "en", "num": 8},
+                        )
+                        for q in serp_queries
+                    ],
+                    return_exceptions=True,
+                )
+            search_meta["calls"] += len(serp_queries)
+            for resp in resps:
+                if isinstance(resp, Exception):
+                    serp_err = "Live web search request timed out."
+                    logger.warning(f"[school-insights] {prov} error: {resp}")
+                    continue
+                if 400 <= resp.status_code < 500:
+                    search_meta["http_4xx"].append(f"{prov}:{resp.status_code}")
+                if resp.status_code in (401, 403):
+                    auth_failed = True
+                    serp_err = f"Live web search returned HTTP {resp.status_code}."
+                    logger.warning(f"[school-insights] {prov} HTTP {resp.status_code}")
+                    continue
+                if resp.status_code != 200:
+                    serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and quota."
+                    logger.warning(f"[school-insights] {prov} HTTP {resp.status_code}: {resp.text[:160]}")
+                    continue
+                got_200 = True
+                _ingest_google_json(resp.json())
+            return auth_failed, got_200
 
-                if not snippets and need_searchapi:
-                    sapi_resps = await asyncio.gather(
-                        *[
-                            sclient.get(
-                                "https://www.searchapi.io/api/v1/search",
-                                headers={"Authorization": f"Bearer {serper_key}"},
-                                params={"engine": "google", "q": q, "gl": "in", "hl": "en", "num": 8},
-                            )
-                            for q in serp_queries
-                        ],
-                        return_exceptions=True,
-                    )
-                    for resp in sapi_resps:
-                        if isinstance(resp, Exception):
-                            serp_err = "Live web search request timed out."
-                            logger.warning(f"[school-insights] searchapi error: {resp}")
-                            continue
-                        if resp.status_code != 200:
-                            serp_err = f"Live web search returned HTTP {resp.status_code} — verify search API key and credits."
-                            logger.warning(f"[school-insights] searchapi HTTP {resp.status_code}: {resp.text[:160]}")
-                            continue
-                        _ingest_google_json(resp.json())
+        try:
+            primary_provider = _detect_search_provider(serper_key)
+            used_provider = primary_provider
+            async with httpx.AsyncClient(timeout=25.0) as sclient:
+                auth_failed, got_200 = await _call_provider(sclient, primary_provider)
+                if got_200:
+                    _DETECTED_SEARCH_PROVIDER_CACHE[serper_key[-12:]] = primary_provider
+                elif auth_failed and not snippet_records:
+                    other_provider = "serper" if primary_provider == "searchapi" else "searchapi"
+                    used_provider = other_provider
+                    _, got_200_fb = await _call_provider(sclient, other_provider)
+                    if got_200_fb:
+                        _DETECTED_SEARCH_PROVIDER_CACHE[serper_key[-12:]] = other_provider
+
+            # If city was unknown, infer from official/KG snippets and filter out conflicting-city snippets
+            inferred_search_city = ""
+            if not city and snippet_records:
+                trusted_texts = [r["text"] for r in snippet_records if r["is_official"] or r["is_kg"]]
+                inferred_search_city = _infer_city_from_snippets(trusted_texts, official_domain=official_domain)
+
+            active_city = city or inferred_search_city
+            dropped_urls: set = set()
+            for r in snippet_records:
+                if active_city and not r["is_official"] and not r["is_kg"] and _mentions_different_city(r["blob"], active_city):
+                    if r["url"]:
+                        dropped_urls.add(r["url"])
+                    continue
+                snippets.append(r["text"])
+            if dropped_urls:
+                sources = [s for s in sources if s.get("url") not in dropped_urls]
+                scored_urls = [(sc, u) for sc, u in scored_urls if u not in dropped_urls]
 
             if snippets:
-                scored_urls.sort(key=lambda x: x[0], reverse=True)
-                logger.info(f"[school-insights] live search returned {len(snippets)} snippets, {len(scored_urls)} crawl candidates")
-                return snippets, sources, [u for _, u in scored_urls[:5]], {"backend": "live_api", "notice": ""}
+                # Prioritize official_domain URLs first in scored_urls
+                scored_urls.sort(
+                    key=lambda x: (1 if _host_matches_domain(x[1], official_domain) else 0, x[0]),
+                    reverse=True,
+                )
+                logger.info(
+                    "[school-insights] %s returned %d snippets, %d crawl candidates",
+                    used_provider,
+                    len(snippets),
+                    len(scored_urls),
+                )
+                return (
+                    snippets,
+                    sources,
+                    [u for _, u in scored_urls[:5]],
+                    {
+                        "backend": "live_api",
+                        "provider": used_provider,
+                        "notice": "",
+                        "calls": search_meta["calls"],
+                        "http_4xx": search_meta["http_4xx"],
+                    },
+                )
             search_meta["notice"] = serp_err or "Live web search returned 0 results — showing fallback sources."
         except Exception as e:
             logger.warning(f"[school-insights] live search fallback triggered: {e}")
@@ -711,31 +982,94 @@ def _extract_pdf_text(pdf_bytes: bytes, max_chars: int = 2200) -> str:
         return ""
 
 
-async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) -> tuple[List[str], List[Dict[str, str]], str]:
-    """Crawl up to 2 seed domains + 5 high-value subpages (About/Trustees/Disclosure)."""
+_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+_SUBPAGE_PRIORITY_KEYWORDS = (
+    "about", "management", "trust", "trustee", "chairman", "founder", "director",
+    "principal", "leadership", "disclosure", "mandatory", "smc", "committee", "contact", "team", "faculty",
+)
+
+
+def _seed_url_variants(cu: str) -> List[str]:
+    """Generate fallback variants: https://domain -> https://www.domain -> http://domain."""
+    parsed = urlparse(cu)
+    host = parsed.netloc
+    path_q = (parsed.path or "") + (f"?{parsed.query}" if parsed.query else "")
+    variants = [cu]
+    if host and not host.lower().startswith("www."):
+        variants.append(f"https://www.{host}{path_q}")
+        variants.append(f"http://{host}{path_q}")
+    elif host and host.lower().startswith("www."):
+        bare = host[4:]
+        variants.append(f"https://{bare}{path_q}")
+        variants.append(f"http://{host}{path_q}")
+    out: List[str] = []
+    seen_v: set = set()
+    for v in variants:
+        k = v.rstrip("/").lower()
+        if k not in seen_v:
+            seen_v.add(k)
+            out.append(v)
+    return out
+
+
+async def _crawl_school_urls(
+    client: httpx.AsyncClient,
+    seed_urls: List[str],
+    official_domain: str = "",
+    stats_out: Optional[Dict[str, Any]] = None,
+) -> tuple[List[str], List[Dict[str, str]], str]:
+    """Crawl seed domains (with https/www/http fallback) + high-value subpages (About/Trustees/Disclosure)."""
     snippets: List[str] = []
     sources: List[Dict[str, str]] = []
     detected_site = ""
     subpage_candidates: List[str] = []
     visited: set = set()
+    pages_by_domain: Counter = Counter()
 
-    for u in seed_urls[:5]:
+    for u in seed_urls[:6]:
         cu = _clean_url(u)
         if not cu or cu in visited:
             continue
-        visited.add(cu)
-        try:
-            r = await client.get(cu, headers={"User-Agent": "Mozilla/5.0"})
-            if r.status_code != 200:
+        is_official_seed = _host_matches_domain(cu, official_domain)
+        req_timeout = 12.0 if is_official_seed else 7.0
+        r: Optional[httpx.Response] = None
+        used_url = cu
+        for variant in _seed_url_variants(cu):
+            if variant in visited:
                 continue
+            visited.add(variant)
+            try:
+                resp = await client.get(variant, headers=_BROWSER_HEADERS, timeout=req_timeout)
+                if resp.status_code == 200:
+                    r = resp
+                    used_url = variant
+                    break
+                logger.info(f"[school-insights] crawl seed {variant} skipped: HTTP {resp.status_code}")
+            except Exception as e:
+                logger.info(f"[school-insights] crawl seed {variant} skipped: {type(e).__name__}: {e}")
+        if r is None:
+            continue
+
+        try:
+            visited.add(str(r.url))
+            final_host = _strip_www(urlparse(str(r.url)).netloc)
             ctype = (r.headers.get("content-type") or "").lower()
-            if "pdf" in ctype or cu.lower().endswith(".pdf"):
+            if "pdf" in ctype or used_url.lower().endswith(".pdf"):
                 ptxt = _extract_pdf_text(r.content[:1_500_000])
                 if ptxt:
-                    snippets.append(f"[PDF {cu}]\n{ptxt}")
-                    sources.append({"title": f"Document ({urlparse(cu).netloc})", "url": cu})
+                    snippets.append(f"[PDF {used_url}]\n{ptxt}")
+                    sources.append({"title": f"Document ({urlparse(used_url).netloc})", "url": used_url})
+                    pages_by_domain[final_host or urlparse(used_url).netloc] += 1
                 continue
             if "html" not in ctype:
+                logger.info(f"[school-insights] crawl seed {used_url} skipped: non-html content-type={ctype}")
                 continue
             if not detected_site:
                 cand_site = _sanitize_official_website(f"{urlparse(str(r.url)).scheme}://{urlparse(str(r.url)).netloc}")
@@ -743,11 +1077,12 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
                     detected_site = cand_site
             html_str = r.text[:1_200_000]
             soup = BeautifulSoup(html_str, "lxml")
-            page_title = (soup.title.string or "").strip() if soup.title and soup.title.string else urlparse(cu).netloc
+            page_title = (soup.title.string or "").strip() if soup.title and soup.title.string else urlparse(used_url).netloc
             txt = _extract_relevant_html_text(html_str, max_chars=3200)
             if txt:
-                snippets.append(f"[Page: {page_title} ({cu})]\n{txt}")
+                snippets.append(f"[Page: {page_title} ({str(r.url)})]\n{txt}")
                 sources.append({"title": page_title[:80], "url": str(r.url)})
+                pages_by_domain[final_host] += 1
             base_host = urlparse(str(r.url)).netloc.lower()
             if any(d in base_host for d in _DIRECTORY_INFO_HOSTS):
                 continue
@@ -756,40 +1091,60 @@ async def _crawl_school_urls(client: httpx.AsyncClient, seed_urls: List[str]) ->
                 label = (a.get_text(" ", strip=True) or "").lower()
                 if not href or href.startswith(("mailto:", "tel:", "javascript:", "#")):
                     continue
-                abs_url = urljoin(str(r.url), href)
+                abs_url = urldefrag(urljoin(str(r.url), href))[0]
+                if not abs_url or abs_url.rstrip("/") == str(r.url).rstrip("/"):
+                    continue
                 if urlparse(abs_url).netloc.lower() != base_host:
                     continue
                 if any(k in abs_url.lower() or k in label for k in _HIGH_VALUE_LINK_KEYWORDS):
                     if abs_url not in visited and abs_url not in subpage_candidates:
                         subpage_candidates.append(abs_url)
         except Exception as e:
-            logger.debug(f"[school-insights] crawl seed {cu} skipped: {e}")
+            logger.info(f"[school-insights] crawl seed {used_url} parse skipped: {type(e).__name__}: {e}")
 
     async def _fetch_sub(sub_u: str):
         if sub_u in visited:
             return
         visited.add(sub_u)
+        sub_timeout = 12.0 if _host_matches_domain(sub_u, official_domain) else 7.0
         try:
-            r = await client.get(sub_u, headers={"User-Agent": "Mozilla/5.0"})
+            r = await client.get(sub_u, headers=_BROWSER_HEADERS, timeout=sub_timeout)
             if r.status_code != 200:
                 return
+            final_host = _strip_www(urlparse(str(r.url)).netloc)
             ctype = (r.headers.get("content-type") or "").lower()
             if "pdf" in ctype or sub_u.lower().endswith(".pdf"):
                 ptxt = _extract_pdf_text(r.content[:1_500_000])
                 if ptxt:
                     snippets.append(f"[Disclosure PDF ({sub_u})]\n{ptxt}")
                     sources.append({"title": f"PDF ({sub_u.split('/')[-1][:40]})", "url": sub_u})
+                    pages_by_domain[final_host] += 1
             elif "html" in ctype:
                 html_str = r.text[:600_000]
                 txt = _extract_relevant_html_text(html_str, max_chars=1800)
                 if txt:
                     snippets.append(f"[Subpage ({sub_u})]\n{txt}")
                     sources.append({"title": sub_u.split("/")[-1][:50] or sub_u, "url": sub_u})
+                    pages_by_domain[final_host] += 1
         except Exception:
             pass
 
     if subpage_candidates:
-        await asyncio.gather(*[_fetch_sub(u) for u in subpage_candidates[:5]])
+        subpage_candidates.sort(
+            key=lambda u: sum(1 for kw in _SUBPAGE_PRIORITY_KEYWORDS if kw in u.lower()),
+            reverse=True,
+        )
+        await asyncio.gather(*[_fetch_sub(u) for u in subpage_candidates[:6]])
+
+    total_pages = sum(pages_by_domain.values())
+    logger.info(
+        "[school-insights] crawled pages by domain: %s (total=%d)",
+        dict(pages_by_domain),
+        total_pages,
+    )
+    if stats_out is not None:
+        stats_out["pages_crawled"] = total_pages
+        stats_out["pages_by_domain"] = dict(pages_by_domain)
 
     return snippets, sources, detected_site
 
@@ -1010,6 +1365,11 @@ def _normalize_insights_payload(
     err_msg: str,
     search_backend: str = "fallback",
     search_notice: str = "",
+    search_provider: str = "fallback",
+    pages_crawled: int = 0,
+    official_domain: str = "",
+    missing_fields: Optional[List[str]] = None,
+    city_inferred: bool = False,
 ) -> Dict[str, Any]:
     by_id = {o["id"]: o for o in offerings if o.get("id")}
     crm_board = inquiry.get("board") or ""
@@ -1023,6 +1383,15 @@ def _normalize_insights_payload(
         "\n".join(snippets),
     ])
     matched_card = _match_battlecard(combined_text, cards)
+    missing_list = list(missing_fields or [])
+    dq_tip = "Add city and official website to this school for more accurate insights." if missing_list else ""
+    data_quality = {
+        "missing_fields": missing_list,
+        "snippet_count": len(snippets),
+        "pages_crawled": pages_crawled,
+        "search_provider": search_provider,
+        "official_domain": official_domain,
+    }
 
     def _s(v: Any) -> str:
         if v is None:
@@ -1033,14 +1402,18 @@ def _normalize_insights_payload(
     if not raw_ai:
         # Zero-token deterministic fallback
         recs = _rule_based_recommendations(inquiry, crm_board, crm_students, matched_card, offerings)
+        fb_base_notice = " · ".join(x for x in (err_msg, search_notice) if x) or "Showing live CRM/field + scraped public clues and portfolio matching."
+        fb_notice = f"{fb_base_notice} · {dq_tip}" if dq_tip else fb_base_notice
         return {
             "status": "fallback",
             "pipeline_version": INSIGHTS_PIPELINE_VERSION,
             "search_backend": search_backend,
             "mode_label": "Web + CRM Summary",
-            "notice": " · ".join(x for x in (err_msg, search_notice) if x) or "Showing live CRM/field + scraped public clues and portfolio matching.",
+            "notice": fb_notice,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "model_used": "internal",
+            "city_inferred": bool(city_inferred),
+            "data_quality": data_quality,
             "school_profile": {
                 "website": _sanitize_official_website(detected_site) or "",
                 "udise_code": "",
@@ -1181,14 +1554,19 @@ def _normalize_insights_payload(
                     udise_val = um.group(1)
                     break
 
+    base_ok_notice = search_notice if search_backend != "live_api" else ""
+    ok_notice = f"{base_ok_notice} · {dq_tip}" if (base_ok_notice and dq_tip) else (base_ok_notice or dq_tip)
+
     return {
         "status": "ok",
         "pipeline_version": INSIGHTS_PIPELINE_VERSION,
         "search_backend": search_backend,
         "mode_label": "Web + CRM Intelligence" if search_backend == "live_api" else "Web + CRM Intelligence (Limited Search)",
-        "notice": search_notice if search_backend != "live_api" else "",
+        "notice": ok_notice,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_used": "ai",
+        "city_inferred": bool(city_inferred),
+        "data_quality": data_quality,
         "school_profile": {
             "website": (
                 _sanitize_official_website(_s(sp.get("official_website") or sp.get("website") or ct.get("official_website")))
@@ -1361,13 +1739,18 @@ def _build_insight_prompt(
 def _is_fresh_insights(doc_insights: Optional[dict]) -> bool:
     if not doc_insights or doc_insights.get("pipeline_version", 1) < INSIGHTS_PIPELINE_VERSION:
         return False
-    # If live search key is configured now, upgrade previously cached non-live results automatically once
-    if _get_serper_api_key() and doc_insights.get("search_backend") != "live_api":
+    # If any live search key is configured now, upgrade previously cached non-live results automatically once
+    search_key = _get_serper_api_key()
+    if search_key and doc_insights.get("search_backend") != "live_api":
         return False
     return True
 
 
-def _extract_city_fallback(inquiry: dict) -> str:
+def _extract_city_fallback(
+    inquiry: dict,
+    snippets: Optional[List[str]] = None,
+    official_domain: str = "",
+) -> str:
     direct = (inquiry.get("location") or inquiry.get("city") or inquiry.get("address") or inquiry.get("state") or "").strip()
     if direct:
         return direct
@@ -1375,7 +1758,178 @@ def _extract_city_fallback(inquiry: dict) -> str:
     m = re.search(r"\b(?:in|at|from)\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)", notes)
     if m:
         return m.group(1).strip()
+    notes_cities = _extract_cities_from_text(notes)
+    if notes_cities:
+        return notes_cities[0]
+    if snippets:
+        return _infer_city_from_snippets(snippets, official_domain=official_domain)
     return ""
+
+
+async def _run_insights_pipeline(
+    inquiry: dict,
+    body: InsightsGenerateBody,
+    debug_out: Optional[Dict[str, Any]] = None,
+) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    """Run web discovery, site crawling, city inference, and Gemini synthesis without writing to DB."""
+    website_override = _clean_url(body.website or "")
+    vendor_hint = (body.existing_vendor_hint or "").strip()
+    official_domain = _domain_from_url(website_override) or _official_domain_from_inquiry(inquiry)
+
+    missing_fields: List[str] = []
+    if not (inquiry.get("location") or inquiry.get("city") or "").strip():
+        missing_fields.append("location")
+    if not (inquiry.get("website") or inquiry.get("school_website") or website_override or "").strip():
+        missing_fields.append("website")
+
+    school_name = (inquiry.get("school_name") or "").strip()
+    city = _extract_city_fallback(inquiry)
+    city_inferred = False
+
+    seed_urls: List[str] = []
+    if website_override:
+        seed_urls.append(website_override)
+    seed_urls.extend(_domain_candidates_from_inquiry(inquiry))
+
+    cards, offerings, field_visits = await asyncio.gather(
+        _ensure_default_battlecards(),
+        get_school_offerings(),
+        _collect_field_visits(inquiry),
+    )
+
+    all_snippets: List[str] = []
+    all_sources: List[Dict[str, str]] = []
+    discovered_urls: List[str] = []
+    crawl_stats: Dict[str, Any] = {"pages_crawled": 0, "pages_by_domain": {}}
+
+    async with httpx.AsyncClient(timeout=7.0, follow_redirects=True) as client:
+        wiki_task = _fetch_wikipedia_snippets(client, school_name, city)
+        news_task = _fetch_news_rss(client, school_name, city)
+        bing_task = (
+            _fetch_bing_rss(client, school_name, city, official_domain=official_domain)
+            if body.use_web_search
+            else asyncio.sleep(0, result=([], [], [], {"backend": "off", "provider": "off", "notice": "", "calls": 0, "http_4xx": []}))
+        )
+        (w_snip, w_src), (n_snip, n_src), (b_snip, b_src, b_urls, search_meta) = await asyncio.gather(wiki_task, news_task, bing_task)
+        all_snippets.extend(w_snip + n_snip + b_snip)
+        all_sources.extend(w_src + n_src + b_src)
+        discovered_urls.extend(b_urls)
+
+        crawl_list = seed_urls + [u for u in discovered_urls if u not in seed_urls]
+        c_snip, c_src, detected_site = await _crawl_school_urls(
+            client,
+            crawl_list,
+            official_domain=official_domain,
+            stats_out=crawl_stats,
+        )
+        all_snippets.extend(c_snip)
+        all_sources.extend(c_src)
+
+    # Infer city after search + crawl if still empty (prioritizing official site & summary panel)
+    if not city:
+        priority_snips = [
+            s for s in all_snippets
+            if s.startswith("[School Summary Panel]")
+            or s.startswith("[Search Summary]")
+            or (official_domain and official_domain.lower() in s.lower())
+        ]
+        inferred = _extract_city_fallback(inquiry, snippets=priority_snips or all_snippets, official_domain=official_domain)
+        if inferred:
+            city = inferred
+            city_inferred = True
+
+    # Filter out conflicting-city snippets/sources that are not from the official site or summary panel
+    if city:
+        filtered_snippets: List[str] = []
+        for s in all_snippets:
+            is_official_snip = bool(official_domain and official_domain.lower() in s.lower())
+            is_panel_snip = s.startswith("[School Summary Panel]") or s.startswith("[Search Summary]")
+            if not is_official_snip and not is_panel_snip and _mentions_different_city(s, city):
+                continue
+            filtered_snippets.append(s)
+        all_snippets = filtered_snippets
+        all_sources = [
+            src for src in all_sources
+            if _host_matches_domain(src.get("url") or "", official_domain)
+            or not _mentions_different_city(f"{src.get('title') or ''} {src.get('url') or ''}", city)
+        ]
+
+    inquiry_for_prompt = dict(inquiry)
+    if city and not (inquiry_for_prompt.get("location") or "").strip():
+        inquiry_for_prompt["location"] = city
+
+    prompt = _build_insight_prompt(
+        inquiry=inquiry_for_prompt,
+        field_visits=field_visits,
+        snippets=all_snippets,
+        offerings=offerings,
+        cards=cards,
+        website_hint=website_override or detected_site,
+        vendor_hint=vendor_hint,
+    )
+
+    parsed_ai, model_used, err_msg, g_sources = await _gemini_generate_json(
+        prompt,
+        use_google_search=bool(body.use_web_search and len(all_snippets) < 3),
+    )
+    all_sources.extend(g_sources)
+
+    # Deduplicate sources by URL
+    seen_u: set = set()
+    dedup_sources: List[Dict[str, str]] = []
+    for s in all_sources:
+        u = (s.get("url") or "").strip()
+        if u and u not in seen_u:
+            seen_u.add(u)
+            dedup_sources.append({"title": s.get("title") or u, "url": u})
+
+    search_backend = (search_meta or {}).get("backend", "fallback")
+    search_provider = (search_meta or {}).get("provider") or ("fallback" if search_backend == "fallback" else search_backend)
+    insights = _normalize_insights_payload(
+        raw_ai=parsed_ai,
+        inquiry=inquiry_for_prompt,
+        offerings=offerings,
+        cards=cards,
+        snippets=all_snippets,
+        sources=dedup_sources,
+        field_visits=field_visits,
+        detected_site=website_override or detected_site,
+        vendor_hint=vendor_hint,
+        model_used=model_used,
+        err_msg=err_msg,
+        search_backend=search_backend,
+        search_notice=(search_meta or {}).get("notice", ""),
+        search_provider=search_provider,
+        pages_crawled=int(crawl_stats.get("pages_crawled") or 0),
+        official_domain=official_domain,
+        missing_fields=missing_fields,
+        city_inferred=city_inferred,
+    )
+
+    save_fields: Dict[str, Any] = {
+        "ai_insights": insights,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if website_override:
+        save_fields["website"] = website_override
+    elif insights["school_profile"].get("website") and not inquiry.get("website"):
+        save_fields["website"] = insights["school_profile"]["website"]
+    if city_inferred and city and not (inquiry.get("location") or "").strip():
+        save_fields["location"] = city
+
+    if debug_out is not None:
+        debug_out.update({
+            "search_meta": search_meta,
+            "crawl_stats": crawl_stats,
+            "snippets": all_snippets,
+            "sources": dedup_sources,
+            "inferred_city": city,
+            "city_inferred": city_inferred,
+            "official_domain": official_domain,
+            "save_fields": save_fields,
+        })
+
+    return insights, save_fields
 
 
 @router.get("/schools/inquiry/{inquiry_id}/ai-insights")
@@ -1431,92 +1985,7 @@ async def generate_school_ai_insights(
         except Exception:
             pass
 
-    school_name = (inquiry.get("school_name") or "").strip()
-    city = _extract_city_fallback(inquiry)
-
-    seed_urls: List[str] = []
-    if website_override:
-        seed_urls.append(website_override)
-    seed_urls.extend(_domain_candidates_from_inquiry(inquiry))
-
-    cards, offerings, field_visits = await asyncio.gather(
-        _ensure_default_battlecards(),
-        get_school_offerings(),
-        _collect_field_visits(inquiry),
-    )
-
-    all_snippets: List[str] = []
-    all_sources: List[Dict[str, str]] = []
-    discovered_urls: List[str] = []
-
-    async with httpx.AsyncClient(timeout=7.0, follow_redirects=True) as client:
-        wiki_task = _fetch_wikipedia_snippets(client, school_name, city)
-        news_task = _fetch_news_rss(client, school_name, city)
-        bing_task = (
-            _fetch_bing_rss(client, school_name, city)
-            if body.use_web_search
-            else asyncio.sleep(0, result=([], [], [], {"backend": "off", "notice": ""}))
-        )
-        (w_snip, w_src), (n_snip, n_src), (b_snip, b_src, b_urls, search_meta) = await asyncio.gather(wiki_task, news_task, bing_task)
-        all_snippets.extend(w_snip + n_snip + b_snip)
-        all_sources.extend(w_src + n_src + b_src)
-        discovered_urls.extend(b_urls)
-
-        crawl_list = seed_urls + [u for u in discovered_urls if u not in seed_urls]
-        c_snip, c_src, detected_site = await _crawl_school_urls(client, crawl_list)
-        all_snippets.extend(c_snip)
-        all_sources.extend(c_src)
-
-    prompt = _build_insight_prompt(
-        inquiry=inquiry,
-        field_visits=field_visits,
-        snippets=all_snippets,
-        offerings=offerings,
-        cards=cards,
-        website_hint=website_override or detected_site,
-        vendor_hint=vendor_hint,
-    )
-
-    parsed_ai, model_used, err_msg, g_sources = await _gemini_generate_json(
-        prompt,
-        use_google_search=bool(body.use_web_search and len(all_snippets) < 3),
-    )
-    all_sources.extend(g_sources)
-
-    # Deduplicate sources by URL
-    seen_u: set = set()
-    dedup_sources: List[Dict[str, str]] = []
-    for s in all_sources:
-        u = (s.get("url") or "").strip()
-        if u and u not in seen_u:
-            seen_u.add(u)
-            dedup_sources.append({"title": s.get("title") or u, "url": u})
-
-    insights = _normalize_insights_payload(
-        raw_ai=parsed_ai,
-        inquiry=inquiry,
-        offerings=offerings,
-        cards=cards,
-        snippets=all_snippets,
-        sources=dedup_sources,
-        field_visits=field_visits,
-        detected_site=website_override or detected_site,
-        vendor_hint=vendor_hint,
-        model_used=model_used,
-        err_msg=err_msg,
-        search_backend=(search_meta or {}).get("backend", "fallback"),
-        search_notice=(search_meta or {}).get("notice", ""),
-    )
-
-    save_fields: Dict[str, Any] = {
-        "ai_insights": insights,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    if website_override:
-        save_fields["website"] = website_override
-    elif insights["school_profile"].get("website") and not inquiry.get("website"):
-        save_fields["website"] = insights["school_profile"]["website"]
-
+    insights, save_fields = await _run_insights_pipeline(inquiry, body)
     await db.school_inquiries.update_one({"id": inquiry_id}, {"$set": save_fields})
     return {"ai_insights": insights, "cached": False}
 
