@@ -44,6 +44,7 @@ class MCPConfig:
     admin_write_bot_email: str = ""
     admin_write_bot_password: str = ""
     write_confirm_ttl_seconds: int = 300
+    public_api_origin: str = ""
     allowed_hosts: list[str] = field(default_factory=list)
     allowed_origins: list[str] = field(default_factory=list)
 
@@ -54,6 +55,20 @@ class MCPConfig:
     @property
     def resource_server_url(self) -> str:
         return f"{self.mcp_scheme}://{self.mcp_host}/mcp"
+
+    @property
+    def resolved_public_origin(self) -> str:
+        if self.public_api_origin:
+            return self.public_api_origin.rstrip("/")
+        if self.mcp_host and not self.mcp_host.startswith(("127.", "localhost")):
+            return f"{self.mcp_scheme}://{self.mcp_host}".rstrip("/")
+        if self.admin_api_url.startswith(("http://", "https://")):
+            from urllib.parse import urlparse
+
+            parsed = urlparse(self.admin_api_url)
+            if parsed.netloc and not parsed.netloc.startswith(("127.", "localhost")):
+                return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+        return self.issuer_url.rstrip("/")
 
     @property
     def write_auth_configured(self) -> bool:
@@ -101,6 +116,7 @@ class MCPConfig:
             admin_write_bot_email=_env_first("ADMIN_WRITE_BOT_EMAIL"),
             admin_write_bot_password=_env_first("ADMIN_WRITE_BOT_PASSWORD"),
             write_confirm_ttl_seconds=max(30, int(os.environ.get("MCP_WRITE_CONFIRM_TTL_SECONDS", "300"))),
+            public_api_origin=_env_first("ADMIN_PUBLIC_ORIGIN", "PUBLIC_API_ORIGIN"),
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
         )

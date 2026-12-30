@@ -80,6 +80,15 @@ def _mock_crm_handler(state: dict[str, Any]):
         if state.get("mode") == "500":
             return httpx.Response(500, json={"detail": "Internal Server Error"})
 
+        if request.url.path == "/api/public/proposals/sch-1.pdf":
+            if request.url.params.get("sig") == "sig-sch-1-valid":
+                return httpx.Response(
+                    200,
+                    content=b"%PDF-1.4\n%Mock OLL Proposal PDF for Sunrise Public School\n%%EOF\n",
+                    headers={"content-type": "application/pdf"},
+                )
+            return httpx.Response(403, json={"detail": "Invalid signature"})
+
         if request.url.path == "/api/auth/login":
             body = json.loads(request.content.decode())
             if body.get("email") == "aditi_bot@oll.co" and body.get("password") == "strong-bot-pass":
@@ -503,7 +512,102 @@ def _mock_crm_handler(state: dict[str, Any]):
             return httpx.Response(200, json={"queries": [{"id": "sup-1", "subject": "Kit dispatch", "status": "open"}]})
 
         if p == "/api/team-users":
-            return httpx.Response(200, json=[{"id": "usr-1", "name": "Rohan", "email": "rohan@oll.co", "password_hash": "HIDE_HASH"}])
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "usr-1",
+                        "name": "Rohan",
+                        "email": "rohan@oll.co",
+                        "phone": "9800011122",
+                        "role": "admin",
+                        "role_id": "role-admin",
+                        "role_name": "Admin",
+                        "grants_full_access": True,
+                        "is_active": True,
+                        "permissions": ["schools", "tasks"],
+                        "password_hash": "HIDE_HASH",
+                    },
+                    {
+                        "id": "usr-2",
+                        "name": "Shreyaan",
+                        "email": "shreyaan@oll.co",
+                        "phone": "9811199988",
+                        "role": "team_member",
+                        "role_id": "role-sales",
+                        "role_name": "School Sales",
+                        "grants_full_access": False,
+                        "is_active": True,
+                        "permissions": ["schools"],
+                        "password_hash": "HIDE_HASH_2",
+                    },
+                    {
+                        "id": "usr-3",
+                        "name": "Priya",
+                        "email": "priya@oll.co",
+                        "phone": "9822288877",
+                        "role": "team_member",
+                        "role_id": "role-student",
+                        "role_name": "Student Counselor",
+                        "grants_full_access": False,
+                        "is_active": True,
+                        "permissions": ["students"],
+                    },
+                    {
+                        "id": "usr-4",
+                        "name": "Viewer Bot",
+                        "email": "viewer@oll.co",
+                        "phone": "9833377766",
+                        "role": "team_member",
+                        "role_id": "role-ro",
+                        "role_name": "Read-Only Admin",
+                        "read_only": True,
+                        "is_active": True,
+                        "permissions": ["schools"],
+                    },
+                ],
+            )
+
+        if p == "/api/roles":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": "role-admin", "name": "Admin", "grants_full_access": True, "permissions": [], "is_active": True},
+                    {"id": "role-sales", "name": "School Sales", "grants_full_access": False, "permissions": ["schools"], "is_active": True},
+                    {"id": "role-student", "name": "Student Counselor", "grants_full_access": False, "permissions": ["students"], "is_active": True},
+                    {"id": "role-ro", "name": "Read-Only Admin", "grants_full_access": False, "permissions": ["schools"], "is_active": True},
+                ],
+            )
+
+        if p == "/api/proposals/sch-1/share-url" and request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "url": "/api/public/proposals/sch-1.pdf?sig=sig-sch-1-valid",
+                    "filename": "Proposal_Sunrise_Public_School_30Dec2026.pdf",
+                },
+            )
+
+        if p == "/api/ai-chat/message" and request.method == "POST":
+            body = json.loads(request.content.decode())
+            msg = body.get("message", "")
+            is_proposal = "Generate a proposal" in msg
+            return httpx.Response(
+                200,
+                json={
+                    "session_id": body.get("session_id") or "ai-sess-1",
+                    "message": (
+                        "Proposal data saved for Sunrise Public School via Groq."
+                        if is_proposal
+                        else f"Groq CRM answer for: {msg[:80]}"
+                    ),
+                    "actions": (
+                        [{"type": "generate_proposal", "school_id": "sch-1", "execution": {"status": "frontend_action", "school_id": "sch-1"}}]
+                        if is_proposal
+                        else []
+                    ),
+                },
+            )
 
         if p == "/api/summer-camp/bookings":
             return httpx.Response(200, json={"bookings": [{"id": "sc-1", "student_name": "Kabir", "status": "paid"}]})
@@ -631,6 +735,8 @@ async def test_all_crm_tools_end_to_end_and_audit_redaction(tmp_path):
                     "search_admin_data",
                     "list_admin_endpoints",
                     "read_admin_endpoint",
+                    "check_user_permission",
+                    "get_proposal_pdf",
                 }
                 for t in tools_resp.tools:
                     assert t.annotations is not None
@@ -957,3 +1063,145 @@ async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
     assert all(r["method"] == "GET" for r in read_state["requests"])
     log_text = log_path.read_text(encoding="utf-8")
     assert TOKEN_W not in log_text
+
+
+@pytest.mark.asyncio
+async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
+    TOKEN_W = "token-w-crm-writer-secret"
+    read_state: dict[str, Any] = {"requests": [], "current_token": TOKEN_B}
+    write_state: dict[str, Any] = {"requests": [], "current_token": TOKEN_W}
+
+    read_client = CRMClient(
+        base_url="http://crm.local/api",
+        read_token=TOKEN_B,
+        timeout_seconds=5.0,
+        allow_writes=False,
+        transport=httpx.MockTransport(_mock_crm_handler(read_state)),
+    )
+    write_client = CRMClient(
+        base_url="http://crm.local/api",
+        read_token=TOKEN_W,
+        timeout_seconds=5.0,
+        allow_writes=True,
+        transport=httpx.MockTransport(_mock_crm_handler(write_state)),
+    )
+
+    cfg = _build_config(allow_writes=True, write_token=TOKEN_W)
+    app = create_app(cfg, crm_client=read_client, write_crm_client=write_client)
+
+    async with _open_session(app) as session:
+        # 1. check_user_permission: allowed admin vs restricted vs read-only
+        adm = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "rohan@oll.co", "domain": "users", "action_type": "write"})).content[0].text
+        )
+        assert adm["allowed"] is True
+
+        sales_ok = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "Shreyaan", "domain": "schools", "action_type": "write"})).content[0].text
+        )
+        assert sales_ok["allowed"] is True
+
+        sales_denied = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "Shreyaan", "domain": "students", "action_type": "write"})).content[0].text
+        )
+        assert sales_denied["allowed"] is False
+        assert sales_denied["decision"] == "Access denied."
+
+        ro_denied = json.loads(
+            (await session.call_tool("check_user_permission", {"person": "Viewer Bot", "domain": "schools", "action_type": "write"})).content[0].text
+        )
+        assert ro_denied["allowed"] is False
+        assert ro_denied["decision"] == "Access denied."
+
+        # 2. propose_crm_write with requested_by enforces RBAC before staging
+        denied_prop = json.loads(
+            (
+                await session.call_tool(
+                    "propose_crm_write",
+                    {
+                        "action": "add_note",
+                        "crm_type": "school",
+                        "record_id": "sch-1",
+                        "text": "Should fail",
+                        "requested_by": "priya@oll.co",
+                    },
+                )
+            ).content[0].text
+        )
+        assert denied_prop["status"] == "access_denied"
+        assert denied_prop["detail"] == "Access denied."
+
+        allowed_prop = json.loads(
+            (
+                await session.call_tool(
+                    "propose_crm_write",
+                    {
+                        "action": "add_note",
+                        "crm_type": "school",
+                        "record_id": "sch-1",
+                        "text": "Should pass",
+                        "requested_by": "shreyaan@oll.co",
+                    },
+                )
+            ).content[0].text
+        )
+        assert allowed_prop["status"] == "awaiting_human_confirmation"
+
+        # 3. Read-only get_proposal_pdf fetches signed URL & verifies PDF bytes
+        pdf_read = json.loads(
+            (await session.call_tool("get_proposal_pdf", {"school_id_or_name": "Sunrise Public School", "include_pdf_base64": True})).content[0].text
+        )
+        assert pdf_read["school_id"] == "sch-1"
+        assert pdf_read["pdf_verified"] is True
+        assert pdf_read["public_pdf_url"] == "http://crm.local/api/public/proposals/sch-1.pdf?sig=sig-sch-1-valid"
+        assert pdf_read["pdf_base64"].startswith("JVBERi0")
+
+        # 4. generate_school_proposal denies unauthorized person & uses backend Groq API + returns PDF when allowed
+        prop_denied = json.loads(
+            (
+                await session.call_tool(
+                    "generate_school_proposal",
+                    {"school_id_or_name": "Sunrise Public School", "requested_by": "Priya"},
+                )
+            ).content[0].text
+        )
+        assert prop_denied["status"] == "access_denied"
+        assert prop_denied["detail"] == "Access denied."
+
+        prop_ok = json.loads(
+            (
+                await session.call_tool(
+                    "generate_school_proposal",
+                    {
+                        "school_id_or_name": "Sunrise Public School",
+                        "prompt_or_details": "Grades 1 to 8 at 500 per student",
+                        "requested_by": "Shreyaan",
+                        "include_pdf_base64": True,
+                    },
+                )
+            ).content[0].text
+        )
+        assert prop_ok["status"] == "generated"
+        assert "Groq" in prop_ok["ai_message"]
+        assert prop_ok["pdf_verified"] is True
+        assert prop_ok["public_pdf_url"] == "http://crm.local/api/public/proposals/sch-1.pdf?sig=sig-sch-1-valid"
+        assert any(r["path"] == "/api/ai-chat/message" and r["method"] == "POST" for r in write_state["requests"])
+
+        # 5. ask_admin_ai_chat: read_only mode works, execute mode requires user_confirmed=True
+        ai_ro = json.loads(
+            (
+                await session.call_tool(
+                    "ask_admin_ai_chat",
+                    {"message": "How many open school leads are there?", "requested_by": "Shreyaan", "domain": "schools"},
+                )
+            ).content[0].text
+        )
+        assert ai_ro["status"] == "ok"
+        assert ai_ro["mode"] == "read_only"
+
+        ai_unconfirmed = await session.call_tool(
+            "ask_admin_ai_chat",
+            {"message": "Create lead", "requested_by": "Shreyaan", "domain": "schools", "mode": "execute", "user_confirmed": False},
+        )
+        assert ai_unconfirmed.is_error
+

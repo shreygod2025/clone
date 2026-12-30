@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import time
 from typing import Any, Awaitable, Callable, Literal
 
@@ -10,6 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from crm_client import CRMClient, CRMError, CRMNotFoundError
+from rbac import verify_person_access
 from security import (
     ALLOWED_ADMIN_PATH_PREFIXES,
     BLOCKED_ADMIN_PATH_PREFIXES,
@@ -328,6 +330,11 @@ _ADMIN_ENDPOINT_CATALOG: dict[str, list[dict[str, str]]] = {
         {"path": "/admin/broadcasts", "description": "Broadcast campaigns"},
         {"path": "/file-management/items", "description": "File management items"},
     ],
+    "ai_and_proposals": [
+        {"path": "/ai-chat/sessions", "description": "List Groq AI Chat sessions"},
+        {"path": "/ai-chat/history/{session_id}", "description": "Get Groq AI Chat conversation history"},
+        {"path": "/proposals/{school_id}/share-url", "description": "Get signed public Proposal PDF download URL"},
+    ],
 }
 
 
@@ -555,6 +562,86 @@ def _build_followup_item(
     }
 
 
+async def _resolve_school_record(crm: CRMClient, school_id_or_name: str) -> dict[str, Any]:
+    """Resolve a school inquiry record by exact ID or case-insensitive school name."""
+    raw = (school_id_or_name or "").strip()
+    if not raw:
+        raise ToolError("school_id_or_name is required.")
+    try:
+        doc = await crm.get_json(f"/schools/inquiry/{raw}", not_found_message="School not found")
+        if isinstance(doc, dict) and doc.get("id"):
+            return doc
+    except CRMNotFoundError:
+        pass
+
+    rows = await crm.get_json("/schools/inquiries")
+    if not isinstance(rows, list):
+        raise ToolError("School not found.")
+    q = raw.lower()
+    exact = [
+        r for r in rows
+        if isinstance(r, dict)
+        and (str(r.get("id") or "").strip().lower() == q or str(r.get("school_name") or "").strip().lower() == q)
+    ]
+    if len(exact) == 1:
+        return exact[0]
+    partial = [
+        r for r in rows
+        if isinstance(r, dict) and q in str(r.get("school_name") or "").strip().lower()
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    if len(partial) > 1:
+        names = ", ".join(str(r.get("school_name") or "") for r in partial[:5])
+        raise ToolError(f"Multiple schools match '{raw}': {names}. Specify exact school name or ID.")
+    raise ToolError(f"School '{raw}' not found.")
+
+
+async def _fetch_signed_proposal_pdf(
+    crm: CRMClient,
+    *,
+    school_doc: dict[str, Any],
+    public_origin: str,
+    include_pdf_base64: bool = False,
+) -> dict[str, Any]:
+    """Fetch signed proposal PDF share URL and verify/download PDF bytes from the backend."""
+    sid = str(school_doc.get("id") or "").strip()
+    sname = str(school_doc.get("school_name") or school_doc.get("contact_name") or "School").strip()
+    share = await crm.get_json(f"/proposals/{sid}/share-url", not_found_message="School not found")
+    rel_url = str((share or {}).get("url") or "").strip()
+    if not rel_url:
+        raise ToolError("Backend did not return a proposal share URL.")
+    filename = str((share or {}).get("filename") or f"Proposal_{sid}.pdf").strip()
+
+    fetch_path = rel_url[4:] if rel_url.startswith("/api/") else rel_url
+    pdf_bytes, resp_headers = await crm.get_bytes(fetch_path, send_auth=False, not_found_message="Proposal PDF not found")
+    if not pdf_bytes.startswith(b"%PDF"):
+        raise ToolError("Downloaded proposal response is not a valid PDF document.")
+
+    origin = (public_origin or "").rstrip("/")
+    full_url = f"{origin}{rel_url}" if origin else rel_url
+
+    out: dict[str, Any] = {
+        "school_id": sid,
+        "school_name": sname,
+        "pdf_filename": filename,
+        "public_pdf_url": full_url,
+        "relative_pdf_url": rel_url,
+        "content_type": resp_headers.get("content-type", "application/pdf"),
+        "pdf_size_bytes": len(pdf_bytes),
+        "pdf_verified": True,
+        "whatsapp_delivery_hint": (
+            f"Download/fetch {full_url} and send '{filename}' as a WhatsApp document attachment."
+        ),
+    }
+    if include_pdf_base64:
+        if len(pdf_bytes) <= 2_000_000:
+            out["pdf_base64"] = base64.b64encode(pdf_bytes).decode("ascii")
+        else:
+            out["pdf_base64_omitted"] = "PDF exceeds 2 MB inline cap; download directly from public_pdf_url."
+    return out
+
+
 def register_crm_tools(
     mcp: MCPServer,
     *,
@@ -563,6 +650,7 @@ def register_crm_tools(
     audit_logger: AuditLogger,
     write_crm: CRMClient | None = None,
     write_store: WriteConfirmationStore | None = None,
+    public_origin: str = "",
 ) -> None:
     """Register all read-only OLL Admin Panel & CRM tools on the given MCPServer."""
 
@@ -1943,6 +2031,56 @@ def register_crm_tools(
 
         return await _run_guarded("read_admin_endpoint", params, _impl)
 
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def check_user_permission(
+        person: str,
+        domain: str = "",
+        action_type: Literal["read", "write"] = "write",
+        required_permission: str = "",
+    ) -> dict[str, Any]:
+        """Verify a person's live roles and permissions from /team-users and /roles before acting on their request."""
+        params = {
+            "person": (person or "").strip(),
+            "domain": (domain or "").strip(),
+            "action_type": action_type,
+            "required_permission": (required_permission or "").strip(),
+        }
+
+        async def _impl() -> dict[str, Any]:
+            if not params["person"]:
+                raise ToolError("person (name, email, phone, or user id) is required.")
+            return await verify_person_access(
+                crm,
+                params["person"],
+                domain=params["domain"],
+                action_type=action_type,
+                required_permission=params["required_permission"],
+            )
+
+        return await _run_guarded("check_user_permission", params, _impl)
+
+    @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+    async def get_proposal_pdf(
+        school_id_or_name: str,
+        include_pdf_base64: bool = False,
+    ) -> dict[str, Any]:
+        """Fetch and verify the signed public Proposal PDF download URL (and optional base64 PDF bytes) for a school."""
+        params = {
+            "school_id_or_name": (school_id_or_name or "").strip(),
+            "include_pdf_base64": include_pdf_base64,
+        }
+
+        async def _impl() -> dict[str, Any]:
+            school = await _resolve_school_record(crm, school_id_or_name)
+            return await _fetch_signed_proposal_pdf(
+                crm,
+                school_doc=school,
+                public_origin=public_origin,
+                include_pdf_base64=include_pdf_base64,
+            )
+
+        return await _run_guarded("get_proposal_pdf", params, _impl)
+
     if write_crm is not None and write_store is not None:
 
         @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
@@ -1974,8 +2112,9 @@ def register_crm_tools(
             endpoint_path: str = "",
             http_method: Literal["POST", "PATCH", "PUT"] = "POST",
             body_json: dict[str, Any] | None = None,
+            requested_by: str = "",
         ) -> dict[str, Any]:
-            """Stage a CRM or Admin Panel write proposal without executing it. Returns a preview and single-use confirmation_id/approval_code for the user to approve."""
+            """Stage a CRM or Admin Panel write proposal without executing it. Checks requested_by RBAC permissions if provided, and returns a preview and single-use confirmation_id/approval_code."""
             params = {
                 "action": action,
                 "crm_type": crm_type,
@@ -1984,9 +2123,27 @@ def register_crm_tools(
                 "status": status,
                 "endpoint_path": endpoint_path,
                 "http_method": http_method if action == "admin_api_write" else "",
+                "requested_by": (requested_by or "").strip(),
             }
 
             async def _impl() -> dict[str, Any]:
+                req_by = (requested_by or "").strip()
+                if req_by:
+                    perm_domain = (
+                        endpoint_path.strip("/").split("/")[0]
+                        if action == "admin_api_write" and (endpoint_path or "").strip()
+                        else crm_type
+                    )
+                    rbac = await verify_person_access(crm, req_by, domain=perm_domain, action_type="write")
+                    if not rbac.get("allowed"):
+                        return {
+                            "status": "access_denied",
+                            "allowed": False,
+                            "detail": "Access denied.",
+                            "reason": rbac.get("reason") or "Permission check failed.",
+                            "user": rbac.get("user"),
+                        }
+
                 method, endpoint, body, preview = await build_write_plan(
                     crm=crm,
                     action=action,
@@ -2068,3 +2225,129 @@ def register_crm_tools(
                 }
 
             return await _run_guarded("confirm_crm_write", params, _impl)
+
+        @mcp.tool(annotations=CONFIRMED_WRITE_ANNOTATIONS)
+        async def generate_school_proposal(
+            school_id_or_name: str,
+            prompt_or_details: str = "",
+            requested_by: str = "",
+            session_id: str = "",
+            include_pdf_base64: bool = False,
+        ) -> dict[str, Any]:
+            """Generate a school Proposal via the backend Groq AI Chat API (/ai-chat/message), then fetch & verify its signed PDF URL/bytes for WhatsApp delivery."""
+            params = {
+                "school_id_or_name": (school_id_or_name or "").strip(),
+                "requested_by": (requested_by or "").strip(),
+                "include_pdf_base64": include_pdf_base64,
+            }
+
+            async def _impl() -> dict[str, Any]:
+                req_by = (requested_by or "").strip()
+                if req_by:
+                    rbac = await verify_person_access(crm, req_by, domain="proposals", action_type="write")
+                    if not rbac.get("allowed"):
+                        return {
+                            "status": "access_denied",
+                            "allowed": False,
+                            "detail": "Access denied.",
+                            "reason": rbac.get("reason") or "Permission check failed.",
+                            "user": rbac.get("user"),
+                        }
+
+                school = await _resolve_school_record(crm, school_id_or_name)
+                sid = str(school.get("id") or "").strip()
+                sname = str(school.get("school_name") or school.get("contact_name") or school_id_or_name).strip()
+
+                extra = (prompt_or_details or "").strip()
+                ai_prompt = f"Generate a proposal for school '{sname}' (school_id: {sid})."
+                if extra:
+                    ai_prompt = f"{ai_prompt} Details: {extra}"
+
+                ai_payload: dict[str, Any] = {"message": ai_prompt}
+                if (session_id or "").strip():
+                    ai_payload["session_id"] = session_id.strip()
+
+                ai_res = await write_crm.request_write("POST", "/ai-chat/message", json_body=ai_payload)
+                pdf_info = await _fetch_signed_proposal_pdf(
+                    crm,
+                    school_doc=school,
+                    public_origin=public_origin,
+                    include_pdf_base64=include_pdf_base64,
+                )
+                return {
+                    "status": "generated",
+                    "session_id": (ai_res or {}).get("session_id") or "",
+                    "ai_message": redact_secrets((ai_res or {}).get("message") or ""),
+                    "actions": redact_secrets((ai_res or {}).get("actions") or []),
+                    **pdf_info,
+                }
+
+            return await _run_guarded("generate_school_proposal", params, _impl)
+
+        @mcp.tool(annotations=CONFIRMED_WRITE_ANNOTATIONS)
+        async def ask_admin_ai_chat(
+            message: str,
+            session_id: str = "",
+            requested_by: str = "",
+            mode: Literal["read_only", "execute"] = "read_only",
+            domain: str = "",
+            user_confirmed: bool = False,
+        ) -> dict[str, Any]:
+            """Call the backend Groq-powered Admin AI Chat (/ai-chat/message). Enforces requested_by RBAC; defaults to read_only mode without mutations."""
+            clean_msg = (message or "").strip()
+            params = {
+                "requested_by": (requested_by or "").strip(),
+                "mode": mode,
+                "domain": (domain or "").strip(),
+                "user_confirmed": user_confirmed,
+            }
+
+            async def _impl() -> dict[str, Any]:
+                if not clean_msg:
+                    raise ToolError("message is required.")
+
+                req_by = (requested_by or "").strip()
+                if req_by:
+                    rbac = await verify_person_access(
+                        crm,
+                        req_by,
+                        domain=(domain or "").strip() or "ai_chat",
+                        action_type="read" if mode == "read_only" else "write",
+                    )
+                    if not rbac.get("allowed"):
+                        return {
+                            "status": "access_denied",
+                            "allowed": False,
+                            "detail": "Access denied.",
+                            "reason": rbac.get("reason") or "Permission check failed.",
+                            "user": rbac.get("user"),
+                        }
+
+                if mode == "execute" and not user_confirmed:
+                    raise ToolError(
+                        "mode='execute' can modify CRM data via AI Chat and requires user_confirmed=True "
+                        "after checking permissions and obtaining explicit human confirmation."
+                    )
+
+                effective_msg = clean_msg
+                if mode == "read_only":
+                    effective_msg = (
+                        "[READ-ONLY QUERY MODE: Answer using CRM context only. "
+                        "Emit \"actions\": [] (empty array) and do NOT create, update, delete, or email anything.]\n"
+                        + clean_msg
+                    )
+
+                payload: dict[str, Any] = {"message": effective_msg}
+                if (session_id or "").strip():
+                    payload["session_id"] = session_id.strip()
+
+                ai_res = await write_crm.request_write("POST", "/ai-chat/message", json_body=payload)
+                return {
+                    "status": "ok",
+                    "mode": mode,
+                    "session_id": (ai_res or {}).get("session_id") or "",
+                    "message": redact_secrets((ai_res or {}).get("message") or ""),
+                    "actions": redact_secrets((ai_res or {}).get("actions") or []),
+                }
+
+            return await _run_guarded("ask_admin_ai_chat", params, _impl)

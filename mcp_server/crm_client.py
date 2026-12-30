@@ -161,6 +161,45 @@ class CRMClient:
         """Perform a GET request against the CRM API and return parsed JSON."""
         return await self._send_with_refresh("GET", path, params=params, not_found_message=not_found_message)
 
+    async def get_bytes(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        not_found_message: str = "File not found",
+        send_auth: bool = False,
+    ) -> tuple[bytes, dict[str, str]]:
+        """Perform a GET request and return raw bytes plus response headers."""
+        clean_params = {k: v for k, v in (params or {}).items() if v is not None and v != ""} or None
+        headers: dict[str, str] = {}
+        if send_auth:
+            token = await self._ensure_token()
+            headers["Authorization"] = f"Bearer {token}"
+
+        try:
+            resp = await self._client.request("GET", path, params=clean_params, headers=headers)
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
+            raise CRMUnavailableError("CRM is not answering") from exc
+
+        if send_auth and resp.status_code == 401 and self.can_auto_login:
+            token = await self._login_with_bot(force=True)
+            headers["Authorization"] = f"Bearer {token}"
+            try:
+                resp = await self._client.request("GET", path, params=clean_params, headers=headers)
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
+                raise CRMUnavailableError("CRM is not answering") from exc
+
+        if resp.status_code == 401:
+            raise CRMAuthError("CRM login expired")
+        if resp.status_code == 403:
+            raise CRMAuthError("CRM access denied")
+        if resp.status_code == 404:
+            raise CRMNotFoundError(not_found_message)
+        if resp.status_code >= 400:
+            raise CRMUnavailableError("CRM is not answering")
+
+        return resp.content, {k.lower(): v for k, v in resp.headers.items()}
+
     async def request_write(
         self,
         method: str,
