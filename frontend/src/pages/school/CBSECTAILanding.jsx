@@ -21,8 +21,7 @@ import {
 } from 'lucide-react';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
-import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
-import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
+import { SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import SchoolBreadcrumbs from '../../components/school/SchoolBreadcrumbs';
 import SchoolRelatedPrograms from '../../components/school/SchoolRelatedPrograms';
 import SchoolHeroBackdrop from '../../components/school/SchoolHeroBackdrop';
@@ -674,15 +673,8 @@ export default function CBSECTAILanding() {
                 <ShieldCheck className="w-4 h-4 text-[#FCA5A5]" />
                 <span className="icse-eyebrow text-[#FCA5A5]">CBSE Circular Acad-15/2026 · Session 2026-27</span>
               </div>
-              <h1 className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
-                CBSE has mandated a{' '}
-                <span className="text-[#FCA5A5]">New Subject</span>.
-                <br/>
-                Still confused about <span className="text-[#FCA5A5]">CT &amp; AI</span>?
-                <br/>
-                <span className="icse-script text-[#60A5FA]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
-                  let us guide you.
-                </span>
+              <h1 className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 5.2vw, 3.6rem)' }} data-testid="cbse-h1">
+                Curriculum and Books for CBSE <span className="text-[#FCA5A5]">Computational Thinking &amp; AI</span>, Grades 3-8
               </h1>
               <p className="icse-light mt-6 text-white/85 text-base sm:text-lg max-w-xl icse-anim-fadeup icse-anim-delay-2">
                 Under NEP 2020, CBSE has launched a dedicated <strong className="text-white font-bold">Computational Thinking + Artificial Intelligence</strong> framework
@@ -737,7 +729,68 @@ export default function CBSECTAILanding() {
         </section>
       </div>
 
-      <RbAllShowcaseSections />
+      {/* ══════════ CBSE HANDBOOK ALIGNMENT SECTION ══════════ */}
+      <section
+        className="relative max-w-6xl mx-auto px-4 sm:px-6 py-16"
+        data-testid="cbse-handbook-alignment"
+        aria-labelledby="cbse-handbook-heading"
+      >
+        <div className="text-center max-w-3xl mx-auto mb-10">
+          <div className="icse-eyebrow text-rose-600">Curriculum Framework Mapping</div>
+          <div className="icse-script text-[#DC2626] text-3xl mt-1">class-wise scope</div>
+          <h2 id="cbse-handbook-heading" className="icse-display text-[#0A1F44] text-3xl sm:text-4xl mt-1">
+            Aligned to the CBSE CT &amp; AI Handbooks (2026-27)
+          </h2>
+          <p className="icse-light text-slate-600 mt-3 text-sm sm:text-base">
+            OLL’s curriculum and classroom books follow the grade-wise topic structure outlined in the CBSE handbooks so schools stay ready across Grades 3 to 8.
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200 bg-white shadow-lg overflow-hidden">
+          <div className="hidden md:grid md:grid-cols-[180px_1fr] bg-[#0A1F44] text-white text-xs font-extrabold uppercase tracking-wider px-6 py-3.5">
+            <div>Class</div>
+            <div>CBSE Handbook Topics</div>
+          </div>
+          <div className="divide-y divide-slate-200">
+            {[
+              {
+                classes: 'Class 3, 4, 5',
+                topics: 'Computational thinking: pattern recognition, decomposition, abstraction, algorithmic thinking',
+              },
+              {
+                classes: 'Class 6',
+                topics: 'Introduction to AI; basic data concepts; pattern recognition and decision making; ethics and digital responsibility',
+              },
+              {
+                classes: 'Class 7',
+                topics: 'AI domains and applications; AI in industries; data visualisation and analysis; ethics and AI bias',
+              },
+              {
+                classes: 'Class 8',
+                topics: 'AI project lifecycle; AI and its applications; data and fairness; ethics and responsible AI',
+              },
+            ].map((row) => (
+              <div
+                key={row.classes}
+                className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-2 md:gap-4 px-5 py-4 sm:px-6 sm:py-5 items-start md:items-center hover:bg-slate-50/80 transition-colors"
+              >
+                <div>
+                  <span className="inline-block rounded-xl bg-[#EEF2FF] border border-blue-200 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-[#0A1F44]">
+                    {row.classes}
+                  </span>
+                </div>
+                <p className="icse-light text-sm sm:text-base text-slate-700 leading-relaxed">
+                  {row.topics}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-center text-xs text-slate-500 mt-4 icse-light">
+          Reference source: CBSE Academic CT &amp; AI handbooks (cbseacademic.nic.in/ct-ai.html). Independently mapped for classroom readiness; not an official CBSE publication.
+        </p>
+      </section>
 
       {/* ══════════ SECTION 2 · WHAT IS CT & AI ══════════ */}
       <div className="cbse-band-blue" data-reveal>
@@ -985,8 +1038,6 @@ export default function CBSECTAILanding() {
         />
 
       </section>
-
-      <SchoolTeacherEmpowerment />
 
       {/* ══════════ FAQ (schema-backed) ══════════ */}
       <section className="relative max-w-4xl mx-auto px-4 sm:px-6 py-16" data-testid="cbse-faq" aria-labelledby="cbse-faq-heading">
