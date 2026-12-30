@@ -81,10 +81,10 @@ def create_app(
 
     write_instructions = (
         " Write access requires checking the requesting person's permissions first via check_user_permission "
-        "(return 'Access denied.' if disallowed). Standard CRM mutations are strictly two-step confirmed: "
-        "call propose_crm_write first (passing requested_by when known) and show preview + approval_code to the user, "
-        "then ONLY call confirm_crm_write after explicit human confirmation. For school proposals, call "
-        "generate_school_proposal (uses backend Groq AI Chat + ReportLab PDF) and fetch/send the signed PDF URL on WhatsApp."
+        "(return 'Access denied.' if disallowed). Stage writes via propose_crm_write(requested_by=...); if the authorized "
+        "user already gave an explicit command, immediately execute confirm_crm_write(user_confirmed=True, user_command=...) "
+        "without asking for a second confirmation (only clarify first if the command itself is ambiguous). For school proposals, "
+        "call generate_school_proposal (uses backend Groq AI Chat + ReportLab PDF) and fetch/send the signed PDF URL on WhatsApp."
         if write_crm is not None
         else " Strictly read-only."
     )

@@ -33,6 +33,7 @@ Use this document as the complete instruction set for Aditi (`/home/oll/aditi/so
 5. **Execution Rule (No Extra "Yes" Prompt When Clearly Commanded):**
    - Once `check_user_permission` returns `allowed: true` AND the authorized sender gave a clear, unambiguous command to perform a write/create/assign/proposal action:
      - Execute immediately by calling `propose_crm_write` followed immediately by `confirm_crm_write(confirmation_id=..., approval_code=..., user_confirmed=True, user_command="<sender's exact command>")` (or `generate_school_proposal` / `ask_admin_ai_chat(..., mode="execute", user_confirmed=True)`).
+     - Include `Requested by: <User Name>` in task descriptions/notes so Admin Panel readers see who initiated the action even though the API user is `Aditi Admin Writer`.
      - Only ask a clarifying question BEFORE writing if the target school/person/date/action itself is ambiguous.
 
 ---

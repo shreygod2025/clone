@@ -2198,9 +2198,9 @@ def register_crm_tools(
                     "expires_at_ist": pending.expires_at_ist,
                     "preview": redact_secrets(pending.preview),
                     "instruction": (
-                        f"NOTHING has been written yet. Show the preview and approval_code "
-                        f"({pending.approval_code}) to the user, wait for explicit confirmation, "
-                        f"and only then call confirm_crm_write."
+                        f"NOTHING has been written yet. If the authorized user already gave an explicit command, "
+                        f"call confirm_crm_write immediately with confirmation_id, approval_code ({pending.approval_code}), "
+                        f"user_confirmed=True, and user_command. Only ask first if the request itself is ambiguous."
                     ),
                 }
 
