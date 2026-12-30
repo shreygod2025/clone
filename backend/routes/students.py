@@ -136,6 +136,7 @@ class GrowthPartnerCreate(BaseModel):
     city: str = ""
     interest_type: str = ""
     details: str = ""
+    notes: str = ""
     source: str = "website"
     added_by: str = ""
     assigned_to: str = ""
@@ -652,6 +653,9 @@ async def add_comment(collection: str, item_id: str, data: dict, user: dict = De
     
     now_iso = datetime.now(timezone.utc).isoformat()
     comment_text = str(data.get("text", "") or "").strip()
+    if collection == "growth_partners" and not comment_text:
+        raise HTTPException(status_code=400, detail="Comment text is required")
+
     comment = {
         "id": str(uuid.uuid4()),
         "text": comment_text,
@@ -668,10 +672,17 @@ async def add_comment(collection: str, item_id: str, data: dict, user: dict = De
         synced_notes = f"{existing_notes}\n{comment_text}" if existing_notes else comment_text
         update_ops["$set"]["notes"] = synced_notes
 
-    await db[db_collection].update_one(
+    res = await db[db_collection].update_one(
         {"id": item_id},
         update_ops
     )
+    if collection == "growth_partners" and res.matched_count == 0:
+        onb = await db.gp_onboarding.find_one({"id": item_id}, {"_id": 0, "growth_partner_id": 1})
+        gp_id = (onb or {}).get("growth_partner_id")
+        if gp_id:
+            res = await db.growth_partners.update_one({"id": gp_id}, update_ops)
+        if res.matched_count == 0:
+            raise HTTPException(status_code=404, detail="Growth partner not found")
     return {"message": "Comment added", "comment": comment}
 
 @router.get("/{collection}/comments/{item_id}")
@@ -698,6 +709,11 @@ async def get_comments(collection: str, item_id: str, user: dict = Depends(get_c
             raise HTTPException(status_code=403, detail="Access denied.")
     
     item = await db[db_collection].find_one({"id": item_id}, {"_id": 0, "comments": 1})
+    if not item and collection == "growth_partners":
+        onb = await db.gp_onboarding.find_one({"id": item_id}, {"_id": 0, "growth_partner_id": 1})
+        gp_id = (onb or {}).get("growth_partner_id")
+        if gp_id:
+            item = await db.growth_partners.find_one({"id": gp_id}, {"_id": 0, "comments": 1})
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
     return item.get("comments", [])

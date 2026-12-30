@@ -304,6 +304,10 @@ export function setupFetchCache(httpClient) {
         const baseResource = rawPath.split('/')[0].split('?')[0];
         if (baseResource) {
           invalidateCache(baseResource);
+          const altHyphen = baseResource.replace(/_/g, '-');
+          const altUnderscore = baseResource.replace(/-/g, '_');
+          if (altHyphen !== baseResource) invalidateCache(altHyphen);
+          if (altUnderscore !== baseResource) invalidateCache(altUnderscore);
         }
       }
 

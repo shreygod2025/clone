@@ -266,6 +266,11 @@ const PartnerRow = ({ partner, onEdit, onDelete, onAssignSchools, onKpisChanged 
               </span>
             )}
           </div>
+          {partner.notes && (
+            <div className="mt-1.5 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1 text-xs text-amber-900 whitespace-pre-line" data-testid={`simple-partner-notes-${partner.id}`}>
+              <span className="font-semibold text-amber-700">Notes: </span>{partner.notes}
+            </div>
+          )}
         </div>
         {/* KPI pills */}
         <div className="flex gap-2 flex-wrap">

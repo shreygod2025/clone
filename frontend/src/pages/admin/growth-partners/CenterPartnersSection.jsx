@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState, useCallback } from 'react';
 import fetchClient from '@/utils/fetchClient';
 import { toast } from 'sonner';
 import {
-  Plus, RefreshCw, Search, Users, MapPin, Phone, Mail, Building2, UserPlus,
+  Plus, RefreshCw, Search, Users, MapPin, Phone, Mail, Building2, UserPlus, MessageSquare, Send,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
 import { Input } from '../../../components/ui/input';
@@ -16,6 +16,7 @@ import { Textarea } from '../../../components/ui/textarea';
 import { Button } from '../../../components/ui/button';
 import { useAuth } from '../../../context/AuthContext';
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
+import { invalidateCache } from '../../../utils/apiCache';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const initials = (n) => (n || '?').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
@@ -109,14 +110,17 @@ export default function CenterPartnersSection() {
   const [loading, setLoading] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [noteLead, setNoteLead] = useState(null);
+  const [noteText, setNoteText] = useState('');
+  const [noteSaving, setNoteSaving] = useState(false);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
       const [uRes, rRes, gRes] = await Promise.all([
-        fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders() }),
-        fetchClient.get(`${API}/roles`,      { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
-        fetchClient.get(`${API}/growth-partners`, { headers: getAuthHeaders() }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/team-users`, { headers: getAuthHeaders(), skipCache: true }),
+        fetchClient.get(`${API}/roles`,      { headers: getAuthHeaders(), skipCache: true }).catch(() => ({ data: [] })),
+        fetchClient.get(`${API}/growth-partners`, { headers: getAuthHeaders(), skipCache: true }).catch(() => ({ data: [] })),
       ]);
       setTeamUsers(uRes.data || []);
       setRoles(rRes.data || []);
@@ -172,6 +176,28 @@ export default function CenterPartnersSection() {
     leads: centerLeads.length,
   };
 
+  const handleAddCenterComment = async () => {
+    const trimmed = noteText.trim();
+    if (!trimmed || !noteLead) return toast.error('Please enter a comment');
+    setNoteSaving(true);
+    try {
+      await fetchClient.post(
+        `${API}/growth_partners/comment/${noteLead.id}`,
+        { text: trimmed },
+        { headers: getAuthHeaders() },
+      );
+      invalidateCache('growth-partners');
+      toast.success('Comment added');
+      setNoteText('');
+      setNoteLead(null);
+      fetchAll();
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || 'Failed to add comment');
+    } finally {
+      setNoteSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-4" data-testid="center-partners-section">
       {/* Sub tabs */}
@@ -222,25 +248,49 @@ export default function CenterPartnersSection() {
                     <th className="px-4 py-2 text-left">Contact</th>
                     <th className="px-4 py-2 text-left">City</th>
                     <th className="px-4 py-2 text-left">Status</th>
-                    <th className="px-4 py-2 text-left">Source</th>
+                    <th className="px-4 py-2 text-left">Notes &amp; Comments</th>
                     <th className="px-4 py-2 text-left">Added</th>
+                    <th className="px-4 py-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rowsLeads.map((l) => (
                     <tr key={l.id} className="border-t border-slate-100 hover:bg-slate-50" data-testid={`center-lead-row-${l.id}`}>
-                      <td className="px-4 py-2.5 font-bold text-[#0F1E33]">{l.name}</td>
-                      <td className="px-4 py-2.5 text-xs">
+                      <td className="px-4 py-2.5 font-bold text-[#0F1E33] align-top">{l.name}</td>
+                      <td className="px-4 py-2.5 text-xs align-top">
                         <div>{l.email || ''}</div>
                         <div className="text-slate-500">{l.phone || ''}</div>
                       </td>
-                      <td className="px-4 py-2.5 text-xs">{l.city || '—'}</td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-2.5 text-xs align-top">{l.city || '—'}</td>
+                      <td className="px-4 py-2.5 align-top">
                         <span className="inline-block px-2 py-0.5 rounded bg-blue-100 text-blue-700 text-[11px] font-bold uppercase tracking-wide">{l.status || 'new'}</span>
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-slate-500">{l.source || 'admin_direct'}</td>
-                      <td className="px-4 py-2.5 text-xs text-slate-500">
+                      <td className="px-4 py-2.5 text-xs max-w-xs align-top space-y-1">
+                        {l.notes && (
+                          <div className="bg-amber-50 border border-amber-100 rounded px-2 py-1 text-amber-900 whitespace-pre-line">
+                            {l.notes}
+                          </div>
+                        )}
+                        {(l.comments || []).slice(-2).map((c, idx) => (
+                          <div key={c.id || idx} className="bg-purple-50 border border-purple-100 rounded px-2 py-1 text-slate-700">
+                            <div>{c.text}</div>
+                            <div className="text-[10px] text-slate-400">{c.author || 'Admin'}</div>
+                          </div>
+                        ))}
+                        {!l.notes && !(l.comments || []).length && <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-slate-500 align-top">
                         {l.created_at ? new Date(l.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right align-top">
+                        <button
+                          type="button"
+                          onClick={() => { setNoteLead(l); setNoteText(''); }}
+                          className="text-xs font-semibold px-2.5 py-1 rounded-md bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 inline-flex items-center gap-1"
+                          data-testid={`center-lead-comment-${l.id}`}
+                        >
+                          <MessageSquare className="w-3 h-3" /> Add Note
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -341,6 +391,28 @@ export default function CenterPartnersSection() {
       )}
 
       <AddLeadModal open={addOpen} onClose={() => setAddOpen(false)} onSaved={fetchAll} />
+      <Dialog open={!!noteLead} onOpenChange={(o) => !o && setNoteLead(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add Note — {noteLead?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Textarea
+              rows={3}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="Enter comment or note..."
+              data-testid="center-lead-note-input"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setNoteLead(null)}>Cancel</Button>
+              <Button onClick={handleAddCenterComment} disabled={noteSaving} className="bg-[#1E3A5F] text-white" data-testid="center-lead-note-save">
+                <Send className="w-3.5 h-3.5 mr-1.5" /> {noteSaving ? 'Saving…' : 'Save Note'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

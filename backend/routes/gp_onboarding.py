@@ -261,6 +261,8 @@ async def direct_add_active_gp(
         "phone": phone,
         "city": city,
         "interest_type": interest_type,
+        "notes": (data.get("notes") or "").strip(),
+        "comments": [],
         "status": "converted",
         "source": "direct_add",
         "added_by": curr_uid,

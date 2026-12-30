@@ -19,6 +19,7 @@ import SimplePartnersSection from './growth-partners/SimplePartnersSection';
 import CenterPartnersSection from './growth-partners/CenterPartnersSection';
 import { format } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
+import { invalidateCache } from '../../utils/apiCache';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -167,7 +168,8 @@ const AdminGrowthPartners = () => {
     setLoading(true);
     try {
       const response = await fetchClient.get(`${API}/growth-partners`, {
-        headers: getAuthHeaders()
+        headers: getAuthHeaders(),
+        skipCache: true,
       });
       setPartners(response.data);
     } catch (error) {
@@ -285,26 +287,34 @@ const AdminGrowthPartners = () => {
   };
 
   const handleAddComment = async () => {
-    if (!newComment.trim()) {
+    const trimmed = newComment.trim();
+    if (!trimmed) {
       toast.error('Please enter a comment');
       return;
     }
+    const targetPartnerId = showCommentModal.growth_partner_id || showCommentModal.id;
     try {
-      await fetchClient.post(`${API}/growth_partners/comment/${showCommentModal.id}`, 
-        { text: newComment },
+      const res = await fetchClient.post(`${API}/growth_partners/comment/${targetPartnerId}`,
+        { text: trimmed },
         { headers: getAuthHeaders() }
       );
+      const savedComment = res.data?.comment || {
+        text: trimmed,
+        author: user?.name || 'Admin',
+        created_at: new Date().toISOString(),
+      };
+      invalidateCache('growth-partners');
       toast.success('Comment added');
       setNewComment('');
-      fetchPartners();
+      setPartners((prev) =>
+        prev.map((p) => (p.id === targetPartnerId ? { ...p, comments: [...(p.comments || []), savedComment] } : p))
+      );
       // Update the view modal if open
-      if (viewPartner?.id === showCommentModal.id) {
-        const updated = partners.find(p => p.id === showCommentModal.id);
-        if (updated) {
-          setViewPartner({ ...updated, comments: [...(updated.comments || []), { text: newComment, author: user?.name || 'Admin', created_at: new Date().toISOString() }] });
-        }
+      if (viewPartner && (viewPartner.id === targetPartnerId || viewPartner.growth_partner_id === targetPartnerId)) {
+        setViewPartner((prev) => (prev ? { ...prev, comments: [...(prev.comments || []), savedComment] } : prev));
       }
       setShowCommentModal(null);
+      fetchPartners();
     } catch (error) {
       toast.error('Failed to add comment');
     }
@@ -333,19 +343,33 @@ const AdminGrowthPartners = () => {
   };
 
   const handleAddViewComment = async () => {
-    if (!viewComment.trim() || !viewPartner) return;
+    const trimmed = viewComment.trim();
+    if (!trimmed || !viewPartner) return;
+    const targetPartnerId = viewPartner.growth_partner_id || viewPartner.id;
     try {
-      await fetchClient.post(`${API}/growth_partners/comment/${viewPartner.id}`, 
-        { text: viewComment },
+      const res = await fetchClient.post(`${API}/growth_partners/comment/${targetPartnerId}`,
+        { text: trimmed },
         { headers: getAuthHeaders() }
       );
+      const savedComment = res.data?.comment || {
+        text: trimmed,
+        author: user?.name || 'Admin',
+        created_at: new Date().toISOString(),
+      };
+      invalidateCache('growth-partners');
       toast.success('Comment added');
       setViewComment('');
-      // Refresh the viewPartner data
-      const response = await fetchClient.get(`${API}/growth-partners`, { headers: getAuthHeaders() });
-      const updated = response.data.find(i => i.id === viewPartner.id);
-      if (updated) setViewPartner(updated);
-      fetchPartners();
+      setViewPartner((prev) => (prev ? { ...prev, comments: [...(prev.comments || []), savedComment] } : prev));
+      // Refresh the viewPartner & list data without stale cache
+      const response = await fetchClient.get(`${API}/growth-partners`, {
+        headers: getAuthHeaders(),
+        skipCache: true,
+      });
+      if (Array.isArray(response.data)) {
+        setPartners(response.data);
+        const updated = response.data.find((i) => i.id === targetPartnerId);
+        if (updated) setViewPartner(updated);
+      }
     } catch (error) {
       toast.error('Failed to add comment');
     }
@@ -832,7 +856,11 @@ const AdminGrowthPartners = () => {
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredOnboardings.map((gp) => (
+            {filteredOnboardings.map((gp) => {
+              const linkedPartner = partners.find(p => p.id === gp.growth_partner_id);
+              const partnerNotes = linkedPartner?.notes || gp.notes;
+              const partnerComments = linkedPartner?.comments || gp.comments || [];
+              return (
               <div key={gp.id} className="bg-white rounded-2xl border border-slate-100 p-4 hover:shadow-md transition-shadow">
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
                   <div className="flex-1">
@@ -973,6 +1001,29 @@ const AdminGrowthPartners = () => {
                         <p className="text-xs text-red-600"><strong>Reason:</strong> {gp.discontinued_reason}</p>
                       </div>
                     )}
+
+                    {/* Notes & Comments on Onboarding card */}
+                    {partnerNotes && (
+                      <div className="mt-2 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 text-xs text-amber-900 whitespace-pre-line">
+                        <span className="font-semibold text-amber-700">Notes: </span>{partnerNotes}
+                      </div>
+                    )}
+                    {partnerComments.length > 0 && (
+                      <div className="mt-2 space-y-1.5 bg-purple-50/70 border border-purple-100 rounded-lg p-2.5">
+                        <div className="text-[11px] font-semibold text-purple-700 flex items-center gap-1">
+                          <MessageSquare className="w-3 h-3" />
+                          Comments ({partnerComments.length})
+                        </div>
+                        {partnerComments.slice(-3).map((c, idx) => (
+                          <div key={c.id || idx} className="text-xs text-slate-700 bg-white/80 rounded px-2 py-1 border border-purple-100/80">
+                            <p className="whitespace-pre-wrap">{c.text}</p>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              {c.author || 'Admin'}{c.created_at ? ` · ${new Date(c.created_at).toLocaleString()}` : ''}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* Actions */}
@@ -1020,8 +1071,17 @@ const AdminGrowthPartners = () => {
                         </button>
                       </>
                     )}
+                    {(linkedPartner || gp.growth_partner_id) && (
+                      <button
+                        onClick={() => setShowCommentModal(linkedPartner || gp)}
+                        className="text-xs px-3 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-700 flex items-center gap-1 font-medium"
+                        data-testid={`onboarding-comment-${gp.id}`}
+                      >
+                        <MessageSquare className="w-3 h-3" /> Add Note
+                      </button>
+                    )}
                     <button
-                      onClick={() => setViewPartner(partners.find(p => p.id === gp.growth_partner_id) || gp)}
+                      onClick={() => setViewPartner(linkedPartner || gp)}
                       className="text-xs px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-700 flex items-center gap-1"
                     >
                       <Eye className="w-3 h-3" /> View
@@ -1029,7 +1089,8 @@ const AdminGrowthPartners = () => {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )
       ) : filteredPartners.length === 0 ? (
@@ -1093,10 +1154,34 @@ const AdminGrowthPartners = () => {
                   {partner.details && (
                     <p className="mt-2 text-sm text-slate-600 line-clamp-2">{partner.details}</p>
                   )}
+                  {partner.notes && (
+                    <div className="mt-2 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 text-xs text-amber-900 whitespace-pre-line" data-testid={`partner-notes-${partner.id}`}>
+                      <span className="font-semibold text-amber-700">Notes: </span>{partner.notes}
+                    </div>
+                  )}
                   {partner.comments?.length > 0 && (
-                    <div className="mt-2 text-xs text-purple-600">
-                      <MessageSquare className="w-3 h-3 inline mr-1" />
-                      {partner.comments.length} comment{partner.comments.length > 1 ? 's' : ''}
+                    <div className="mt-2 space-y-1.5 bg-purple-50/70 border border-purple-100 rounded-lg p-2.5" data-testid={`partner-comments-${partner.id}`}>
+                      <div className="text-xs font-semibold text-purple-700 flex items-center gap-1">
+                        <MessageSquare className="w-3 h-3" />
+                        {partner.comments.length} comment{partner.comments.length > 1 ? 's' : ''}
+                      </div>
+                      {partner.comments.slice(-3).map((comment, idx) => (
+                        <div key={comment.id || idx} className="text-xs text-slate-700 bg-white/80 rounded px-2.5 py-1.5 border border-purple-100/80">
+                          <p className="whitespace-pre-wrap">{comment.text}</p>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            {comment.author || 'Admin'}{comment.created_at ? ` · ${new Date(comment.created_at).toLocaleString()}` : ''}
+                          </div>
+                        </div>
+                      ))}
+                      {partner.comments.length > 3 && (
+                        <button
+                          type="button"
+                          onClick={() => setViewPartner(partner)}
+                          className="text-[11px] font-medium text-purple-700 hover:underline"
+                        >
+                          View all {partner.comments.length} comments
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
