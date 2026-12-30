@@ -1431,11 +1431,14 @@ async def assign_relationship_manager(
     user: dict = Depends(get_current_user)
 ):
     """Assign a relationship manager to a converted school"""
+    school_doc = await _get_authorized_school_for_action(school_id, user)
     rm_id = data.get('rm_id')
     rm_name = data.get('rm_name', '')
     
     if not rm_id:
         raise HTTPException(status_code=400, detail="Relationship manager ID required")
+    if not is_school_admin_or_manager(user) and not await can_manage_user(user, rm_id):
+        raise HTTPException(status_code=403, detail="Access denied.")
     
     now_iso = datetime.now(timezone.utc).isoformat()
     set_fields = {
@@ -1444,9 +1447,6 @@ async def assign_relationship_manager(
         "updated_at": now_iso,
     }
 
-    school_doc = await db.school_inquiries.find_one(
-        {"id": school_id}, {"_id": 0, "onboarding_workflow": 1, "status": 1}
-    )
     if school_doc and isinstance(school_doc.get("onboarding_workflow"), dict):
         wf = _merge_missing_onboarding_steps(school_doc["onboarding_workflow"], {
             **school_doc,
@@ -1492,9 +1492,7 @@ async def assign_relationship_manager(
 @router.get("/schools/{school_id}/history")
 async def get_school_history(school_id: str, user: dict = Depends(get_current_user)):
     """Get complete history of a school including status changes, meetings, notes, tickets, onboarding"""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     history = []
     
@@ -1617,9 +1615,7 @@ async def raise_school_ticket(
     user: dict = Depends(get_current_user)
 ):
     """Raise a support ticket on behalf of a school - saves to support_queries for unified Support Center"""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     query_id = str(uuid.uuid4())
     user_id = user.get("id", "")
@@ -1697,6 +1693,7 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
     school_id = data.get("school_id")
     if not school_id:
         raise HTTPException(status_code=400, detail="school_id is required")
+    await _get_authorized_school_for_action(school_id, user)
     
     # Check if this is a draft save
     is_draft = data.get("is_draft", False)
@@ -1883,6 +1880,7 @@ async def onboard_school(data: dict, user: dict = Depends(get_current_user)):
 @router.get("/schools/onboarding/{school_id}")
 async def get_school_onboarding(school_id: str, user: dict = Depends(get_current_user)):
     """Get school onboarding details"""
+    await _get_authorized_school_for_action(school_id, user)
     onboarding = await db.school_onboarding.find_one({"school_id": school_id}, {"_id": 0})
     if not onboarding:
         raise HTTPException(status_code=404, detail="Onboarding not found")
@@ -1894,6 +1892,7 @@ async def create_school_onboarding(data: dict, user: dict = Depends(get_current_
     school_id = data.get("school_id")
     if not school_id:
         raise HTTPException(status_code=400, detail="school_id is required")
+    await _get_authorized_school_for_action(school_id, user)
     
     # Check if onboarding already exists
     existing = await db.school_onboarding.find_one({"school_id": school_id})
@@ -1946,6 +1945,14 @@ async def create_school_onboarding(data: dict, user: dict = Depends(get_current_
 @router.put("/schools/onboarding/{onboarding_id}")
 async def update_school_onboarding(onboarding_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Update school onboarding details and sync to school_inquiries.onboarding_data"""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    existing_record = await db.school_onboarding.find_one({"id": onboarding_id}, {"_id": 0, "school_id": 1})
+    if not existing_record:
+        raise HTTPException(status_code=404, detail="Onboarding record not found")
+    if existing_record.get("school_id"):
+        await _get_authorized_school_for_action(existing_record["school_id"], user)
+
     update_data = {k: v for k, v in data.items() if v is not None}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     
@@ -1953,7 +1960,7 @@ async def update_school_onboarding(onboarding_id: str, data: dict, user: dict = 
     await db.school_onboarding.update_one({"id": onboarding_id}, {"$set": update_data})
     
     # Get the onboarding record to find the school_id
-    onboarding_record = await db.school_onboarding.find_one({"id": onboarding_id})
+    onboarding_record = existing_record
     if onboarding_record:
         school_id = onboarding_record.get("school_id")
         if school_id:
@@ -2231,6 +2238,10 @@ async def bulk_import_schools(data: dict, user: dict = Depends(get_current_user)
             
             if existing:
                 if update_existing:
+                    if not await can_access_school(user, existing):
+                        errors.append({"row": idx + 1, "error": f"Access denied: '{school_name}' is assigned to another team member"})
+                        skipped += 1
+                        continue
                     # Update existing school
                     school_id = existing.get("id")
                     merged_onboarding = dict(existing.get("onboarding_data") or {})
@@ -2520,6 +2531,8 @@ async def _dispatch_personalized_school_email(data: dict) -> dict:
 @router.post("/schools/send-personalized-email")
 async def send_personalized_school_email(data: dict, user: dict = Depends(get_current_user)):
     """Send personalized email to school with offerings details"""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
     try:
         return await _dispatch_personalized_school_email(data)
     except HTTPException:
@@ -2548,9 +2561,7 @@ async def send_crm_email_for_school(
         custom_message: extra message for followup emails (optional)
     """
     try:
-        school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-        if not school:
-            raise HTTPException(status_code=404, detail="School not found")
+        school = await _get_authorized_school_for_action(school_id, user)
 
         email_type = data.get("email_type", "introduction")
         to_email = data.get("to_email") or school.get("email", "")
@@ -2667,9 +2678,7 @@ async def update_followup_task(
     user: dict = Depends(get_current_user)
 ):
     """Update a followup task: change date or mark as sent/completed/skipped"""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
 
     tasks = school.get("followup_tasks", [])
     updated = False
@@ -2710,8 +2719,12 @@ async def update_followup_task(
 @router.post("/schools/schedule-followup-email")
 async def schedule_followup_email(data: dict, user: dict = Depends(get_current_user)):
     """Schedule an AI-generated followup email for a school"""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
     try:
         school_id = data.get("school_id")
+        if school_id:
+            await _get_authorized_school_for_action(school_id, user)
         school_name = data.get("school_name", "")
         contact_name = data.get("contact_name", "")
         email = data.get("email", "")
@@ -2806,6 +2819,7 @@ async def schedule_followup_email(data: dict, user: dict = Depends(get_current_u
 @router.get("/schools/{school_id}/scheduled-emails")
 async def get_school_scheduled_emails(school_id: str, user: dict = Depends(get_current_user)):
     """Get all scheduled emails for a school"""
+    await _get_authorized_school_for_action(school_id, user)
     emails = await db.scheduled_emails.find(
         {"school_id": school_id}, 
         {"_id": 0}
@@ -3148,9 +3162,7 @@ async def init_school_onboarding(school_id: str, data: dict = None, user: dict =
     
     is_renewal = data.get("is_renewal", False)
     
-    school = await db.school_inquiries.find_one({"id": school_id})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     # Generate unique tracking token
     tracking_token = f"oll-{uuid.uuid4().hex[:12]}"
@@ -3388,9 +3400,7 @@ async def regenerate_onboarding_workflow(school_id: str, user: dict = Depends(ge
     Preserves completed status and data for steps that exist in both old and new workflow.
     Useful when a school's kit_type or training_type changes after onboarding was initialized.
     """
-    school = await db.school_inquiries.find_one({"id": school_id})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
 
     workflow = school.get("onboarding_workflow")
     if not workflow:
@@ -3470,6 +3480,7 @@ async def toggle_accounts_reminders(
     Body: {"enabled": true | false}. When disabled, the daily accounts cron
     will skip every invoice belonging to this school.
     """
+    await _get_authorized_school_for_action(school_id, user)
     enabled = bool(payload.get("enabled", True))
     res = await db.school_inquiries.update_one(
         {"id": school_id},
@@ -3517,9 +3528,7 @@ async def manage_school_tranches(
       • Also accepts `payment_mode` / `gst_type` at the top level to update
         the school-level defaults shown on the Orders page.
     """
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
 
     tranches_in = payload.get("payment_tranches")
     if tranches_in is None or not isinstance(tranches_in, list):
@@ -3622,9 +3631,7 @@ async def add_extra_students(
             payment_mode = school's existing mode (defaults to `from_school`)
       • Recomputes `total_students` and `total_amount`.
     """
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
 
     entries = payload.get("entries") or []
     if not entries:
@@ -3764,6 +3771,7 @@ async def set_invoice_name_override(
 
     Pass empty strings / null to clear individual fields.
     """
+    await _get_authorized_school_for_action(school_id, user)
     update_set = {}
     if "invoice_name_override" in payload:
         update_set["invoice_name_override"] = (payload.get("invoice_name_override") or "").strip()
@@ -3807,9 +3815,7 @@ async def update_onboarding_step(
     user: dict = Depends(get_current_user)
 ):
     """Update a specific onboarding step"""
-    school = await db.school_inquiries.find_one({"id": school_id})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     workflow = school.get("onboarding_workflow", {})
     if workflow:
@@ -3900,9 +3906,7 @@ async def add_onboarding_query(
     user: dict = Depends(get_current_user)
 ):
     """Add a query/issue during onboarding"""
-    school = await db.school_inquiries.find_one({"id": school_id})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     query = {
         "id": f"query-{uuid.uuid4().hex[:8]}",
@@ -3951,9 +3955,7 @@ async def move_school_to_active(school_id: str, user: dict = Depends(get_current
     from "being-onboarded" to "live in production".
     Idempotent — re-calling for a school already in `active` returns success.
     """
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
 
     current_status = school.get("status")
     if current_status == "active":
@@ -4014,6 +4016,9 @@ async def get_onboarding_tracker(
     Renewals (renewed) stage along with its step-wise onboarding status,
     per-step completion date, the school's assigned RM and any assignees on
     individual steps. Powers the "Onboarding Tracker" tab under School CRM."""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+
     status_filter: List[str]
     if stage == "customers":
         status_filter = ["converted"]
@@ -4022,8 +4027,13 @@ async def get_onboarding_tracker(
     else:
         status_filter = ["converted", "renewed"]
 
+    base_query = await get_authorized_school_query(user)
+    match_filter: dict = {"status": {"$in": status_filter}}
+    if base_query:
+        match_filter = {"$and": [match_filter, base_query]}
+
     tracker_pipeline = [
-        {"$match": {"status": {"$in": status_filter}}},
+        {"$match": match_filter},
         {"$sort": {"updated_at": -1}},
         {"$limit": 2000},
         {"$project": {
@@ -4160,7 +4170,7 @@ async def _get_authorized_school_for_action(school_id: str, user: dict) -> dict:
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     if not is_mgr and not await can_access_school(user, school):
-        raise HTTPException(status_code=403, detail="Admin or manager only")
+        raise HTTPException(status_code=403, detail="Access denied.")
     return school
 
 
@@ -4386,9 +4396,7 @@ async def delete_school_document(
 @router.get("/schools/{school_id}/onboarding")
 async def get_school_onboarding_workflow(school_id: str, user: dict = Depends(get_current_user)):
     """Get onboarding workflow for a school"""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     po_requests = school.get("po_requests", [])
     for po_req in po_requests:
@@ -4411,9 +4419,7 @@ async def get_school_onboarding_workflow(school_id: str, user: dict = Depends(ge
 @router.post("/schools/{school_id}/lms-students")
 async def upload_lms_students(school_id: str, data: dict, user: dict = Depends(get_current_user)):
     """Upload student credentials for LMS setup"""
-    school = await db.school_inquiries.find_one({"id": school_id})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     students = data.get("students", [])
     file_url = data.get("file_url", "")
@@ -4886,9 +4892,7 @@ async def send_school_book_sample(school_id: str, data: dict, user: dict = Depen
 async def get_school_po_data(school_id: str, user: dict = Depends(get_current_user)):
     """Get PO data for a school from ProcureWay - excludes delivered POs"""
     # Get school info
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     school_name = school.get("school_name", "")
     
@@ -4934,6 +4938,7 @@ async def get_school_po_data(school_id: str, user: dict = Depends(get_current_us
 @router.post("/schools/{school_id}/sync-po-expenses")
 async def sync_po_expenses(school_id: str, data: dict = None, user: dict = Depends(get_current_user)):
     """PO expense sync disabled - expenses are managed manually in the Admin Expenses panel."""
+    await _get_authorized_school_for_action(school_id, user)
     return {"message": "PO expense sync is disabled. Add expenses manually via the Expenses page.", "expenses_created": 0}
 
 
@@ -4941,9 +4946,7 @@ async def sync_po_expenses(school_id: str, data: dict = None, user: dict = Depen
 async def get_onboarding_po_info(school_id: str, user: dict = Depends(get_current_user)):
     """Get PO delivery info for onboarding kit_delivery step"""
     # Get school info
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_action(school_id, user)
     
     school_name = school.get("school_name", "")
     

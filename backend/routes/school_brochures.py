@@ -35,7 +35,18 @@ from reportlab.pdfgen import canvas
 from config import SENDER_EMAIL
 from database import db
 from routes.admin_keys import get_current_user, get_resend_api_key
-from routes.shared import get_school_assignee_reply_to
+from routes.shared import can_access_school, get_school_assignee_reply_to, has_school_permission
+
+
+async def _get_authorized_school_for_brochure(school_id: str, user: dict) -> dict:
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    if not await can_access_school(user, school):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    return school
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -1350,9 +1361,7 @@ async def list_brochure_offerings(user: dict = Depends(get_current_user)):
 @router.get("/schools/{school_id}/brochures/resolve")
 async def resolve_school_brochures(school_id: str, user: dict = Depends(get_current_user)):
     """Resolve the brochure IDs matching a school lead's selected offerings and pre-build email preview."""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_brochure(school_id, user)
 
     selected = extract_school_offerings(school)
     matched_ids = resolve_brochure_ids_for_offerings(selected)
@@ -1425,6 +1434,8 @@ async def preview_personalized_brochure(
 ):
     """Stream a live personalized brochure PDF with the school name & date edited inside."""
     if raw:
+        if not has_school_permission(user):
+            raise HTTPException(status_code=403, detail="Access denied.")
         spec = BROCHURE_BY_ID.get(brochure_id)
         if not spec:
             raise HTTPException(status_code=404, detail="Brochure not found")
@@ -1436,9 +1447,7 @@ async def preview_personalized_brochure(
             media_type="application/pdf",
             headers={"Content-Disposition": f'inline; filename="{fpath.name}"'},
         )
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "school_name": 1})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_brochure(school_id, user)
 
     target_name = (school_name_override or school.get("school_name") or "Your School").strip()
     try:
@@ -1478,9 +1487,7 @@ async def preview_editable_brochure_post(
     user: dict = Depends(get_current_user),
 ):
     """Render and stream an offering PDF with edited school name & date inside."""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "school_name": 1})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_brochure(school_id, user)
 
     target_name = (data.get("school_name_override") or school.get("school_name") or "Your School").strip()
     date_override = (data.get("date_override") or "").strip() or None
@@ -1558,9 +1565,7 @@ async def send_brochure_email(
     Automatically attaches PDFs directly when total size <= 22 MB, or hosts the
     personalized snapshots on the AWS server with signed download links when larger.
     """
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_brochure(school_id, user)
 
     school_name = (data.get("school_name_override") or school.get("school_name") or "").strip()
     date_override = (data.get("date_override") or "").strip() or None

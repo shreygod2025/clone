@@ -304,6 +304,10 @@ def is_school_admin_or_manager(user: dict) -> bool:
     """
     if not user:
         return False
+    if has_full_admin_access(user):
+        return True
+    if "schools.view_all" in (user.get("permissions") or []):
+        return True
     role, role_name, designation, _ = _user_role_fields(user)
     if role in ("admin", "super_admin"):
         return True
@@ -517,30 +521,33 @@ async def can_access_school(user: dict, school: dict) -> bool:
     uid = user.get("id") or user.get("user_id")
     idents = get_user_identifiers(user, include_name=False)
     uname = (user.get("name") or "").strip().lower()
-
-    school_id_fields = (
-        school.get("assigned_to"),
-        school.get("added_by"),
-        school.get("created_by"),
-        school.get("relationship_manager_id"),
-        school.get("relationship_manager"),
-    )
-    for val in school_id_fields:
-        s = str(val or "").strip()
-        if s and (s in idents or s.lower() in idents):
-            return True
-
-    school_assigned_name = str(school.get("assigned_to_name") or "").strip().lower()
-    school_rm_name = str(school.get("relationship_manager_name") or "").strip().lower()
-    if uname and (uname == school_assigned_name or uname == school_rm_name):
-        return True
-
     managed_ids = await get_managed_user_ids(uid)
     managed_lower = {str(m).strip().lower() for m in managed_ids if m}
-    for val in school_id_fields:
-        s = str(val or "").strip().lower()
-        if s and s in managed_lower:
+    allowed_lower = idents | managed_lower
+
+    assigned_to_val = str(school.get("assigned_to") or "").strip()
+    rm_id_val = str(school.get("relationship_manager_id") or "").strip()
+    rm_legacy_val = str(school.get("relationship_manager") or "").strip()
+
+    # 1. Direct assignee or RM match (by ID/email or managed team member ID)
+    for val in (assigned_to_val, rm_id_val, rm_legacy_val):
+        if val and val.lower() in allowed_lower:
             return True
+
+    # 2. Name fallback only when the corresponding ID field is unset or matches the user
+    school_assigned_name = str(school.get("assigned_to_name") or "").strip().lower()
+    if uname and school_assigned_name == uname and (not assigned_to_val or assigned_to_val.lower() in allowed_lower):
+        return True
+    school_rm_name = str(school.get("relationship_manager_name") or "").strip().lower()
+    if uname and school_rm_name == uname and (not rm_id_val or rm_id_val.lower() in allowed_lower):
+        return True
+
+    # 3. Creator/adder fallback ONLY when the lead has not been assigned to another team member
+    if not assigned_to_val:
+        for val in (school.get("added_by"), school.get("created_by")):
+            s = str(val or "").strip()
+            if s and (s.lower() in allowed_lower or (uname and s.lower() == uname)):
+                return True
 
     return False
 
@@ -558,16 +565,20 @@ async def get_authorized_school_query(user: dict) -> dict:
             candidates_set.add(str(m).strip())
             candidates_set.add(str(m).strip().lower())
     candidates = [c for c in candidates_set if c]
+    unassigned_cond = {"$or": [{"assigned_to": {"$exists": False}}, {"assigned_to": None}, {"assigned_to": ""}]}
 
     return {
         "$or": [
             {"assigned_to": {"$in": candidates}},
-            {"assigned_to_name": {"$in": candidates}},
-            {"added_by": {"$in": candidates}},
-            {"created_by": {"$in": candidates}},
+            {"$and": [unassigned_cond, {"assigned_to_name": {"$in": candidates}}]},
             {"relationship_manager_id": {"$in": candidates}},
-            {"relationship_manager_name": {"$in": candidates}},
             {"relationship_manager": {"$in": candidates}},
+            {"$and": [
+                {"$or": [{"relationship_manager_id": {"$exists": False}}, {"relationship_manager_id": None}, {"relationship_manager_id": ""}]},
+                {"relationship_manager_name": {"$in": candidates}},
+            ]},
+            {"$and": [unassigned_cond, {"added_by": {"$in": candidates}}]},
+            {"$and": [unassigned_cond, {"created_by": {"$in": candidates}}]},
         ]
     }
 

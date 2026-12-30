@@ -12,6 +12,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
 from database import db
 from routes.auth import get_current_user
+from routes.shared import can_access_school, has_school_permission
+
+
+async def _get_authorized_school_for_checkin(school_id: str, user: dict) -> dict:
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    if not await can_access_school(user, school):
+        raise HTTPException(status_code=403, detail="Access denied.")
+    return school
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +182,8 @@ DAY_MAP = {
 @router.get("/schools/checkin/educators")
 async def list_checkin_educators(user: dict = Depends(get_current_user)):
     """Fetch educators list from the checkin API."""
+    if not has_school_permission(user):
+        raise HTTPException(status_code=403, detail="Access denied.")
     data = await _checkin_get("/educators", {"per_page": 200})
     educators = data.get("data", [])
     return {"educators": educators}
@@ -191,9 +205,7 @@ async def create_or_update_timetable(school_id: str, payload: dict, user: dict =
         educator_id, start_date, end_date, days_of_week, time_slots,
         session_mode, sessions_per_week, notes, [timetable_id]
     """
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_checkin(school_id, user)
 
     # Normalise day names to full lowercase (API expects "monday" not "Mon")
     raw_days = payload.get("days_of_week", [])
@@ -301,9 +313,7 @@ async def create_or_update_timetable(school_id: str, payload: dict, user: dict =
 async def delete_timetable(school_id: str, timetable_id: str, user: dict = Depends(get_current_user)):
     """Remove a timetable from the school. Soft-removes from the school record;
     the underlying checkin API call to delete the timetable itself is best-effort."""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0})
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_checkin(school_id, user)
     # Best-effort delete on remote checkin API (not all backends support DELETE)
     try:
         await _checkin_put(f"/timetables/{timetable_id}", {"is_active": False})
@@ -327,12 +337,7 @@ async def get_timetable(school_id: str, user: dict = Depends(get_current_user)):
       • `timetable`: convenience field — the first timetable (legacy callers)
       • `timetable_id`: convenience id of that first timetable (legacy callers)
     """
-    school = await db.school_inquiries.find_one(
-        {"id": school_id},
-        {"_id": 0, "checkin_timetable_id": 1, "checkin_timetable_ids": 1, "school_name": 1},
-    )
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_checkin(school_id, user)
     # Merge legacy single id with the modern list, de-duping
     ids: list = list(school.get("checkin_timetable_ids") or [])
     legacy_id = school.get("checkin_timetable_id")
@@ -373,12 +378,7 @@ async def get_school_sessions(
     Uses timetable_id filter (the only working filter) to correctly scope sessions
     to this school only.
     """
-    school = await db.school_inquiries.find_one(
-        {"id": school_id},
-        {"_id": 0, "school_name": 1, "checkin_timetable_id": 1, "checkin_timetable_ids": 1},
-    )
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_checkin(school_id, user)
 
     school_name = school.get("school_name") or ""
 
@@ -449,6 +449,7 @@ async def get_school_sessions(
 @router.put("/schools/{school_id}/checkin-sessions/{session_id}")
 async def update_session(school_id: str, session_id: str, payload: dict, user: dict = Depends(get_current_user)):
     """Update a session (e.g. change status, mark completed)."""
+    await _get_authorized_school_for_checkin(school_id, user)
     result = await _checkin_put(f"/sessions/{session_id}", payload)
     return result
 
@@ -456,8 +457,8 @@ async def update_session(school_id: str, session_id: str, payload: dict, user: d
 @router.post("/schools/{school_id}/checkin-sessions/generate")
 async def generate_sessions(school_id: str, user: dict = Depends(get_current_user)):
     """Manually trigger session generation for this school's timetable."""
-    school = await db.school_inquiries.find_one({"id": school_id}, {"_id": 0, "checkin_timetable_id": 1})
-    if not school or not school.get("checkin_timetable_id"):
+    school = await _get_authorized_school_for_checkin(school_id, user)
+    if not school.get("checkin_timetable_id"):
         raise HTTPException(status_code=404, detail="No timetable linked to this school")
     result = await _checkin_post("/sessions/generate", {"timetable_id": school["checkin_timetable_id"]})
     return result
@@ -563,12 +564,7 @@ async def get_school_reports(
     shared `httpx.AsyncClient` (keep-alive), instead of the previous serial
     fan-out that could easily exceed 60 s for busy schools.
     """
-    school = await db.school_inquiries.find_one(
-        {"id": school_id},
-        {"_id": 0, "school_name": 1, "checkin_timetable_id": 1, "checkin_timetable_ids": 1},
-    )
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found")
+    school = await _get_authorized_school_for_checkin(school_id, user)
 
     school_name = school.get("school_name") or ""
 

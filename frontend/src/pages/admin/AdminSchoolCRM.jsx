@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AdminLayout } from './AdminDashboard';
 import LinkLmsSchoolModal from './LinkLmsSchoolModal';
@@ -1356,6 +1356,24 @@ const AdminSchoolCRM = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { getAuthHeaders, user } = useAuth();
+  const isSchoolManagerOrAdmin = useMemo(() => {
+    if (!user) return false;
+    const role = (user.role || '').trim().toLowerCase();
+    const roleName = (user.role_name || '').trim().toLowerCase();
+    const desig = (user.designation || '').trim().toLowerCase();
+    const email = (user.email || '').trim().toLowerCase();
+    const perms = user.permissions || [];
+    if (['admin', 'super_admin', 'superadmin'].includes(role) || user.grants_full_access || user.is_manager) return true;
+    if (perms.includes('schools.view_all')) return true;
+    if (['info@skillba.org', 'komalmulay@gmail.com', 'komal@skillba.org', 'growth@oll.co', 'parul.mittal1311@gmail.com'].includes(email)) return true;
+    const mgrKeys = [
+      'growth_partner_manager', 'gp_manager', 'gp manager', 'growth partner manager',
+      'sales_head', 'sales head', 'operations_head', 'operations head',
+      'sales_manager', 'sales manager', 'operations_manager', 'operations manager',
+      'general_manager', 'general manager',
+    ];
+    return mgrKeys.some((k) => role.includes(k) || roleName.includes(k) || desig.includes(k));
+  }, [user]);
   const cachedSchoolsInit = getCachedData('/schools/inquiries');
   const [inquiries, setInquiries] = useState(() =>
     Array.isArray(cachedSchoolsInit) ? cachedSchoolsInit : (cachedSchoolsInit?.inquiries || [])
@@ -6519,14 +6537,16 @@ ${FOOTER}</div></body></html>`
           <Package className="w-3 h-3" />
           Send Sample{inquiry.sample_requests?.length > 0 ? ` (${inquiry.sample_requests.length})` : ''}
         </button>
-        <button
-          onClick={() => setShowAssignModal(inquiry)}
-          className="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium"
-          data-testid={`assign-${inquiry.id}`}
-        >
-          <UserPlus className="w-3 h-3" />
-          {inquiry.assigned_to ? 'Reassign' : 'Assign'}
-        </button>
+        {isSchoolManagerOrAdmin && (
+          <button
+            onClick={() => setShowAssignModal(inquiry)}
+            className="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center gap-1 font-medium"
+            data-testid={`assign-${inquiry.id}`}
+          >
+            <UserPlus className="w-3 h-3" />
+            {inquiry.assigned_to ? 'Reassign' : 'Assign'}
+          </button>
+        )}
         <button
           onClick={() => setShowCommentModal(inquiry)}
           className="text-xs px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1 font-medium"
@@ -7308,11 +7328,13 @@ ${FOOTER}</div></body></html>`
               </label>
             </div>
             <div className="flex flex-wrap gap-2">
-              <AssigneeSearchFilter
-                value={assigneeFilter}
-                onChange={setAssigneeFilter}
-                teamUsers={teamUsers}
-              />
+              {isSchoolManagerOrAdmin && (
+                <AssigneeSearchFilter
+                  value={assigneeFilter}
+                  onChange={setAssigneeFilter}
+                  teamUsers={teamUsers}
+                />
+              )}
               {/* City filter — derived from inquiries so admin only sees cities in play. */}
               {(() => {
                 const cities = Array.from(new Set(inquiries.map(i => (i.location || '').trim()).filter(Boolean))).sort();

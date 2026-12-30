@@ -27,7 +27,8 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const ALL_SECTIONS = [
   { value: 'dashboard', label: 'Dashboard', description: 'View admin dashboard and analytics' },
   { value: 'students', label: 'Student CRM', description: 'Manage student inquiries and demos' },
-  { value: 'schools', label: 'School CRM', description: 'Manage school partnerships' },
+  { value: 'schools', label: 'School CRM', description: 'Manage school partnerships (scoped to assigned leads)' },
+  { value: 'schools.view_all', label: '↳ School CRM — View All Leads', description: 'View and manage all school leads across the entire team', parent: 'schools' },
   { value: 'future_skills', label: 'Future Skills CRM', description: 'Manage Future Skills leads, trials, customers and centres' },
   { value: 'future_skills.economics',        label: '↳ Centre Economics',       description: 'Add & view centre P&L (Rent, Teacher, Capex, Marketing)', parent: 'future_skills' },
   { value: 'orders', label: 'Orders', description: 'Manage school and student payments' },
