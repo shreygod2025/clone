@@ -122,7 +122,8 @@ def _days_overdue(due: Optional[str]) -> Optional[int]:
 # ────────────────────────────────────────────────────────────
 
 def _single_task_card(task: dict, assigner_name: str = "") -> str:
-    overdue = _days_overdue(task.get("due_date"))
+    t_status = (task.get("status") or "").lower()
+    overdue = None if t_status in ("completed", "done", "rejected", "pending_approval", "cancelled") else _days_overdue(task.get("due_date"))
     due_line = ""
     if task.get("due_date"):
         due_line = f"<div style='font-size:12px;color:#64748b;margin-top:6px;'>Due <strong>{task['due_date']}</strong>"

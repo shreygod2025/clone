@@ -874,7 +874,7 @@ async def list_todays_tasks(user: dict = Depends(get_current_user)):
         db.tasks.find({
             **base_filter,
             "due_date": {"$lt": today_str, "$gt": ""},
-            "status": {"$ne": "completed"},
+            "status": {"$nin": ["completed", "done", "rejected", "pending_approval", "cancelled"]},
         }).sort("due_date", 1).to_list(500),
     )
 

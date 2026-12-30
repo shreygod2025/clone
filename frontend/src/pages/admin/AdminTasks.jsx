@@ -76,7 +76,7 @@ const fmtDate = (iso) => {
 };
 
 const isOverdue = (t) => {
-  if (t.status === 'completed' || !t.due_date) return false;
+  if (['completed', 'done', 'rejected', 'pending_approval', 'cancelled'].includes((t.status || '').toLowerCase()) || !t.due_date) return false;
   const dueDay = taskDueDayIST(t.due_date);
   const todayIst = istDayKey(new Date());
   return Boolean(dueDay && todayIst && dueDay < todayIst);

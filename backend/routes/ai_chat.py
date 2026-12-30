@@ -794,7 +794,8 @@ async def _tasks_projects_context(user: dict, query_hint: str = "", current_quer
         lines.append("- (no open tasks)")
     for t in tasks:
         due = t.get("due_date") or ""
-        overdue = " OVERDUE" if (due and due < today_str) else ""
+        t_st = (t.get("status") or "").lower()
+        overdue = " OVERDUE" if (due and due < today_str and t_st not in ("completed", "done", "rejected", "pending_approval", "cancelled")) else ""
         assignee_name = next((p["name"] for p in people if p["id"] == t.get("assigned_to")), (t.get("assigned_to") or "")[:8])
         parts = [f"[{t.get('status','')}]", f"\"{(t.get('title') or '')[:60]}\"", f"id:{t.get('id','')}"]
         if assignee_name: parts.append(f"→{assignee_name}")

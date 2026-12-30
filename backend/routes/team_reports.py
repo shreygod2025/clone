@@ -521,7 +521,8 @@ async def team_member_report(
     tasks_overdue = [
         {**t, "is_overdue": True}
         for t in open_tasks_all
-        if t.get("due_date") and str(t["due_date"])[:10] < today_ist
+        if (t.get("status") or "").lower() not in ("completed", "done", "rejected", "pending_approval", "cancelled")
+        and t.get("due_date") and str(t["due_date"])[:10] < today_ist
     ]
     overdue_ids = {t.get("id") for t in tasks_overdue}
     tasks_pending = [

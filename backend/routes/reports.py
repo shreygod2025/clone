@@ -2397,7 +2397,13 @@ async def get_department_wise_report(
         due_str = str(t.get("due_date") or "")[:10]
         created_dt = parse_date_field(t.get("created_at"))
         created_before_end = (created_dt is None) or (created_dt <= end)
-        is_overdue = bool(created_before_end and not is_done and st != "rejected" and due_str and due_str < overdue_cutoff)
+        is_overdue = bool(
+            created_before_end
+            and not is_done
+            and st not in ("rejected", "pending_approval", "cancelled")
+            and due_str
+            and due_str < overdue_cutoff
+        )
 
         target_grp = role_groups.get(user_dept_map.get(uid, "General")) if uid else None
 

@@ -848,7 +848,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
     - tasks_in_progress:      tasks with assigned_to=user currently in_progress
     - tasks_pending:          tasks with assigned_to=user in pending / todo
     - tasks_pending_approval: tasks with assigned_to=user awaiting approval (pending_approval)
-    - tasks_overdue:          tasks with assigned_to=user AND due_date < cutoff AND not completed
+    - tasks_overdue:          tasks with assigned_to=user AND due_date < cutoff AND not completed/rejected/pending_approval
     - tasks_carry_over_completed: tasks completed in period that were created before start_iso
     - projects_member_of / projects_leading: active window overlap with period
     """
@@ -890,7 +890,7 @@ async def _compute_task_metrics(user_id: str, start_iso: str, end_iso: str) -> d
             "assigned_to": user_id,
             "created_at": {"$lte": end_iso},
             "due_date": {"$lt": cutoff_ist, "$gt": ""},
-            "status": {"$nin": ["completed", "done", "rejected"]},
+            "status": {"$nin": ["completed", "done", "rejected", "pending_approval", "cancelled"]},
         })
         if b_end_day >= today_ist:
             # Active / current bucket — reflect live open queue statuses
@@ -1435,7 +1435,7 @@ async def _build_category_summaries(
                             )
                     is_od = (
                         b_cutoff is not None
-                        and (t_status not in ("completed", "done", "rejected"))
+                        and (t_status not in ("completed", "done", "rejected", "pending_approval", "cancelled"))
                         and created_before_end
                         and bool(t.get("due_date"))
                         and str(t.get("due_date"))[:10] < b_cutoff

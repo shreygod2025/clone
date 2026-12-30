@@ -493,10 +493,10 @@ async def _tasks_projects_block() -> Dict[str, Any]:
         "tasks", "completed_at", {**task_scope, "status": {"$in": ["completed", "done"]}}
     )
 
-    # Overdue — real non-empty due_date strictly before today AND still active
+    # Overdue — real non-empty due_date strictly before today AND still active (excluding awaiting approval)
     overdue = await db.tasks.count_documents({
         **task_scope,
-        "status": {"$nin": ["completed", "done", "rejected", None]},
+        "status": {"$nin": ["completed", "done", "rejected", "pending_approval", "cancelled", None]},
         "due_date": {"$lt": today, "$gt": ""},
     })
 
