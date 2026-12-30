@@ -327,7 +327,7 @@ export function RbStemAccreditation() {
   );
 }
 
-export function RbParentPride() {
+export function RbParentPride({ targetGrowth = 21, topPhotos = null } = {}) {
   const chartRef = useRef(null);
   const [chartKey, setChartKey] = useState(0);
   const [growthCount, setGrowthCount] = useState(0);
@@ -350,7 +350,7 @@ export function RbParentPride() {
             timerIds = [];
             setChartKey((k) => k + 1);
             let start = 0;
-            const target = 21;
+            const target = Number(targetGrowth) || 21;
             const step = () => {
               start += 1;
               setGrowthCount(start);
@@ -370,7 +370,7 @@ export function RbParentPride() {
       obs.disconnect();
       timerIds.forEach(clearTimeout);
     };
-  }, []);
+  }, [targetGrowth]);
 
   const data = [
     { y: '2020', v: 100, pct: null },
@@ -410,6 +410,8 @@ export function RbParentPride() {
             Don&apos;t just tell parents &ldquo;your child learned Robotics&rdquo;. Let them see it.
           </p>
         </div>
+
+        {topPhotos}
 
         <div className="rb-adm-wrap" data-testid="rb-admissions-chart" ref={chartRef} style={{ marginBottom: '2rem' }}>
           <div style={{ position: 'relative', zIndex: 1 }}>
@@ -477,17 +479,26 @@ export function RbParentPride() {
   );
 }
 
-export function RbAllShowcaseSections() {
+export function RbAllShowcaseSections({
+  showStage = true,
+  showAccreditation = true,
+  showParentPride = true,
+  showSkillsCarousel = true,
+  targetGrowth = 21,
+  parentPhotos = null,
+} = {}) {
   return (
     <div data-testid="shared-showcase-sections">
-      <RbNationalStage />
-      <RbStemAccreditation />
-      <RbParentPride />
-      <RbSkillsCarousel
-        eyebrow="the easiest way to start"
-        title={<>Your school&apos;s <span style={{ color: '#FCA5A5' }}>first step</span> into the future.</>}
-        subtitle="Don’t limit your students to one skill — give them the opportunity to explore the technologies shaping tomorrow."
-      />
+      {showStage && <RbNationalStage />}
+      {showAccreditation && <RbStemAccreditation />}
+      {showParentPride && <RbParentPride targetGrowth={targetGrowth} topPhotos={parentPhotos} />}
+      {showSkillsCarousel && (
+        <RbSkillsCarousel
+          eyebrow="the easiest way to start"
+          title={<>Your school&apos;s <span style={{ color: '#FCA5A5' }}>first step</span> into the future.</>}
+          subtitle="Don’t limit your students to one skill — give them the opportunity to explore the technologies shaping tomorrow."
+        />
+      )}
     </div>
   );
 }

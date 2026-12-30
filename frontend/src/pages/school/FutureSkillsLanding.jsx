@@ -14,13 +14,14 @@
  *      Teacher LMS (lesson plans / PPTs / videos).
  *   + About Us, Schools We Work With, FAQ, sticky CTAs, Footer.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight, Download, ShieldCheck, Sparkles, CheckCircle2, BookOpen,
   Gamepad2, PlayCircle, Play, GraduationCap, School, MapPin,
   Monitor, Bot, Brain, Code2, X, Clock, Wallet, Users, AlertTriangle,
   Layers, Zap, Globe2, Smartphone, Wifi, Network, BarChart3, BrainCircuit, Rocket,
+  Volume2, VolumeX,
 } from 'lucide-react';
 import Footer from '../../components/Footer';
 import LMSSection from '../../components/school/LMSSection';
@@ -230,7 +231,8 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
   const [brochureError, setBrochureError] = useState('');
   const [activeBook, setActiveBook] = useState(null);
   const [activeIndexGrade, setActiveIndexGrade] = useState(1);
-  const [fsVideoPlaying, setFsVideoPlaying] = useState(false);
+  const fsVideoRef = useRef(null);
+  const [fsVideoMuted, setFsVideoMuted] = useState(true);
   const [fsVideoUseBackup, setFsVideoUseBackup] = useState(false);
 
   const fsMediaBase = (fsVideoUseBackup && BACKUP_BACKEND_URL)
@@ -238,6 +240,40 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
     : (getActiveBackendUrl() || process.env.REACT_APP_BACKEND_URL || 'https://api.oll.co').replace(/\/+$/, '');
   const fsVideoUrl = `${fsMediaBase}/static/future-skills-video.mp4`;
   const fsPosterUrl = `${fsMediaBase}/static/future-skills-poster.jpg`;
+
+  useEffect(() => {
+    const vid = fsVideoRef.current;
+    if (!vid) return;
+    vid.muted = fsVideoMuted;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const p = vid.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } else {
+            vid.pause();
+          }
+        });
+      },
+      { threshold: 0.25 }
+    );
+    observer.observe(vid);
+    return () => observer.disconnect();
+  }, [fsVideoUrl, fsVideoMuted]);
+
+  const toggleFsVideoMute = () => {
+    const vid = fsVideoRef.current;
+    const nextMuted = !fsVideoMuted;
+    setFsVideoMuted(nextMuted);
+    if (vid) {
+      vid.muted = nextMuted;
+      if (vid.paused) {
+        const p = vid.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    }
+  };
 
   const boardLower = board.toLowerCase();
   // Keyword-rich canonical slug — matches the long-form SEO URL we ship on
@@ -1074,8 +1110,46 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
 
         {/* ══════════ SECTION 1 · THE 4-SUBJECT NIGHTMARE ══════════ */}
         <section className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-16" data-testid="fs-pain" aria-labelledby="fs-pain-heading">
-          {/* ── SEO-first H1 + intro copy (indexable, keyword-rich) ── */}
-          <div className="text-center max-w-4xl mx-auto mb-8 sm:mb-10">
+          <div className="text-center">
+            <div className="inline-flex items-center gap-2 bg-red-500/15 border border-red-400/40 rounded-full px-3.5 py-1.5 shadow-sm icse-anim-fadeup">
+              <AlertTriangle className="w-4 h-4 text-[#FCA5A5]" />
+              <span className="icse-eyebrow text-[#FCA5A5]">The school leader’s nightmare</span>
+            </div>
+            <h2 id="fs-pain-heading" className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
+              4 subjects. <span className="text-[#FCA5A5]">4 headaches.</span><br/>
+              <span className="icse-script text-[#60A5FA]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
+                ICT, Coding, AI, Robotics — all at once?
+              </span>
+            </h2>
+          </div>
+
+          {/* Animated 4-chip row */}
+          <div className="mt-8 flex flex-wrap justify-center gap-3" data-testid="fs-pain-chips">
+            {FOUR_SUBJECTS.map((s, i) => {
+              const Icon = s.icon;
+              const anim = i % 2 === 0 ? 'fs-chip-jiggle' : 'fs-chip-shake';
+              return (
+                <div key={s.label} className={anim}
+                  style={{ background: '#fff', border: `2px solid ${s.color}`, borderRadius: 999, padding: '10px 20px', display: 'inline-flex', alignItems: 'center', gap: 8, boxShadow: `0 8px 24px ${s.bg}`, animationDelay: `${i * 0.2}s` }}>
+                  <Icon size={18} style={{ color: s.color }} />
+                  <span className="icse-display" style={{ fontSize: '1rem', color: '#0A1F44', fontWeight: 600 }}>{s.label}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Solution line */}
+          <div className="mt-6 flex justify-center" data-testid="fs-solution-line">
+            <div className="inline-flex items-center gap-2 rounded-2xl bg-emerald-500/15 border border-emerald-400/45 px-5 py-3 text-center backdrop-blur-sm shadow-lg">
+              <Sparkles className="w-4 h-4 text-emerald-300 flex-shrink-0" />
+              <p className="text-sm sm:text-base md:text-lg font-extrabold text-white tracking-tight">
+                The solution? <span className="text-emerald-300">Computer Science.</span> One subject, all four skills.
+              </p>
+            </div>
+          </div>
+
+          {/* ── SEO-first H1 + intro copy moved below problem + solution ── */}
+          <div className="text-center max-w-4xl mx-auto mt-10 mb-8 sm:mb-10">
             <h1 className="icse-display text-white text-3xl sm:text-4xl md:text-5xl leading-[1.1] tracking-tight" data-testid="fs-h1">
               ICT, AI, Robotics and Coding Curriculum for {board}
             </h1>
@@ -1095,34 +1169,6 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
               {board === 'CBSE' && <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/20 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white">Subject Code 417 &amp; 843</span>}
             </div>
           </div>
-
-          <div className="text-center">
-            <div className="inline-flex items-center gap-2 bg-red-500/15 border border-red-400/40 rounded-full px-3.5 py-1.5 shadow-sm icse-anim-fadeup">
-              <AlertTriangle className="w-4 h-4 text-[#FCA5A5]" />
-              <span className="icse-eyebrow text-[#FCA5A5]">The school leader’s nightmare</span>
-            </div>
-            <h2 id="fs-pain-heading" className="icse-hero-h mt-5 text-white icse-anim-fadeup icse-anim-delay-1" style={{ fontSize: 'clamp(1.85rem, 6.2vw, 4rem)' }}>
-              4 subjects. <span className="text-[#FCA5A5]">4 headaches.</span><br/>
-              <span className="icse-script text-[#60A5FA]" style={{ fontSize: 'clamp(1.4rem, 4.5vw, 2.6rem)', textTransform: 'none' }}>
-                ICT, Coding, AI, Robotics — all at once?
-              </span>
-            </h2>
-          </div>
-
-        {/* Animated 4-chip row */}
-        <div className="mt-10 flex flex-wrap justify-center gap-3" data-testid="fs-pain-chips">
-          {FOUR_SUBJECTS.map((s, i) => {
-            const Icon = s.icon;
-            const anim = i % 2 === 0 ? 'fs-chip-jiggle' : 'fs-chip-shake';
-            return (
-              <div key={s.label} className={anim}
-                style={{ background: '#fff', border: `2px solid ${s.color}`, borderRadius: 999, padding: '10px 20px', display: 'inline-flex', alignItems: 'center', gap: 8, boxShadow: `0 8px 24px ${s.bg}`, animationDelay: `${i * 0.2}s` }}>
-                <Icon size={18} style={{ color: s.color }} />
-                <span className="icse-display" style={{ fontSize: '1rem', color: '#0A1F44', fontWeight: 600 }}>{s.label}</span>
-              </div>
-            );
-          })}
-        </div>
 
         {/* 3 pain cards */}
         <div className="mt-14 fs-pain-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.25rem' }}>
@@ -1198,7 +1244,11 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
         </section>
       </div>
 
-      <RbAllShowcaseSections />
+      <RbAllShowcaseSections
+        showStage={board !== 'ICSE'}
+        showParentPride={board !== 'ICSE'}
+        showSkillsCarousel={board !== 'ICSE'}
+      />
 
       {/* ══════════ SECTION 2 · INTRODUCING FUTURE SKILLS (curtain reveal) ══════════ */}
       <section className="relative overflow-hidden" data-testid="fs-intro" aria-labelledby="fs-intro-heading"
@@ -1237,51 +1287,46 @@ export default function FutureSkillsLanding({ board = 'ICSE' }) {
                 Trusted by 500+ schools across India for both <strong className="text-white">ICSE</strong> and <strong className="text-white">CBSE</strong> boards.
               </p>
 
-              {/* Future Skills explainer video (hosted on backend /static) */}
+              {/* Future Skills explainer video (autoplays muted in view, loop, tap for sound) */}
               <div className="mt-8 max-w-4xl mx-auto fs-reveal fs-reveal-4" data-testid="fs-explainer-video">
                 <div className="relative rounded-2xl overflow-hidden border border-white/20 shadow-[0_24px_60px_rgba(0,0,0,0.45)] bg-[#060F2A] aspect-video">
-                  {!fsVideoPlaying ? (
-                    <button
-                      type="button"
-                      onClick={() => setFsVideoPlaying(true)}
-                      className="group relative w-full h-full block border-0 p-0 bg-transparent cursor-pointer"
-                      aria-label="Play OLL Future Skills program overview video"
-                      data-testid="fs-explainer-video-play"
-                    >
-                      <img
-                        src={fsPosterUrl}
-                        alt="Planning to bring Future Skills into your school?"
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        loading="lazy"
-                        onError={() => {
-                          if (!fsVideoUseBackup && BACKUP_BACKEND_URL) setFsVideoUseBackup(true);
-                        }}
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent" />
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white flex items-center justify-center shadow-[0_12px_36px_rgba(220,38,38,0.55)] ring-4 ring-white/25 transition-transform duration-300 group-hover:scale-110">
-                          <Play className="w-7 h-7 sm:w-9 sm:h-9 ml-1" fill="#fff" />
-                        </div>
-                      </div>
-                      <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 text-white text-[11px] uppercase tracking-widest font-bold backdrop-blur-sm border border-white/15">
-                        <Play className="w-3 h-3 text-[#FCA5A5]" fill="#FCA5A5" /> Watch 90-sec Program Overview
-                      </div>
-                    </button>
-                  ) : (
-                    <video
-                      src={fsVideoUrl}
-                      poster={fsPosterUrl}
-                      controls
-                      autoPlay
-                      playsInline
-                      preload="metadata"
-                      className="w-full h-full object-cover bg-black"
-                      data-testid="fs-explainer-video-player"
-                      onError={() => {
-                        if (!fsVideoUseBackup && BACKUP_BACKEND_URL) setFsVideoUseBackup(true);
-                      }}
-                    />
-                  )}
+                  <video
+                    ref={fsVideoRef}
+                    src={fsVideoUrl}
+                    poster={fsPosterUrl}
+                    autoPlay
+                    muted={fsVideoMuted}
+                    loop
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-cover bg-black"
+                    data-testid="fs-explainer-video-player"
+                    onError={() => {
+                      if (!fsVideoUseBackup && BACKUP_BACKEND_URL) setFsVideoUseBackup(true);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={toggleFsVideoMute}
+                    aria-label={fsVideoMuted ? 'Tap for sound' : 'Mute sound'}
+                    data-testid="fs-explainer-video-sound"
+                    className="absolute top-3 right-3 sm:top-4 sm:right-4 inline-flex items-center gap-1.5 rounded-full bg-black/70 hover:bg-black/90 text-white px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider backdrop-blur-md border border-white/25 transition-colors cursor-pointer"
+                  >
+                    {fsVideoMuted ? (
+                      <>
+                        <VolumeX className="w-3.5 h-3.5 text-[#FCA5A5]" />
+                        <span>Tap for sound</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Sound on</span>
+                      </>
+                    )}
+                  </button>
+                  <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-4 sm:left-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 text-white text-[11px] uppercase tracking-widest font-bold backdrop-blur-sm border border-white/15">
+                    <Play className="w-3 h-3 text-[#FCA5A5]" fill="#FCA5A5" /> 90-sec Program Overview
+                  </div>
                 </div>
               </div>
 

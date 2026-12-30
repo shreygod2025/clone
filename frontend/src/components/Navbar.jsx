@@ -318,6 +318,7 @@ const Navbar = ({ showBookDemo = false, onBookDemo, bookDemoLabel = 'Book Free D
           }
           .oll-pillnav-links { flex-shrink: 0; }
           .oll-pillnav-actions { flex-shrink: 0; }
+          .oll-pillnav-spacer { height: 96px; flex-shrink: 0; }
 
           @media (max-width: 820px) {
             .oll-pillnav { top: 14px; width: calc(100vw - 24px); padding: 0.45rem 0.55rem 0.45rem 0.9rem; gap: 0.45rem; }

@@ -12,14 +12,12 @@
  *   - School Consultation Form + LMS + Teacher Empowerment + Trust + FAQ + Related Programs
  */
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { toast, Toaster } from 'sonner';
 import {
-  Sparkles, Brain, Lightbulb, Users, TrendingUp,
-  FlaskConical, Cog, Palette, Calculator,
+  Sparkles, Brain, Lightbulb, Users,
   BookOpen, Package, BookOpenText, UserCog, ClipboardCheck, Trophy, HeadphonesIcon, LineChart,
-  Beaker, Zap, Blocks, Bot, ArrowRight, GraduationCap, CheckCircle2,
-  ShieldCheck, Award, School, MapPin, Heart, Star, Compass, Target, Play, Layers, Calendar
+  Beaker, Zap, Blocks, Bot, ArrowRight, ArrowLeft, Download, X, GraduationCap, CheckCircle2,
+  Award, School, MapPin, Target, Calendar
 } from 'lucide-react';
 
 import Footer from '../../components/Footer';
@@ -32,17 +30,10 @@ import SchoolHeroVideoCard, { getPublicMediaUrl } from '../../components/school/
 import SchoolPillNav from '../../components/school/SchoolPillNav';
 import '../../components/school/schoolTheme.css';
 import useSchoolPageSeo from '../../components/school/useSchoolPageSeo';
-import { SchoolTeacherEmpowerment, SchoolGrowthPath } from '../../components/school/SchoolLandingSharedTail';
 import { RbAboutOLL, RbRealSchools } from '../../components/school/RbTrustSections';
 import { RbAllShowcaseSections } from '../../components/school/RbShowcaseSections';
 import { submitSchoolInquiry } from '../../utils/schoolInquiry';
 
-const SESSION_FLOW = [
-  { step: '01', time: '8 mins', title: 'Story & Wonder Hook', desc: 'Facilitator sparks curiosity with a real-world question — zero slides or screens needed.', color: '#DC2626' },
-  { step: '02', time: '16 mins', title: 'Tactile Child-Safe Build', desc: 'Small pairs assemble Science bottles, Paper Circuits, Coding Bot mazes, or Lego gears.', color: '#2563EB' },
-  { step: '03', time: '10 mins', title: 'Test, Observe & Tweak', desc: 'Young learners press, light up, steer & debug through joyful trial and discovery.', color: '#059669' },
-  { step: '04', time: '6 mins', title: 'Show-and-Tell + Home Snapshot', desc: 'Kids present what they built while teachers log weekly parent portfolio updates.', color: '#D97706' },
-];
 const OLL_LOGO_COLOR =
   'https://customer-assets.emergentagent.com/job_51f7c152-ec6b-4d38-953a-09a434414bba/artifacts/gdvjdp6s_OLL-horizontal-logo-1.png';
 
@@ -56,14 +47,6 @@ const EARLY_BENEFITS = [
   { Icon: Sparkles, title: 'Sparks Creativity', body: 'Open-ended Lego engineering and craft circuits turn imagination into tangible creations.', color: '#8B5CF6', tint: '#EDE9FE' },
   { Icon: Target, title: 'Enhances Focus', body: 'Step-by-step hands-on builds strengthen attention span, sequencing, and fine motor control.', color: '#EA580C', tint: '#FFEDD5' },
   { Icon: Lightbulb, title: 'Strengthens Problem Solving', body: 'Maze navigation and stability challenges nurture early logical thinking without screen fatigue.', color: '#059669', tint: '#D1FAE5' },
-];
-
-const PILLARS = [
-  { Icon: FlaskConical, label: 'Science', desc: 'Magnetism, sound waves, optics & fluid pressure', color: '#EC4899' },
-  { Icon: Lightbulb, label: 'Technology', desc: 'Screen-free programmable bots & safe 3V circuits', color: '#F59E0B' },
-  { Icon: Cog, label: 'Engineering', desc: 'Towers, bridges, sails & mechanical latches', color: '#EA580C' },
-  { Icon: Palette, label: 'Art', desc: 'Scenery drawing, optical illusions & craft LEDs', color: '#8B5CF6' },
-  { Icon: Calculator, label: 'Maths', desc: 'Grid counting, symmetry, patterns & geometry', color: '#059669' },
 ];
 
 const MODULES = [
@@ -226,40 +209,13 @@ const GRADE_CURRICULA = {
   },
 };
 
-const SPOTLIGHT_BUILDS = [
-  {
-    grade: 'Jr. KG · Coding Bot',
-    title: 'Grid Mode vs Draw Mode Car',
-    steps: ['Switch mode button on car', 'Tap Forward / Left / Right keys', 'Press Go! to navigate A → B → C'],
-    color: '#059669',
-  },
-  {
-    grade: 'Sr. KG · Paper Circuits',
-    title: '3-LED Working Traffic Light',
-    steps: ['Arrange Red, Yellow & Green LEDs', 'Connect copper tape paths safely', 'Power with 3V coin cell & test signals'],
-    color: '#2563EB',
-  },
-  {
-    grade: 'Sr. KG · Creative Circuit',
-    title: 'Illuminated Lightning-Bolt Craft',
-    steps: ['Trace lightning bolt on cardstock', 'Mount LED & coin cell behind card', 'Press switch to glow on stage'],
-    color: '#DC2626',
-  },
-  {
-    grade: 'Sr. KG · Lego Engineering',
-    title: 'Earthquake Tower Challenge',
-    steps: ['Build wide interlocking foundation', 'Add cross-braced wall layers', 'Test stability on shake table'],
-    color: '#EA580C',
-  },
-];
-
 const OFFERINGS = [
   { Icon: BookOpen, title: 'Structured Curriculum', body: 'Age-graded Jr. KG & Sr. KG lesson plans mapped to NEP 2020 ECCE & play.' },
   { Icon: Package, title: 'Hands-on Preschool Kits', body: 'Child-safe, non-toxic kits delivered ready for every classroom.' },
   { Icon: BookOpenText, title: 'Interactive Picture Books', body: 'Big, colorful, story-first student workbooks with step-by-step visuals.' },
   { Icon: UserCog, title: 'Teacher Empowerment', body: 'Weekly training, lesson prep & STEM.org educator certification.' },
   { Icon: ClipboardCheck, title: 'Assessment & Rubrics', body: 'Play-friendly skill observation rubrics & term completion certificates.' },
-  { Icon: Trophy, title: 'Parent Showcase Days', body: 'Annual Little Innovators STEAM Fair that delights preschool parents.' },
+  { Icon: Trophy, title: 'Parent Showcase Days', body: 'Annual Little Innovators STEM Fair that delights preschool parents.' },
   { Icon: HeadphonesIcon, title: 'Dedicated Academic Support', body: 'Dedicated relationship manager with fast WhatsApp & video assistance.' },
   { Icon: LineChart, title: 'LMS & Parent Updates', body: 'Progress tracker for school heads and joyful milestone updates for parents.' },
 ];
@@ -267,7 +223,7 @@ const OFFERINGS = [
 const FAQS = [
   {
     q: 'What age groups is the OLL STEM Preschool program designed for?',
-    a: 'The program is tailored specifically for early learners aged 3 to 5 years across Junior KG (ages 3–4) and Senior KG (ages 4–5), with 16 structured, play-based STEAM projects in each grade.',
+    a: 'The program is tailored specifically for early learners aged 3 to 5 years across Junior KG (ages 3–4) and Senior KG (ages 4–5), with 16 structured, play-based STEM projects in each grade.',
   },
   {
     q: 'Are screens or laptops required for 3–5 year olds?',
@@ -283,7 +239,7 @@ const FAQS = [
   },
   {
     q: 'How does the program align with NEP 2020?',
-    a: 'It directly aligns with the NEP 2020 Early Childhood Care and Education (ECCE) framework emphasizing experiential, play-based, discovery-oriented learning across Science, Technology, Engineering, Art, and Maths.',
+    a: 'It directly aligns with the NEP 2020 Early Childhood Care and Education (ECCE) framework emphasizing experiential, play-based, discovery-oriented STEM learning across Science, Technology, Engineering, and Maths.',
   },
   {
     q: 'What happens after Senior KG? Can students continue into Grade 1?',
@@ -292,51 +248,58 @@ const FAQS = [
 ];
 
 export default function StemPreschoolLanding() {
-  const navigate = useNavigate();
   const [activeGrade, setActiveGrade] = useState('jrkg');
+  const [bookingStep, setBookingStep] = useState(1);
   const [form, setForm] = useState({
     school_name: '',
+    city: '',
+    student_count: '',
     contact_name: '',
+    contact_role: '',
     phone: '',
     email: '',
-    city: '',
-    grades: 'Jr. KG & Sr. KG',
-    message: '',
+    preferred_date: '',
+    preferred_time: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
+  const [showBrochureModal, setShowBrochureModal] = useState(false);
+  const [brochureForm, setBrochureForm] = useState({ name: '', school_name: '', phone: '', email: '' });
+  const [brochureSubmitting, setBrochureSubmitting] = useState(false);
+  const [brochureDone, setBrochureDone] = useState(false);
+
   useSchoolPageSeo({
     idPrefix: 'stem-preschool',
     canonicalPath: CANONICAL_PATH,
-    title: 'STEM Preschool Curriculum (Jr. KG & Sr. KG · Ages 3–5) | OLL',
+    title: 'STEM Enquiry — For Preschools Jr. KG & Sr. KG (Ages 3–5) | OLL',
     description:
-      'Bring screen-free STEAM learning to your preschool. 16 hands-on projects each in Jr. KG & Sr. KG across Science, Coding Bot, Paper Circuits & Lego. NEP 2020 aligned.',
+      'Bring screen-free STEM learning to your preschool. 16 hands-on projects each in Jr. KG & Sr. KG across Science, Coding Bot, Paper Circuits & Lego. NEP 2020 aligned.',
     keywords:
-      'STEM preschool curriculum, STEAM for preschool India, Jr KG Sr KG robotics, coding bot for preschoolers, paper circuits kindergarten, Lego construction preschool, NEP 2020 ECCE STEAM, OLL preschool program',
-    ogTitle: 'STEM Preschool Curriculum (Jr. KG & Sr. KG) — Small Hands, Big Ideas | OLL',
+      'STEM preschool curriculum, STEM for preschool India, Jr KG Sr KG robotics, coding bot for preschoolers, paper circuits kindergarten, Lego construction preschool, NEP 2020 ECCE STEM, OLL preschool program',
+    ogTitle: 'STEM Enquiry — For Preschools Jr. KG & Sr. KG | OLL',
     ogDescription:
-      'Hands-on, screen-free STEAM curriculum for ages 3–5: Science Experiments, Coding Bot, Paper Circuits & Lego Construction with kits and teacher training.',
+      'Hands-on, screen-free STEM curriculum for ages 3–5: Science Experiments, Coding Bot, Paper Circuits & Lego Construction with kits and teacher training.',
     ogImage: OG_IMAGE,
-    ogImageAlt: 'Preschool student building hands-on STEAM projects with OLL',
+    ogImageAlt: 'Preschool student building hands-on STEM projects with OLL',
     courseSchema: {
-      name: 'STEM Preschool Curriculum (Jr. KG & Sr. KG)',
+      name: 'STEM Enquiry — For Preschools Jr. KG & Sr. KG',
       description:
-        'Screen-free STEAM curriculum for Junior KG & Senior KG (ages 3–5) covering Science Experiments, Coding Bot, Paper Circuits, and Lego Construction.',
+        'Screen-free STEM curriculum for Junior KG & Senior KG (ages 3–5) covering Science Experiments, Coding Bot, Paper Circuits, and Lego Construction.',
       educationalLevel: 'Preschool (Junior KG & Senior KG, Ages 3–5)',
-      teaches: ['Early Science', 'Screen-Free Coding', 'Paper Circuits', 'Lego Engineering', 'STEAM Problem Solving'],
+      teaches: ['Early Science', 'Screen-Free Coding', 'Paper Circuits', 'Lego Engineering', 'STEM Problem Solving'],
       hasCourseInstance: [{ '@type': 'CourseInstance', courseMode: 'onsite', location: 'India' }],
     },
     serviceSchema: {
-      name: 'Turnkey STEM Preschool Partnership Program',
-      serviceType: 'Early Childhood STEAM Curriculum & Kit Supply',
-      description: 'Child-safe screen-free preschool STEAM kits, illustrated teacher manuals, educator certification, and LMS tracking.',
+      name: 'Turnkey STEM Preschool Program',
+      serviceType: 'Early Childhood STEM Curriculum & Kit Supply',
+      description: 'Child-safe screen-free preschool STEM kits, illustrated teacher manuals, educator certification, and LMS tracking.',
     },
     productSchema: {
-      name: 'OLL STEM Preschool Classroom STEAM Kits (Jr. KG & Sr. KG)',
+      name: 'OLL STEM Preschool Classroom STEM Kits (Jr. KG & Sr. KG)',
       description: '16 hands-on projects per grade across Science Experiments, Coding Bot, Paper Circuits, and Lego Construction.',
       image: [OG_IMAGE],
-      category: 'Preschool STEAM Curriculum & Kits',
+      category: 'Preschool STEM Curriculum & Kits',
     },
     faqs: FAQS,
   });
@@ -349,8 +312,41 @@ export default function StemPreschoolLanding() {
 
   const handleChange = (e) => setForm((p) => ({ ...p, [e.target.name]: e.target.value }));
 
+  const validateStep = (step) => {
+    if (step === 1) {
+      if (!form.school_name.trim() || !form.city.trim()) {
+        toast.error('Please enter your preschool/school name and location.');
+        return false;
+      }
+    } else if (step === 2) {
+      if (!String(form.student_count || '').trim()) {
+        toast.error('Please enter your approximate preschool student count.');
+        return false;
+      }
+    } else if (step === 3) {
+      const digits = String(form.phone || '').replace(/\D/g, '');
+      if (!form.contact_name.trim() || !form.contact_role.trim() || digits.length < 10 || !form.email.trim()) {
+        toast.error('Please enter your contact name, role, 10-digit phone number, and email.');
+        return false;
+      }
+    } else if (step === 4) {
+      if (!form.preferred_date.trim() || !form.preferred_time.trim()) {
+        toast.error('Please select your preferred meeting date and time.');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleNextStep = () => {
+    if (validateStep(bookingStep)) {
+      setBookingStep((s) => Math.min(4, s + 1));
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!validateStep(4)) return;
     setSubmitting(true);
     try {
       await submitSchoolInquiry({
@@ -362,15 +358,50 @@ export default function StemPreschoolLanding() {
         board: 'Preschool / ECCE',
         offerings: ['STEM Preschool (Jr. KG & Sr. KG)'],
         programs: ['STEM Preschool Curriculum 2026-27'],
-        source: 'stem-preschool-landing',
-        notes: `Preschool grades: ${form.grades}. City: ${form.city || 'N/A'}. Message: ${form.message || 'None'}`,
+        source: 'stem-preschool-book-a-meet',
+        notes: [
+          `Location: ${form.city}`,
+          `Student Count: ${form.student_count}`,
+          `Contact Role: ${form.contact_role}`,
+          `Preferred Meet Date: ${form.preferred_date}`,
+          `Preferred Meet Time: ${form.preferred_time}`,
+        ].join(' | '),
       });
       setSubmitted(true);
-      toast.success('Partnership demo request received! Our preschool specialist will contact you shortly.');
+      toast.success('Meeting booked! Our preschool team has logged your request in the School CRM.');
     } catch (err) {
       toast.error(err.message || 'Unable to submit request. Please try again.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleBrochureSubmit = async (e) => {
+    e.preventDefault();
+    const digits = String(brochureForm.phone || '').replace(/\D/g, '');
+    if (!brochureForm.name.trim() || !brochureForm.school_name.trim() || digits.length < 10 || !brochureForm.email.trim()) {
+      toast.error('Please enter your name, school name, 10-digit phone number, and email.');
+      return;
+    }
+    setBrochureSubmitting(true);
+    try {
+      await submitSchoolInquiry({
+        schoolName: brochureForm.school_name,
+        contactName: brochureForm.name,
+        email: brochureForm.email,
+        phone: brochureForm.phone,
+        board: 'Preschool / ECCE',
+        offerings: ['STEM Preschool (Jr. KG & Sr. KG)'],
+        programs: ['STEM Preschool Brochure Request'],
+        source: 'stem-preschool-brochure',
+        notes: `Downloaded / requested Preschool STEM brochure (Jr. KG & Sr. KG) via popup modal.`,
+      });
+      setBrochureDone(true);
+      toast.success('Brochure request saved! Our team will also share the latest preschool brochure PDF.');
+    } catch (err) {
+      toast.error(err.message || 'Unable to process brochure request.');
+    } finally {
+      setBrochureSubmitting(false);
     }
   };
 
@@ -426,15 +457,15 @@ export default function StemPreschoolLanding() {
       {/* ── Sticky Pill Nav ── */}
       <SchoolPillNav
         logoSrc={OLL_LOGO_COLOR}
-        logoAlt="OLL — STEM Preschool Partner"
+        logoAlt="OLL — STEM Enquiry For Preschools"
         navTestId="stem-nav"
-        subtitle={<>STEM Preschool<br />Jr. KG &amp; Sr. KG (Ages 3–5)</>}
+        subtitle={<>STEM Enquiry<br />For Preschools Jr. KG &amp; Sr. KG</>}
         links={[
           { label: 'Modules', href: '#modules' },
           { label: 'Jr & Sr KG Syllabus', href: '#curriculum' },
           { label: 'LMS', href: '#lms' },
         ]}
-        primaryCta={{ label: 'Partner with OLL', href: '#inquiry', testid: 'stem-nav-cta' }}
+        primaryCta={{ label: 'Book a Meet', href: '#inquiry', testid: 'stem-nav-cta' }}
       />
 
       {/* ── DARK NAVY HERO BAND (Matches Robotics Beginner format) ── */}
@@ -447,7 +478,7 @@ export default function StemPreschoolLanding() {
             items={[
               { label: 'Home', href: '/' },
               { label: 'For Schools', href: '/school-offerings' },
-              { label: 'STEM Preschool (Jr. KG & Sr. KG)' },
+              { label: 'STEM Enquiry (Jr. KG & Sr. KG)' },
             ]}
             theme="dark"
             schemaId="stem-preschool-breadcrumbs-schema"
@@ -467,12 +498,12 @@ export default function StemPreschoolLanding() {
                 </div>
 
                 <h1 className="icse-hero-h text-white" style={{ fontSize: 'clamp(2.5rem, 6vw, 4.4rem)' }}>
-                  STEM Preschool
-                  <span className="block text-[#FCA5A5]">Jr. KG &amp; Sr. KG</span>
+                  STEM Enquiry
+                  <span className="block text-[#FCA5A5]">For Preschools Jr. KG &amp; Sr. KG</span>
                 </h1>
 
                 <p className="text-lg sm:text-xl text-white/85 leading-relaxed max-w-2xl">
-                  Bring <strong className="text-white">100% screen-free STEAM learning</strong> to ages 3 to 5.
+                  Bring <strong className="text-white">100% screen-free STEM learning</strong> to ages 3 to 5.
                   With hands-on Science Experiments, tactile Coding Bots, safe Paper Circuits, and Lego Construction,
                   children <span className="icse-script text-2xl sm:text-3xl text-[#FCA5A5] px-1">Think, Build, Create &amp; Innovate</span> every week.
                 </p>
@@ -481,17 +512,17 @@ export default function StemPreschoolLanding() {
                   <a
                     href="#inquiry"
                     className="icse-btn primary"
-                    data-testid="stem-hero-cta"
+                    data-testid="stem-hero-book-meet"
                   >
-                    Partner with OLL <ArrowRight className="w-4 h-4" />
+                    Book a Meet <ArrowRight className="w-4 h-4" />
                   </a>
                   <button
                     type="button"
-                    onClick={() => navigate('/school?product=stem-preschool&source=stem-preschool-landing')}
+                    onClick={() => { setBrochureDone(false); setShowBrochureModal(true); }}
                     className="icse-btn outline"
-                    data-testid="stem-hero-demo"
+                    data-testid="stem-hero-brochure"
                   >
-                    Book a School Demo
+                    <Download className="w-4 h-4" /> Download Brochure
                   </button>
                 </div>
 
@@ -532,9 +563,9 @@ export default function StemPreschoolLanding() {
           </div>
         </section>
 
-        {/* ── TRUST STATS BAR ── */}
+        {/* ── TRUST STATS BAR (aligned edge-to-edge with hero) ── */}
         <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 w-full items-stretch">
             {[
               { num: '400+', label: 'Partner Schools Across India', Icon: School, color: '#FCA5A5' },
               { num: '1,57,500+', label: 'Young Learners Impacted', Icon: Users, color: '#93C5FD' },
@@ -543,7 +574,7 @@ export default function StemPreschoolLanding() {
             ].map((st) => (
               <div
                 key={st.label}
-                className="oll-hero-stat rounded-2xl p-5 flex items-center gap-3.5"
+                className="oll-hero-stat rounded-2xl p-5 flex items-center gap-3.5 h-full"
               >
                 <div
                   className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0"
@@ -561,9 +592,9 @@ export default function StemPreschoolLanding() {
         </section>
       </div>
 
-      <RbAllShowcaseSections />
+      <RbAllShowcaseSections showStage={false} showSkillsCarousel={false} targetGrowth={27} />
 
-      {/* ── 5 EARLY STEAM BENEFITS ── */}
+      {/* ── 5 EARLY STEM BENEFITS ── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-16">
         <div className="text-center max-w-3xl mx-auto mb-10">
           <div className="icse-script text-[#DC2626] text-3xl mb-1">curious minds · brighter futures</div>
@@ -571,7 +602,7 @@ export default function StemPreschoolLanding() {
             Learn. Play. Discover. Grow Every Day!
           </span>
           <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44] mt-3">
-            Why Introduce STEAM in <span className="text-[#DC2626]">Preschool?</span>
+            Why Introduce STEM in <span className="text-[#DC2626]">Preschool?</span>
           </h2>
           <p className="text-slate-600 text-sm sm:text-base mt-2 italic">
             Build the observation, curiosity, and confidence habits that shape every grade that follows.
@@ -594,49 +625,13 @@ export default function StemPreschoolLanding() {
         </div>
       </section>
 
-      {/* ── 5 PILLARS OF STEAM ── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
-        <div
-          className="rounded-3xl p-6 sm:p-10 relative overflow-hidden text-white"
-          style={{ background: 'linear-gradient(135deg, #0A1F44 0%, #1E3A5F 100%)' }}
-          data-testid="stem-pillars"
-        >
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-8">
-            <div>
-              <div className="icse-script text-[#FCA5A5] text-2xl">holistic early foundation</div>
-              <h2 className="rb-h2 text-2xl sm:text-4xl mt-1">
-                The 5 Pillars of <span className="text-[#FCA5A5]">STEAM</span>
-              </h2>
-            </div>
-            <div className="text-xs font-bold uppercase tracking-[0.2em] text-white/75">
-              Science · Technology · Engineering · Art · Maths
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            {PILLARS.map(({ Icon, label, desc, color }) => (
-              <div key={label} className="rounded-2xl bg-white/95 p-5 text-center shadow-lg">
-                <div
-                  className="w-14 h-14 mx-auto rounded-2xl flex items-center justify-center mb-3"
-                  style={{ background: `${color}15`, border: `2px solid ${color}35` }}
-                >
-                  <Icon className="w-7 h-7" style={{ color }} />
-                </div>
-                <div className="font-black text-base text-[#0A1F44]">{label}</div>
-                <p className="text-xs text-slate-600 mt-1 leading-snug">{desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── 4 STEAM LEARNING MODULES ── */}
+      {/* ── 4 STEM LEARNING MODULES ── */}
       <section id="modules" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 scroll-mt-24">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between mb-8 gap-3">
           <div>
             <div className="icse-script text-[#DC2626] text-3xl -mb-1">4 joyful tracks</div>
             <h2 className="rb-h2 text-2xl sm:text-4xl text-[#0A1F44]">
-              Our <span className="text-[#DC2626]">STEAM</span> Learning Modules
+              Our <span className="text-[#DC2626]">STEM</span> Learning Modules
             </h2>
           </div>
           <span className="text-xs font-bold uppercase tracking-widest text-slate-500">
@@ -731,12 +726,14 @@ export default function StemPreschoolLanding() {
                 <h3 className="text-xl sm:text-2xl font-black text-[#0A1F44] mt-2">{currentCurriculum.tagline}</h3>
                 <p className="text-xs sm:text-sm text-slate-600 mt-1 italic">{currentCurriculum.summary}</p>
               </div>
-              <a
-                href="#inquiry"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white px-5 py-3 text-xs font-extrabold uppercase tracking-wider flex-shrink-0"
+              <button
+                type="button"
+                onClick={() => { setBrochureDone(false); setShowBrochureModal(true); }}
+                data-testid="stem-curriculum-brochure-btn"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white px-5 py-3 text-xs font-extrabold uppercase tracking-wider flex-shrink-0 cursor-pointer"
               >
-                Request Kit Sample <ArrowRight className="w-4 h-4" />
-              </a>
+                <Download className="w-4 h-4" /> Download Brochure
+              </button>
             </div>
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -768,26 +765,6 @@ export default function StemPreschoolLanding() {
               ))}
             </div>
           </div>
-
-          {/* Spotlight Hands-On Builds */}
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {SPOTLIGHT_BUILDS.map((b) => (
-              <div key={b.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: b.color }}>
-                  {b.grade}
-                </span>
-                <h4 className="font-black text-base text-[#0A1F44] mt-1 mb-3">{b.title}</h4>
-                <ol className="space-y-1.5 text-xs text-slate-600">
-                  {b.steps.map((s, idx) => (
-                    <li key={s} className="flex items-start gap-2">
-                      <span className="font-black text-[#0A1F44]">0{idx + 1}.</span>
-                      <span>{s}</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))}
-          </div>
         </div>
       </section>
 
@@ -815,36 +792,9 @@ export default function StemPreschoolLanding() {
             </div>
           ))}
         </div>
-
-        {/* Inside a 40-Min Screen-Free Preschool Session */}
-        <div className="mt-14 rounded-3xl bg-slate-50 border border-slate-200 p-6 sm:p-8" data-testid="stem-session-flow">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
-            <div>
-              <div className="icse-script text-[#2563EB] text-2xl -mb-0.5">effortless classroom routine</div>
-              <h3 className="text-xl sm:text-2xl font-black text-[#0A1F44]">Inside a 40-Minute Screen-Free Session</h3>
-            </div>
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full self-start">
-              Zero Screens · Child-Safe Materials
-            </span>
-          </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {SESSION_FLOW.map((s) => (
-              <div key={s.step} className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <span className="text-xs font-black px-2.5 py-0.5 rounded-full text-white" style={{ background: s.color }}>
-                    Step {s.step}
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-500">{s.time}</span>
-                </div>
-                <div className="font-extrabold text-sm text-[#0A1F44]">{s.title}</div>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{s.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
       </section>
 
-      {/* ── INLINE PARTNERSHIP & KIT DEMO FORM ── */}
+      {/* ── 4-STEP PRESCHOOL BOOK A MEET FORM ── */}
       <section id="inquiry" className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 scroll-mt-24">
         <div
           className="rounded-[2rem] p-6 sm:p-10 text-white shadow-2xl"
@@ -852,89 +802,213 @@ export default function StemPreschoolLanding() {
         >
           <div className="text-center max-w-xl mx-auto mb-8">
             <div className="icse-script text-[#FCA5A5] text-3xl mb-1">let’s build brighter beginnings</div>
-            <span className="text-xs font-extrabold uppercase tracking-wider text-red-300 bg-red-500/20 px-3 py-1 rounded-full">
-              Preschool Partnership Demo
+            <span className="text-xs font-extrabold uppercase tracking-wider text-red-300 bg-red-500/20 px-3 py-1 rounded-full inline-flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5" /> Book a Meet
             </span>
-            <h2 className="rb-h2 text-2xl sm:text-4xl mt-3">Bring STEM Preschool to Your Campus</h2>
+            <h2 className="rb-h2 text-2xl sm:text-4xl mt-3">Book a Meet for Your Preschool</h2>
             <p className="text-sm text-white/75 mt-2 italic">
-              Request a free sample kit walkthrough, Jr. KG &amp; Sr. KG workbooks preview, and pricing tailored to your student strength.
+              Schedule a dedicated 1-on-1 walkthrough of Jr. KG &amp; Sr. KG STEM kits, curriculum workbooks, and campus pricing.
             </p>
           </div>
 
           {submitted ? (
-            <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400 p-8 text-center">
+            <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400 p-8 text-center" data-testid="stem-booking-confirmed">
               <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto mb-3" />
-              <h3 className="text-xl font-black">Demo Request Received!</h3>
+              <h3 className="text-xl font-black">Meet Booked!</h3>
               <p className="text-sm text-white/85 mt-1">
-                Our preschool academic advisor will connect with you within 24 hours.
+                Scheduled for <strong>{form.school_name}</strong> ({form.city}) on <strong>{form.preferred_date}</strong> at <strong>{form.preferred_time}</strong>.
+                Our preschool advisor will connect with you shortly.
               </p>
+              <button
+                type="button"
+                onClick={() => { setSubmitted(false); setBookingStep(1); }}
+                className="mt-5 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300 hover:text-white underline"
+              >
+                Book another meet
+              </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4" data-testid="stem-inquiry-form">
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Preschool / School Name *</label>
-                  <input
-                    type="text"
-                    name="school_name"
-                    required
-                    value={form.school_name}
-                    onChange={handleChange}
-                    placeholder="e.g. Little Explorers Preschool"
-                    className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Principal / Center Head Name</label>
-                  <input
-                    type="text"
-                    name="contact_name"
-                    value={form.contact_name}
-                    onChange={handleChange}
-                    placeholder="Your Name"
-                    className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Phone Number *</label>
-                  <input
-                    type="tel"
-                    name="phone"
-                    required
-                    value={form.phone}
-                    onChange={handleChange}
-                    placeholder="10-digit mobile number"
-                    className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">City</label>
-                  <input
-                    type="text"
-                    name="city"
-                    value={form.city}
-                    onChange={handleChange}
-                    placeholder="e.g. Mumbai, Pune, Bengaluru"
-                    className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
-                  />
-                </div>
+            <form onSubmit={handleSubmit} className="space-y-6" data-testid="stem-inquiry-form">
+              {/* Step progress bar */}
+              <div className="grid grid-cols-4 gap-2" aria-label="Booking progress">
+                {[
+                  { n: 1, label: 'School' },
+                  { n: 2, label: 'Students' },
+                  { n: 3, label: 'Contact' },
+                  { n: 4, label: 'Schedule' },
+                ].map((s) => (
+                  <div
+                    key={s.n}
+                    className={`rounded-xl px-3 py-2 text-center border text-xs font-bold transition-colors ${
+                      bookingStep === s.n
+                        ? 'bg-[#DC2626] border-[#DC2626] text-white'
+                        : bookingStep > s.n
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                        : 'bg-white/5 border-white/15 text-white/55'
+                    }`}
+                  >
+                    <span className="block text-[10px] uppercase tracking-wider opacity-80">Step {s.n}</span>
+                    {s.label}
+                  </div>
+                ))}
               </div>
-              <div className="text-center pt-2">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  data-testid="stem-inquiry-submit"
-                  className="icse-btn primary"
-                >
-                  {submitting ? 'Submitting...' : 'Request Preschool Sample & Demo'} <ArrowRight className="w-4 h-4" />
-                </button>
+
+              {bookingStep === 1 && (
+                <div className="grid sm:grid-cols-2 gap-4" data-testid="stem-booking-step-1">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">School / Preschool Name *</label>
+                    <input
+                      type="text"
+                      name="school_name"
+                      value={form.school_name}
+                      onChange={handleChange}
+                      placeholder="e.g. Little Explorers Preschool"
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Location (City / Area) *</label>
+                    <input
+                      type="text"
+                      name="city"
+                      value={form.city}
+                      onChange={handleChange}
+                      placeholder="e.g. Bandra West, Mumbai"
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {bookingStep === 2 && (
+                <div data-testid="stem-booking-step-2">
+                  <label className="block text-xs font-bold text-slate-300 mb-1">Preschool Student Count (Jr. KG + Sr. KG) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    name="student_count"
+                    value={form.student_count}
+                    onChange={handleChange}
+                    placeholder="e.g. 120"
+                    className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                  />
+                </div>
+              )}
+
+              {bookingStep === 3 && (
+                <div className="grid sm:grid-cols-2 gap-4" data-testid="stem-booking-step-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Contact Name *</label>
+                    <input
+                      type="text"
+                      name="contact_name"
+                      value={form.contact_name}
+                      onChange={handleChange}
+                      placeholder="Full Name"
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Role / Designation *</label>
+                    <input
+                      type="text"
+                      name="contact_role"
+                      value={form.contact_role}
+                      onChange={handleChange}
+                      placeholder="e.g. Principal / Director / Coordinator"
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Phone Number *</label>
+                    <input
+                      type="tel"
+                      name="phone"
+                      value={form.phone}
+                      onChange={handleChange}
+                      placeholder="10-digit mobile number"
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Email Address *</label>
+                    <input
+                      type="email"
+                      name="email"
+                      value={form.email}
+                      onChange={handleChange}
+                      placeholder="name@preschool.in"
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {bookingStep === 4 && (
+                <div className="grid sm:grid-cols-2 gap-4" data-testid="stem-booking-step-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Preferred Meeting Date *</label>
+                    <input
+                      type="date"
+                      name="preferred_date"
+                      value={form.preferred_date}
+                      onChange={handleChange}
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Preferred Meeting Time *</label>
+                    <input
+                      type="time"
+                      name="preferred_time"
+                      value={form.preferred_time}
+                      onChange={handleChange}
+                      className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white text-sm outline-none focus:border-[#FCA5A5]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3 pt-2">
+                {bookingStep > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setBookingStep((s) => Math.max(1, s - 1))}
+                    className="icse-btn outline"
+                    data-testid="stem-booking-back"
+                  >
+                    <ArrowLeft className="w-4 h-4" /> Back
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                {bookingStep < 4 ? (
+                  <button
+                    type="button"
+                    onClick={handleNextStep}
+                    className="icse-btn primary"
+                    data-testid="stem-booking-next"
+                  >
+                    Next Step <ArrowRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    data-testid="stem-inquiry-submit"
+                    className="icse-btn primary"
+                  >
+                    {submitting ? 'Booking...' : 'Book a Meet'} <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </form>
           )}
         </div>
       </section>
 
-      {/* ── LMS, TEACHER EMPOWERMENT, ABOUT & SCHOOLS ── */}
+      {/* ── LMS, ABOUT & SCHOOLS ── */}
       <div id="lms" className="scroll-mt-24">
         <LMSSection
           scriptClass="rb-hand"
@@ -945,15 +1019,12 @@ export default function StemPreschoolLanding() {
         />
       </div>
 
-      <SchoolTeacherEmpowerment />
       <div id="about" className="scroll-mt-24" data-testid="stem-about">
         <RbAboutOLL />
       </div>
       <div id="schools" className="scroll-mt-24" data-testid="stem-schools">
         <RbRealSchools />
       </div>
-
-      <SchoolGrowthPath />
 
       <SchoolFaqSection
         faqs={FAQS}
@@ -965,6 +1036,104 @@ export default function StemPreschoolLanding() {
       <SchoolRelatedPrograms current="stem-preschool" theme="light" testid="stem-related-programs" />
 
       <Footer />
+
+      {/* ── Download Brochure Modal ── */}
+      {showBrochureModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download Preschool STEM Brochure"
+          data-testid="stem-brochure-modal"
+          onClick={() => setShowBrochureModal(false)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-3xl bg-white p-6 sm:p-8 shadow-2xl border border-slate-200"
+          >
+            <button
+              type="button"
+              onClick={() => setShowBrochureModal(false)}
+              aria-label="Close brochure modal"
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="icse-script text-[#DC2626] text-2xl">2026–27 curriculum guide</div>
+            <h3 className="text-xl sm:text-2xl font-black text-[#0A1F44] mt-0.5">Download Brochure</h3>
+            <p className="text-xs text-slate-600 mt-1">
+              Enter your details to get the Preschool STEM (Jr. KG &amp; Sr. KG) brochure.
+            </p>
+
+            {brochureDone ? (
+              <div className="mt-5 rounded-2xl bg-emerald-50 border border-emerald-200 p-5 text-center" data-testid="stem-brochure-done">
+                <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto mb-2" />
+                <div className="font-black text-sm text-[#0A1F44]">Thank you! Your request is confirmed.</div>
+                <p className="text-xs text-slate-600 mt-1">
+                  Our team will share the Preschool STEM Brochure PDF directly on your email/WhatsApp shortly.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleBrochureSubmit} className="mt-5 space-y-3" data-testid="stem-brochure-form">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Your Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={brochureForm.name}
+                    onChange={(e) => setBrochureForm((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="Full Name"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-[#0A1F44] outline-none focus:border-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">School / Preschool Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={brochureForm.school_name}
+                    onChange={(e) => setBrochureForm((p) => ({ ...p, school_name: e.target.value }))}
+                    placeholder="e.g. Little Explorers Preschool"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-[#0A1F44] outline-none focus:border-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={brochureForm.phone}
+                    onChange={(e) => setBrochureForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="10-digit mobile number"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-[#0A1F44] outline-none focus:border-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={brochureForm.email}
+                    onChange={(e) => setBrochureForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="name@preschool.in"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-[#0A1F44] outline-none focus:border-[#DC2626]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={brochureSubmitting}
+                  data-testid="stem-brochure-submit"
+                  className="w-full icse-btn primary justify-center mt-2"
+                >
+                  <Download className="w-4 h-4" />
+                  {brochureSubmitting ? 'Submitting...' : 'Download Brochure'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
