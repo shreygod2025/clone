@@ -3273,6 +3273,8 @@ async def admin_list_lost(
     q: Optional[str] = Query(None),
     center_id: Optional[str] = Query(None),
     assignee: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None, ge=1, le=1500),
+    skip: int = Query(0, ge=0),
     user: dict = Depends(get_current_user),
 ):
     if not _is_admin(user):
@@ -3333,8 +3335,11 @@ async def admin_list_lost(
             rows.append(r)
 
     rows.sort(key=lambda x: x.get("lost_at") or "", reverse=True)
+    total_count = len(rows)
+    if skip or limit is not None:
+        rows = rows[skip : (skip + limit) if limit is not None else None]
 
-    return {"lost": rows, "stats": {"total": len(rows)}}
+    return {"lost": rows, "stats": {"total": total_count}}
 
 
 # ── STATS (tab badges) ────────────────────────────────────────────────────

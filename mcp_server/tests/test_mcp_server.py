@@ -89,6 +89,44 @@ def _mock_crm_handler(state: dict[str, Any]):
                 headers={"content-type": "application/pdf"},
             )
 
+        if request.url.path.startswith("/api/public/brochure-proposals/"):
+            return httpx.Response(
+                200,
+                content=b"%PDF-1.4\n%Mock OLL Future Skills Brochure PDF\n%%EOF\n",
+                headers={"content-type": "application/pdf"},
+            )
+
+        if request.url.path == "/api/schools/sch-1/brochures/future_skills_ict/preview" and request.method == "POST":
+            body = json.loads(request.content.decode()) if request.content else {}
+            if body.get("return_share_url"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "url": "/api/public/brochure-proposals/bro-1/OLL_Future_Skills.pdf?exp=9999999999&sig=sig-bro-1",
+                        "filename": "OLL_Future_Skills.pdf",
+                        "total_pages": 18,
+                    },
+                )
+            return httpx.Response(
+                200,
+                content=b"%PDF-1.4\n%Raw Streamed Brochure PDF\n%%EOF\n",
+                headers={"content-type": "application/pdf"},
+            )
+
+        if request.url.path == "/api/orders/future-skills-payments":
+            return httpx.Response(
+                200,
+                json={
+                    "payments": [
+                        {"id": "FSP-1", "student_name": "Asha", "paid_amount": 2000},
+                        {"id": "FSP-2", "student_name": "Rohan", "paid_amount": 3000},
+                        {"id": "FSP-3", "student_name": "Meera", "paid_amount": 2500},
+                    ],
+                    "total_paid": 7500,
+                    "count": 3,
+                },
+            )
+
         if request.url.path == "/api/public/proposals/sch-1.pdf":
             if request.url.params.get("sig") == "sig-sch-1-valid":
                 return httpx.Response(
@@ -1397,4 +1435,65 @@ async def test_rbac_permission_check_proposal_pdf_and_ai_chat():
             {"message": "Create lead", "requested_by": "Shreyaan", "domain": "schools", "mode": "execute", "user_confirmed": False},
         )
         assert ai_unconfirmed.is_error
+
+        # 6. execute_crm_write performs RBAC + write + read-back in one step
+        exec_res = json.loads(
+            (
+                await session.call_tool(
+                    "execute_crm_write",
+                    {
+                        "action": "add_note",
+                        "crm_type": "school",
+                        "record_id": "sch-1",
+                        "text": "One-step confirmed note",
+                        "requested_by": "rohan@oll.co",
+                        "user_command": "Add note immediately",
+                    },
+                )
+            ).content[0].text
+        )
+        assert exec_res["status"] == "written"
+        assert exec_res["record"]["id"] == "sch-1"
+        assert any(
+            r["path"] == "/api/schools/comment/sch-1" and r["headers"].get("x-requested-by") == "usr-1"
+            for r in write_state["requests"]
+        )
+
+        # 7. get_brochure_preview_pdf fetches signed Future Skills brochure PDF & raw PDF POST doesn't raise JSON error
+        bro_res = json.loads(
+            (
+                await session.call_tool(
+                    "get_brochure_preview_pdf",
+                    {
+                        "school_id_or_name": "Sunrise Public School",
+                        "brochure_id": "future_skills_ict",
+                        "requested_by": "Shreyaan",
+                        "include_pdf_base64": True,
+                    },
+                )
+            ).content[0].text
+        )
+        assert bro_res["pdf_verified"] is True
+        assert bro_res["pdf_filename"] == "OLL_Future_Skills.pdf"
+        assert bro_res["pdf_base64"].startswith("JVBERi0")
+
+        raw_pdf_res = await write_client.request_write(
+            "POST",
+            "/schools/sch-1/brochures/future_skills_ict/preview",
+            json_body={"preview_mode": "fast"},
+        )
+        assert raw_pdf_res["content_type"] == "application/pdf"
+        assert raw_pdf_res["pdf_base64"].startswith("JVBERi0")
+
+        # 8. read_admin_endpoint slices non-standard list keys like /orders/future-skills-payments to limit
+        lim_res = json.loads(
+            (
+                await session.call_tool(
+                    "read_admin_endpoint",
+                    {"path": "/orders/future-skills-payments", "limit": 1, "page": 1},
+                )
+            ).content[0].text
+        )
+        assert len(lim_res["items"]) == 1
+        assert lim_res["total"] == 3
 

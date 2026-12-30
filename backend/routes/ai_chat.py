@@ -276,7 +276,7 @@ ALWAYS return a JSON object with BOTH keys:
 - `schedule_meeting`: `{"type":"schedule_meeting","school_id?":"...","school_name":"...","meeting_date":"YYYY-MM-DD","meeting_time?":"HH:MM","meeting_type?":"","meeting_mode?":"online|offline"}`
 - `schedule_followup`: `{"type":"schedule_followup","school_id?":"...","school_name":"...","followup_date":"YYYY-MM-DD","followup_comment?":""}`
 - `send_email`: `{"type":"send_email","school_id?":"...","school_name":"...","email_type":"introduction|meeting_confirmation|proposal|mou|followup","to_email?":""}`
-- `generate_proposal` / `generate_mou`: `{"type":"generate_proposal|generate_mou","school_id?":"...","school_name":"...","data":{"grade_pricing":[{"grade":"...","students":0,"price_per_student":0}],"grades_from":"Jr. Kg","grades_to":"10th","min_students?":0,"pricing_type":"per_student|fixed|both","program_type":"lab_setup|per_student","training_type":"student_training|teacher_training|both"}}`
+- `generate_proposal` / `generate_mou`: `{"type":"generate_proposal|generate_mou","school_id?":"...","school_name":"...","data":{"offering?":"future_skills|robotics_ai|ct_ai|atal","course_type?":"...","pricing_unit?":"per_student|per_student_per_year","grade_pricing":[{"grade":"...","students":0,"price_per_student":0}],"grades_from":"1st","grades_to":"8th","min_students?":0,"pricing_type":"per_student|fixed|both","program_type":"lab_setup|per_student","training_type":"student_training|teacher_training|both"}}`
 - `generate_invoice`: `{"type":"generate_invoice","school_id?":"...","school_name":"...","tranche_index?":0,"send_email?":false}`
 
 ### Support Center Tickets
@@ -2406,18 +2406,22 @@ async def _execute(action: dict, user: dict) -> dict:
                 existing = await db.school_inquiries.find_one({"id": sid}, {"_id": 0, "onboarding_data": 1})
                 merged_onboard = dict(existing.get("onboarding_data") or {})
 
-                # Protect existing grade_pricing: only use AI-provided pricing if no pricing exists yet
+                # Protect existing grade_pricing ONLY when AI did not pass explicit pricing
                 existing_gp = merged_onboard.get("grade_pricing") or []
+                has_ai_pricing = any(
+                    float(g.get("price_per_student") or g.get("price") or 0) > 0
+                    for g in (ai_grade_pricing or [])
+                )
                 has_real_pricing = any(
                     float(g.get("price_per_student") or g.get("price") or 0) > 0
                     for g in existing_gp
                 ) if existing_gp else False
 
-                if has_real_pricing:
-                    # Use the school's already-configured pricing — don't overwrite
+                if has_ai_pricing:
+                    grade_pricing = ai_grade_pricing
+                elif has_real_pricing:
                     grade_pricing = existing_gp
                 else:
-                    # No existing pricing — use what AI provided (may be defaults)
                     grade_pricing = ai_grade_pricing
 
                 # Default grades to Jr. Kg – 10th when not specified or only "All"
@@ -2441,16 +2445,24 @@ async def _execute(action: dict, user: dict) -> dict:
                         # Replace "All" grade label with proper range in the fee table
                         price_per_student = grade_pricing[0].get("price_per_student", 500) if grade_pricing else 500
                         students = grade_pricing[0].get("students", 500) if grade_pricing else 500
-                        grade_pricing = [{"grade": "Jr. Kg - 10th", "students": students, "price_per_student": price_per_student}]
+                        grade_pricing = [{"grade": f"{grades_from} - {grades_to}", "students": students, "price_per_student": price_per_student}]
                     else:
                         grades_from = proposal_raw.get("grades_from") or (_ordinal(all_grades[0]) if all_grades else "Jr. Kg")
                         grades_to   = proposal_raw.get("grades_to")   or (_ordinal(all_grades[-1]) if all_grades else "10th")
 
                     min_students = proposal_raw.get("min_students") or sum(int(g.get("students",0) or 0) for g in grade_pricing) or 800
 
-                    # Extract training type and program type from AI data
-                    training_type = proposal_raw.get("training_type") or merged_onboard.get("training_type") or "both"
-                    program_type  = proposal_raw.get("program_type")  or merged_onboard.get("program_type")  or "lab_setup"
+                    # Extract offering, training type, and program type from AI data
+                    offering = (proposal_raw.get("offering") or merged_onboard.get("offering") or "").strip()
+                    course_type = (proposal_raw.get("course_type") or merged_onboard.get("course_type") or "").strip()
+                    pricing_unit = (proposal_raw.get("pricing_unit") or merged_onboard.get("pricing_unit") or "").strip()
+                    is_fs_prop = any(
+                        tok in f"{offering} {course_type}".lower()
+                        for tok in ("future_skills", "future skills", "future-skills", "ict")
+                    )
+                    default_prog = "per_student" if is_fs_prop else "lab_setup"
+                    training_type = proposal_raw.get("training_type") or merged_onboard.get("training_type") or "teacher_training"
+                    program_type  = proposal_raw.get("program_type")  or (default_prog if is_fs_prop else merged_onboard.get("program_type")) or default_prog
 
                     proposal_data = {
                         "grade_pricing":   grade_pricing,
@@ -2460,17 +2472,26 @@ async def _execute(action: dict, user: dict) -> dict:
                         "pricing_type":    proposal_raw.get("pricing_type", "per_student"),
                         "program_type":    program_type,
                         "training_type":   training_type,
+                        "offering":        offering,
+                        "course_type":     course_type,
+                        "pricing_unit":    pricing_unit,
                         "updated_via_ai":  True,
                     }
 
                     # Update onboarding_data with training_type, program_type, and grades
-                    if not has_real_pricing:
+                    if has_ai_pricing or not has_real_pricing:
                         merged_onboard["grade_pricing"] = grade_pricing
                     # Always sync these fields to onboarding_data so Edit popup picks them up
                     merged_onboard["training_type"] = training_type
                     merged_onboard["program_type"]  = program_type
                     merged_onboard["grades_from"]   = grades_from
                     merged_onboard["grades_to"]     = grades_to
+                    if offering:
+                        merged_onboard["offering"] = offering
+                    if course_type:
+                        merged_onboard["course_type"] = course_type
+                    if pricing_unit:
+                        merged_onboard["pricing_unit"] = pricing_unit
 
                     await db.school_inquiries.update_one(
                         {"id": sid},

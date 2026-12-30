@@ -149,6 +149,19 @@ class CRMClient:
         if resp.status_code >= 400:
             raise CRMUnavailableError("CRM is not answering")
 
+        ct = (resp.headers.get("content-type") or "").lower()
+        if ct.startswith("application/pdf") or resp.content[:4] == b"%PDF":
+            import base64
+            max_inline = 4 * 1024 * 1024
+            within_cap = len(resp.content) <= max_inline
+            return {
+                "status": "ok",
+                "content_type": ct or "application/pdf",
+                "size_bytes": len(resp.content),
+                "pdf_base64": base64.b64encode(resp.content).decode("ascii") if within_cap else "",
+                "pdf_truncated": not within_cap,
+            }
+
         try:
             return resp.json()
         except ValueError as exc:
@@ -252,6 +265,19 @@ class CRMClient:
             raise CRMValidationError(detail or "CRM rejected the upload")
         if resp.status_code >= 400:
             raise CRMUnavailableError("CRM is not answering")
+
+        ct = (resp.headers.get("content-type") or "").lower()
+        if ct.startswith("application/pdf") or resp.content[:4] == b"%PDF":
+            import base64
+            max_inline = 4 * 1024 * 1024
+            within_cap = len(resp.content) <= max_inline
+            return {
+                "status": "ok",
+                "content_type": ct or "application/pdf",
+                "size_bytes": len(resp.content),
+                "pdf_base64": base64.b64encode(resp.content).decode("ascii") if within_cap else "",
+                "pdf_truncated": not within_cap,
+            }
 
         try:
             return resp.json()

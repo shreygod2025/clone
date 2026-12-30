@@ -562,6 +562,7 @@ class UpdateItemRequest(BaseModel):
     content: Optional[str] = None
     external_url: Optional[str] = None
     description: Optional[str] = None
+    parent_id: Optional[str] = None
 
 
 class PermissionEntry(BaseModel):
@@ -1965,9 +1966,10 @@ async def preview_office_item(item_id: str, user: dict = Depends(get_current_use
 async def update_item(
     item_id: str,
     payload: UpdateItemRequest,
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ):
-    """Rename a file/folder or edit a text file's content (re-uploaded to R2). Logs a `write` event."""
+    """Rename, move (`parent_id`), or edit a file, folder, or link. Logs a `write` event."""
     item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -1976,13 +1978,42 @@ async def update_item(
     if access != "write":
         raise HTTPException(status_code=403, detail="Write access required to edit this item")
 
+    actor = await resolve_requested_actor(user, request)
     updates: Dict[str, Any] = {
         "updated_at": datetime.now(timezone.utc).isoformat(),
-        "updated_by": _uid(user),
-        "updated_by_name": user.get("name") or user.get("email") or "User",
+        "updated_by": _uid(actor),
+        "updated_by_name": actor.get("name") or actor.get("email") or "User",
     }
     details: Dict[str, Any] = {}
     operation = "edit_file"
+
+    if "parent_id" in getattr(payload, "model_fields_set", set()):
+        raw_pid = (payload.parent_id or "").strip() if isinstance(payload.parent_id, str) else ""
+        new_parent_id = None if (not raw_pid or raw_pid.lower() in ("root", "null", "none")) else raw_pid
+        if new_parent_id != item.get("parent_id"):
+            if new_parent_id is not None:
+                if item.get("type") == "folder":
+                    if new_parent_id == item_id:
+                        raise HTTPException(status_code=400, detail="Cannot move a folder into itself")
+                    anc_cursor = new_parent_id
+                    visited_anc = set()
+                    while anc_cursor and anc_cursor not in visited_anc:
+                        visited_anc.add(anc_cursor)
+                        if anc_cursor == item_id:
+                            raise HTTPException(status_code=400, detail="Cannot move a folder into its own subfolder")
+                        anc_doc = await db.file_management_items.find_one({"id": anc_cursor}, {"_id": 0, "parent_id": 1})
+                        anc_cursor = (anc_doc or {}).get("parent_id")
+                target_folder = await db.file_management_items.find_one(
+                    {"id": new_parent_id, "type": "folder"}, {"_id": 0}
+                )
+                if not target_folder:
+                    raise HTTPException(status_code=404, detail="Target folder not found")
+                if await _effective_access(target_folder, user) != "write":
+                    raise HTTPException(status_code=403, detail="Write access required on destination folder")
+            details["old_parent_id"] = item.get("parent_id")
+            details["new_parent_id"] = new_parent_id
+            updates["parent_id"] = new_parent_id
+            operation = "move"
 
     if payload.name is not None and payload.name.strip() and payload.name.strip() != item["name"]:
         details["old_name"] = item["name"]
@@ -2029,14 +2060,17 @@ async def update_item(
         item_type=updated["type"],
         action="write",
         operation=operation,
-        user=user,
+        user=actor,
         storage_backend=updated.get("storage_backend", ""),
         details=details,
     )
 
     updated["effective_access"] = "write"
     updated["can_edit"] = True
-    updated["can_manage_access"] = updated.get("owner_id") == _uid(user)
+    updated["can_manage_access"] = (
+        updated.get("owner_id") in (_uid(user), _uid(actor))
+        or (_is_admin(user) and not (user.get("read_only") or user.get("is_read_only")))
+    )
     return updated
 
 
@@ -2148,13 +2182,19 @@ async def update_item_permissions(
 
 
 @router.delete("/items/{item_id}")
-async def delete_item(item_id: str, user: dict = Depends(get_current_user)):
-    """Delete a file or folder (recursively deleting children and R2 objects). Logs a `write` event."""
+async def delete_item(
+    item_id: str,
+    request: Request = None,
+    user: dict = Depends(get_current_user),
+):
+    """Delete a file, folder, or link (owner or Admin). Logs a `write` event."""
     item = await db.file_management_items.find_one({"id": item_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    if item.get("owner_id") != _uid(user):
+    actor = await resolve_requested_actor(user, request)
+    is_write_admin = _is_admin(actor) and not (actor.get("read_only") or actor.get("is_read_only"))
+    if item.get("owner_id") not in (_uid(user), _uid(actor)) and not is_write_admin:
         raise HTTPException(status_code=403, detail="Only the owner can delete this item")
 
     to_delete = [item]
@@ -2189,7 +2229,7 @@ async def delete_item(item_id: str, user: dict = Depends(get_current_user)):
         item_type=item["type"],
         action="write",
         operation="delete",
-        user=user,
+        user=actor,
         storage_backend=item.get("storage_backend", ""),
         details={"deleted_count": len(to_delete)},
     )

@@ -935,7 +935,12 @@ async def get_summer_camp_payments(user: dict = Depends(get_current_user)):
 
 
 @router.get("/orders/future-skills-payments")
-async def get_future_skills_payments(user: dict = Depends(get_current_user)):
+async def get_future_skills_payments(
+    limit: Optional[int] = Query(None, ge=1, le=5000),
+    skip: int = Query(0, ge=0),
+    search: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user),
+):
     """Payment rows for the Orders → Student Payments → Future Skills sub-tab."""
     payments = []
     fs_proj = {
@@ -946,6 +951,7 @@ async def get_future_skills_payments(user: dict = Depends(get_current_user)):
         "updated_at": 1, "created_at": 1
     }
     fs_docs = await db.future_skills_subscriptions.find({}, fs_proj).sort("created_at", -1).batch_size(1000).to_list(5000)
+    q = (search or "").strip().lower()
     for s in fs_docs:
         pay_status = (s.get("payment_status") or "pending").strip().lower()
         raw_amount = float(s.get("amount") or 0)
@@ -956,7 +962,7 @@ async def get_future_skills_payments(user: dict = Depends(get_current_user)):
             paid_amount = float(raw_paid) if raw_paid is not None else raw_amount
         else:
             paid_amount = float(raw_paid) if raw_paid is not None and float(raw_paid) > 0 else 0.0
-        payments.append({
+        row = {
             "id": s.get("id", str(s.get("_id"))),
             "student_id": s.get("id"),
             "student_name": s.get("student_name") or s.get("parent_name") or "",
@@ -974,6 +980,15 @@ async def get_future_skills_payments(user: dict = Depends(get_current_user)):
             "refund_reason": s.get("refund_reason"),
             "created_at": s.get("created_at"),
             "source": "future_skills",
-        })
+        }
+        if q and not any(
+            q in str(row.get(k) or "").lower()
+            for k in ("id", "student_name", "parent_name", "phone", "email", "description", "status")
+        ):
+            continue
+        payments.append(row)
     total = sum(p["paid_amount"] for p in payments if p["payment_status"] != "refunded")
-    return {"payments": payments, "total_paid": total, "count": len(payments)}
+    total_count = len(payments)
+    if skip or limit is not None:
+        payments = payments[skip : (skip + limit) if limit is not None else None]
+    return {"payments": payments, "total_paid": total, "count": total_count}

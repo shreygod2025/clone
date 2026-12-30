@@ -144,6 +144,22 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     )
     city = school.get("city") or ""
 
+    explicit_offering = str(
+        data.get("offering") or data.get("course_type") or ""
+    ).strip().lower()
+    fallback_offerings = " ".join(
+        str(x or "").lower()
+        for x in (
+            *(school.get("selected_offerings") or []),
+            *(school.get("programs_interested") or []),
+        )
+    )
+    offering_signal = explicit_offering or fallback_offerings
+    is_future_skills = any(
+        tok in offering_signal
+        for tok in ("future_skills", "future skills", "future-skills", "future_skills_ict", "ict")
+    )
+
     # ── Blue header band ─────────────────────────────────────
     c.setFillColor(BRAND_NAVY)
     c.rect(0, PH - 32 * mm, PW, 32 * mm, stroke=0, fill=1)
@@ -151,13 +167,23 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     c.setFont("Helvetica-Bold", 22)
     c.drawString(M, PH - 20 * mm, "OLL")
     c.setFont("Helvetica", 10)
-    c.drawString(M, PH - 26 * mm, "Robotics · Coding · AI")
+    header_subtitle = (
+        "Future Skills · AI · Coding · Financial Literacy"
+        if is_future_skills
+        else "Robotics · Coding · AI"
+    )
+    c.drawString(M, PH - 26 * mm, header_subtitle)
     cur.y = PH - 42 * mm
 
     # ── Title ────────────────────────────────────────────────
     c.setFillColor(BRAND_NAVY)
     c.setFont("Helvetica-Bold", 16)
-    c.drawCentredString(PW / 2, cur.y, "OLL Robotics and AI Program Proposal")
+    doc_title = (
+        "OLL Future Skills & ICT Program Proposal"
+        if is_future_skills
+        else "OLL Robotics and AI Program Proposal"
+    )
+    c.drawCentredString(PW / 2, cur.y, doc_title)
     cur.move(7 * mm)
     c.setFillColor(BODY_GREY)
     c.setFont("Helvetica", 11)
@@ -189,13 +215,22 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     grades_from = data.get("grades_from") or default_from
     grades_to = data.get("grades_to") or default_to
     grade_range = f"{grades_from} to {grades_to}"
-    intro = (
-        f"We are delighted to share OLL's Robotics & AI Lab Setup for the "
-        f"upcoming academic year at your school. Designed for students from "
-        f"{grade_range}, this program has already been successfully "
-        f"implemented in 400+ schools across India, with remarkable "
-        f"achievements."
-    )
+    if is_future_skills:
+        intro = (
+            f"We are delighted to share OLL's Future Skills Program for the "
+            f"upcoming academic year at your school. Designed for students from "
+            f"{grade_range}, this integrated program combines AI, Coding, Robotics, "
+            f"and Financial Literacy into one weekly slot and has been implemented "
+            f"across 400+ schools in India."
+        )
+    else:
+        intro = (
+            f"We are delighted to share OLL's Robotics & AI Lab Setup for the "
+            f"upcoming academic year at your school. Designed for students from "
+            f"{grade_range}, this program has already been successfully "
+            f"implemented in 400+ schools across India, with remarkable "
+            f"achievements."
+        )
     c.setFont("Helvetica", 10)
     for ln in _wrap_text(c, intro, "Helvetica", 10, CW):
         c.drawString(M, cur.y, ln)
@@ -206,15 +241,18 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     training = (data.get("training_type") or "teacher_training").lower()
     training_display = {
         "teacher_training": "Teacher Training",
-        "student_training": "OLL Teacher Training",
-        "oll_teacher_training": "OLL Teacher Training",
+        "student_training": "Direct Student Training",
+        "oll_teacher_training": "OLL Trainer Led",
+        "both": "Teacher & Student Training",
     }.get(training, "Teacher Training")
-    program = (data.get("program_type") or "lab_setup").lower()
+    program = (data.get("program_type") or ("per_student" if is_future_skills else "lab_setup")).lower()
     course_type = (data.get("course_type") or "").lower()
-    if course_type == "robotics_coding_ai":
+    if is_future_skills:
+        program_display = "Future Skills & ICT Program"
+    elif course_type == "robotics_coding_ai":
         program_display = "Robotics, Coding & AI"
     elif data.get("offering"):
-        program_display = str(data.get("offering")).replace("-", " ").title()
+        program_display = str(data.get("offering")).replace("_", " ").replace("-", " ").title()
     else:
         program_display = {
             "lab_setup": "Robotics & AI Lab Setup",
@@ -248,37 +286,60 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
     lab_kit_count = data.get("lab_kit_count") or 30
     kit_ratio = data.get("kit_ratio") or "1:2"
     deliverables: list[str] = []
-    if program == "lab_setup":
+    if is_future_skills:
         deliverables.append(
-            f"{lab_kit_count} Master Robotics & AI Lab Kits will be provided "
-            f"to the school. Kit to Child ratio: {kit_ratio}."
+            "Unified 4-in-1 Future Skills curriculum covering AI, Coding, Robotics, and Financial Literacy & Entrepreneurship in 1 weekly period."
         )
-        deliverables.append("Lab wallpapers & decoration material provided.")
+        deliverables.append(
+            "Hard-copy interactive Future Skills workbook per grade, PPT lesson decks, and browser-based Virtual Labs."
+        )
+        if training == "teacher_training":
+            deliverables.append("Year-long teacher enablement & certification for the school's Computer Science / IT teachers.")
+        elif training == "student_training":
+            deliverables.append("Direct student training sessions conducted by OLL trainers.")
+        elif training == "both":
+            deliverables.append("Year-long teacher enablement for the school's teachers.")
+            deliverables.append("Direct student training sessions conducted by OLL trainers.")
+        else:
+            deliverables.append("Teacher enablement & classroom delivery support from OLL.")
+        deliverables.append(
+            "LMS access for every child — progress tracking, assessments, and a soft-copy STEM.org certificate."
+        )
+        deliverables.append(
+            "School-level Future Skills Showcase & Competition conducted at the school."
+        )
     else:
-        deliverables.append("Individual Robotics & AI kit provided to each student.")
-    deliverables.append(
-        "28-project curriculum covering Robotics, Coding, 3D Design, AI and Science."
-    )
-    if training == "teacher_training":
-        deliverables.append("Year-long teacher training for the school's teachers.")
-        deliverables.append("One hard-copy Robotics manual per grade.")
-    elif training == "student_training":
-        deliverables.append("Direct student training sessions conducted by OLL trainers.")
-    elif training == "both":
-        deliverables.append("Year-long teacher training for the school's teachers.")
-        deliverables.append("Direct student training sessions by OLL trainers.")
-        deliverables.append("One hard-copy Robotics manual per grade.")
-    else:
-        deliverables.append("Year-long teacher training conducted by OLL trainers.")
-        deliverables.append("One hard-copy Robotics manual per grade.")
-    if str(data.get("book_type") or "").lower() == "individual":
-        deliverables.append("Hard-copy Robotics Take-Home Book provided to every student.")
-    deliverables.append(
-        "LMS access for every child — progress tracking, assessments and a soft-copy STEM certificate."
-    )
-    deliverables.append(
-        "Robotics Competition & Robotics Exhibition conducted at the school."
-    )
+        if program == "lab_setup":
+            deliverables.append(
+                f"{lab_kit_count} Master Robotics & AI Lab Kits will be provided "
+                f"to the school. Kit to Child ratio: {kit_ratio}."
+            )
+            deliverables.append("Lab wallpapers & decoration material provided.")
+        else:
+            deliverables.append("Individual Robotics & AI kit provided to each student.")
+        deliverables.append(
+            "28-project curriculum covering Robotics, Coding, 3D Design, AI and Science."
+        )
+        if training == "teacher_training":
+            deliverables.append("Year-long teacher training for the school's teachers.")
+            deliverables.append("One hard-copy Robotics manual per grade.")
+        elif training == "student_training":
+            deliverables.append("Direct student training sessions conducted by OLL trainers.")
+        elif training == "both":
+            deliverables.append("Year-long teacher training for the school's teachers.")
+            deliverables.append("Direct student training sessions by OLL trainers.")
+            deliverables.append("One hard-copy Robotics manual per grade.")
+        else:
+            deliverables.append("Year-long teacher training conducted by OLL trainers.")
+            deliverables.append("One hard-copy Robotics manual per grade.")
+        if str(data.get("book_type") or "").lower() == "individual":
+            deliverables.append("Hard-copy Robotics Take-Home Book provided to every student.")
+        deliverables.append(
+            "LMS access for every child — progress tracking, assessments and a soft-copy STEM certificate."
+        )
+        deliverables.append(
+            "Robotics Competition & Robotics Exhibition conducted at the school."
+        )
     for item in deliverables:
         _bullet(cur, item)
     cur.move(4 * mm)
@@ -307,23 +368,35 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
         except Exception:
             return f"Rs. {v}"
 
+    raw_unit = str(data.get("pricing_unit") or data.get("billing_cycle") or "").strip().lower()
+    per_student_suffix = (
+        "/student/year"
+        if raw_unit in ("annual", "per_year", "per_student_per_year")
+        else "/student"
+    )
+    default_prog_name = "Future Skills & ICT Program" if is_future_skills else "Robotics & AI Program"
+
     rows: list[tuple[str, str]] = []
     if pricing_type == "fixed" and fixed_price > 0:
-        rows.append(("Robotics & AI Program (Annual Fee)", _inr(fixed_price)))
+        rows.append((default_prog_name, _inr(fixed_price)))
     elif pricing_type == "both":
         if fixed_price > 0:
-            rows.append(("Fixed Annual Program Fee", _inr(fixed_price)))
+            rows.append((f"Fixed {default_prog_name} Fee", _inr(fixed_price)))
         for gp in grade_pricing:
             g = str((gp or {}).get("grade", "")).strip()
             p = _num((gp or {}).get("price_per_student") or (gp or {}).get("price"))
+            st_cnt = int(_num((gp or {}).get("students")))
+            st_note = f" ({st_cnt} students)" if st_cnt > 0 else ""
             if g and p > 0:
-                rows.append((f"Grade {g} (Per Student)", f"{_inr(p)}/student/year"))
+                rows.append((f"Grade {g}{st_note}", f"{_inr(p)}{per_student_suffix}"))
     else:
         for gp in grade_pricing:
             g = str((gp or {}).get("grade", "")).strip()
             p = _num((gp or {}).get("price_per_student") or (gp or {}).get("price"))
+            st_cnt = int(_num((gp or {}).get("students")))
+            st_note = f" ({st_cnt} students)" if st_cnt > 0 else ""
             if g and p > 0:
-                rows.append((f"Grade {g}", f"{_inr(p)}/student/year"))
+                rows.append((f"Grade {g}{st_note}", f"{_inr(p)}{per_student_suffix}"))
 
     addons_total = 0.0
     for svc in (data.get("additional_services") or []):
@@ -340,11 +413,11 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
 
     if not rows:
         if fixed_price > 0:
-            rows.append(("Robotics & AI Program (Annual Fee)", _inr(fixed_price)))
+            rows.append((default_prog_name, _inr(fixed_price)))
         elif quoted_price > 0:
-            rows.append(("Robotics & AI Program (Quoted Fee)", _inr(quoted_price)))
+            rows.append((f"{default_prog_name} (Quoted Fee)", _inr(quoted_price)))
         else:
-            rows.append(("Robotics & AI Program", "Per student pricing (to be discussed)"))
+            rows.append((default_prog_name, "Per student pricing (to be discussed)"))
 
     # Draw the table manually — no autoTable dep, keeps it snappy.
     row_h = 8 * mm
@@ -415,7 +488,7 @@ def render_proposal_pdf(school: dict, data: dict) -> bytes:
         "Upon finalising the proposal, we will proceed with signing the "
         "Memorandum of Understanding (MoU), which will be shared by OLL.  "
         "After signing the MoU and completing the payment, a minimum of "
-        "15 days is required to commence the teacher-training program to "
+        "15 days is required to commence the program to "
         "ensure proper allocation and verification of resource personnel."
     )
     lines = _wrap_text(c, next_steps, "Helvetica", 10, CW - 12 * mm)

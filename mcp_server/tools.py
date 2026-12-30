@@ -375,9 +375,19 @@ def _extract_items_list(payload: Any, preferred_key: str | None = None) -> list[
     if isinstance(payload, dict):
         if preferred_key and isinstance(payload.get(preferred_key), list):
             return payload[preferred_key]
-        for key in ("items", "leads", "results", "orders", "bookings", "queries", "tickets", "tasks", "projects", "reports", "expenses", "salaries", "invoices", "registrations", "submissions", "students", "trials", "subscriptions", "centers", "batches", "renewals", "schools", "users", "events"):
+        for key in (
+            "items", "leads", "results", "orders", "payments", "lost", "lost_leads",
+            "bookings", "queries", "tickets", "tasks", "projects", "reports",
+            "expenses", "salaries", "invoices", "registrations", "submissions",
+            "students", "trials", "subscriptions", "centers", "batches", "renewals",
+            "schools", "users", "events", "logs", "permissions", "history", "comments",
+            "templates", "brochures",
+        ):
             if isinstance(payload.get(key), list):
                 return payload[key]
+        for val in payload.values():
+            if isinstance(val, list):
+                return val
     return None
 
 
@@ -2103,7 +2113,7 @@ def register_crm_tools(
             effective_params = dict(query_params or {})
             if clean_path in ("/tasks", "/tasks/feed") and "filter" not in effective_params:
                 effective_params["filter"] = "all"
-            if clean_path == "/expenses" and "limit" not in effective_params and not search:
+            if clean_path in ("/expenses", "/orders/future-skills-payments", "/admin/future-skills/lost") and "limit" not in effective_params and not search:
                 effective_params["limit"] = max(1, min(200, int(limit or 20)))
             payload = await crm.get_json(clean_path, params=effective_params or None)
             return _format_admin_response(
@@ -2423,6 +2433,230 @@ def register_crm_tools(
             return await _run_guarded("confirm_crm_write", params, _impl)
 
         @mcp.tool(annotations=CONFIRMED_WRITE_ANNOTATIONS)
+        async def execute_crm_write(
+            action: Literal[
+                "add_note",
+                "schedule_followup",
+                "schedule_meeting",
+                "update_stage",
+                "complete_followup",
+                "log_call",
+                "raise_ticket",
+                "create_task",
+                "delete_task",
+                "admin_api_write",
+            ],
+            crm_type: Literal["school", "b2b", "student", "franchise", "task", "admin"],
+            record_id: str = "",
+            text: str = "",
+            date_ist: str = "",
+            time_ist: str = "",
+            mode: Literal["online", "offline"] = "online",
+            link_or_address: str = "",
+            status: str = "",
+            lost_reason: str = "",
+            call_status: str = "",
+            subject: str = "",
+            priority: Literal["low", "medium", "high", "urgent"] = "medium",
+            assigned_to: str = "",
+            endpoint_path: str = "",
+            http_method: Literal["POST", "PATCH", "PUT", "DELETE"] = "POST",
+            body_json: dict[str, Any] | None = None,
+            requested_by: str = "",
+            user_command: str = "",
+            user_confirmed: bool = True,
+            return_record: bool = True,
+        ) -> dict[str, Any]:
+            """One-step RBAC-checked CRM/Admin write: verifies requested_by permissions, builds the safe write plan, executes immediately, and returns the saved record."""
+            params = {
+                "action": action,
+                "crm_type": crm_type,
+                "record_id": record_id,
+                "endpoint_path": endpoint_path,
+                "http_method": http_method if action == "admin_api_write" else "",
+                "requested_by": (requested_by or "").strip(),
+                "user_confirmed": user_confirmed,
+                "return_record": return_record,
+            }
+
+            async def _impl() -> dict[str, Any]:
+                if not user_confirmed:
+                    raise ToolError("Write aborted: user_confirmed must be True.")
+                req_by = params["requested_by"]
+                if not req_by:
+                    raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+
+                perm_domain = (
+                    endpoint_path.strip("/").split("/")[0]
+                    if action == "admin_api_write" and (endpoint_path or "").strip()
+                    else crm_type
+                )
+                rbac = await verify_person_access(crm, req_by, domain=perm_domain, action_type="write")
+                if not rbac.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
+
+                actor_uid = str((rbac.get("user") or {}).get("id") or "").strip()
+                method, endpoint, body, preview = await build_write_plan(
+                    crm=crm,
+                    action=action,
+                    crm_type=crm_type,
+                    record_id=record_id,
+                    text=text,
+                    date_ist=date_ist,
+                    time_ist=time_ist,
+                    mode=mode,
+                    link_or_address=link_or_address,
+                    status=status,
+                    lost_reason=lost_reason,
+                    call_status=call_status,
+                    subject=subject,
+                    priority=priority,
+                    assigned_to=assigned_to,
+                    endpoint_path=endpoint_path,
+                    http_method=http_method,
+                    body_json=body_json,
+                    requested_by_user_id=actor_uid,
+                )
+
+                actor_headers = {"X-Requested-By": actor_uid} if actor_uid else None
+                result = await write_crm.request_write(
+                    method,
+                    endpoint,
+                    json_body=body,
+                    extra_headers=actor_headers,
+                )
+
+                saved_record: Any = None
+                if return_record and method != "DELETE":
+                    target_id = str(
+                        record_id
+                        or (result.get("id") if isinstance(result, dict) else "")
+                        or ""
+                    ).strip()
+                    if isinstance(result, dict) and (result.get("id") or result.get("subscription") or result.get("task")):
+                        saved_record = result.get("subscription") or result.get("task") or result
+                    elif crm_type == "school" and target_id:
+                        try:
+                            saved_record = await crm.get_json(f"/schools/inquiry/{target_id}")
+                        except Exception:
+                            saved_record = None
+                    elif crm_type == "task" and target_id:
+                        try:
+                            saved_record = await crm.get_json(f"/tasks/{target_id}")
+                        except Exception:
+                            saved_record = None
+
+                out: dict[str, Any] = {
+                    "status": "written",
+                    "action": action,
+                    "crm_type": crm_type,
+                    "record_id": record_id,
+                    "endpoint": endpoint,
+                    "preview": redact_secrets(preview),
+                    "result": redact_secrets(result),
+                }
+                if saved_record is not None:
+                    out["record"] = redact_secrets(saved_record)
+                return out
+
+            return await _run_guarded("execute_crm_write", params, _impl)
+
+        @mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
+        async def get_brochure_preview_pdf(
+            school_id_or_name: str,
+            brochure_id: str = "future_skills_ict",
+            school_name_override: str = "",
+            date_override: str = "",
+            preview_mode: Literal["full", "fast"] = "full",
+            requested_by: str = "",
+            include_pdf_base64: bool = False,
+        ) -> dict[str, Any]:
+            """Render and return a verified public download URL (and optional base64) for any personalized offering brochure PDF (e.g. 'future_skills_ict')."""
+            params = {
+                "school_id_or_name": (school_id_or_name or "").strip(),
+                "brochure_id": (brochure_id or "future_skills_ict").strip(),
+                "preview_mode": preview_mode,
+                "requested_by": (requested_by or "").strip(),
+                "include_pdf_base64": include_pdf_base64,
+            }
+
+            async def _impl() -> dict[str, Any]:
+                req_by = params["requested_by"]
+                if not req_by:
+                    raise ToolError("Access denied: requested_by (sender phone, email, or user id) is required.")
+                rbac = await verify_person_access(crm, req_by, domain="proposals", action_type="read")
+                if not rbac.get("allowed"):
+                    return {
+                        "status": "access_denied",
+                        "allowed": False,
+                        "detail": "Access denied.",
+                        "reason": rbac.get("reason") or "Permission check failed.",
+                        "user": rbac.get("user"),
+                    }
+
+                school = await _resolve_school_record(crm, school_id_or_name)
+                sid = str(school.get("id") or "").strip()
+                sname = str(school.get("school_name") or school.get("contact_name") or "School").strip()
+                bid = params["brochure_id"] or "future_skills_ict"
+                actor_uid = str((rbac.get("user") or {}).get("id") or "").strip()
+                actor_headers = {"X-Requested-By": actor_uid} if actor_uid else None
+
+                body_payload: dict[str, Any] = {
+                    "preview_mode": preview_mode,
+                    "return_share_url": True,
+                }
+                if (school_name_override or "").strip():
+                    body_payload["school_name_override"] = school_name_override.strip()
+                if (date_override or "").strip():
+                    body_payload["date_override"] = date_override.strip()
+
+                res = await write_crm.request_write(
+                    "POST",
+                    f"/schools/{sid}/brochures/{bid}/preview",
+                    json_body=body_payload,
+                    extra_headers=actor_headers,
+                    not_found_message="School or brochure not found",
+                )
+                rel_url = str((res or {}).get("url") or "").strip()
+                if not rel_url:
+                    raise ToolError("Backend did not return a signed brochure preview URL.")
+                filename = str((res or {}).get("filename") or f"{bid}_{sid}.pdf").strip()
+                fetch_path = rel_url[4:] if rel_url.startswith("/api/") else rel_url
+                pdf_bytes, resp_headers = await crm.get_bytes(fetch_path, send_auth=False, not_found_message="Brochure PDF not found")
+                if not pdf_bytes.startswith(b"%PDF"):
+                    raise ToolError("Downloaded brochure response is not a valid PDF document.")
+
+                origin = (public_origin or "").rstrip("/")
+                full_url = f"{origin}{rel_url}" if origin else rel_url
+                out: dict[str, Any] = {
+                    "school_id": sid,
+                    "school_name": sname,
+                    "brochure_id": bid,
+                    "total_pages": (res or {}).get("total_pages"),
+                    "pdf_filename": filename,
+                    "public_pdf_url": full_url,
+                    "relative_pdf_url": rel_url,
+                    "content_type": resp_headers.get("content-type", "application/pdf"),
+                    "pdf_size_bytes": len(pdf_bytes),
+                    "pdf_verified": True,
+                    "whatsapp_delivery_hint": f"Download/fetch {full_url} and send '{filename}' as a WhatsApp document attachment.",
+                }
+                if include_pdf_base64:
+                    if len(pdf_bytes) <= 2_000_000:
+                        out["pdf_base64"] = base64.b64encode(pdf_bytes).decode("ascii")
+                    else:
+                        out["pdf_base64_omitted"] = "PDF exceeds 2 MB inline cap; download directly from public_pdf_url."
+                return out
+
+            return await _run_guarded("get_brochure_preview_pdf", params, _impl)
+
+        @mcp.tool(annotations=CONFIRMED_WRITE_ANNOTATIONS)
         async def generate_school_proposal(
             school_id_or_name: str,
             prompt_or_details: str = "",
@@ -2459,6 +2693,9 @@ def register_crm_tools(
                 ai_prompt = f"Generate a proposal for school '{sname}' (school_id: {sid})."
                 if extra:
                     ai_prompt = f"{ai_prompt} Details: {extra}"
+                low_extra = extra.lower()
+                if any(tok in low_extra for tok in ("future skills", "future_skills", "future-skills", "ict")):
+                    ai_prompt += " [Important: Set offering='future_skills', program_type='per_student', and pricing_unit='per_student' so the proposal uses the Future Skills curriculum and fee structure.]"
 
                 ai_payload: dict[str, Any] = {"message": ai_prompt}
                 if (session_id or "").strip():

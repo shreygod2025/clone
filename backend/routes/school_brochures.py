@@ -1484,14 +1484,17 @@ async def preview_editable_brochure_post(
     school_id: str,
     brochure_id: str,
     data: dict,
+    request: Request,
+    format: Optional[str] = Query(default=None),
     user: dict = Depends(get_current_user),
 ):
-    """Render and stream an offering PDF with edited school name & date inside."""
+    """Render and stream an offering PDF with edited school name & date inside, or return signed share URL."""
     school = await _get_authorized_school_for_brochure(school_id, user)
 
     target_name = (data.get("school_name_override") or school.get("school_name") or "Your School").strip()
     date_override = (data.get("date_override") or "").strip() or None
     preview_mode = (data.get("preview_mode") or "fast").strip().lower()
+    want_url = bool(data.get("return_share_url")) or (format or "").strip().lower() == "url"
 
     try:
         pdf_bytes, out_filename, total_pages = await asyncio.to_thread(
@@ -1508,6 +1511,25 @@ async def preview_editable_brochure_post(
     except Exception as e:
         logger.exception("Editable brochure preview generation failed")
         raise HTTPException(status_code=500, detail=f"Failed to generate brochure preview: {e}")
+
+    if want_url:
+        GENERATED_PROPOSALS_DIR.mkdir(parents=True, exist_ok=True)
+        file_id = uuid.uuid4().hex
+        exp_ts = int(time.time()) + LINK_TTL_SECONDS
+        out_path = GENERATED_PROPOSALS_DIR / f"{file_id}.pdf"
+        await asyncio.to_thread(out_path.write_bytes, pdf_bytes)
+        sig = _sign_proposal_file(file_id, exp_ts)
+        rel_url = f"/api/public/brochure-proposals/{file_id}/{out_filename}?exp={exp_ts}&sig={sig}"
+        public_origin = _resolve_public_api_origin(request)
+        return {
+            "url": rel_url,
+            "public_url": f"{public_origin}{rel_url}",
+            "filename": out_filename,
+            "brochure_id": brochure_id,
+            "school_id": school_id,
+            "total_pages": total_pages,
+            "pdf_size_bytes": len(pdf_bytes),
+        }
 
     return Response(
         content=pdf_bytes,

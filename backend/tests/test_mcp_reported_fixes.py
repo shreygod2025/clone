@@ -281,3 +281,204 @@ def test_future_skills_refund_status_and_orders_exclusion():
         assert by_id["FSP-0092"]["paid_amount"] == 0.0
         assert by_id["FSP-0093"]["paid_amount"] == 3500.0
         assert data["total_paid"] == 3500.0
+
+
+def test_future_skills_proposal_pdf_and_training_labels():
+    """Future Skills proposals use Future Skills title/deliverables, proper training_type labels, and no automatic '/year'."""
+    from routes import proposal_pdf as ppdf
+    import io
+    from pypdf import PdfReader
+
+    pdf_bytes = ppdf.render_proposal_pdf(
+        {"school_name": "Bright Horizon School", "city": "Pune"},
+        {
+            "offering": "future_skills",
+            "grades_from": "1st",
+            "grades_to": "8th",
+            "min_students": 800,
+            "training_type": "student_training",
+            "pricing_type": "per_student",
+            "grade_pricing": [{"grade": "1 to 8", "students": 800, "price_per_student": 690}],
+        },
+    )
+    assert pdf_bytes.startswith(b"%PDF")
+    txt = "\n".join((page.extract_text() or "") for page in PdfReader(io.BytesIO(pdf_bytes)).pages)
+    assert "Future Skills" in txt
+    assert "Direct Student Training" in txt
+    assert "OLL Teacher Training" not in txt
+    assert "Master Robotics" not in txt
+    assert "690/student" in txt
+    assert "690/student/year" not in txt
+    assert "800 students" in txt
+    assert "552,000" in txt
+    assert "teacher-training program" not in txt
+
+
+def test_brochure_preview_post_returns_signed_share_url_and_streams_pdf(tmp_path):
+    """POST /schools/{id}/brochures/{bid}/preview with return_share_url=True returns signed URL serving valid PDF."""
+    from routes import school_brochures as sb
+    mock_db = AsyncMongoMockClient()["test_brochures"]
+    import asyncio
+
+    asyncio.run(mock_db.school_inquiries.insert_one({
+        "id": "sch-bro-1",
+        "school_name": "St. Xavier Academy",
+        "status": "new",
+    }))
+    admin_user = {"id": "usr-shreyaan", "name": "Shreyaan Doshi", "email": "shreyaan@oll.co", "role": "admin"}
+
+    app = FastAPI()
+    app.include_router(sb.router, prefix="/api")
+    app.dependency_overrides[sb.get_current_user] = _make_auth_override(admin_user)
+
+    sample_pdf = b"%PDF-1.4\n%Sample Future Skills Brochure\n%%EOF\n"
+    with (
+        patch.object(sb, "db", mock_db),
+        patch.object(sb, "GENERATED_PROPOSALS_DIR", tmp_path),
+        patch.object(sb, "has_school_permission", return_value=True),
+        patch.object(sb, "can_access_school", return_value=True),
+        patch.object(
+            sb,
+            "generate_personalized_brochure_pdf_with_meta",
+            return_value=(sample_pdf, "OLL_Future_Skills_ICT_Proposal_St_Xavier.pdf", 18),
+        ),
+    ):
+        client = TestClient(app)
+        res = client.post(
+            "/api/schools/sch-bro-1/brochures/future_skills_ict/preview",
+            json={"return_share_url": True, "preview_mode": "full"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["url"].startswith("/api/public/brochure-proposals/")
+        assert body["total_pages"] == 18
+        pdf_res = client.get(body["url"])
+        assert pdf_res.status_code == 200
+        assert pdf_res.content.startswith(b"%PDF")
+
+
+def test_orders_payments_and_fs_lost_respect_limit_and_search():
+    """GET /orders/future-skills-payments and /admin/future-skills/lost honor limit/skip without breaking totals."""
+    mock_db = AsyncMongoMockClient()["test_limits"]
+    import asyncio
+
+    async def _seed():
+        await mock_db.future_skills_subscriptions.insert_many([
+            {"id": "FSP-1", "student_name": "Asha", "amount": 2000, "amount_paid": 2000, "payment_status": "paid", "crm_status": "active", "created_at": "2026-12-20T10:00:00Z"},
+            {"id": "FSP-2", "student_name": "Rohan", "amount": 3000, "amount_paid": 3000, "payment_status": "paid", "crm_status": "lost", "lost_at": "2026-12-22T10:00:00Z", "created_at": "2026-12-21T10:00:00Z"},
+        ])
+        await mock_db.future_skills_leads.insert_one({
+            "id": "FSL-1", "name": "Kiran", "status": "lost", "lost_at": "2026-12-23T10:00:00Z",
+        })
+
+    asyncio.run(_seed())
+    admin_user = {"id": "admin-1", "name": "Admin", "email": "admin@oll.co", "role": "admin"}
+    app = FastAPI()
+    app.include_router(ord_routes.router, prefix="/api")
+    app.include_router(fs.router, prefix="/api")
+    app.dependency_overrides[ord_routes.get_current_user] = _make_auth_override(admin_user)
+    app.dependency_overrides[fs.get_current_user] = _make_auth_override(admin_user)
+
+    with patch.object(ord_routes, "db", mock_db), patch.object(fs, "db", mock_db):
+        client = TestClient(app)
+        pay_res = client.get("/api/orders/future-skills-payments?limit=1")
+        assert pay_res.status_code == 200
+        assert len(pay_res.json()["payments"]) == 1
+        assert pay_res.json()["count"] == 2
+        assert pay_res.json()["total_paid"] == 5000.0
+
+        lost_res = client.get("/api/admin/future-skills/lost?limit=1")
+        assert lost_res.status_code == 200
+        assert len(lost_res.json()["lost"]) == 1
+        assert lost_res.json()["stats"]["total"] == 2
+
+
+def test_file_management_move_and_owner_delete_via_requested_by(tmp_path):
+    """PUT /items/{id} with parent_id moves items (blocking folder loops) and DELETE allows item owner via X-Requested-By."""
+    mock_db = AsyncMongoMockClient()["test_fm_move_delete"]
+    import asyncio
+
+    async def _seed():
+        await mock_db.team_users.insert_one({
+            "id": "usr-bhumi",
+            "name": "Bhumi",
+            "email": "bhumi@oll.co",
+            "role": "team_member",
+            "is_active": True,
+        })
+        await mock_db.file_management_items.insert_many([
+            {
+                "id": "folder-target",
+                "name": "Target Folder",
+                "type": "folder",
+                "parent_id": None,
+                "owner_id": "usr-bhumi",
+                "owner_name": "Bhumi",
+                "permissions": [],
+            },
+            {
+                "id": "folder-sub",
+                "name": "Sub Folder",
+                "type": "folder",
+                "parent_id": "folder-target",
+                "owner_id": "usr-bhumi",
+                "owner_name": "Bhumi",
+                "permissions": [],
+            },
+            {
+                "id": "d17f0c02-296e-43cc-8df6-1c4b520bc93b",
+                "name": "Bhumi Link",
+                "type": "link",
+                "is_external_link": True,
+                "external_url": "https://oll.co",
+                "parent_id": None,
+                "owner_id": "usr-bhumi",
+                "owner_name": "Bhumi",
+                "permissions": [],
+            },
+        ])
+
+    asyncio.run(_seed())
+    aditi_writer = {
+        "id": "aditi-writer-id",
+        "name": "Aditi Admin Writer",
+        "email": "aditi_admin@oll.co",
+        "role": "admin",
+        "grants_full_access": True,
+    }
+
+    app = FastAPI()
+    app.include_router(fm.router, prefix="/api")
+    app.dependency_overrides[fm.get_current_user] = _make_auth_override(aditi_writer)
+
+    with (
+        patch.object(fm, "db", mock_db),
+        patch.object(shared_mod, "db", mock_db),
+        patch.object(fm, "LOCAL_FALLBACK_DIR", tmp_path),
+    ):
+        client = TestClient(app)
+
+        # Move Bhumi's Drive link into folder-target
+        mv = client.put(
+            "/api/file-management/items/d17f0c02-296e-43cc-8df6-1c4b520bc93b",
+            json={"parent_id": "folder-target"},
+            headers={"X-Requested-By": "usr-bhumi"},
+        )
+        assert mv.status_code == 200
+        assert mv.json()["parent_id"] == "folder-target"
+
+        # Prevent circular folder move
+        loop_mv = client.put(
+            "/api/file-management/items/folder-target",
+            json={"parent_id": "folder-sub"},
+            headers={"X-Requested-By": "usr-bhumi"},
+        )
+        assert loop_mv.status_code == 400
+
+        # Non-admin service token with X-Requested-By Bhumi can delete Bhumi's owned link
+        del_res = client.delete(
+            "/api/file-management/items/d17f0c02-296e-43cc-8df6-1c4b520bc93b",
+            headers={"X-Requested-By": "usr-bhumi"},
+        )
+        assert del_res.status_code == 200
+        assert del_res.json()["deleted"] is True
