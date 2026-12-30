@@ -641,7 +641,7 @@ export default function AtalTinkeringLabLanding() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
             { num: '400+', label: 'Schools Served Nationwide', Icon: School, color: '#DC2626' },
-            { num: '1,47,500+', label: 'Students Empowered', Icon: Users, color: '#2563EB' },
+            { num: '1,57,500+', label: 'Students Empowered', Icon: Users, color: '#2563EB' },
             { num: '1,250+', label: 'Educators Certified', Icon: GraduationCap, color: '#059669' },
             { num: '35+ Cities', label: 'Pan-India Operations', Icon: MapPin, color: '#D97706' },
           ].map((st) => (

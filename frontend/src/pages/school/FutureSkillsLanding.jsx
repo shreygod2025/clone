@@ -197,7 +197,7 @@ const FAQ_ITEMS = [
   { q: 'What do the students receive?',
     a: 'A single hardcopy interactive workbook per grade, browser-based virtual labs, and lifetime access to their OLL LMS with lesson recordings, activities and assessments.' },
   { q: 'What do the teachers receive?',
-    a: 'Ready-to-teach lesson plans, PPT slide decks, walkthrough videos, unit tests and analytics for every class — plus UNESCO WGF-backed upskilling paths.' },
+    a: 'Ready-to-teach lesson plans, PPT slide decks, walkthrough videos, unit tests and analytics for every class — plus STEM.org-aligned educator upskilling paths.' },
   { q: 'Do parents have to buy 4 different books?',
     a: 'No. Just one Future Skills workbook per grade — lighter on the school bag AND on the parent’s wallet. That is the whole point.' },
   { q: 'Do I need to hire specialist AI or Robotics teachers?',

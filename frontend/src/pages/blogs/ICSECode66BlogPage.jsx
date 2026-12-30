@@ -1042,7 +1042,7 @@ const ICSECode66BlogPage = () => {
                 </ul>
                 <p>
                   <strong>Ecosystem at a glance:</strong> 400+ schools,{' '}
-                  1,47,500+ students, 35+ cities.
+                  1,57,500+ students, 35+ cities.
                 </p>
               </Section>
 

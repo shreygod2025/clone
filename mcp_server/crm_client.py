@@ -110,10 +110,12 @@ class CRMClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
         not_found_message: str = "Record not found",
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         token = await self._ensure_token()
         clean_params = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {k: str(v) for k, v in (extra_headers or {}).items() if v}
+        headers["Authorization"] = f"Bearer {token}"
 
         try:
             resp = await self._client.request(method, path, params=clean_params, json=json_body, headers=headers)
@@ -122,7 +124,8 @@ class CRMClient:
 
         if resp.status_code == 401 and self.can_auto_login:
             token = await self._login_with_bot(force=True)
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {k: str(v) for k, v in (extra_headers or {}).items() if v}
+            headers["Authorization"] = f"Bearer {token}"
             try:
                 resp = await self._client.request(method, path, params=clean_params, json=json_body, headers=headers)
             except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as exc:
@@ -208,12 +211,14 @@ class CRMClient:
         file_bytes: bytes,
         content_type: str = "application/octet-stream",
         form_fields: dict[str, str] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         """Upload a binary file via multipart/form-data on the write-enabled client."""
         if not self._allow_writes:
             raise CRMAuthError("Write access is disabled on this client")
         token = await self._ensure_token()
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {k: str(v) for k, v in (extra_headers or {}).items() if v}
+        headers["Authorization"] = f"Bearer {token}"
         files = {"file": (filename, file_bytes, content_type or "application/octet-stream")}
         data = {k: v for k, v in (form_fields or {}).items() if v is not None}
 
@@ -224,7 +229,8 @@ class CRMClient:
 
         if resp.status_code == 401 and self.can_auto_login:
             token = await self._login_with_bot(force=True)
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {k: str(v) for k, v in (extra_headers or {}).items() if v}
+            headers["Authorization"] = f"Bearer {token}"
             files = {"file": (filename, file_bytes, content_type or "application/octet-stream")}
             try:
                 resp = await self._client.post(path, files=files, data=data, headers=headers)
@@ -259,6 +265,7 @@ class CRMClient:
         *,
         json_body: dict[str, Any] | None = None,
         not_found_message: str = "Record not found",
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         """Execute an explicitly confirmed write (POST/PATCH/PUT/DELETE)."""
         m = (method or "").strip().upper()
@@ -266,4 +273,10 @@ class CRMClient:
             raise CRMAuthError("Write access is disabled on this client")
         if m not in _ALLOWED_WRITE_METHODS:
             raise CRMValidationError(f"Unsupported write method '{m}'")
-        return await self._send_with_refresh(m, path, json_body=json_body, not_found_message=not_found_message)
+        return await self._send_with_refresh(
+            m,
+            path,
+            json_body=json_body,
+            not_found_message=not_found_message,
+            extra_headers=extra_headers,
+        )

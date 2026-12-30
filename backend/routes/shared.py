@@ -2,7 +2,7 @@
 Shared dependencies for all route modules.
 This module provides common database connections, authentication, and utilities.
 """
-from fastapi import HTTPException, Depends
+from fastapi import HTTPException, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
@@ -211,6 +211,32 @@ async def require_admin_user(user: dict = Depends(get_current_user)) -> dict:
 def is_read_only_user(user: dict = None) -> bool:
     """Return True if the authenticated user is a read-only viewer/bot."""
     return bool(user and (user.get("read_only") is True or user.get("is_read_only") is True))
+
+
+async def resolve_requested_actor(
+    user: dict,
+    request: Request = None,
+    explicit_requested_by: str = "",
+) -> dict:
+    """Resolve the acting team user when an admin/service token acts on behalf of X-Requested-By."""
+    if not user or not has_full_admin_access(user) or is_read_only_user(user):
+        return user
+    raw_ref = (explicit_requested_by or "").strip()
+    if not raw_ref and request is not None:
+        raw_ref = (request.headers.get("X-Requested-By") or request.headers.get("x-requested-by") or "").strip()
+    if not raw_ref:
+        return user
+    cur_id = str(user.get("id") or user.get("_id") or "").strip()
+    cur_email = (user.get("email") or "").strip().lower()
+    if raw_ref == cur_id or raw_ref.lower() == cur_email:
+        return user
+    target = await db.team_users.find_one(
+        {"$or": [{"id": raw_ref}, {"email": raw_ref.lower()}]},
+        {"_id": 0, "password_hash": 0},
+    )
+    if not target or is_team_user_deactivated(target):
+        return user
+    return target
 
 
 def has_full_admin_access(user: dict) -> bool:

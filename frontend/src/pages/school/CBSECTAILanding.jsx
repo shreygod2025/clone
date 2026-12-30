@@ -131,7 +131,7 @@ const AI_PILLARS = [
 
 const TRUST_STATS = [
   { k: '400+',   v: 'Partner Schools' },
-  { k: '1.47L+', v: 'Weekly Learners' },
+  { k: '1.57L+', v: 'Weekly Learners' },
   { k: 'NEP',    v: '2020 Aligned' },
   { k: 'CBSE',   v: 'CT-AI Framework' },
 ];

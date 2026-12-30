@@ -27,6 +27,7 @@ class PendingWrite:
     created_at_mono: float
     expires_at_mono: float
     expires_at_ist: str
+    requested_by_user_id: str = ""
     attempts: int = 0
 
 
@@ -58,6 +59,7 @@ class WriteConfirmationStore:
         endpoint: str,
         payload: dict[str, Any] | None,
         preview: dict[str, Any],
+        requested_by_user_id: str = "",
     ) -> PendingWrite:
         now = time.monotonic()
         self._prune_expired(now)
@@ -83,6 +85,7 @@ class WriteConfirmationStore:
             created_at_mono=now,
             expires_at_mono=now + self.ttl_seconds,
             expires_at_ist=expires_ist,
+            requested_by_user_id=(requested_by_user_id or "").strip(),
         )
         self._pending[cid] = item
         return item

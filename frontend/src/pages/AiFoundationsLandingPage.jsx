@@ -62,7 +62,7 @@ const TRACKS = [
       '45-50 min sessions, 2 per day — perfect attention span',
       'Daily fun, shareable AI creations',
       'Tools: ChatGPT · Canva AI · Suno · HeyGen · Nano Banana',
-      'Outcome: 5+ AI creations + UNESCO-linked certificate',
+      'Outcome: 5+ AI creations + OLL Certificate',
     ],
   },
   {
@@ -183,7 +183,7 @@ const AiFoundationsLandingPage = () => {
             <div className="flex flex-wrap items-center justify-center gap-6 pt-5 text-sm text-slate-600">
               <span className="flex items-center gap-1.5"><Clock className="w-4 h-4 text-blue-600" /> 10 sessions · online live</span>
               <span className="flex items-center gap-1.5"><Users className="w-4 h-4 text-blue-600" /> Live classes · max 10 students (small cohort)</span>
-              <span className="flex items-center gap-1.5"><Award className="w-4 h-4 text-blue-600" /> OLL Certificate (UNESCO-linked)</span>
+              <span className="flex items-center gap-1.5"><Award className="w-4 h-4 text-blue-600" /> OLL Certificate</span>
             </div>
           </div>
         </div>
@@ -380,7 +380,7 @@ const AiFoundationsLandingPage = () => {
                   'Live educator + cohort of 12',
                   'All AI tool access included',
                   '7+ portfolio projects',
-                  'OLL Certificate (UNESCO-linked)',
+                  'OLL Certificate',
                   'Recordings + resources for life',
                 ].map((p, idx) => (
                   <li key={idx} className="flex items-center gap-2 text-sm text-slate-700">

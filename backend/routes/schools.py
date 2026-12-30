@@ -13,8 +13,9 @@ import logging
 import resend
 from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional, Dict, Union, Any
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, BackgroundTasks, Response, Header, Query
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, BackgroundTasks, Request, Response, Header, Query
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
 from .shared import (
@@ -22,7 +23,7 @@ from .shared import (
     ensure_resend_api_key, EMAIL_TEMPLATES, send_educator_email, SENDER_EMAIL,
     get_next_ticket_number, has_school_permission, can_access_school,
     get_authorized_school_query, can_manage_user, has_permission,
-    is_school_admin_or_manager, get_school_assignee_reply_to
+    is_school_admin_or_manager, get_school_assignee_reply_to, resolve_requested_actor,
 )
 from .notifications import send_whatsapp_notification
 from .expenses import transform_tracking_url, fetch_po_data, fetch_vendor_products, match_vendor_product, VENDOR_PUBLIC_API
@@ -396,7 +397,10 @@ async def _find_same_school_matches(doc: Dict[str, Any], include_archived: bool 
     if not include_archived:
         query["status"] = {"$nin": ["archived", "merged"]}
 
-    candidates = await db.school_inquiries.find(query, {"_id": 0}).to_list(150)
+    candidates = await db.school_inquiries.find(
+        query,
+        {"_id": 0, "activity_log": 0, "onboarding_workflow": 0},
+    ).to_list(150)
 
     # Resolve any matched merged_into stub back to its active target record
     stub_targets = list({
@@ -408,7 +412,7 @@ async def _find_same_school_matches(doc: Dict[str, Any], include_archived: bool 
         seen_cand_ids = {c.get("id") for c in candidates if c.get("id")}
         survivors = await db.school_inquiries.find(
             {"id": {"$in": stub_targets}, "status": {"$nin": ["archived", "merged"]}},
-            {"_id": 0},
+            {"_id": 0, "activity_log": 0, "onboarding_workflow": 0},
         ).to_list(50)
         for sv in survivors:
             if sv.get("id") and sv["id"] not in seen_cand_ids and not sv.get("merged_into"):
@@ -516,19 +520,67 @@ async def _auto_consolidate_same_stage_in_db(
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+def _normalize_school_doc_for_model(doc: dict) -> dict:
+    """Coerce nullable legacy fields in a Mongo school doc before constructing SchoolInquiry."""
+    cleaned = dict(doc or {})
+    for key in (
+        "contact_name", "contact_role", "email", "phone", "location", "school_size",
+        "student_count", "fee_range", "board", "address", "state", "status", "notes",
+        "meeting_type", "followup_comment", "quoted_price_mode", "student_count_tier",
+        "parent_inquiry_id", "source", "referred_by", "added_by", "assigned_to",
+        "assigned_to_name", "relationship_manager_id", "relationship_manager_name",
+        "book_samples_given",
+    ):
+        if cleaned.get(key) is None:
+            cleaned[key] = ""
+        elif key == "student_count" and not isinstance(cleaned[key], str):
+            cleaned[key] = str(cleaned[key])
+    for list_key in ("programs_interested", "support_needed", "comments", "activity_log", "offering_requests", "school_contacts"):
+        if cleaned.get(list_key) is None:
+            cleaned[list_key] = []
+    if isinstance(cleaned.get("created_at"), str):
+        cleaned["created_at"] = datetime.fromisoformat(cleaned["created_at"].replace("Z", "+00:00"))
+    if isinstance(cleaned.get("updated_at"), str):
+        cleaned["updated_at"] = datetime.fromisoformat(cleaned["updated_at"].replace("Z", "+00:00"))
+    return cleaned
+
+
 @router.post("/schools/inquiry", response_model=SchoolInquiry)
-async def create_school_inquiry(data: SchoolInquiryCreate):
-    inquiry = SchoolInquiry(**data.model_dump())
+async def create_school_inquiry(
+    data: SchoolInquiryCreate,
+    request: Request = None,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+):
+    inquiry = SchoolInquiry(**data.model_dump(exclude_none=True))
+
+    actor = None
+    if credentials is not None:
+        try:
+            auth_user = await get_current_user(credentials)
+            actor = await resolve_requested_actor(auth_user, request)
+        except HTTPException:
+            actor = None
 
     # Handle assignment based on assign_option
     assign_option = getattr(data, 'assign_option', None) or 'admin'
-    added_by = getattr(data, 'added_by', None)
-    added_by_name = getattr(data, 'added_by_name', None)
+    added_by = getattr(data, 'added_by', None) or ((actor or {}).get("id") or "")
+    added_by_name = getattr(data, 'added_by_name', None) or ((actor or {}).get("name") or (actor or {}).get("email") or "")
 
     if assign_option == 'self' and added_by:
         inquiry.assigned_to = added_by
         inquiry.assigned_to_name = added_by_name or ''
-    elif not data.assigned_to:
+    elif data.assigned_to:
+        if not inquiry.assigned_to_name:
+            assignee_doc = await db.team_users.find_one(
+                {"id": data.assigned_to},
+                {"_id": 0, "name": 1, "email": 1},
+            )
+            if assignee_doc:
+                inquiry.assigned_to_name = assignee_doc.get("name") or assignee_doc.get("email") or ""
+    else:
         assigned = await auto_assign_lead('school', data.location or '', 'offline')
         if assigned and assigned.get('user_id'):
             inquiry.assigned_to = assigned['user_id']
@@ -566,7 +618,7 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
         clear_payment_cache(f"school_payment_{target_doc['id']}")
         updated_doc = await db.school_inquiries.find_one({"id": target_doc["id"]}, {"_id": 0})
         if updated_doc:
-            await _sync_school_to_telecalling(updated_doc, set_fields)
+            await _sync_school_to_telecalling(updated_doc, set_fields, actor)
             if getattr(data, "send_personalized_email", False) and (updated_doc.get("email") or data.email):
                 try:
                     await _dispatch_personalized_school_email({
@@ -582,11 +634,7 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
                 except Exception as email_err:
                     logging.getLogger(__name__).warning("Auto personalized school email failed: %s", email_err)
                     updated_doc["personalized_email_sent"] = False
-            if isinstance(updated_doc.get('created_at'), str):
-                updated_doc['created_at'] = datetime.fromisoformat(updated_doc['created_at'])
-            if isinstance(updated_doc.get('updated_at'), str):
-                updated_doc['updated_at'] = datetime.fromisoformat(updated_doc['updated_at'])
-            return SchoolInquiry(**updated_doc)
+            return SchoolInquiry(**_normalize_school_doc_for_model(updated_doc))
 
     # Ensure offering_requests has the initial selection recorded
     initial_sel = merge_unique_strings(data.selected_offerings or [])
@@ -632,7 +680,8 @@ async def create_school_inquiry(data: SchoolInquiryCreate):
     inquiry.followup_tasks = followup_tasks
 
     await db.school_inquiries.insert_one(inquiry_dict)
-    await _sync_school_to_telecalling(inquiry_dict)
+    inquiry_dict.pop("_id", None)
+    await _sync_school_to_telecalling(inquiry_dict, user=actor)
 
     if getattr(data, "send_personalized_email", False) and data.email:
         try:
@@ -2549,6 +2598,7 @@ async def send_personalized_school_email(data: dict, user: dict = Depends(get_cu
 async def send_crm_email_for_school(
     school_id: str,
     data: dict,
+    request: Request = None,
     user: dict = Depends(get_current_user)
 ):
     """
@@ -2559,9 +2609,16 @@ async def send_crm_email_for_school(
         pdf_base64: base64-encoded PDF (optional)
         pdf_filename: filename for attachment (optional)
         custom_message: extra message for followup emails (optional)
+        subject / subject_override: custom subject line (optional)
+        body / html / body_html / body_override: custom email body (optional)
     """
     try:
         school = await _get_authorized_school_for_action(school_id, user)
+        actor = await resolve_requested_actor(
+            user,
+            request,
+            explicit_requested_by=str(data.get("requested_by") or ""),
+        )
 
         email_type = data.get("email_type", "introduction")
         to_email = data.get("to_email") or school.get("email", "")
@@ -2569,7 +2626,32 @@ async def send_crm_email_for_school(
         if not to_email or "@" not in to_email or to_email.endswith("@school.oll"):
             raise HTTPException(status_code=400, detail="Valid email address required. Please update the school's email first.")
 
-        sender_name = user.get("name", "OLL Team")
+        actor_switched = (
+            str(actor.get("id") or "") != str(user.get("id") or "")
+            and bool((actor.get("name") or "").strip())
+        )
+        raw_user_name = (user.get("name") or "").strip()
+        raw_user_email = (user.get("email") or "").strip().lower()
+        is_bot_account = "aditi" in raw_user_email or "writer" in raw_user_name.lower()
+
+        if data.get("sender_name"):
+            sender_name = str(data["sender_name"]).strip()
+        elif actor_switched:
+            sender_name = str(actor.get("name")).strip()
+        elif is_bot_account and (school.get("assigned_to_name") or "").strip():
+            sender_name = str(school.get("assigned_to_name")).strip()
+        else:
+            sender_name = raw_user_name or "OLL Team"
+
+        subject_override = data.get("subject_override") or data.get("subject") or None
+        body_override = (
+            data.get("body_override")
+            or data.get("body_html")
+            or data.get("html")
+            or data.get("body")
+            or data.get("message")
+            or None
+        )
 
         # Build extra_data for template
         extra_data = {
@@ -2604,8 +2686,8 @@ async def send_crm_email_for_school(
             bcc=data.get("bcc") or [],
             reply_to_override=data.get("reply_to") or None,
             additional_to=data.get("additional_to") or [],
-            subject_override=data.get("subject_override") or None,
-            body_override=data.get("body_override") or None,
+            subject_override=subject_override,
+            body_override=body_override,
         )
 
         # In preview mode, short-circuit: skip activity_log write and return
@@ -2635,7 +2717,7 @@ async def send_crm_email_for_school(
                     "id": str(uuid.uuid4()),
                     "action": f"email_sent_{email_type}",
                     "description": f"{label} to {to_email}{pdf_note}",
-                    "performed_by": user.get("name", "Admin"),
+                    "performed_by": sender_name,
                     "performed_at": datetime.now(timezone.utc).isoformat()
                 }}}
             )

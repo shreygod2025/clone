@@ -1339,15 +1339,21 @@ async def admin_update_trial(trial_id: str, data: TrialUpdate, user: dict = Depe
     return {"trial": trial}
 
 
+_ALLOWED_FS_PAYMENT_STATUSES = {"pending", "paid", "refunded", "failed", "cancelled"}
+
+
 class SubscriptionUpdate(BaseModel):
     crm_status: Optional[str] = None
     notes: Optional[str] = None
     assigned_center: Optional[str] = None
     plan: Optional[str] = None
+    payment_status: Optional[str] = None
     amount_paid: Optional[float] = None
     payment_date: Optional[str] = None
     payment_month: Optional[str] = None
     renewal_date: Optional[str] = None
+    refund_reason: Optional[str] = None
+    refunded_at: Optional[str] = None
     parent_name: Optional[str] = None
     parent_phone: Optional[str] = None
     parent_email: Optional[str] = None
@@ -1358,6 +1364,11 @@ class SubscriptionUpdate(BaseModel):
     row_color: Optional[str] = None
 
 
+class RefundSubscriptionRequest(BaseModel):
+    reason: Optional[str] = None
+    crm_status: Optional[str] = None
+
+
 @router.patch("/admin/future-skills/subscriptions/{sub_id}", dependencies=[Depends(_owner_guard)])
 async def admin_update_sub(sub_id: str, data: SubscriptionUpdate, user: dict = Depends(get_current_user)):
     if not _is_admin(user):
@@ -1365,6 +1376,14 @@ async def admin_update_sub(sub_id: str, data: SubscriptionUpdate, user: dict = D
     update = {k: v for k, v in data.model_dump(exclude_none=True).items()}
     if not update:
         raise HTTPException(status_code=400, detail="Nothing to update")
+    if "payment_status" in update:
+        ps = str(update["payment_status"] or "").strip().lower()
+        if ps not in _ALLOWED_FS_PAYMENT_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid payment_status '{ps}'. Allowed: {', '.join(sorted(_ALLOWED_FS_PAYMENT_STATUSES))}",
+            )
+        update["payment_status"] = ps
     # If plan changed, refresh derived labels
     if "plan" in update:
         if update["plan"] not in PLANS:
@@ -1398,42 +1417,76 @@ async def admin_update_sub(sub_id: str, data: SubscriptionUpdate, user: dict = D
     if not existing:
         raise HTTPException(status_code=404, detail="Subscription not found")
 
-    ledger = existing.get("payment_ledger")
-    if isinstance(ledger, list) and ledger and any(k in update for k in ("amount_paid", "payment_date", "payment_month", "plan")):
-        if len(ledger) == 1:
-            entry = dict(ledger[0])
-            if "amount_paid" in update:
-                entry["amount"] = float(update["amount_paid"] or 0)
-            if "payment_date" in update:
-                entry["payment_date"] = update["payment_date"]
-            if "payment_month" in update:
-                entry["payment_month"] = update["payment_month"]
-            if "plan" in update:
-                entry["plan"] = update["plan"]
-            update["payment_ledger"] = [entry]
-        elif "amount_paid" in update:
-            new_tot = float(update["amount_paid"] or 0)
-            prior_sum = sum(float(p.get("amount") or 0) for p in ledger[:-1])
-            if new_tot >= prior_sum:
-                last_entry = dict(ledger[-1])
-                last_entry["amount"] = round(new_tot - prior_sum, 2)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if update.get("payment_status") == "refunded":
+        update.setdefault("amount_paid", 0.0)
+        update.setdefault("refunded_at", now_iso)
+        update["payment_ledger"] = []
+    else:
+        ledger = existing.get("payment_ledger")
+        if isinstance(ledger, list) and ledger and any(k in update for k in ("amount_paid", "payment_date", "payment_month", "plan")):
+            if len(ledger) == 1:
+                entry = dict(ledger[0])
+                if "amount_paid" in update:
+                    entry["amount"] = float(update["amount_paid"] or 0)
                 if "payment_date" in update:
-                    last_entry["payment_date"] = update["payment_date"]
+                    entry["payment_date"] = update["payment_date"]
                 if "payment_month" in update:
-                    last_entry["payment_month"] = update["payment_month"]
-                update["payment_ledger"] = [*ledger[:-1], last_entry]
-            else:
-                # Manual override reduced below prior ledger sum — reset to single entry
-                update["payment_ledger"] = [{
-                    "amount": new_tot,
-                    "payment_date": update.get("payment_date") or existing.get("payment_date"),
-                    "payment_month": update.get("payment_month") or existing.get("payment_month") or "",
-                    "plan": update.get("plan") or existing.get("plan") or "monthly",
-                    "type": "manual",
-                }]
+                    entry["payment_month"] = update["payment_month"]
+                if "plan" in update:
+                    entry["plan"] = update["plan"]
+                update["payment_ledger"] = [entry]
+            elif "amount_paid" in update:
+                new_tot = float(update["amount_paid"] or 0)
+                prior_sum = sum(float(p.get("amount") or 0) for p in ledger[:-1])
+                if new_tot >= prior_sum:
+                    last_entry = dict(ledger[-1])
+                    last_entry["amount"] = round(new_tot - prior_sum, 2)
+                    if "payment_date" in update:
+                        last_entry["payment_date"] = update["payment_date"]
+                    if "payment_month" in update:
+                        last_entry["payment_month"] = update["payment_month"]
+                    update["payment_ledger"] = [*ledger[:-1], last_entry]
+                else:
+                    # Manual override reduced below prior ledger sum — reset to single entry
+                    update["payment_ledger"] = [{
+                        "amount": new_tot,
+                        "payment_date": update.get("payment_date") or existing.get("payment_date"),
+                        "payment_month": update.get("payment_month") or existing.get("payment_month") or "",
+                        "plan": update.get("plan") or existing.get("plan") or "monthly",
+                        "type": "manual",
+                    }]
 
-    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update["updated_at"] = now_iso
     await db.future_skills_subscriptions.update_one({"id": sub_id}, {"$set": update})
+    sub = await db.future_skills_subscriptions.find_one({"id": sub_id}, {"_id": 0})
+    return {"subscription": sub}
+
+
+@router.post("/admin/future-skills/subscriptions/{sub_id}/refund", dependencies=[Depends(_owner_guard)])
+async def admin_refund_sub(
+    sub_id: str,
+    data: Optional[RefundSubscriptionRequest] = None,
+    user: dict = Depends(get_current_user),
+):
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    existing = await db.future_skills_subscriptions.find_one({"id": sub_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    set_fields: Dict[str, Any] = {
+        "payment_status": "refunded",
+        "amount_paid": 0.0,
+        "payment_ledger": [],
+        "refunded_at": now_iso,
+        "updated_at": now_iso,
+    }
+    if data and data.reason:
+        set_fields["refund_reason"] = data.reason.strip()
+    if data and data.crm_status:
+        set_fields["crm_status"] = data.crm_status.strip()
+    await db.future_skills_subscriptions.update_one({"id": sub_id}, {"$set": set_fields})
     sub = await db.future_skills_subscriptions.find_one({"id": sub_id}, {"_id": 0})
     return {"subscription": sub}
 

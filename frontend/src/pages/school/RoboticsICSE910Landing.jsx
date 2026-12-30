@@ -290,7 +290,7 @@ const GRADE_10 = {
 
 const TRUST_STATS = [
   { k: '400+',   v: 'ICSE & CBSE Schools' },
-  { k: '1.47L+', v: 'Students Trained' },
+  { k: '1.57L+', v: 'Students Trained' },
   { k: '35+',    v: 'Cities across India' },
   { k: '4.8★',   v: 'Parent Satisfaction' },
 ];
@@ -1007,7 +1007,7 @@ export default function RoboticsICSE910Landing() {
           {[
             { i: ShieldCheck, t: 'NEP 2020 &amp; NCF 2023', s: 'Every topic mapped to the National Education Policy framework — future-ready by design.' },
             { i: Award,       t: 'STEM.org Accredited',    s: 'Independently reviewed for pedagogy, safety and outcomes. A credential parents recognise.' },
-            { i: Users,       t: '400+ Partner Schools',   s: 'From Mumbai to Guwahati, 1.47L+ students already learn Robotics with OLL every week.' },
+            { i: Users,       t: '400+ Partner Schools',   s: 'From Mumbai to Guwahati, 1.57L+ students already learn Robotics with OLL every week.' },
           ].map(({ i: Icon, t, s }) => (
             <div key={t} className="relative">
               <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{ background: 'linear-gradient(135deg,#0A1F44,#B45309)' }}>

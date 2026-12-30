@@ -68,6 +68,7 @@ def _mock_crm_handler(state: dict[str, Any]):
                 "path": request.url.path,
                 "query": dict(request.url.params),
                 "auth": request.headers.get("authorization", ""),
+                "headers": {k.lower(): v for k, v in request.headers.items()},
             }
         )
 
@@ -1059,6 +1060,7 @@ async def test_two_step_confirmed_writes_require_human_approval(tmp_path):
         assert len(write_state["requests"]) == 1
         assert write_state["requests"][0]["method"] == "POST"
         assert write_state["requests"][0]["path"] == "/api/schools/comment/sch-1"
+        assert write_state["requests"][0]["headers"].get("x-requested-by") == "usr-1"
 
         # Attempt 4: Replay same confirmation_id -> rejected (single-use)
         replay = await session.call_tool(

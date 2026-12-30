@@ -1290,7 +1290,7 @@ SCHOOL_INTRO_EMAIL_TEMPLATE = """
         <div style="background: #f8fafc; border-left: 4px solid #1E3A5F; padding: 20px; border-radius: 0 8px 8px 0; margin: 20px 0;">
             <h3 style="color: #1E3A5F; margin: 0 0 12px 0; font-size: 16px; font-weight: 700;">About OLL</h3>
             <p style="color: #333; line-height: 1.75; margin: 0 0 12px 0; font-size: 14px;">
-                OLL — India's leading skill-education partner, working with <strong>400+ schools across 35+ cities</strong>. We have trained over <strong>1,50,000+ students</strong> with a focus on Robotics &amp; AI practical, outcome-driven learning.
+                OLL — India's leading skill-education partner, working with <strong>400+ schools across 35+ cities</strong>. We have trained over <strong>1,57,500+ students</strong> with a focus on Robotics &amp; AI practical, outcome-driven learning.
             </p>
             <p style="color: #333; line-height: 1.75; margin: 0; font-size: 14px;">
                 OLL has been featured on major media like <strong>Shark Tank India</strong> and <strong>Kaun Banega Crorepati</strong> — a truly national brand.
@@ -1327,7 +1327,7 @@ SCHOOL_INTRO_EMAIL_TEMPLATE = """
             </tr>
             <tr>
                 <td style="padding: 8px 0; vertical-align: top; font-size: 20px;">&#x2713;</td>
-                <td style="padding: 8px 0; color: #333; font-size: 14px; line-height: 1.5;">Each student receives a <strong>Certificate accredited by STEM &amp; UNESCO</strong></td>
+                <td style="padding: 8px 0; color: #333; font-size: 14px; line-height: 1.5;">Each student receives a <strong>Certificate accredited by STEM.org</strong></td>
             </tr>
             <tr>
                 <td style="padding: 8px 0; vertical-align: top; font-size: 20px;">&#x2713;</td>
@@ -1496,7 +1496,7 @@ SCHOOL_PROPOSAL_EMAIL_TEMPLATE = """
                 <strong>Robo Sumo, Robo Race &amp; Robo Football</strong> — at interclass, interschool &amp; national levels (held at IIT Bombay).
             </p>
             <p style="margin: 0 0 10px 0; font-size: 14px; color: #444; line-height: 1.7;">
-                <strong>Global Robotics &amp; AI Challenge</strong> — Virtual global competition; winners receive a full scholarship to the UNESCO camp in Washington DC.
+                <strong>Global Robotics &amp; AI Challenge</strong> — Virtual global competition; winners receive a full scholarship to the International STEM Championship.
             </p>
             <div style="text-align: left; margin-top: 4px;">
                 <a href="https://www.youtube.com/watch?v=B0n8-RYegVc&t=45s"
@@ -1521,7 +1521,7 @@ SCHOOL_PROPOSAL_EMAIL_TEMPLATE = """
         <div style="border: 1px solid #dde4ef; border-top: none; padding: 18px 20px;">
             <p style="margin: 0 0 6px 0; font-size: 15px; font-weight: 700; color: #1E3A5F;">8. International Certifications</p>
             <p style="margin: 0; font-size: 14px; color: #444; line-height: 1.7;">
-                Hardcopy certifications from <strong>STEM.org</strong> &amp; in collaboration with <strong>UNESCO World Genesis Foundation</strong> — for each child.
+                Hardcopy certifications from <strong>STEM.org</strong> — for each child.
             </p>
         </div>
 
@@ -1772,7 +1772,7 @@ def build_followup_1_html(contact_name, school_name, sender_name):
         <div style="border: 1px solid #e0e7ef; border-top: none; border-radius: 0 0 8px 8px; padding: 16px 20px; margin-bottom: 24px;">
             <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 700; color: #1E3A5F;">5. Workshops, Competitions &amp; Certifications</p>
             <p style="margin: 0; font-size: 13px; color: #555; line-height: 1.65;">
-                3D Pen &bull; VR/AR &bull; Drone Flying &bull; Rocket Building &bull; National Competitions at IIT Bombay &bull; STEM.org &amp; UNESCO Certifications
+                3D Pen &bull; VR/AR &bull; Drone Flying &bull; Rocket Building &bull; National Competitions at IIT Bombay &bull; STEM.org Certifications
             </p>
         </div>
 
@@ -1790,7 +1790,7 @@ def build_followup_1_html(contact_name, school_name, sender_name):
                 </td>
                 <td style="padding: 4px;"></td>
                 <td style="padding: 16px 4px; background: #f0f4ff; border-radius: 8px; width: 33%;">
-                    <p style="margin: 0; font-size: 22px; font-weight: 900; color: #1E3A5F;">1.5L+</p>
+                    <p style="margin: 0; font-size: 22px; font-weight: 900; color: #1E3A5F;">1.57L+</p>
                     <p style="margin: 4px 0 0 0; font-size: 12px; color: #666;">Students</p>
                 </td>
             </tr>
@@ -1828,7 +1828,7 @@ def build_followup_1_html(contact_name, school_name, sender_name):
         <div style="background: #f8fafc; border-left: 4px solid #1E3A5F; padding: 16px 20px; border-radius: 0 8px 8px 0; margin-bottom: 24px;">
             <h3 style="color: #1E3A5F; margin: 0 0 10px 0; font-size: 14px; font-weight: 700;">&#x1F3E2; About OLL</h3>
             <p style="color: #444; font-size: 13px; line-height: 1.7; margin: 0 0 10px 0;">
-                OLL &#8212; India&#8217;s leading skill-education partner, working with <strong>400+ schools across 35+ cities</strong>. We have trained over <strong>1,50,000+ students</strong> with a focus on Robotics &amp; AI practical, outcome-driven learning.
+                OLL &#8212; India&#8217;s leading skill-education partner, working with <strong>400+ schools across 35+ cities</strong>. We have trained over <strong>1,57,500+ students</strong> with a focus on Robotics &amp; AI practical, outcome-driven learning.
             </p>
             <p style="color: #444; font-size: 13px; line-height: 1.7; margin: 0 0 10px 0;">
                 OLL has been featured on major media like <strong>Shark Tank India</strong> and <strong>Kaun Banega Crorepati</strong> &#8212; a truly national brand.
@@ -2041,6 +2041,32 @@ def get_followup_weekday_dates(start_date, count: int = 4, interval: int = 4) ->
         dates.append(current)
     return dates
 
+def _render_custom_email_html(raw_body: str, sender_name: str) -> str:
+    """Pass through HTML bodies unchanged; wrap plain-text bodies in clean HTML with sender signature."""
+    import html as _html
+    text = (raw_body or "").strip()
+    if re.search(r"<(?:html|body|div|p|table|br|h[1-6]|ul|ol|li|strong|em|span)\b", text, re.I):
+        return raw_body
+    paragraphs = [p.strip() for p in re.split(r"\r?\n\s*\r?\n", text) if p.strip()]
+    body_blocks = "".join(
+        f'<p style="color:#333;font-size:14px;line-height:1.7;margin:0 0 14px 0;">'
+        f'{_html.escape(p).replace(chr(10), "<br/>")}</p>'
+        for p in paragraphs
+    )
+    clean_sender = _html.escape((sender_name or "OLL Team").strip())
+    low = text.lower()
+    has_sig = any(tok in low[-120:] for tok in ("regards", "sincerely", "warmly", "thanks", (sender_name or "").strip().lower()))
+    sig_html = "" if has_sig else (
+        f'<p style="color:#333;font-size:14px;line-height:1.7;margin:20px 0 0 0;">'
+        f'Warm regards,<br/><strong>{clean_sender}</strong><br/>OLL</p>'
+    )
+    return (
+        '<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;'
+        'padding:24px;background:#ffffff;color:#333;">'
+        f"{body_blocks}{sig_html}</div>"
+    )
+
+
 async def send_school_crm_email(
     to_email: str,
     email_type: str,
@@ -2090,7 +2116,11 @@ async def send_school_crm_email(
             "followup_3": build_followup_3_html,
             "followup_4": build_followup_4_html,
         }
-        html_content = body_override or builders[email_type](contact_name, school_name, sender_name)
+        html_content = (
+            _render_custom_email_html(body_override, sender_name)
+            if body_override
+            else builders[email_type](contact_name, school_name, sender_name)
+        )
         subject = subject_override or template_info["subject"].format(school_name=school_name)
         # Combine primary + additional recipients (deduped, filtering empties).
         recipients = [e for e in ([to_email] + (additional_to or [])) if e]
@@ -2198,7 +2228,7 @@ async def send_school_crm_email(
 
     subject = subject_override or template_info["subject"].format(school_name=school_name)
     if body_override:
-        html_content = body_override
+        html_content = _render_custom_email_html(body_override, sender_name)
 
     recipients = [e for e in ([to_email] + (additional_to or [])) if e]
     cc_list = [e for e in (cc or []) if e]

@@ -250,7 +250,7 @@ export default function SummerCampSEOPage() {
             <Link to="/summer-camp/book" className="seo-cta">Secure a Spot — ₹1,999 <ArrowRight size={16} /></Link>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-            {['STEM.org Accredited', 'UNESCO Aligned', 'IIT-Trained Educators', 'Max 15 Kids/Batch', 'Hands-on Projects', 'Certificate Included'].map(f => (
+            {['STEM.org Accredited', 'Live Project Builds', 'IIT-Trained Educators', 'Max 15 Kids/Batch', 'Hands-on Projects', 'Certificate Included'].map(f => (
               <div key={f} className="seo-card" style={{ padding: '1rem', textAlign: 'center' }}>
                 <CheckCircle size={16} style={{ color: '#00E5FF', margin: '0 auto 0.5rem' }} />
                 <div style={{ fontSize: '0.82rem', fontFamily: JB, fontWeight: 700, color: '#CBD5E1', lineHeight: 1.3 }}>{f}</div>
@@ -276,7 +276,7 @@ export default function SummerCampSEOPage() {
           <p style={{ fontSize: '0.78rem', color: '#00E5FF', fontFamily: JB, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '0.5rem', textAlign: 'center' }}>globally.recognised</p>
           <h2 style={{ fontFamily: JB, fontWeight: 700, fontSize: 'clamp(1.3rem, 2.5vw, 1.8rem)', color: '#F8FAFC', textAlign: 'center', marginBottom: '0.75rem' }}>Certified by the World's Best</h2>
           <p style={{ color: '#64748B', textAlign: 'center', marginBottom: '2rem', fontSize: '0.9rem', maxWidth: 520, margin: '0 auto 2rem' }}>
-            Our curriculum is accredited by STEM.org and aligned with UNESCO's global education framework.
+            Our curriculum is accredited by STEM.org and built around international STEM education standards.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem' }}>
             <div className="cert-badge" style={{ borderColor: 'rgba(230,85,13,0.25)' }}>
@@ -286,14 +286,6 @@ export default function SummerCampSEOPage() {
               <div style={{ fontFamily: JB, fontWeight: 700, fontSize: '0.6rem', color: '#E6550D', letterSpacing: '0.2em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>STEM.ORG</div>
               <div style={{ fontFamily: JB, fontWeight: 800, fontSize: '0.95rem', color: '#F0F4F8', marginBottom: '0.5rem', lineHeight: 1.3 }}>Accredited Educational Experience™</div>
               <p style={{ color: '#64748B', fontSize: '0.82rem', lineHeight: 1.6, margin: 0 }}>Every session is certified by STEM.org — ensuring a world-class, hands-on learning experience.</p>
-            </div>
-            <div className="cert-badge" style={{ borderColor: 'rgba(30,80,180,0.25)' }}>
-              <img src="https://customer-assets.emergentagent.com/job_bd46440b-dd5c-4da0-88ea-ad65b8f91d70/artifacts/cqfv2iw2_USFUCA%20logo%203.jpg"
-                alt="UNESCO USFUCA Recognised" loading="lazy"
-                style={{ width: 140, height: 90, objectFit: 'contain', marginBottom: '1rem', borderRadius: 8 }} />
-              <div style={{ fontFamily: JB, fontWeight: 700, fontSize: '0.6rem', color: '#3264CC', letterSpacing: '0.2em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>UNESCO ALIGNED</div>
-              <div style={{ fontFamily: JB, fontWeight: 800, fontSize: '0.95rem', color: '#F0F4F8', marginBottom: '0.5rem', lineHeight: 1.3 }}>UNESCO USFUCA Recognised Program</div>
-              <p style={{ color: '#64748B', fontSize: '0.82rem', lineHeight: 1.6, margin: 0 }}>Curriculum designed in alignment with UNESCO's global framework for 21st-century education.</p>
             </div>
           </div>
         </div>

@@ -2335,6 +2335,7 @@ def register_crm_tools(
                         "user": rbac.get("user"),
                     }
 
+                actor_uid = str((rbac.get("user") or {}).get("id") or "").strip()
                 method, endpoint, body, preview = await build_write_plan(
                     crm=crm,
                     action=action,
@@ -2354,7 +2355,7 @@ def register_crm_tools(
                     endpoint_path=endpoint_path,
                     http_method=http_method,
                     body_json=body_json,
-                    requested_by_user_id=str((rbac.get("user") or {}).get("id") or ""),
+                    requested_by_user_id=actor_uid,
                 )
                 pending = write_store.create(
                     action=action,
@@ -2364,6 +2365,7 @@ def register_crm_tools(
                     endpoint=endpoint,
                     payload=body,
                     preview=preview,
+                    requested_by_user_id=actor_uid,
                 )
                 return {
                     "status": "awaiting_human_confirmation",
@@ -2402,10 +2404,12 @@ def register_crm_tools(
                     approval_code=approval_code,
                     user_confirmed=user_confirmed,
                 )
+                actor_headers = {"X-Requested-By": pending.requested_by_user_id} if pending.requested_by_user_id else None
                 result = await write_crm.request_write(
                     pending.method,
                     pending.endpoint,
                     json_body=pending.payload,
+                    extra_headers=actor_headers,
                 )
                 return {
                     "status": "written",
@@ -2460,7 +2464,14 @@ def register_crm_tools(
                 if (session_id or "").strip():
                     ai_payload["session_id"] = session_id.strip()
 
-                ai_res = await write_crm.request_write("POST", "/ai-chat/message", json_body=ai_payload)
+                actor_uid = str((rbac.get("user") or {}).get("id") or "").strip()
+                actor_headers = {"X-Requested-By": actor_uid} if actor_uid else None
+                ai_res = await write_crm.request_write(
+                    "POST",
+                    "/ai-chat/message",
+                    json_body=ai_payload,
+                    extra_headers=actor_headers,
+                )
                 pdf_info = await _fetch_signed_proposal_pdf(
                     crm,
                     school_doc=school,
@@ -2538,7 +2549,14 @@ def register_crm_tools(
                 if (session_id or "").strip():
                     payload["session_id"] = session_id.strip()
 
-                ai_res = await write_crm.request_write("POST", "/ai-chat/message", json_body=payload)
+                actor_uid = str((rbac.get("user") or {}).get("id") or "").strip()
+                actor_headers = {"X-Requested-By": actor_uid} if actor_uid else None
+                ai_res = await write_crm.request_write(
+                    "POST",
+                    "/ai-chat/message",
+                    json_body=payload,
+                    extra_headers=actor_headers,
+                )
                 return {
                     "status": "ok",
                     "mode": mode,
@@ -2600,6 +2618,8 @@ def register_crm_tools(
                         "user": rbac.get("user"),
                     }
 
+                actor_uid = str((rbac.get("user") or {}).get("id") or "").strip()
+                actor_headers = {"X-Requested-By": actor_uid} if actor_uid else None
                 task_doc = await _resolve_task_record(crm, params["task_id_or_code"])
                 tid = str(task_doc["id"]).strip()
                 existing_atts = [dict(a) for a in (task_doc.get("attachments") or []) if isinstance(a, dict)]
@@ -2610,6 +2630,7 @@ def register_crm_tools(
                     file_bytes=raw_bytes,
                     content_type=params["content_type"] or "application/pdf",
                     form_fields={"type": "attachments"},
+                    extra_headers=actor_headers,
                 )
                 uploaded_url = str((uploaded or {}).get("url") or "").strip()
                 if not uploaded_url:
@@ -2621,6 +2642,7 @@ def register_crm_tools(
                     "PATCH",
                     f"/tasks/{tid}",
                     json_body={"attachments": updated_atts},
+                    extra_headers=actor_headers,
                 )
 
                 origin = (public_origin or "").rstrip("/")

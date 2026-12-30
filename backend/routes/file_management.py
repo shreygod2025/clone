@@ -24,12 +24,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
-from .shared import UPLOAD_DIR, db, get_current_user
+from .shared import UPLOAD_DIR, db, get_current_user, resolve_requested_actor
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/file-management", tags=["File Management"])
@@ -460,7 +460,9 @@ async def _effective_access(
         parent_id = parent.get("parent_id")
 
     if _is_admin(user):
-        return best or "read"
+        if user.get("read_only") or user.get("is_read_only"):
+            return best or "read"
+        return "write"
     return best
 
 
@@ -1373,7 +1375,7 @@ async def list_items(
                 continue
         item["effective_access"] = access
         item["can_edit"] = access == "write"
-        item["can_manage_access"] = item.get("owner_id") == uid
+        item["can_manage_access"] = (item.get("owner_id") == uid) or (admin and not (user.get("read_only") or user.get("is_read_only")))
         visible.append(item)
 
     if not parent_id and scope in ("all", "shared"):
@@ -1503,6 +1505,7 @@ async def _ensure_folder_chain(
 @router.post("/folders")
 async def create_folder(
     payload: CreateFolderRequest,
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ):
     name = (payload.name or "").strip()
@@ -1517,6 +1520,7 @@ async def create_folder(
         if await _effective_access(parent, user) != "write":
             raise HTTPException(status_code=403, detail="Write access required to create a folder here")
 
+    actor = await resolve_requested_actor(user, request)
     now_iso = datetime.now(timezone.utc).isoformat()
     folder_id = str(uuid.uuid4())
     storage_backend = "cloudflare_r2" if _is_r2_configured() else "local"
@@ -1526,15 +1530,15 @@ async def create_folder(
         "name": name,
         "type": "folder",
         "parent_id": parent_id,
-        "owner_id": _uid(user),
-        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
-        "owner_email": user.get("email") or "",
+        "owner_id": _uid(actor),
+        "owner_name": actor.get("name") or actor.get("username") or actor.get("email") or "User",
+        "owner_email": actor.get("email") or "",
         "permissions": [],
         "storage_backend": storage_backend,
         "created_at": now_iso,
         "updated_at": now_iso,
-        "updated_by": _uid(user),
-        "updated_by_name": user.get("name") or user.get("email") or "User",
+        "updated_by": _uid(actor),
+        "updated_by_name": actor.get("name") or actor.get("email") or "User",
     }
     await db.file_management_items.insert_one(doc)
     doc.pop("_id", None)
@@ -1545,7 +1549,7 @@ async def create_folder(
         item_type="folder",
         action="write",
         operation="create_folder",
-        user=user,
+        user=actor,
         storage_backend=doc["storage_backend"],
         details={"parent_id": parent_id},
     )
@@ -1558,6 +1562,7 @@ async def create_folder(
 @router.post("/files/create")
 async def create_text_file(
     payload: CreateTextFileRequest,
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ):
     """Create a new text/document file directly in the Drive and persist flat to Cloudflare R2."""
@@ -1573,8 +1578,9 @@ async def create_text_file(
         if await _effective_access(parent, user) != "write":
             raise HTTPException(status_code=403, detail="Write access required to create a file here")
 
+    actor = await resolve_requested_actor(user, request)
     file_id = str(uuid.uuid4())
-    owner_id = _uid(user)
+    owner_id = _uid(actor)
     raw_bytes = (payload.content or "").encode("utf-8")
     mime_type = payload.mime_type or mimetypes.guess_type(name)[0] or "text/plain"
     r2_key = _build_r2_file_key(file_id, name)
@@ -1588,8 +1594,8 @@ async def create_text_file(
         "type": "file",
         "parent_id": parent_id,
         "owner_id": owner_id,
-        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
-        "owner_email": user.get("email") or "",
+        "owner_name": actor.get("name") or actor.get("username") or actor.get("email") or "User",
+        "owner_email": actor.get("email") or "",
         "r2_key": r2_key,
         "file_url": file_url,
         "storage_backend": storage_backend,
@@ -1601,7 +1607,7 @@ async def create_text_file(
         "created_at": now_iso,
         "updated_at": now_iso,
         "updated_by": owner_id,
-        "updated_by_name": user.get("name") or user.get("email") or "User",
+        "updated_by_name": actor.get("name") or actor.get("email") or "User",
     }
     await db.file_management_items.insert_one(doc)
     doc.pop("_id", None)
@@ -1612,7 +1618,7 @@ async def create_text_file(
         item_type="file",
         action="write",
         operation="create_file",
-        user=user,
+        user=actor,
         storage_backend=storage_backend,
         details={"parent_id": parent_id, "size_bytes": len(raw_bytes), "r2_key": r2_key},
     )
@@ -1625,6 +1631,7 @@ async def create_text_file(
 @router.post("/links")
 async def create_drive_link(
     payload: CreateLinkRequest,
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ):
     """Add an external / Google Drive link item without uploading a file. Logs a `write` event."""
@@ -1643,8 +1650,9 @@ async def create_drive_link(
         if await _effective_access(parent, user) != "write":
             raise HTTPException(status_code=403, detail="Write access required to add a link here")
 
+    actor = await resolve_requested_actor(user, request)
     link_id = str(uuid.uuid4())
-    owner_id = _uid(user)
+    owner_id = _uid(actor)
     now_iso = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": link_id,
@@ -1655,14 +1663,14 @@ async def create_drive_link(
         "description": (payload.description or "").strip(),
         "parent_id": parent_id,
         "owner_id": owner_id,
-        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
-        "owner_email": user.get("email") or "",
+        "owner_name": actor.get("name") or actor.get("username") or actor.get("email") or "User",
+        "owner_email": actor.get("email") or "",
         "storage_backend": "external_link",
         "permissions": [],
         "created_at": now_iso,
         "updated_at": now_iso,
         "updated_by": owner_id,
-        "updated_by_name": user.get("name") or user.get("email") or "User",
+        "updated_by_name": actor.get("name") or actor.get("email") or "User",
     }
     await db.file_management_items.insert_one(doc)
     doc.pop("_id", None)
@@ -1673,7 +1681,7 @@ async def create_drive_link(
         item_type="link",
         action="write",
         operation="add_link",
-        user=user,
+        user=actor,
         storage_backend="external_link",
         details={"parent_id": parent_id, "external_url": url},
     )
@@ -1688,6 +1696,7 @@ async def upload_file(
     file: UploadFile = File(...),
     parent_id: Optional[str] = Form(None),
     relative_path: Optional[str] = Form(None),
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ):
     """Upload a file (or a file within a nested folder via `relative_path`) to Cloudflare R2 and MongoDB."""
@@ -1701,6 +1710,7 @@ async def upload_file(
         if await _effective_access(parent, user) != "write":
             raise HTTPException(status_code=403, detail="Write access required to upload here")
 
+    actor = await resolve_requested_actor(user, request)
     raw_rel = (relative_path or "").replace("\\", "/").strip("/")
     raw_filename = (file.filename or "").replace("\\", "/").strip("/")
 
@@ -1711,7 +1721,7 @@ async def upload_file(
         folder_parts = parts[:-1]
         filename = parts[-1] if parts else f"file-{uuid.uuid4().hex[:8]}"
         if folder_parts:
-            clean_parent_id = await _ensure_folder_chain(clean_parent_id, folder_parts, user)
+            clean_parent_id = await _ensure_folder_chain(clean_parent_id, folder_parts, actor)
     else:
         filename = raw_filename or f"file-{uuid.uuid4().hex[:8]}"
 
@@ -1722,7 +1732,7 @@ async def upload_file(
 
     mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
     file_id = str(uuid.uuid4())
-    owner_id = _uid(user)
+    owner_id = _uid(actor)
     r2_key = _build_r2_file_key(file_id, filename)
 
     is_text = mime_type.startswith("text/") or filename.lower().endswith(
@@ -1749,8 +1759,8 @@ async def upload_file(
         "type": "file",
         "parent_id": clean_parent_id,
         "owner_id": owner_id,
-        "owner_name": user.get("name") or user.get("username") or user.get("email") or "User",
-        "owner_email": user.get("email") or "",
+        "owner_name": actor.get("name") or actor.get("username") or actor.get("email") or "User",
+        "owner_email": actor.get("email") or "",
         "r2_key": r2_key,
         "file_url": file_url,
         "storage_backend": storage_backend,
@@ -1762,7 +1772,7 @@ async def upload_file(
         "created_at": now_iso,
         "updated_at": now_iso,
         "updated_by": owner_id,
-        "updated_by_name": user.get("name") or user.get("email") or "User",
+        "updated_by_name": actor.get("name") or actor.get("email") or "User",
     }
     await db.file_management_items.insert_one(doc)
     doc.pop("_id", None)
@@ -1773,7 +1783,7 @@ async def upload_file(
         item_type="file",
         action="write",
         operation="upload_file",
-        user=user,
+        user=actor,
         storage_backend=storage_backend,
         details={"parent_id": clean_parent_id, "size_bytes": size_bytes, "mime_type": mime_type, "r2_key": r2_key},
     )
@@ -1817,7 +1827,7 @@ async def get_item(item_id: str, user: dict = Depends(get_current_user)):
 
     item["effective_access"] = access
     item["can_edit"] = access == "write"
-    item["can_manage_access"] = item.get("owner_id") == _uid(user)
+    item["can_manage_access"] = (item.get("owner_id") == _uid(user)) or (_is_admin(user) and not (user.get("read_only") or user.get("is_read_only")))
     return item
 
 
@@ -2078,10 +2088,11 @@ def _clean_permission_entries(entries: List[PermissionEntry], owner_id: Optional
 async def update_item_permissions(
     item_id: str,
     payload: UpdatePermissionsRequest,
+    request: Request = None,
     user: dict = Depends(get_current_user),
 ):
     """Grant, update, or revoke user/role read/write access on a file, folder, or Central Hub folder.
-    Central Hub folders require Admin; Drive items require owner. Logs a `write` event.
+    Central Hub folders require Admin; Drive items require owner or Admin. Logs a `write` event.
     """
     now_iso = datetime.now(timezone.utc).isoformat()
     if item_id in _HUB_FOLDER_META:
@@ -2110,7 +2121,9 @@ async def update_item_permissions(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    if item.get("owner_id") != _uid(user):
+    actor = await resolve_requested_actor(user, request)
+    is_write_admin = _is_admin(user) and not (user.get("read_only") or user.get("is_read_only"))
+    if item.get("owner_id") not in (_uid(user), _uid(actor)) and not is_write_admin:
         raise HTTPException(status_code=403, detail="Only the owner can manage access")
 
     cleaned = _clean_permission_entries(payload.permissions, owner_id=item.get("owner_id"), read_only_hub=False)
@@ -2126,7 +2139,7 @@ async def update_item_permissions(
         item_type=item["type"],
         action="write",
         operation="update_permissions",
-        user=user,
+        user=actor,
         storage_backend=item.get("storage_backend", ""),
         details={"shared_with_count": len(cleaned), "permissions": cleaned},
     )

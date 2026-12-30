@@ -941,11 +941,21 @@ async def get_future_skills_payments(user: dict = Depends(get_current_user)):
     fs_proj = {
         "_id": 1, "id": 1, "student_name": 1, "parent_name": 1, "parent_phone": 1,
         "phone": 1, "parent_email": 1, "email": 1, "program_key": 1, "batch_label": 1,
-        "preferred_center": 1, "amount": 1, "payment_status": 1, "paid_at": 1,
+        "preferred_center": 1, "amount": 1, "amount_paid": 1, "payment_status": 1,
+        "paid_at": 1, "refunded_at": 1, "refund_reason": 1,
         "updated_at": 1, "created_at": 1
     }
     fs_docs = await db.future_skills_subscriptions.find({}, fs_proj).sort("created_at", -1).batch_size(1000).to_list(5000)
     for s in fs_docs:
+        pay_status = (s.get("payment_status") or "pending").strip().lower()
+        raw_amount = float(s.get("amount") or 0)
+        raw_paid = s.get("amount_paid")
+        if pay_status == "refunded":
+            paid_amount = 0.0
+        elif pay_status == "paid":
+            paid_amount = float(raw_paid) if raw_paid is not None else raw_amount
+        else:
+            paid_amount = float(raw_paid) if raw_paid is not None and float(raw_paid) > 0 else 0.0
         payments.append({
             "id": s.get("id", str(s.get("_id"))),
             "student_id": s.get("id"),
@@ -955,13 +965,15 @@ async def get_future_skills_payments(user: dict = Depends(get_current_user)):
             "email": s.get("parent_email") or s.get("email", ""),
             "description": f"{s.get('program_key','future_skills')} · {s.get('batch_label','')} · {s.get('preferred_center','')}".strip(' ·'),
             "batch_name": s.get("batch_label") or "",
-            "amount": float(s.get("amount") or 0),
-            "paid_amount": float(s.get("amount") or 0) if s.get("payment_status") == "paid" else 0,
-            "status": s.get("payment_status") or "pending",
-            "payment_status": s.get("payment_status") or "pending",
+            "amount": raw_amount,
+            "paid_amount": paid_amount,
+            "status": pay_status,
+            "payment_status": pay_status,
             "payment_date": s.get("paid_at") or s.get("updated_at"),
+            "refunded_at": s.get("refunded_at"),
+            "refund_reason": s.get("refund_reason"),
             "created_at": s.get("created_at"),
             "source": "future_skills",
         })
-    total = sum(p["paid_amount"] for p in payments)
+    total = sum(p["paid_amount"] for p in payments if p["payment_status"] != "refunded")
     return {"payments": payments, "total_paid": total, "count": len(payments)}
