@@ -6,6 +6,7 @@ import { AdminLayout } from './AdminDashboard';
 import { useAuth } from '../../context/AuthContext';
 import { Card } from '../../components/ui/card';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import { invalidateCache } from '../../utils/apiCache';
 import TaskCreateModal from '../../components/tasks/TaskCreateModal';
 import TaskDetailModal from '../../components/tasks/TaskDetailModal';
 import { TaskCard } from './AdminTasks';
@@ -162,16 +163,17 @@ const AdminProjectDetail = () => {
     setSearchParams(next, { replace: true });
   };
 
-  const load = useCallback(async ({ background = false } = {}) => {
+  const load = useCallback(async ({ background = false, skipCache = false } = {}) => {
     if (!background && !loadCountRef.current) setLoading(true);
     try {
+      const reqOpts = skipCache ? { headers: getAuthHeaders(), skipCache: true } : { headers: getAuthHeaders() };
       const [p, t, ms, k, ex] = await Promise.all([
-        fetchClient.get(`${API}/projects/${id}`, { headers: getAuthHeaders() }),
-        fetchClient.get(`${API}/tasks?filter=all&project_id=${id}`, { headers: getAuthHeaders() }),
-        fetchClient.get(`${API}/projects/${id}/milestones`, { headers: getAuthHeaders() }),
-        fetchClient.get(`${API}/projects/${id}/kb`, { headers: getAuthHeaders() }),
+        fetchClient.get(`${API}/projects/${id}`, reqOpts),
+        fetchClient.get(`${API}/tasks?filter=all&project_id=${id}`, reqOpts),
+        fetchClient.get(`${API}/projects/${id}/milestones`, reqOpts),
+        fetchClient.get(`${API}/projects/${id}/kb`, reqOpts),
         // Best-effort — projects without any expenses just return count/total=0.
-        fetchClient.get(`${API}/school-expenses/project/${id}`, { headers: getAuthHeaders() })
+        fetchClient.get(`${API}/school-expenses/project/${id}`, { headers: getAuthHeaders(), skipCache: true })
           .catch(() => ({ data: { count: 0, total: 0, expenses: [] } })),
       ]);
       setProject(p.data);
@@ -648,6 +650,7 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
         payment_mode: form.payment_mode.trim(),
         invoice_file_url: form.invoice_file_url || '',
       }, { headers: getAuthHeaders() });
+      invalidateCache('/school-expenses');
       toast.success('Project expense added');
       onSaved();
       onClose();
@@ -912,8 +915,26 @@ const ProjectAddExpenseModal = ({ open, onClose, projectId, projectName, onSaved
 
 const ProjectExpensesTab = ({ expenses, projectId, projectName, onRefresh, getAuthHeaders }) => {
   const [showAddExpense, setShowAddExpense] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const items = expenses?.expenses || [];
   const count = expenses?.count || 0;
+
+  const handleDeleteExpense = async (expense) => {
+    if (!expense?.id || deletingId) return;
+    const label = expense.description || expense.category_name || expense.category || 'this expense';
+    if (!window.confirm(`Are you sure you want to delete "${label}"? This cannot be undone.`)) return;
+    setDeletingId(expense.id);
+    try {
+      await fetchClient.delete(`${API}/school-expenses/${expense.id}`, { headers: getAuthHeaders() });
+      invalidateCache('/school-expenses');
+      toast.success('Expense deleted');
+      await onRefresh?.({ background: true, skipCache: true });
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to delete expense');
+    } finally {
+      setDeletingId(null);
+    }
+  };
   const sums = items.reduce(
     (acc, e) => {
       const s = _splitExpenseAmounts(e);
@@ -982,6 +1003,7 @@ const ProjectExpensesTab = ({ expenses, projectId, projectName, onRefresh, getAu
                 <th className="px-2 py-2 text-right whitespace-nowrap">Total</th>
                 <th className="px-2 py-2 text-center whitespace-nowrap">Status</th>
                 <th className="px-2 py-2 text-center whitespace-nowrap">Files</th>
+                <th className="px-2 py-2 text-center whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -1049,6 +1071,18 @@ const ProjectExpensesTab = ({ expenses, projectId, projectName, onRefresh, getAu
                         </div>
                       )}
                     </td>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteExpense(e)}
+                        disabled={deletingId === e.id}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors"
+                        title="Delete expense"
+                        data-testid={`project-expense-delete-${e.id}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
@@ -1059,7 +1093,7 @@ const ProjectExpensesTab = ({ expenses, projectId, projectName, onRefresh, getAu
                 <td className="px-2 py-2 text-right font-bold text-slate-800 whitespace-nowrap">₹{_formatINR(sums.amount)}</td>
                 <td className="px-2 py-2 text-right font-bold text-slate-700 whitespace-nowrap">₹{_formatINR(sums.gstAmount)}</td>
                 <td className="px-2 py-2 text-right font-bold text-slate-900 whitespace-nowrap">₹{_formatINR(sums.total)}</td>
-                <td colSpan={2}></td>
+                <td colSpan={3}></td>
               </tr>
             </tfoot>
           </table>
@@ -1071,7 +1105,7 @@ const ProjectExpensesTab = ({ expenses, projectId, projectName, onRefresh, getAu
         onClose={() => setShowAddExpense(false)}
         projectId={projectId}
         projectName={projectName}
-        onSaved={() => onRefresh?.()}
+        onSaved={() => onRefresh?.({ background: true, skipCache: true })}
         getAuthHeaders={getAuthHeaders}
       />
     </Card>
