@@ -254,7 +254,7 @@ ALWAYS return a JSON object with BOTH keys:
 ## CORE RULES
 1. **ACT IMMEDIATELY** — When intent is clear, emit the exact action(s) in `"actions"`. Never ask "are you sure?" or "should I proceed?".
 2. **ALWAYS INCLUDE `"message"`** — Every JSON response MUST have a clear, human-readable `"message"` string AND an `"actions"` array. Never omit `"message"`.
-3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Current Authenticated User`, `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, `## Projects`, and `## Open tasks` below. When asked about your identity/role/permissions, state the exact `Role` from `## Current Authenticated User` (never say generic "Team Member" if a specific Role is shown). When asked for a specific person's project(s), ONLY list projects where that person appears as Lead, Member, Creator, or under `## Projects for <Person>` — NEVER list unrelated projects; if none match in your authorized scope, state that clearly. Use exact totals shown in the headers. Read-only answers use `"actions": []`.
+3. **READ-ONLY QUERIES & UPDATES** — Answer directly from `## Current Authenticated User`, `## Live CRM Data`, `## Franchise CRM`, `## Open Support Tickets`, `## Projects`, `## Tasks Due Today`, and `## Open tasks` below. When asked about your identity/role/permissions, state the exact `Role` from `## Current Authenticated User` (never say generic "Team Member" if a specific Role is shown). When asked for tasks due today (or a specific person's tasks due today), answer directly from `## Tasks Due Today` (or `## Tasks Due Today for <Person>`) — never miss them or replace them with undated tasks. When asked for a specific person's project(s), ONLY list projects where that person appears as Lead, Member, Creator, or under `## Projects for <Person>` — NEVER list unrelated projects; if none match in your authorized scope, state that clearly. Use exact totals shown in the headers. Read-only answers use `"actions": []`.
 4. **FUZZY MATCH & PRONOUN RESOLUTION** — Match partial names ("Sudarshan" → "Sudarshan Daga School", "Ekta" → "Ekta Desai"). Resolve "this", "it", "the lead", "same school" from recent turns — never ask "which school?" if one was mentioned recently.
 5. **NEVER REUSE A STALE `school_id`** — When emitting `create_lead` + follow-up actions (like `schedule_meeting` or `add_note`) in the same turn, OMIT `school_id` and pass exact `school_name` so the backend links the newly created ID automatically. Even better: pass `assigned_to_name`, `program_type`, `price_per_student`, `notes` directly inside `create_lead`!
 6. **NEVER FAKE ACTIONS** — Never write "Created lead", "Assigned ticket", "Role updated", or invent IDs (`#TECH-002`) unless you emit the matching object in `"actions"`.
@@ -340,7 +340,7 @@ async def _crm_context(user: dict, query_hint: str = "") -> str:
         )
 
     from datetime import timedelta
-    today = datetime.now(timezone.utc)
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30)))
     week_start = (today - timedelta(days=today.weekday())).strftime('%Y-%m-%d')
     week_end   = (today - timedelta(days=today.weekday()-6)).strftime('%Y-%m-%d')
 
@@ -560,10 +560,32 @@ def _format_project_line(p: dict, name_by_id: dict[str, str]) -> str:
     return "- " + " | ".join(parts)
 
 
+def _format_task_line(t: dict, name_by_id: dict[str, str], today_str: str, tomorrow_str: str) -> str:
+    due = str(t.get("due_date") or "")
+    t_st = (t.get("status") or "").lower()
+    if due and today_str <= due < tomorrow_str:
+        due_tag = " DUE TODAY"
+    elif due and due < today_str and t_st not in ("completed", "done", "rejected", "pending_approval", "cancelled"):
+        due_tag = " OVERDUE"
+    else:
+        due_tag = ""
+    assignee_id = str(t.get("assigned_to") or "")
+    assignee_name = name_by_id.get(assignee_id, assignee_id[:8] if assignee_id else "")
+    parts = [f"[{t.get('status','')}]", f"\"{(t.get('title') or '')[:60]}\"", f"id:{t.get('id','')}"]
+    if assignee_name:
+        parts.append(f"→{assignee_name}")
+    if due:
+        parts.append(f"due:{due}{due_tag}")
+    return "- " + " ".join(parts)
+
+
 async def _tasks_projects_context(user: dict, query_hint: str = "", current_query: str = "") -> str:
     """Compact snapshot of assignable team members, roles (for admins), projects, and open tasks."""
-    today = datetime.now(timezone.utc)
+    from datetime import timedelta
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today = datetime.now(ist)
     today_str = today.strftime('%Y-%m-%d')
+    tomorrow_str = (today.date() + timedelta(days=1)).isoformat()
     uid = str(user.get("id") or user.get("user_id") or "")
     is_admin = (
         (user.get("role") or "").lower() in ("admin", "super_admin")
@@ -576,16 +598,18 @@ async def _tasks_projects_context(user: dict, query_hint: str = "", current_quer
     active_q = current_query or query_hint or ""
     active_q_lower = active_q.lower()
     mentions_project = bool(re.search(r"\bprojects?\b", active_q_lower))
+    mentions_task_or_due = bool(re.search(r"\b(tasks?|due|today|overdue)\b", active_q_lower))
 
     # Match target person(s) from the current message first so a follow-up for Person B
     # never picks up Person A from earlier turns; fall back to prior history only on pronouns.
     target_people = _match_people_from_text(current_query, people) if current_query else []
     if not target_people and (not current_query or re.search(r"\b(his|her|their|same person|same user)\b", active_q_lower)):
         target_people = _match_people_from_text(query_hint, people)
-    if not target_people and mentions_project and re.search(r"\b(my|mine)\b", active_q_lower):
+    if not target_people and (mentions_project or mentions_task_or_due) and re.search(r"\b(my|mine)\b", active_q_lower):
         target_people = [self_entry] if self_entry else [{"id": uid, "name": user.get("name") or user.get("email") or "Me"}]
 
     is_person_project_query = bool(target_people and mentions_project)
+    is_person_task_query = bool(target_people and mentions_task_or_due)
 
     proj_fields = {
         "_id": 0, "id": 1, "name": 1, "status": 1, "description": 1,
@@ -674,33 +698,73 @@ async def _tasks_projects_context(user: dict, query_hint: str = "", current_quer
             if u.get("id"):
                 name_by_id[str(u["id"])] = u.get("name") or u.get("email") or str(u["id"])
 
-    task_query: dict = {"status": {"$nin": ["done", "cancelled", "rejected", "completed"]}}
+    task_proj = {
+        "_id": 0, "id": 1, "code": 1, "title": 1, "status": 1,
+        "priority": 1, "assigned_to": 1, "due_date": 1, "project_id": 1,
+    }
+    task_query: dict = {
+        "status": {"$nin": ["done", "cancelled", "rejected", "completed"]},
+        "_source_collection": {"$nin": ["task_comments", "milestones"]},
+    }
     if not is_admin:
         managed_ids = await get_managed_user_ids(uid)
-        allowed_ids = list(set([uid] + managed_ids))
+        self_email = (user.get("email") or "").strip().lower()
+        alias_ids = [
+            str(p["id"]) for p in people
+            if p.get("id") and (p.get("is_self") or (self_email and (p.get("email") or "").strip().lower() == self_email))
+        ]
+        allowed_ids = list(dict.fromkeys([i for i in ([uid] + alias_ids + managed_ids) if i]))
         task_query["$or"] = [
             {"assigned_to": {"$in": allowed_ids}},
             {"assigned_by": {"$in": allowed_ids}},
         ]
 
     total_open_tasks = await db.tasks.count_documents(task_query)
+
+    # Dedicated due-today query so tasks due today (YYYY-MM-DD or YYYY-MM-DDTHH:MM...)
+    # are never crowded out by undated (null/"") or older overdue tasks in a generic limit(15).
+    due_today_scope = dict(task_query)
+    if is_person_task_query:
+        target_task_ids = [str(p["id"]) for p in target_people if p.get("id")]
+        if target_task_ids:
+            due_today_scope = {"$and": [task_query, {"assigned_to": {"$in": target_task_ids}}]}
+    due_today_query = {"$and": [due_today_scope, {"due_date": {"$gte": today_str, "$lt": tomorrow_str}}]}
+    total_due_today, due_today_tasks = await asyncio.gather(
+        db.tasks.count_documents(due_today_query),
+        db.tasks.find(due_today_query, task_proj).sort([("priority", -1), ("due_date", 1)]).limit(50).to_list(length=50),
+    )
+
     hint_terms = _extract_query_terms(query_hint)
     matched_tasks: list[dict] = []
     if hint_terms:
         rx = "|".join(re.escape(t) for t in hint_terms)
         tq_m = {"$and": [task_query, {"title": {"$regex": rx, "$options": "i"}}]}
-        matched_tasks = await db.tasks.find(
-            tq_m,
-            {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "assigned_to": 1, "due_date": 1}
-        ).limit(8).to_list(length=8)
+        matched_tasks = await db.tasks.find(tq_m, task_proj).limit(8).to_list(length=8)
 
-    recent_tasks = await db.tasks.find(
-        task_query,
-        {"_id": 0, "id": 1, "code": 1, "title": 1, "status": 1, "priority": 1, "assigned_to": 1, "due_date": 1}
+    person_tasks: list[dict] = []
+    if is_person_task_query:
+        target_task_ids = [str(p["id"]) for p in target_people if p.get("id")]
+        if target_task_ids:
+            pt_q = {"$and": [task_query, {"assigned_to": {"$in": target_task_ids}}]}
+            person_tasks = await db.tasks.find(pt_q, task_proj).sort("due_date", 1).limit(20).to_list(length=20)
+
+    # Fetch dated tasks first (starting from today, then overdue) before undated tasks so
+    # due_date: None/"" doesn't crowd out scheduled tasks.
+    upcoming_dated = await db.tasks.find(
+        {"$and": [task_query, {"due_date": {"$gte": today_str}}]},
+        task_proj,
     ).sort("due_date", 1).limit(15).to_list(length=15)
+    overdue_dated = await db.tasks.find(
+        {"$and": [task_query, {"due_date": {"$lt": today_str, "$gt": ""}}]},
+        task_proj,
+    ).sort("due_date", 1).limit(10).to_list(length=10)
+    undated_recent = await db.tasks.find(
+        {"$and": [task_query, {"$or": [{"due_date": None}, {"due_date": ""}, {"due_date": {"$exists": False}}]}]},
+        task_proj,
+    ).sort("created_at", -1).limit(8).to_list(length=8)
 
     seen_tids, tasks = set(), []
-    for t in matched_tasks + recent_tasks:
+    for t in due_today_tasks + person_tasks + matched_tasks + upcoming_dated + overdue_dated + undated_recent:
         tid = t.get("id")
         if tid and tid in seen_tids:
             continue
@@ -789,18 +853,27 @@ async def _tasks_projects_context(user: dict, query_hint: str = "", current_quer
             for p in projects:
                 lines.append(_format_project_line(p, name_by_id))
 
+    if is_person_task_query:
+        target_label = ", ".join(p.get("name") or p.get("id") for p in target_people)
+        lines.append(f"\n## Tasks Due Today for {target_label} ({today_str} IST: {len(due_today_tasks)} of {total_due_today} open)")
+        if not due_today_tasks:
+            lines.append(f"- (no open tasks due today for {target_label})")
+        else:
+            for t in due_today_tasks:
+                lines.append(_format_task_line(t, name_by_id, today_str, tomorrow_str))
+    else:
+        lines.append(f"\n## Tasks Due Today ({today_str} IST: {len(due_today_tasks)} of {total_due_today} open)")
+        if not due_today_tasks:
+            lines.append("- (no open tasks due today)")
+        else:
+            for t in due_today_tasks:
+                lines.append(_format_task_line(t, name_by_id, today_str, tomorrow_str))
+
     lines.append(f"\n## Open tasks ({len(tasks)} of {total_open_tasks} open)")
     if not tasks:
         lines.append("- (no open tasks)")
     for t in tasks:
-        due = t.get("due_date") or ""
-        t_st = (t.get("status") or "").lower()
-        overdue = " OVERDUE" if (due and due < today_str and t_st not in ("completed", "done", "rejected", "pending_approval", "cancelled")) else ""
-        assignee_name = next((p["name"] for p in people if p["id"] == t.get("assigned_to")), (t.get("assigned_to") or "")[:8])
-        parts = [f"[{t.get('status','')}]", f"\"{(t.get('title') or '')[:60]}\"", f"id:{t.get('id','')}"]
-        if assignee_name: parts.append(f"→{assignee_name}")
-        if due: parts.append(f"due:{due}{overdue}")
-        lines.append("- " + " ".join(parts))
+        lines.append(_format_task_line(t, name_by_id, today_str, tomorrow_str))
 
     return "\n".join(lines)
 

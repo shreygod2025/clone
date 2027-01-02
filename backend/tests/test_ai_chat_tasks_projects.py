@@ -268,3 +268,87 @@ async def test_ai_chat_specific_person_projects_and_rbac(monkeypatch):
     assert "## Projects for Priya Sharma (0 found in your authorized scope)" in ctx_neha
     assert "Access note:" in ctx_neha
     assert "Priya Curriculum Rollout" not in ctx_neha
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_tasks_due_today_not_crowded_out(monkeypatch):
+    pytest.importorskip("mongomock_motor")
+    from datetime import datetime, timedelta, timezone
+    from mongomock_motor import AsyncMongoMockClient
+
+    client = AsyncMongoMockClient()
+    fake_db = client["testdb_due_today"]
+
+    from routes import ai_chat as chat_mod
+    from routes import shared as shared_mod
+
+    monkeypatch.setattr(chat_mod, "db", fake_db)
+    monkeypatch.setattr(shared_mod, "db", fake_db)
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today_str = datetime.now(ist).strftime("%Y-%m-%d")
+    yesterday_str = (datetime.now(ist).date() - timedelta(days=1)).isoformat()
+
+    admin = {"id": "u-admin", "name": "Admin", "email": "admin@oll.co", "role": "admin"}
+    priya = {"id": "u-priya", "name": "Priya Sharma", "email": "priya@oll.co",
+             "role": "manager", "is_active": True}
+    rahul = {"id": "u-rahul", "name": "Rahul Verma", "email": "rahul@oll.co",
+             "role": "team_member", "is_active": True}
+    await fake_db.admins.insert_one(admin)
+    await fake_db.team_users.insert_many([priya, rahul])
+
+    # Seed 20 undated/overdue tasks that previously filled sort("due_date", 1).limit(15)
+    noise_tasks = [
+        {"id": f"t-null-{i}", "title": f"Undated backlog {i}", "status": "pending",
+         "assigned_to": "u-rahul", "due_date": None, "created_at": f"2026-01-{i+1:02d}T00:00:00Z"}
+        for i in range(10)
+    ] + [
+        {"id": f"t-old-{i}", "title": f"Old overdue {i}", "status": "in_progress",
+         "assigned_to": "u-priya", "due_date": yesterday_str, "created_at": "2026-01-11T00:00:00Z"}
+        for i in range(10)
+    ]
+    due_today_tasks = [
+        {"id": "t-today-admin", "title": "Review quarterly budget", "status": "pending",
+         "priority": "high", "assigned_to": "u-admin", "due_date": today_str},
+        {"id": "t-today-priya", "title": "Call DPS Principal", "status": "in_progress",
+         "priority": "medium", "assigned_to": "u-priya", "due_date": f"{today_str}T16:00:00+05:30"},
+        {"id": "t-today-done", "title": "Already finished today", "status": "completed",
+         "priority": "low", "assigned_to": "u-admin", "due_date": today_str},
+        {"id": "t-comment-doc", "title": "Milestone/comment noise", "status": "pending",
+         "assigned_to": "u-admin", "due_date": today_str, "_source_collection": "task_comments"},
+    ]
+    await fake_db.tasks.insert_many(noise_tasks + due_today_tasks)
+
+    # 1) General query: "What tasks are due today?" finds ALL open tasks due today (excluding completed & task_comments)
+    ctx_all = await chat_mod._tasks_projects_context(
+        admin,
+        query_hint="What tasks are due today?",
+        current_query="What tasks are due today?",
+    )
+    assert f"## Tasks Due Today ({today_str} IST: 2 of 2 open)" in ctx_all
+    assert "Review quarterly budget" in ctx_all
+    assert "Call DPS Principal" in ctx_all
+    assert "DUE TODAY" in ctx_all
+    assert "Already finished today" not in ctx_all
+    assert "Milestone/comment noise" not in ctx_all
+
+    # 2) Admin asks for own tasks due today: "What are my tasks due today?"
+    ctx_my = await chat_mod._tasks_projects_context(
+        admin,
+        query_hint="What are my tasks due today?",
+        current_query="What are my tasks due today?",
+    )
+    assert f"## Tasks Due Today for Admin ({today_str} IST: 1 of 1 open)" in ctx_my
+    assert "Review quarterly budget" in ctx_my
+    # Only Admin's due-today task appears in the Tasks Due Today section
+    due_section = ctx_my.split("## Tasks Due Today for Admin")[1].split("## Open tasks")[0]
+    assert "Call DPS Principal" not in due_section
+
+    # 3) Admin asks for Priya's tasks due today
+    ctx_priya = await chat_mod._tasks_projects_context(
+        admin,
+        query_hint="Show Priya's tasks due today",
+        current_query="Show Priya's tasks due today",
+    )
+    assert f"## Tasks Due Today for Priya Sharma ({today_str} IST: 1 of 1 open)" in ctx_priya
+    assert "Call DPS Principal" in ctx_priya
