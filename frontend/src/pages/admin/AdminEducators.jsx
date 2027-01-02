@@ -14,6 +14,7 @@ import CitySearch from '../../components/CitySearch';
 import EducatorPaymentsTab from './educators/EducatorPaymentsTab';
 import EducatorReportModal from './educators/EducatorReportModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import { buildJitsiRoomLink, normalizeMeetingLink } from '../../utils/meetingLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -542,10 +543,7 @@ const AdminEducators = () => {
       'userInfo.displayName': 'OLL Admin',
       'userInfo.moderator': true
     };
-    const configString = Object.entries(config)
-      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-      .join('&');
-    return `https://meet.jit.si/${roomName}#${configString}`;
+    return buildJitsiRoomLink(roomName, config);
   };
 
   // Check if demo is joinable (within 30 mins before to 1.5 hours after)
@@ -1512,7 +1510,7 @@ const AdminEducators = () => {
                   </div>
                   {d.meeting_link && (
                     <a
-                      href={d.meeting_link} target="_blank" rel="noopener noreferrer"
+                      href={normalizeMeetingLink(d.meeting_link)} target="_blank" rel="noopener noreferrer"
                       className="text-[11px] text-blue-700 hover:underline whitespace-nowrap"
                     >
                       Join

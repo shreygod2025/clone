@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { format, parseISO, isToday, isTomorrow, addHours, isAfter, isBefore, addDays } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
+import { buildJitsiRoomLink, normalizeMeetingLink } from '../utils/meetingLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const TIME_SLOTS = ['10:00', '11:00', '12:00', '14:00', '15:00', '16:00', '17:00'];
@@ -431,10 +432,7 @@ const EducatorDashboard = () => {
       'userInfo.displayName': educatorName,
       'userInfo.moderator': true
     };
-    const configString = Object.entries(config)
-      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-      .join('&');
-    return `https://meet.jit.si/${roomName}#${configString}`;
+    return buildJitsiRoomLink(roomName, config);
   };
 
   const isDemoJoinable = (demo) => {
@@ -551,7 +549,7 @@ const EducatorDashboard = () => {
     if (isDemoScheduled) {
       const demoDate = applicationData?.demo_date || user?.demo_date;
       const demoTime = applicationData?.demo_time || user?.demo_time;
-      const meetingLink = applicationData?.meeting_link || generateMeetingLink(applicationData?.id || user?.id);
+      const meetingLink = normalizeMeetingLink(applicationData?.meeting_link) || generateMeetingLink(applicationData?.id || user?.id);
 
       return (
         <div className="bg-white rounded-xl p-6 shadow-sm border border-purple-200">
@@ -790,7 +788,7 @@ const EducatorDashboard = () => {
                         return now >= start && now <= end;
                       } catch { return false; }
                     };
-                    const joinLink = session.jitsi_link || `https://meet.jit.si/${session.jitsi_room || `oll-${session.batch_id?.slice(0,8)}-${session.student_id?.slice(0,8)}`}`;
+                    const joinLink = normalizeMeetingLink(session.jitsi_link) || buildJitsiRoomLink(session.jitsi_room || `oll-${session.batch_id?.slice(0,8)}-${session.student_id?.slice(0,8)}`);
                     const sessionDate = session.date ? new Date(session.date) : null;
                     const isSessionToday = sessionDate && new Date().toDateString() === sessionDate.toDateString();
                     const isSessionTomorrow = sessionDate && new Date(Date.now() + 86400000).toDateString() === sessionDate.toDateString();

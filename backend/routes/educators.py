@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, ConfigDict, model_validator, field_valida
 
 from .shared import (
     db, get_current_user, hash_password, verify_password, create_access_token,
-    auto_assign_educator, auto_assign_lead, generate_meeting_link, get_relationship_managers,
+    auto_assign_educator, auto_assign_lead, generate_meeting_link, normalize_meeting_link, get_relationship_managers,
     ensure_resend_api_key, EMAIL_TEMPLATES, send_educator_email, SENDER_EMAIL,
     get_next_ticket_number
 )
@@ -190,6 +190,8 @@ class EducatorApplication(BaseModel):
         for f in str_fields:
             if values.get(f) is None:
                 values[f] = ""
+        if values.get("meeting_link"):
+            values["meeting_link"] = normalize_meeting_link(values["meeting_link"])
         list_fields = ['skills', 'grades_comfortable', 'comments']
         for f in list_fields:
             if not isinstance(values.get(f), list):
@@ -646,7 +648,7 @@ async def send_educator_demo_scheduled_email(doc: dict):
         "name": doc.get("name", ""),
         "demo_date": doc.get("demo_date", ""),
         "demo_time": doc.get("demo_time", ""),
-        "meeting_link": doc.get("meeting_link", ""),
+        "meeting_link": normalize_meeting_link(doc.get("meeting_link", "")),
     })
 
 async def send_educator_demo_reminder_email(doc: dict):
@@ -657,7 +659,7 @@ async def send_educator_demo_reminder_email(doc: dict):
         "name": doc.get("name", ""),
         "demo_date": doc.get("demo_date", ""),
         "demo_time": doc.get("demo_time", ""),
-        "meeting_link": doc.get("meeting_link", ""),
+        "meeting_link": normalize_meeting_link(doc.get("meeting_link", "")),
     })
 
 async def send_educator_demo_completed_email(doc: dict):
@@ -2547,7 +2549,7 @@ async def educator_login(data: OTPVerify):
             "demo_date": educator.get("demo_date"),
             "demo_time": educator.get("demo_time"),
             "demo_rating": educator.get("demo_rating"),
-            "meeting_link": educator.get("meeting_link") or generate_meeting_link(educator["id"]),
+            "meeting_link": normalize_meeting_link(educator.get("meeting_link")) or generate_meeting_link(educator["id"]),
             "role": "educator"
         }
     }
@@ -2696,9 +2698,8 @@ async def get_educator_my_application(user: dict = Depends(get_current_user)):
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
     
-    # Generate meeting link if not present
-    if not application.get("meeting_link"):
-        application["meeting_link"] = generate_meeting_link(application["id"])
+    # Generate meeting link if not present (and rewrite legacy meet.jit.si links)
+    application["meeting_link"] = normalize_meeting_link(application.get("meeting_link")) or generate_meeting_link(application["id"])
     
     return application
 
@@ -3626,9 +3627,8 @@ async def get_my_educator_application(user: dict = Depends(get_current_user)):
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
     
-    # Generate meeting link if not present
-    if not application.get("meeting_link"):
-        application["meeting_link"] = generate_meeting_link(application["id"])
+    # Generate meeting link if not present (and rewrite legacy meet.jit.si links)
+    application["meeting_link"] = normalize_meeting_link(application.get("meeting_link")) or generate_meeting_link(application["id"])
     
     return application
 

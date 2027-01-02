@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 import uuid
 import os
 
-from .shared import db, get_current_user
+from .shared import db, get_current_user, generate_jitsi_room_link, normalize_meeting_link
 from .expenses import fetch_po_data, transform_tracking_url
 import asyncio
 import httpx
@@ -562,7 +562,7 @@ async def test_notification_job(data: dict, user: dict = Depends(get_current_use
                 "contact_name": "Test Contact",
                 "meeting_time": "10:00",
                 "meeting_mode": "online",
-                "meeting_link": "https://meet.jit.si/test"
+                "meeting_link": generate_jitsi_room_link("test")
             }
             await send_school_meeting_reminder_2h(test_school, target_user)
         
@@ -986,7 +986,7 @@ async def _send_applicant_demo_reminders_internal() -> dict:
         applicant_name = app.get("name") or "Applicant"
         demo_time = app.get("demo_time") or "TBD"
         demo_date = app.get("demo_date") or today
-        meeting_link = app.get("meeting_link") or ""
+        meeting_link = normalize_meeting_link(app.get("meeting_link") or "")
         params = [applicant_name, demo_date, demo_time, meeting_link or "-"]
 
         applicant_phone = app.get("phone")
@@ -1075,7 +1075,7 @@ async def send_single_applicant_demo_reminder(app_id: str, user: dict = Depends(
     applicant_name = app.get("name") or "Applicant"
     demo_time = app.get("demo_time") or "TBD"
     demo_date = app.get("demo_date")
-    meeting_link = app.get("meeting_link") or "-"
+    meeting_link = normalize_meeting_link(app.get("meeting_link") or "") or "-"
     params = [applicant_name, demo_date, demo_time, meeting_link]
     result = {"applicant": None, "hr": None}
 

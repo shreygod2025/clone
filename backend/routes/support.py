@@ -11,7 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 
-from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number, get_user_identifiers, has_full_admin_access
+from .shared import db, get_current_user, ensure_resend_api_key, SENDER_EMAIL, get_next_ticket_number, get_user_identifiers, has_full_admin_access, generate_jitsi_room_link, normalize_meeting_link
 from auth_utils import get_portal_phone, assert_portal_owns_phone
 from .notifications import (
     send_whatsapp_notification,
@@ -1872,7 +1872,7 @@ async def generate_student_sessions(batch: dict, student_id: str):
                 "mode": batch.get("mode", "online"),
                 "status": "scheduled",  # scheduled, completed, cancelled, rescheduled
                 "jitsi_room": jitsi_room,
-                "jitsi_link": f"https://meet.jit.si/{jitsi_room}" if jitsi_room else None,
+                "jitsi_link": generate_jitsi_room_link(jitsi_room) if jitsi_room else None,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
             await db.sessions.insert_one(session)
@@ -1902,6 +1902,9 @@ async def get_sessions(
         query["status"] = status
     
     sessions = await db.sessions.find(query, {"_id": 0}).sort("date", 1).to_list(500)
+    for session in sessions:
+        if session.get("jitsi_link"):
+            session["jitsi_link"] = normalize_meeting_link(session["jitsi_link"])
     return sessions
 
 @router.put("/sessions/{session_id}")
@@ -1937,6 +1940,8 @@ async def get_user_sessions(phone: str, token_phone: str = Depends(get_portal_ph
     
     # Enrich sessions with batch info
     for session in sessions:
+        if session.get("jitsi_link"):
+            session["jitsi_link"] = normalize_meeting_link(session["jitsi_link"])
         if session.get("batch_id"):
             batch = await db.batches.find_one({"id": session["batch_id"]}, {"_id": 0, "name": 1, "skill": 1})
             if batch:
@@ -1975,6 +1980,8 @@ async def get_educator_sessions(user: dict = Depends(get_current_user)):
     
     # Enrich with student and batch info
     for session in sessions:
+        if session.get("jitsi_link"):
+            session["jitsi_link"] = normalize_meeting_link(session["jitsi_link"])
         # Get student info
         if session.get("student_id"):
             student = await db.student_inquiries.find_one({"id": session["student_id"]}, {"_id": 0, "name": 1, "phone": 1, "email": 1})

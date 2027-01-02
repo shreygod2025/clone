@@ -11,6 +11,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { toast } from 'sonner';
 import { format, addDays, isToday, isTomorrow, parseISO, isBefore, isAfter, addHours } from 'date-fns';
 import fetchClient from '@/utils/fetchClient';
+import { buildJitsiRoomLink } from '../../utils/meetingLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -294,11 +295,7 @@ const CenterDashboard = () => {
       'userInfo.moderator': true
     };
     
-    const configString = Object.entries(config)
-      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-      .join('&');
-    
-    return `https://meet.jit.si/${roomName}#${configString}`;
+    return buildJitsiRoomLink(roomName, config);
   };
 
   // Check if demo is joinable (within 15 mins before to 1 hour after scheduled time)

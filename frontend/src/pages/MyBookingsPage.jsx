@@ -11,6 +11,7 @@ import { format, addDays, parseISO, isAfter, isBefore, addHours, compareAsc, isT
 import fetchClient from '@/utils/fetchClient';
 import Navbar from '../components/Navbar';
 import { downloadReceiptPDF } from '../utils/receiptPdfGenerator';
+import { buildJitsiRoomLink, normalizeMeetingLink } from '../utils/meetingLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -310,11 +311,7 @@ const MyBookingsPage = () => {
       'userInfo.displayName': userName
     };
     
-    const configString = Object.entries(config)
-      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-      .join('&');
-    
-    return `https://meet.jit.si/${roomName}#${configString}`;
+    return buildJitsiRoomLink(roomName, config);
   };
 
   // Check if demo is joinable (within 15 mins before to 1 hour after scheduled time)
@@ -626,10 +623,7 @@ const MyBookingsPage = () => {
       'config.disableDeepLinking': true,
       'userInfo.displayName': userName
     };
-    const configString = Object.entries(config)
-      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-      .join('&');
-    return session.jitsi_link || `https://meet.jit.si/${roomName}#${configString}`;
+    return normalizeMeetingLink(session.jitsi_link) || buildJitsiRoomLink(roomName, config);
   };
 
   // Calculate session stats

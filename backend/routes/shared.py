@@ -8,6 +8,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 from pathlib import Path
 import os
+import re
 import jwt
 import asyncio
 import resend
@@ -27,6 +28,7 @@ load_dotenv(ROOT_DIR / '.env')
 
 # Canonical MongoDB connection — shared single instance from db
 from database import client, db
+from blocked_accounts import is_account_blocked
 mongo_url = str(client.topology_description) if hasattr(client, 'topology_description') else ""
 
 # JWT Configuration
@@ -82,6 +84,9 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         
         if email is None:
             raise HTTPException(status_code=401, detail="Invalid token")
+
+        if await is_account_blocked(email=email, user_id=user_id, username=payload.get("username")):
+            raise HTTPException(status_code=401, detail="Account is blocked")
         
         # Check if this is an educator login
         if role == "educator" and educator_id:
@@ -806,10 +811,28 @@ async def get_relationship_managers() -> list:
     return users
 
 
+JITSI_BASE_URL = (os.environ.get("JITSI_BASE_URL") or "https://meet.ffmuc.net").strip().rstrip("/")
+_LEGACY_JITSI_HOST_RE = re.compile(r"^https?://meet\.jit\.si(?=/|$)", re.IGNORECASE)
+
+
+def generate_jitsi_room_link(room_name: str) -> str:
+    """Build a meeting URL for a Jitsi room on the configured host."""
+    clean_room = str(room_name or "").lstrip("/")
+    return f"{JITSI_BASE_URL}/{clean_room}" if clean_room else JITSI_BASE_URL
+
+
+def normalize_meeting_link(link: str | None) -> str:
+    """Rewrite legacy meet.jit.si links to the active JITSI_BASE_URL."""
+    raw = str(link or "").strip()
+    if not raw:
+        return ""
+    return _LEGACY_JITSI_HOST_RE.sub(JITSI_BASE_URL, raw)
+
+
 def generate_meeting_link(inquiry_id: str) -> str:
     """Generate a unique Jitsi meeting link for a booking"""
     meet_code = inquiry_id[-10:] if inquiry_id else 'demo-meet'
-    return f"https://meet.jit.si/OLLDemo{meet_code}"
+    return generate_jitsi_room_link(f"OLLDemo{meet_code}")
 
 
 

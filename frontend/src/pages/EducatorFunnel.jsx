@@ -17,6 +17,7 @@ import CitySearch from '../components/CitySearch';
 import { useUserAuth } from '../context/UserAuthContext';
 import PhoneInput from '../components/PhoneInput';
 import ResumeUpload from '../components/ResumeUpload';
+import { buildJitsiRoomLink, normalizeMeetingLink } from '../utils/meetingLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -441,7 +442,7 @@ const EducatorFunnel = () => {
   // Generate Jitsi meeting link for educator
   const generateMeetingLink = (appId) => {
     const meetCode = appId?.slice(-10) || 'demo-meet';
-    return `https://meet.jit.si/OLLDemo${meetCode}`;
+    return buildJitsiRoomLink(`OLLDemo${meetCode}`);
   };
 
   // OTP Verification Step
@@ -511,7 +512,7 @@ const EducatorFunnel = () => {
 
   // Success Screen with demo details
   if (submitted || step === 'success') {
-    const meetingLink = submittedApplication?.meeting_link || generateMeetingLink(submittedApplication?.id);
+    const meetingLink = normalizeMeetingLink(submittedApplication?.meeting_link) || generateMeetingLink(submittedApplication?.id);
     
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 flex items-center justify-center p-4">

@@ -21,6 +21,7 @@ import FathersDayWorkshopCRMTab from './FathersDayWorkshopCRMTab';
 import FriendshipDayCRMTab from './FriendshipDayCRMTab';
 import SortFilterBar, { applySortFilter } from '../../components/SortFilterBar';
 import { getCachedData, hasCachedData, invalidateCache } from '../../utils/apiCache';
+import { buildJitsiRoomLink } from '../../utils/meetingLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -1121,11 +1122,7 @@ const AdminStudentCRM = () => {
       'userInfo.moderator': true
     };
     
-    const configString = Object.entries(config)
-      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-      .join('&');
-    
-    return `https://meet.jit.si/${roomName}#${configString}`;
+    return buildJitsiRoomLink(roomName, config);
   };
 
   const isDemoJoinable = (inquiry) => {

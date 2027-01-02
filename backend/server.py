@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
 import jwt
+from blocked_accounts import is_account_blocked
 import httpx
 import shutil
 import resend
@@ -3608,6 +3609,9 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         
         if email is None:
             raise HTTPException(status_code=401, detail="Invalid token")
+
+        if await is_account_blocked(email=email, user_id=user_id, username=payload.get("username")):
+            raise HTTPException(status_code=401, detail="Account is blocked")
         
         # Check if this is an educator login
         if role == "educator" and educator_id:
@@ -3845,8 +3849,8 @@ async def get_relationship_managers() -> list:
 
 def generate_meeting_link(inquiry_id: str) -> str:
     """Generate a unique Jitsi meeting link for a booking"""
-    meet_code = inquiry_id[-10:] if inquiry_id else 'demo-meet'
-    return f"https://meet.jit.si/OLLDemo{meet_code}"
+    from routes.shared import generate_meeting_link as _shared_generate_meeting_link
+    return _shared_generate_meeting_link(inquiry_id)
 
 
 # ========================
@@ -3880,6 +3884,7 @@ async def test_all_email_templates(
     if user.get("role") not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin access required")
     
+    from routes.shared import generate_jitsi_room_link
     test_data = {
         "name": "Test User",
         "skills": "Robotics, STEM, Python",
@@ -3887,7 +3892,7 @@ async def test_all_email_templates(
         "city": "Mumbai",
         "demo_date": "March 15, 2026",
         "demo_time": "10:00 AM IST",
-        "meeting_link": "https://meet.jit.si/oll-test-demo",
+        "meeting_link": generate_jitsi_room_link("oll-test-demo"),
         "onboarding_date": "March 20, 2026"
     }
     
